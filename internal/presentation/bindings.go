@@ -66,6 +66,10 @@ type SubjectSpec struct {
 	States  []State
 	Parts   []string
 
+	// OptionalParts lists additional names registered only when targeted by
+	// a rule. Only NewSparseSubjectsWithValidator accepts these capabilities.
+	OptionalParts []string
+
 	// OmitDecorations registers only the host and the explicit Parts for each state.
 	OmitDecorations bool
 }
@@ -78,8 +82,9 @@ func (s SubjectSpec) builtinParts() []string {
 }
 
 const (
-	maxKeyBytes       = 4096
-	maxSubjectClasses = 64
+	maxKeyBytes         = 4096
+	maxSubjectClasses   = 64
+	maxSubjectNameBytes = 4096
 )
 
 type lookupKey struct {
@@ -142,6 +147,9 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 	}
 	count := 1 // The root is shared by every host.
 	for _, spec := range specs {
+		if len(spec.OptionalParts) != 0 {
+			return nil, errors.New("presentation: optional parts require sparse registration")
+		}
 		remaining := css.MaxSubjects - count
 		builtins := len(spec.builtinParts())
 		if len(spec.Parts) > remaining-builtins {
@@ -250,7 +258,6 @@ var errSubjectNameSize = errors.New("presentation: registry class or name size l
 func (s SubjectSpec) checkNameSizes() error {
 	// Mirror the CSS registry limits before copying names. NewRegistry still
 	// validates each expanded subject, including canonical CSS identity.
-	const maxNameBytes = 4096
 	if len(s.Classes) > maxSubjectClasses {
 		return errSubjectNameSize
 	}
@@ -260,7 +267,7 @@ func (s SubjectSpec) checkNameSizes() error {
 			longestPart = max(longestPart, len(name))
 		}
 	}
-	remaining := maxNameBytes - longestPart
+	remaining := maxSubjectNameBytes - longestPart
 	for _, names := range [][]string{{s.Type, s.ID}, s.Classes} {
 		for _, name := range names {
 			if len(name) > remaining {
