@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -49,6 +50,116 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 
 		checkbox := NewCheckbox(ui.ID("check"), "Enabled", NewCheckboxState(), style, nil)
 		Expect(countPaintCommands(paintCommandsForWidget(checkbox), ui.PaintRoundedRect)).To(Equal(1))
+	})
+
+	ginkgo.It("bypasses legacy declarations without carrying a resolved style into legacy layout", func() {
+		const invalid = "font-size: bogus;"
+		state := NewTextState()
+		state.SetText("text")
+		input := NewInputBox("field", state, DefaultStyle(), nil)
+		input.SetInlineStyle(invalid)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(input.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+
+		sheet, err := ui.ParseStyleSheet(`input { font-size: bogus; }`)
+		Expect(err).NotTo(HaveOccurred())
+		style := Style{FontSize: 20, Padding: 4, TextColor: ui.Color{R: 220, A: 255}, SelectionColor: ui.Color{B: 220, A: 255}}
+		Expect(input.LayoutResolved(&ui.LayoutContext{StyleSheet: sheet}, constraints, style)).Error().NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "text"), HaveField("FontSize", style.FontSize), HaveField("Color", style.TextColor))))
+		Expect(paint.Commands()[0].Color).To(Equal(ui.Color{}))
+		Expect(input.InlineStyle()).To(Equal(invalid))
+		Expect(input.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+
+		input.SetInlineStyle("font-size: 13px;")
+		Expect(input.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+		paint = ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "text"), HaveField("FontSize", float32(13)), HaveField("Color", DefaultStyle().TextColor))))
+		Expect(paint.Commands()[0].Color).To(Equal(DefaultStyle().SelectionColor))
+		Expect(input.LayoutResolved(nil, constraints, Style{})).Error().To(MatchError(ContainSubstring("font size must be positive")))
+		style.Padding = float32(math.NaN())
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("dimensions must be finite")))
+	})
+
+	ginkgo.It("ignores a resolved nine-slice background with no path", func() {
+		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		style := DefaultStyle()
+		style.Background = new(ui.NineTile{Slice: ui.Edges{Left: 2}})
+		style.Gradient = new(ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor})
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).NotTo(ContainElement(HaveField("Type", ui.PaintNineTile)))
+		Expect(paint.Commands()).To(ContainElement(HaveField("Type", ui.PaintGradient)))
+	})
+
+	ginkgo.It("retains copies of the resolved nine-slice background, gradient, and shadow", func() {
+		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		style := DefaultStyle()
+		background := ui.NineTile{Path: "field.png", Slice: ui.Edges{Left: 2}}
+		gradient := ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor}
+		shadow := ui.Shadow{Blur: 2}
+		style.Background, style.Gradient, style.Shadow = new(background), new(gradient), new(shadow)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		style.Background.Path = "other.png"
+		style.Shadow.Blur = 10
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).To(ContainElements(
+			And(HaveField("Type", ui.PaintNineTile), HaveField("NineTile", Equal(new(background)))),
+			And(HaveField("Type", ui.PaintShadow), HaveField("Shadow", shadow)),
+		))
+
+		// A nine-slice takes precedence over the gradient; remove it to exercise gradient paint.
+		style.Background = nil
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		style.Gradient.Direction = ui.GradientToRight
+		paint = ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(HaveField("Type", ui.PaintGradient), HaveField("Gradient", gradient))))
+	})
+
+	ginkgo.It("updates typed text and IME geometry on the same focused input without committing preedit", func() {
+		state := NewTextState()
+		state.SetText("x")
+		var changes []string
+		input := NewInputBox("field", state, DefaultStyle(), func(text string) { changes = append(changes, text) })
+		var router ui.Router
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(input.ID())).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "候補", EditStart: 1, EditLength: 1})).To(BeTrue())
+		layout := &ui.LayoutContext{Measure: func(text, _ string, size float32) (ui.Size, error) {
+			return ui.Size{Width: size * float32(utf8.RuneCountInString(text)), Height: size}, nil
+		}}
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		selectionColor := ui.Color{G: 200, A: 255}
+		for _, style := range []Style{
+			{FontSize: 12, Padding: 3, TextColor: ui.Color{R: 200, A: 255}, SelectionColor: selectionColor},
+			{FontSize: 20, Padding: 6, TextColor: ui.Color{B: 200, A: 255}, SelectionColor: selectionColor},
+		} {
+			size, err := input.LayoutResolved(layout, constraints, style)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(size.Height).To(Equal(style.FontSize + 2*style.Padding))
+			paint := ui.NewPaintContext(ui.Point{})
+			input.Paint(paint)
+			Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "x候補"), HaveField("FontSize", style.FontSize), HaveField("Color", style.TextColor))))
+			Expect(paint.Commands()[2]).To(And(
+				HaveField("Type", ui.PaintRect), HaveField("Color", selectionColor),
+				HaveField("Rect", ui.Rect{X: style.Padding + 2*style.FontSize, Y: style.Padding, Width: style.FontSize, Height: style.FontSize}),
+			))
+			area, ok := paint.TextInputArea(input.ID())
+			Expect(ok).To(BeTrue())
+			Expect(area.Cursor).To(Equal(style.Padding + 2*style.FontSize))
+		}
+		Expect(state.Text()).To(Equal("x"))
+		Expect(changes).To(BeEmpty())
+		Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: "候"})).To(BeTrue())
+		Expect(state.Text()).To(Equal("x候"))
+		Expect(changes).To(Equal([]string{"x候"}))
 	})
 
 	ginkgo.DescribeTable("paints the preedit underline and only a known, non-empty selection", func(start, length int32, selection ui.Rect) {
@@ -279,11 +390,20 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(area.Cursor).To(Equal(input.style.Padding + 8))
 	})
 
-	ginkgo.It("never sends password text or preedit to shaping, measurement, or paint", func() {
+	ginkgo.DescribeTable("never sends password text or preedit to shaping, measurement, or paint", func(resolved bool) {
 		state := NewTextState()
 		state.SetText("secret")
 		calls := 0
-		password := NewPasswordBox(ui.ID("password"), state, DefaultStyle(), func(string) { calls++ })
+		style := DefaultStyle()
+		password := NewPasswordBox(ui.ID("password"), state, style, func(string) { calls++ })
+		layoutPassword := password.Layout
+		if resolved {
+			password.SetInlineStyle("font-size: bogus;")
+			style.Padding = 3
+			layoutPassword = func(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+				return password.LayoutResolved(context, constraints, style)
+			}
+		}
 		router := ui.Router{}
 		Expect(router.Register(password)).To(Succeed())
 		Expect(router.Focus(password.ID())).To(Succeed())
@@ -313,7 +433,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 			caret          float32
 		}{{state.Text(), "••••••••", 48}, {"", "Hint", 0}} {
 			state.SetText(trial.value)
-			Expect(password.Layout(layout, ui.Constraints{Max: ui.Size{Width: 200, Height: 100}})).Error().NotTo(HaveOccurred())
+			Expect(layoutPassword(layout, ui.Constraints{Max: ui.Size{Width: 200, Height: 100}})).Error().NotTo(HaveOccurred())
 			paint := ui.NewPaintContext(ui.Point{})
 			password.Paint(paint)
 			Expect(paintedText(paint.Commands())).To(Equal([]string{trial.display}))
@@ -328,7 +448,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 			if !focus {
 				router.Blur()
 			}
-			Expect(password.Layout(layout, ui.Constraints{Max: ui.Size{Width: 24, Height: 100}})).Error().NotTo(HaveOccurred())
+			Expect(layoutPassword(layout, ui.Constraints{Max: ui.Size{Width: 24, Height: 100}})).Error().NotTo(HaveOccurred())
 			paint := ui.NewPaintContext(ui.Point{})
 			password.Paint(paint)
 			Expect(paintedText(paint.Commands())).To(Equal([]string{mask}))
@@ -338,7 +458,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(state.Text()).To(Equal(longSecret))
 		Expect(shaped).To(Equal([]string{"••••••••", "", mask, mask}))
 		Expect(measured).To(Equal([]string{"Hint"}))
-	})
+	}, ginkgo.Entry("legacy style", false), ginkgo.Entry("resolved style", true))
 
 	ginkgo.It("paints the nested search window while filtering on the full query", func() {
 		tail := strings.Repeat("q", inputWindowMaxBytes)

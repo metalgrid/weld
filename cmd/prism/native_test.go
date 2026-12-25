@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/metalgrid/weld/internal/css"
@@ -167,6 +168,59 @@ var _ = Describe("Prism native routing", func() {
 		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
 	})
 
+	It("paints only the IME selection using the input mark in either theme", func() {
+		const owner ui.ID = "editor"
+		const committed = "Focused input"
+		const preedit = "候補"
+		present()
+		box := g.editors[owner].box
+		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: preedit, EditStart: 1, EditLength: 1})
+
+		selection := func(color ui.Color) ui.PaintCommand {
+			present()
+			i := slices.IndexFunc(n.drawn, func(command ui.PaintCommand) bool {
+				return command.Type == ui.PaintText && command.Text == committed+preedit
+			})
+			Expect(i).To(BeNumerically(">", 0))
+			text, mark := n.drawn[i], n.drawn[i-1]
+			Expect(mark.Type).To(Equal(ui.PaintRect))
+			Expect(mark.Color).To(Equal(color))
+			Expect(mark.Clip).NotTo(BeNil())
+			Expect(mark.Clip).To(Equal(text.Clip))
+			Expect(mark.Rect.Width).To(BeNumerically(">", 0))
+			Expect(mark.Rect.Width).To(BeNumerically("<", text.Rect.Width))
+			Expect(mark.Rect.X).To(BeNumerically(">", text.Rect.X))
+			Expect(mark.Rect.Y).To(Equal(text.Rect.Y))
+			Expect(mark.Rect.Height).To(Equal(text.Rect.Height))
+			if color.A != 0 {
+				for j, command := range n.drawn {
+					if j != i-1 && command.Type == ui.PaintRect {
+						Expect(command.Color).NotTo(Equal(color), "only the selection may use the mark color")
+					}
+				}
+			}
+			Expect(g.editors[owner].box).To(BeIdenticalTo(box))
+			Expect(g.editors[owner].text.Text()).To(Equal(committed))
+			Expect(g.focus).To(Equal(owner))
+			Expect(n.intent.Owner).To(Equal(owner))
+			Expect(n.area.Owner).To(Equal(owner))
+			return mark
+		}
+
+		selection(ui.Color{R: 0xbc, G: 0xd2, B: 0xff, A: 255})
+		key("F6")
+		dark := selection(ui.Color{R: 0x46, G: 0x5b, B: 0x94, A: 255})
+
+		file, err := os.OpenFile(filepath.Join(dir, "dark.css"), os.O_APPEND|os.O_WRONLY, 0600)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = file.WriteString("\n.input:focus::part(mark) { background-color: transparent; }\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(file.Close()).To(Succeed())
+		key("F5")
+		Expect(selection(ui.Color{}).Rect).To(Equal(dark.Rect))
+		Expect(g.problem).To(BeFalse())
+	})
+
 	It("keeps editor and widget state through keyboard restyling but honors native IME cancellation", func() {
 		present()
 		click("level-up")
@@ -174,6 +228,10 @@ var _ = Describe("Prism native routing", func() {
 		click("editor")
 		n.text(p, ui.Event{Type: ui.EventTextInput, Text: " ✓"})
 		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1})
+		box := g.editors["editor"].box
+		const invalidLegacy = "font-size: bogus;"
+		box.SetInlineStyle(invalidLegacy)
+		present()
 		key("F6")
 		present()
 		Expect(n.drawn).To(ContainElement(HaveField("Text", "Focused input ✓候")))
@@ -190,7 +248,14 @@ var _ = Describe("Prism native routing", func() {
 		Expect(g.focus).To(Equal(ui.ID("editor")))
 		Expect(g.checks[1].Checked()).To(BeTrue())
 		Expect(g.slider.Value()).To(Equal(float32(73)))
-		Expect(n.drawn).To(ContainElement(And(HaveField("Text", "Focused input ✓候"), HaveField("FontSize", float32(19)))))
+		Expect(n.drawn).To(ContainElement(And(
+			HaveField("Text", "Focused input ✓候"), HaveField("FontSize", float32(19)),
+			HaveField("Color", ui.Color{R: 255, A: 255}),
+		)))
+		Expect(g.editors["editor"].box).To(BeIdenticalTo(box))
+		Expect(box.InlineStyle()).To(Equal(invalidLegacy))
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
 		Expect(g.editors["editor"].text.Text()).To(Equal("Focused input ✓"))
 
 		n.focused = false
