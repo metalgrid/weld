@@ -40,6 +40,8 @@ func (s *CheckboxState) Toggle() {
 // A nil callback still allows the state to change.
 type Checkbox struct {
 	styleMetadata
+	accessibleName *string
+
 	id       ui.ID
 	label    string
 	state    *CheckboxState
