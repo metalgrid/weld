@@ -129,7 +129,12 @@ type gpuAtlasFont struct {
 	pin    runtime.Pinner
 }
 
-func (f *gpuAtlasFont) open(data []byte, size float32) error {
+func (f *gpuAtlasFont) open(data []byte, size float32) (err error) {
+	defer func() {
+		if err != nil {
+			f.close()
+		}
+	}()
 	// SDL may access these bytes until the stream closes, not just during OpenFontIO.
 	f.pin.Pin(&data[0])
 	f.stream = sdl.IOFromConstMem(data)
