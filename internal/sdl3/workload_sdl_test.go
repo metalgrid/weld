@@ -32,8 +32,13 @@ type cachedWorkloadSDL struct {
 
 // prepareWorkloadSDL builds and updates one renderer text object per label.
 // This does not draw, present or read back any frame.
-func prepareWorkloadSDL(p *Platform, workload *scrollWorkload) (_ *cachedWorkloadSDL, err error) {
-	if p == nil || p.window == nil || p.renderer == nil {
+func prepareWorkloadSDL(p *Platform, workload *scrollWorkload) (*cachedWorkloadSDL, error) {
+	return prepareWorkloadSDLTarget(p, workload, nil)
+}
+
+// A non-nil target opts in to a fixed-size offscreen texture instead of the window.
+func prepareWorkloadSDLTarget(p *Platform, workload *scrollWorkload, target *sdl.Texture) (_ *cachedWorkloadSDL, err error) {
+	if p == nil || p.renderer == nil || (target == nil && p.window == nil) {
 		return nil, errors.New("sdl3 workload: missing SDL window renderer")
 	}
 	base, err := workload.commands(0)
@@ -60,7 +65,7 @@ func prepareWorkloadSDL(p *Platform, workload *scrollWorkload) (_ *cachedWorkloa
 		}
 	}
 	baseline := &cachedWorkloadSDL{platform: p, workload: workload}
-	if err := baseline.checkTarget(); err != nil {
+	if err := baseline.checkTarget(target); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -99,8 +104,11 @@ func prepareWorkloadSDL(p *Platform, workload *scrollWorkload) (_ *cachedWorkloa
 	return baseline, nil
 }
 
-func (b *cachedWorkloadSDL) checkTarget() error {
+func (b *cachedWorkloadSDL) checkTarget(target *sdl.Texture) error {
 	p := b.platform
+	if target != nil {
+		return b.checkTextureTarget(target)
+	}
 	size, err := p.WindowSize()
 	if err != nil {
 		return err
@@ -119,6 +127,33 @@ func (b *cachedWorkloadSDL) checkTarget() error {
 		mode != sdl.LogicalPresentationDisabled || sx != 1 || sy != 1 || sdl.GetRenderTarget(p.renderer) != nil ||
 		viewport != (sdl.Rect{W: workloadWidth, H: workloadHeight}) {
 		return errors.New("sdl3 workload: requires a 1920×1080 1× window renderer with a full viewport")
+	}
+	return nil
+}
+
+func (b *cachedWorkloadSDL) checkTextureTarget(target *sdl.Texture) error {
+	renderer := b.platform.renderer
+	if sdl.GetRenderTarget(renderer) != target {
+		return errors.New("sdl3 workload: expected SDL texture is not the active render target")
+	}
+	props := sdl.GetTextureProperties(target)
+	var width, height int32
+	var mode sdl.RendererLogicalPresentation
+	var sx, sy float32
+	var viewport sdl.Rect
+	if props == 0 || !sdl.GetCurrentRenderOutputSize(renderer, &width, &height) ||
+		!sdl.GetRenderLogicalPresentation(renderer, nil, nil, &mode) ||
+		!sdl.GetRenderScale(renderer, &sx, &sy) || !sdl.GetRenderViewport(renderer, &viewport) {
+		return fmt.Errorf("sdl3 workload: inspect SDL texture target: %s", sdl.GetError())
+	}
+	if width != workloadWidth || height != workloadHeight ||
+		sdl.GetNumberProperty(props, sdl.PropTextureWidthNumber, 0) != workloadWidth ||
+		sdl.GetNumberProperty(props, sdl.PropTextureHeightNumber, 0) != workloadHeight ||
+		sdl.GetNumberProperty(props, sdl.PropTextureAccessNumber, -1) != int64(sdl.TextureAccessTarget) ||
+		sdl.GetNumberProperty(props, sdl.PropTextureFormatNumber, 0) != int64(sdl.PixelFormatRGBA32) ||
+		mode != sdl.LogicalPresentationDisabled || sx != 1 || sy != 1 ||
+		viewport != (sdl.Rect{W: workloadWidth, H: workloadHeight}) {
+		return errors.New("sdl3 workload: requires a 1920×1080 1× RGBA8 SDL target texture with a full viewport")
 	}
 	return nil
 }
@@ -310,6 +345,29 @@ var _ = Describe("Cached SDL scrolling baseline", func() {
 		Expect(err).To(MatchError(ContainSubstring("baseline is closed")))
 		Expect(p.Render(frame)).To(Succeed())
 		Expect(p.Present()).To(Succeed())
+	})
+
+	It("accepts only an explicitly selected full-size 1× texture", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		p, err := NewPlatform("scrolling workload target", workloadWidth, workloadHeight)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(p.Close()).To(Succeed()) }()
+		baseline := cachedWorkloadSDL{platform: p}
+		target := sdl.CreateTexture(p.renderer, sdl.PixelFormatRGBA32, sdl.TextureAccessTarget, workloadWidth, workloadHeight)
+		Expect(target).NotTo(BeNil())
+		defer sdl.DestroyTexture(target)
+		Expect(baseline.checkTarget(target)).To(MatchError(ContainSubstring("not the active render target")))
+		Expect(sdl.SetRenderTarget(p.renderer, target)).To(BeTrue())
+		Expect(baseline.checkTarget(nil)).To(MatchError(ContainSubstring("window renderer")))
+		Expect(baseline.checkTarget(target)).To(Succeed())
+		Expect(sdl.SetRenderScale(p.renderer, 2, 1)).To(BeTrue())
+		Expect(baseline.checkTarget(target)).To(MatchError(ContainSubstring("1× RGBA8 SDL target texture")))
+		small := sdl.CreateTexture(p.renderer, sdl.PixelFormatRGBA32, sdl.TextureAccessTarget, workloadWidth-1, workloadHeight)
+		Expect(small).NotTo(BeNil())
+		defer sdl.DestroyTexture(small)
+		Expect(sdl.SetRenderTarget(p.renderer, small)).To(BeTrue())
+		Expect(baseline.checkTarget(small)).To(MatchError(ContainSubstring("1920×1080")))
 	})
 
 	It("rejects unsupported renderer state and tears down partial preparation", func() {
