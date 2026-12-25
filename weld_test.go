@@ -1,0 +1,249 @@
+package weld_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/metalgrid/weld"
+	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
+)
+
+const runtimeChild = "weld-runtime-test-child"
+
+func init() {
+	if os.Args[0] == runtimeChild {
+		runtime.LockOSThread()
+	}
+}
+
+func TestMain(m *testing.M) {
+	if os.Args[0] != runtimeChild {
+		os.Exit(m.Run())
+	}
+	// TestMain, unlike a test function, runs on the startup goroutine.
+	checkDummyRuntime()
+	fmt.Println("WELD_RUNTIME_OK")
+	os.Exit(0)
+}
+
+func TestInvalidOptions(t *testing.T) {
+	build := func(*weld.Window) (ui.Element, error) {
+		t.Fatal("invalid options reached build")
+		return nil, nil
+	}
+	for _, tc := range []struct {
+		name   string
+		modify func(*weld.Options)
+		want   string
+	}{
+		{"zero width", func(o *weld.Options) { o.Width = 0 }, "width must be"},
+		{"negative height", func(o *weld.Options) { o.Height = -1 }, "height must be"},
+		{"unknown backend", func(o *weld.Options) { o.Backend = "gup" }, "unknown backend"},
+		{"translucent clear", func(o *weld.Options) { o.Background = ui.Color{A: 120} }, "background must be opaque"},
+		{"NUL in title", func(o *weld.Options) { o.Title = "a\x00b" }, "title must be UTF-8 without NUL"},
+		{"invalid UTF-8", func(o *weld.Options) { o.Title = "\xff" }, "title must be UTF-8 without NUL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := weld.Options{Width: 96, Height: 64}
+			tc.modify(&o)
+			if err := weld.Run(o, build); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Run = %v; want error containing %q", err, tc.want)
+			}
+		})
+	}
+	if width, err := strconv.Atoi("2147483648"); err == nil {
+		if err := weld.Run(weld.Options{Width: width, Height: 64}, build); err == nil || !strings.Contains(err.Error(), "width must be") {
+			t.Fatalf("overflowing Run width = %v", err)
+		}
+	}
+	if err := weld.Run(weld.Options{Width: 96, Height: 64}, nil); err == nil || !strings.Contains(err.Error(), "build callback is required") {
+		t.Fatalf("Run with nil build = %v", err)
+	}
+}
+
+func TestZeroWindow(t *testing.T) {
+	var w weld.Window
+	if err := w.Post(func() error { return nil }); !errors.Is(err, weld.ErrWindowClosed) {
+		t.Fatalf("zero Window.Post = %v; want ErrWindowClosed", err)
+	}
+	if w.Backend() != "" || w.FallbackReason() != nil || w.Close() != nil {
+		t.Fatal("zero Window is not closed")
+	}
+}
+
+func TestDummyRuntime(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Args[0] = runtimeChild
+	cmd.Env = append(os.Environ(), "SDL_VIDEODRIVER=dummy", "SDL_RENDER_DRIVER=software")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "WELD_RUNTIME_OK") {
+		t.Fatalf("dummy runtime child: %v (context: %v)\n%s", err, ctx.Err(), out)
+	}
+	if !strings.Contains(string(out), "weld: auto backend fell back to renderer:") {
+		t.Fatalf("auto fallback did not emit a diagnostic:\n%s", out)
+	}
+}
+
+type paintProbe struct {
+	*ui.Container
+	painted chan struct{}
+}
+
+func (p *paintProbe) Paint(ctx *ui.PaintContext) {
+	p.Container.Paint(ctx)
+	if p.painted != nil {
+		close(p.painted)
+		p.painted = nil
+	}
+}
+
+func checkDummyRuntime() {
+	assert := func(ok bool, label string, got any) {
+		if !ok {
+			panic(fmt.Sprintf("%s: %v", label, got))
+		}
+	}
+	requireOK := func(err error) { assert(err == nil, "unexpected error", err) }
+	checkClosed := func(w *weld.Window) {
+		assert(w != nil, "build did not publish a handle", w)
+		err := w.Post(func() error { return nil })
+		assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.Post must return ErrWindowClosed", err)
+		requireOK(w.Close())
+	}
+	unusedBuild := func(*weld.Window) (ui.Element, error) { panic("unexpected build") }
+	opts := weld.Options{Title: "Weld lifecycle", Width: 160, Height: 100}
+
+	requireOK(os.Setenv("SDL_VIDEODRIVER", "weld-invalid"))
+	invalid := opts
+	invalid.Height = 0
+	err := weld.Run(invalid, unusedBuild)
+	assert(err != nil && strings.Contains(err.Error(), "height must be"), "validation before native init", err)
+	err = weld.Run(opts, unusedBuild)
+	assert(err != nil && strings.Contains(err.Error(), "initialize video"), "invalid driver startup", err)
+	requireOK(os.Setenv("SDL_VIDEODRIVER", "dummy"))
+
+	opts.Backend = weld.BackendGPU
+	err = weld.Run(opts, unusedBuild)
+	assert(err != nil && strings.Contains(err.Error(), "gpu"), "strict GPU under dummy video", err)
+
+	// Zero backend means auto. Closing during build must cancel pre-loop work.
+	opts.Backend = ""
+	var handle *weld.Window
+	requireOK(weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+		handle = w
+		assert(w.Backend() == weld.BackendRenderer && w.FallbackReason() != nil, "cached auto fallback during build", w.FallbackReason())
+		err := weld.Run(opts, unusedBuild)
+		assert(err != nil && strings.Contains(err.Error(), "already active"), "reentrant Run", err)
+		unstarted := func() error { panic("queued callback ran after build-time Close") }
+		for range 256 {
+			requireOK(w.Post(unstarted))
+		}
+		err = w.Post(unstarted)
+		assert(errors.Is(err, weld.ErrQueueFull), "full Window.Post must return ErrQueueFull", err)
+		result := make(chan error, 1)
+		go func() { result <- w.Close() }()
+		requireOK(<-result)
+		checkClosed(w)
+		return ui.NewColumn("root"), nil
+	}))
+	checkClosed(handle)
+	assert(handle.Backend() == weld.BackendRenderer && handle.FallbackReason() != nil, "cached auto fallback after shutdown", handle.FallbackReason())
+
+	opts.Backend = weld.BackendRenderer
+	wantBuild := errors.New("test build error")
+	err = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+		handle = w
+		assert(w.Backend() == weld.BackendRenderer && w.FallbackReason() == nil, "explicit renderer", w.FallbackReason())
+		assert(w.Post(nil) != nil, "nil callback accepted", nil)
+		requireOK(w.Post(func() error { panic("queued callback ran after build error") }))
+		return nil, wantBuild
+	})
+	assert(errors.Is(err, wantBuild), "build error identity", err)
+	checkClosed(handle)
+
+	err = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+		handle = w
+		var root *ui.Container
+		return root, nil
+	})
+	assert(err != nil && strings.Contains(err.Error(), "nil element"), "typed nil root", err)
+	checkClosed(handle)
+
+	// Start a worker after the first Paint. Paint does not certify presentation.
+	// The posted callback updates a widget then returns an error to Run.
+	wantCallback := errors.New("test callback error")
+	var delivered bool
+	err = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+		handle = w
+		label := widget.NewLabel("label", "First frame", widget.DefaultStyle())
+		painted := make(chan struct{})
+		go func() {
+			<-painted
+			err := weld.Run(opts, unusedBuild)
+			assert(err != nil && strings.Contains(err.Error(), "already active"), "concurrent Run", err)
+			requireOK(w.Post(func() error {
+				label.SetText("Window thread")
+				delivered = true
+				return wantCallback
+			}))
+		}()
+		return &paintProbe{Container: ui.NewColumn("root", label), painted: painted}, nil
+	})
+	assert(delivered && errors.Is(err, wantCallback), "cross-goroutine callback error identity", err)
+	checkClosed(handle)
+
+	const wantPanic = "test build panic"
+	func() {
+		defer func() {
+			got := recover()
+			assert(got == wantPanic, "panic identity", got)
+		}()
+		_ = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+			handle = w
+			requireOK(w.Post(func() error { panic("queued callback ran after build panic") }))
+			panic(wantPanic)
+		})
+	}()
+	checkClosed(handle)
+
+	// Another successful startup proves SDL ownership was released. Race
+	// producers against Close while the loop is inside a started callback.
+	requireOK(weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+		handle = w
+		return ui.NewColumn("root"), w.Post(func() error {
+			var workers sync.WaitGroup
+			start := make(chan struct{})
+			for range 4 {
+				workers.Go(func() {
+					<-start
+					// Close may reject this post or cancel it after accepting it.
+					_ = w.Post(func() error { panic("unstarted callback ran after Close") })
+				})
+			}
+			workers.Go(func() {
+				<-start
+				requireOK(w.Close())
+			})
+			close(start)
+			workers.Wait()
+			return nil
+		})
+	}))
+	checkClosed(handle)
+}

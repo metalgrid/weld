@@ -1,0 +1,81 @@
+package window
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"sync/atomic"
+
+	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/mailbox"
+	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/ui"
+)
+
+// Handle lets concurrent producers reach a running window without keeping its
+// tree or platform alive after shutdown.
+type Handle struct {
+	core atomic.Pointer[window]
+}
+
+func (h *Handle) Post(fn func() error) error {
+	if core := h.core.Load(); core != nil {
+		return core.Post(fn)
+	}
+	return mailbox.ErrClosed
+}
+
+func (h *Handle) Close() error {
+	if core := h.core.Load(); core != nil {
+		return core.Close()
+	}
+	return nil
+}
+
+// Run adapts the retained window to SDL on the caller's locked startup thread.
+// The public entry point validates options before calling this adapter.
+func Run(title string, width, height int32, backend string, background ui.Color, build func(*Handle, string, error) (ui.Element, error)) (err error) {
+	// SDL can identify the process main thread before video init on macOS.
+	// Elsewhere the thread that initializes video becomes the SDL main thread.
+	if runtime.GOOS == "darwin" && !sdl.IsMainThread() {
+		return errors.New("window: Run must be called on the process main thread")
+	}
+	native, err := sdl3.NewPlatformWithBackend(title, width, height, sdl3.Backend(backend))
+	if err != nil {
+		return fmt.Errorf("window: create platform: %w", err)
+	}
+	defer func() { err = errors.Join(err, native.Close()) }()
+
+	selected, reason := string(native.Backend()), native.FallbackReason()
+	if reason != nil {
+		fmt.Fprintf(os.Stderr, "weld: auto backend fell back to %s: %v\n", selected, reason)
+	}
+	return runWindow(native, background, func(h *Handle) (ui.Element, error) {
+		return build(h, selected, reason)
+	})
+}
+
+func runWindow(p platform, background ui.Color, build func(*Handle) (ui.Element, error)) error {
+	core := newWindowCore(p)
+	core.background = background
+	h := &Handle{}
+	h.core.Store(core)
+	defer func() {
+		// Stop also covers build/discovery failures, when the loop's own
+		// cleanup has not been installed. It synchronizes with in-flight wakes
+		// before the caller destroys SDL. A producer racing with detachment
+		// either sees nil or finds a stopped mailbox.
+		core.mailbox.Stop()
+		h.core.Store(nil)
+	}()
+
+	root, err := build(h)
+	if err != nil {
+		return fmt.Errorf("window: build: %w", err)
+	}
+	if err := core.attachRoot(root); err != nil {
+		return err
+	}
+	return core.run()
+}

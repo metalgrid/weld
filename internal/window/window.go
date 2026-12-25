@@ -33,10 +33,11 @@ var errCloseRequested = errors.New("window: close requested")
 const maxInputCleanupPasses = 32
 
 type window struct {
-	platform platform
-	mailbox  *mailbox.Mailbox
-	root     ui.Element
-	router   ui.Router
+	platform   platform
+	mailbox    *mailbox.Mailbox
+	root       ui.Element
+	router     ui.Router
+	background ui.Color
 
 	// The optional predicate supports callers of the explicit registration path.
 	eligible func(ui.ID) bool
@@ -58,31 +59,42 @@ func newWindow(p platform, root ui.Element, descendants ...ui.Element) (*window,
 	if isNil(p) {
 		return nil, errors.New("window: missing platform")
 	}
-	w := &window{
-		platform: p, root: root, dirty: true, layoutDirty: true,
-		input: inputTree{ids: make(map[ui.ID]int, 1+len(descendants))},
+	w := newWindowCore(p)
+	if err := w.attachRoot(root, descendants...); err != nil {
+		return nil, err
 	}
+	return w, nil
+}
+
+// Creating the mailbox separately lets the build callback queue work before
+// there is a tree. The loop starts only after the root has been attached.
+func newWindowCore(p platform) *window {
+	return &window{
+		platform: p, mailbox: mailbox.New(p.Wake), background: ui.Color{A: 255},
+		dirty: true, layoutDirty: true,
+	}
+}
+
+func (w *window) attachRoot(root ui.Element, descendants ...ui.Element) error {
+	w.root = root
+	w.input = inputTree{ids: make(map[ui.ID]int, 1+len(descendants))}
 	if len(descendants) == 0 {
 		if err := w.input.discover(&w.router, root, 0); err != nil {
-			return nil, fmt.Errorf("window: register root: %w", err)
+			return fmt.Errorf("window: register root: %w", err)
 		}
 	} else {
 		if err := w.input.add(&w.router, root, true); err != nil {
-			return nil, fmt.Errorf("window: register root: %w", err)
+			return fmt.Errorf("window: register root: %w", err)
 		}
 		for _, element := range descendants {
 			if err := w.input.add(&w.router, element, true); err != nil {
-				return nil, fmt.Errorf("window: register descendant: %w", err)
+				return fmt.Errorf("window: register descendant: %w", err)
 			}
 		}
 	}
 	w.input.yield = w.input.visit
 	w.filter = w.targetEligible
-	if err := w.reconcileInput(); err != nil {
-		return nil, err
-	}
-	w.mailbox = mailbox.New(p.Wake)
-	return w, nil
+	return w.reconcileInput()
 }
 
 func isNil(value any) bool {
@@ -355,7 +367,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		ctx := ui.NewPaintContext(ui.Point{})
 		ctx.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
 		w.root.Paint(ctx)
-		result, err := w.platform.DrawFrame(ui.Color{A: 255}, ctx.Commands(), false)
+		result, err := w.platform.DrawFrame(w.background, ctx.Commands(), false)
 		if err != nil {
 			return false, fmt.Errorf("window: draw frame: %w", err)
 		}
