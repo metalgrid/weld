@@ -123,7 +123,8 @@ func compileProperty(name string, value TokenRange) ([]assignment, error) {
 		return nil, &Diagnostic{value.Span(), fmt.Sprintf("missing value for property %q", name)}
 	}
 	if limit == 1 {
-		return []assignment{{slot, values[0]}}, nil
+		// Case folding may leave slot backed by the entire stylesheet.
+		return []assignment{{propertySlot(strings.Clone(string(slot))), values[0]}}, nil
 	}
 
 	// CSS side order is top, right, bottom, left. Missing sides mirror the
@@ -177,8 +178,7 @@ func (syntax propertySyntax) parse(kind Kind, raw string) propertyValue {
 		if kind != Ident {
 			return nil
 		}
-		keyword := propertyLowerASCII(raw)
-		switch keyword {
+		switch propertyLowerASCII(raw) {
 		case "start", "flex-start":
 			return alignmentValue("start")
 		case "end", "flex-end":
@@ -189,9 +189,17 @@ func (syntax propertySyntax) parse(kind Kind, raw string) propertyValue {
 			if syntax == alignItemsSyntax {
 				return alignmentValue("stretch")
 			}
-		case "space-between", "space-around", "space-evenly":
+		case "space-between":
 			if syntax == justifyContentSyntax {
-				return alignmentValue(keyword)
+				return alignmentValue("space-between")
+			}
+		case "space-around":
+			if syntax == justifyContentSyntax {
+				return alignmentValue("space-around")
+			}
+		case "space-evenly":
+			if syntax == justifyContentSyntax {
+				return alignmentValue("space-evenly")
 			}
 		}
 	}

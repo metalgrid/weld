@@ -3,6 +3,7 @@ package css
 import (
 	"errors"
 	"strings"
+	"unsafe"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,6 +35,29 @@ var _ = Describe("Compile property", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gap[0] == itemGap[0]).To(BeTrue())
 		Expect(gap[0]).To(Equal(assignment{"gap", lengthValue{px: 0.5}}))
+	})
+
+	It("does not keep the declaration name backed by the stylesheet", func() {
+		source := "button { width: 1px; /*" + strings.Repeat("x", 4096) + "*/ }"
+		sheet, err := Parse("theme.css", source)
+		Expect(err).NotTo(HaveOccurred())
+		d := sheet.Rule(0).Declaration(0)
+		name := d.Name().Text()
+		got, err := compileProperty(name, d.Value())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal([]assignment{{"width", lengthValue{px: 1}}}))
+		Expect(unsafe.StringData(string(got[0].slot)) == unsafe.StringData(name)).To(BeFalse())
+	})
+
+	It("does not keep alignment keywords backed by the expanded value buffer", func() {
+		for _, keyword := range []string{"space-between", "space-around", "space-evenly"} {
+			input := propertyTestTokens(keyword + " /*" + strings.Repeat("x", 4096) + "*/")
+			got, err := compileProperty("justify-content", input)
+			Expect(err).NotTo(HaveOccurred(), keyword)
+			Expect(got).To(Equal([]assignment{{"justify-content", alignmentValue(keyword)}}))
+			value := got[0].value.(alignmentValue)
+			Expect(unsafe.StringData(string(value)) == unsafe.StringData(input.source)).To(BeFalse(), keyword)
+		}
 	})
 
 	DescribeTable("expands side values in cascade order",
