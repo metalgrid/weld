@@ -158,6 +158,34 @@ var _ = Describe("GPU presentation ownership", func() {
 })
 
 var _ = Describe("responsive GPU target", func() {
+	It("keeps the scaled physical corner radius while preserving logical radius validation", func() {
+		scale, err := newGPUPaintScale(ui.Size{Width: 200, Height: 200}, image.Pt(400, 400))
+		Expect(err).NotTo(HaveOccurred())
+		p := gpuPresenter{paint: &gpuPaintRenderer{frame: &gpuFrame{width: 200, height: 200}}}
+		rounded := ui.PaintCommand{Type: ui.PaintRoundedRect, Rect: ui.Rect{Width: 150, Height: 160}, RoundedRect: ui.RoundedRect{Radius: 64}}
+		hidden := rounded
+		hidden.Clip = new(ui.Rect{})
+		ordinary := rounded
+		ordinary.Type = ui.PaintRect
+		draws, err := p.prepareResponsive([]ui.PaintCommand{hidden, rounded, ordinary}, scale)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(draws).To(HaveLen(2))
+		Expect(draws[0].index).To(Equal(1))
+		Expect(draws[0].rect.uniform.shape[0]).To(Equal(float32(128)))
+		Expect(draws[1].rect.uniform.shape[0]).To(BeZero())
+		Expect(rounded.RoundedRect.Radius).To(Equal(float32(64)))
+
+		rounded.Rect.Width = 80
+		draws, err = p.prepareResponsive([]ui.PaintCommand{rounded}, scale)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(draws[0].rect.uniform.shape[0]).To(Equal(float32(80)), "only half the box extent limits the radius")
+		hidden.RoundedRect.Radius = 65
+		_, err = p.prepareResponsive([]ui.PaintCommand{hidden}, scale)
+		Expect(err).To(MatchError(ContainSubstring("radius must be between 0 and 64")))
+		_, err = p.present([]ui.PaintCommand{hidden}, false)
+		Expect(err).To(MatchError(ContainSubstring("radius must be between 0 and 64")))
+	})
+
 	It("keeps the previous target and transfer on allocation failure and replaces them on retry", func() {
 		oldTexture, nextTexture := new(sdl.GPUTexture), new(sdl.GPUTexture)
 		oldTransfer := new(sdl.GPUTransferBuffer)

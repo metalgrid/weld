@@ -143,14 +143,12 @@ func (r *gpuRectRenderer) prepare(commands []ui.PaintCommand) ([]gpuRectDraw, er
 }
 
 func prepareGPURect(index int, command ui.PaintCommand, width, height uint32) (gpuRectDraw, error) {
-	var radius float32
 	switch command.Type {
 	case ui.PaintRect:
 	case ui.PaintRoundedRect:
 		if err := command.RoundedRect.Validate(); err != nil {
 			return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d: %w", index, err)
 		}
-		radius = min(command.RoundedRect.Radius, command.Rect.Width/2, command.Rect.Height/2)
 	default:
 		return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has unsupported paint type %d", index, command.Type)
 	}
@@ -167,11 +165,20 @@ func prepareGPURect(index int, command ui.PaintCommand, width, height uint32) (g
 		clipped = bounds.intersect(clipBounds)
 	}
 	c := command.Color
-	return gpuRectDraw{scissor: clipped.scissor(width, height), uniform: gpuRectUniform{
+	draw := gpuRectDraw{scissor: clipped.scissor(width, height), uniform: gpuRectUniform{
 		bounds: bounds,
 		rgba:   [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255},
-		shape:  [4]float32{radius},
-	}}, nil
+	}}
+	if command.Type == ui.PaintRoundedRect {
+		draw.setRadius(command.Rect, command.RoundedRect.Radius)
+	}
+	return draw, nil
+}
+
+// setRadius applies a validated pixel radius, limited only by the rectangle's
+// own size. The logical paint input has a separate 64-point validation limit.
+func (d *gpuRectDraw) setRadius(rect ui.Rect, radius float32) {
+	d.uniform.shape[0] = min(radius, rect.Width/2, rect.Height/2)
 }
 
 func (d *gpuRectDraw) record(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
