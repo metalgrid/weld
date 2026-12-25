@@ -12,12 +12,9 @@ import (
 type resolvedTextWidget interface {
 	ui.Element
 	LayoutResolved(*ui.LayoutContext, ui.Constraints, Style) (ui.Size, error)
-	InlineStyle() string
-	SetInlineStyle(string)
 }
 
 var _ = ginkgo.DescribeTable("layout with a complete text widget style", func(makeWidget func(Style) resolvedTextWidget) {
-	const invalidInline = "font-size: bogus;"
 	defaults := DefaultStyle()
 	resolved := Style{
 		FontPath: "resolved-font", FontSize: 20, Padding: 4, TextColor: ui.Color{R: 220, A: 255},
@@ -25,34 +22,35 @@ var _ = ginkgo.DescribeTable("layout with a complete text widget style", func(ma
 		Background: new(ui.NineTile{Slice: ui.Edges{Top: -1}}), // No image path: ignore the slice.
 		Gradient:   new(ui.Gradient{From: defaults.BackgroundColor, To: defaults.SelectionColor}),
 	}
-	styleForLegacy := resolved
-	styleForLegacy.Background = nil
-	styleForLegacy.Shadow = new(*resolved.Shadow)
-	styleForLegacy.Gradient = new(*resolved.Gradient)
-	legacy := makeWidget(styleForLegacy)
+	constructorStyle := resolved
+	constructorStyle.Background = nil
+	constructorStyle.Shadow = new(*resolved.Shadow)
+	constructorStyle.Gradient = new(*resolved.Gradient)
+	reference := makeWidget(constructorStyle)
 	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
-	expectedSize, err := legacy.Layout(nil, constraints)
+	expectedSize, err := reference.Layout(nil, constraints)
 	Expect(err).NotTo(HaveOccurred())
-	expectedPaint := ui.NewPaintContext(ui.Point{})
-	legacy.Paint(expectedPaint)
+	expectedPaint := hostPaintCommands(reference)
 
 	element := makeWidget(defaults)
-	element.SetInlineStyle(invalidInline)
-	sheet, err := ui.ParseStyleSheet(`button, label { font-size: bogus; }`)
+	paths := newFileThemePaths("", `button, label { font-size: 18px; }`, "")
+	theme, err := paths.load(element)
 	Expect(err).NotTo(HaveOccurred())
-	layout := &ui.LayoutContext{StyleSheet: sheet}
-	size, err := element.LayoutResolved(layout, constraints, resolved)
+	size, err := element.LayoutResolved(nil, constraints, resolved)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(size).To(Equal(expectedSize))
 	resolved.Gradient.Direction = ui.GradientToRight
 	resolved.Shadow.Blur = 10
-	paint := ui.NewPaintContext(ui.Point{})
-	element.Paint(paint)
-	Expect(paint.Commands()).To(Equal(expectedPaint.Commands()))
-	Expect(element.InlineStyle()).To(Equal(invalidInline))
-	Expect(element.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+	Expect(hostPaintCommands(element)).To(Equal(expectedPaint))
 
-	element.SetInlineStyle("")
+	writeThemeCSS(paths.light, `button, label { font-size: bogus; }`)
+	Expect(theme.Reload()).To(MatchError(ContainSubstring("font-size")))
+	Expect(hostPaintCommands(element)).To(Equal(expectedPaint))
+	Expect(paintCommandsForWidget(element)).To(ContainElement(And(
+		HaveField("Text", "text"), HaveField("FontSize", float32(18)), HaveField("Color", defaults.TextColor),
+	)))
+	writeThemeCSS(paths.light, "")
+	Expect(theme.Reload()).To(Succeed())
 	Expect(paintCommandsForWidget(element)).To(ContainElement(And(
 		HaveField("Text", "text"), HaveField("FontSize", defaults.FontSize), HaveField("Color", defaults.TextColor),
 	)))
@@ -61,7 +59,7 @@ var _ = ginkgo.DescribeTable("layout with a complete text widget style", func(ma
 	bad.Padding = float32(math.NaN())
 	Expect(element.LayoutResolved(nil, constraints, bad)).Error().To(MatchError(ContainSubstring("dimensions must be finite")))
 	failure := errors.New("test measurement failure")
-	layout.Measure = func(string, string, float32) (ui.Size, error) { return ui.Size{}, failure }
+	layout := &ui.LayoutContext{Measure: func(string, string, float32) (ui.Size, error) { return ui.Size{}, failure }}
 	Expect(element.LayoutResolved(layout, constraints, defaults)).Error().To(MatchError(failure))
 },
 	ginkgo.Entry("button", func(style Style) resolvedTextWidget { return NewButton("button", "text", style, nil) }),
