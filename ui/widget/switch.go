@@ -69,6 +69,9 @@ func (s *Switch) ID() ui.ID {
 	return s.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Switch) TabStop() bool { return true }
+
 // Layout requires non-nil switch state. It leaves the last successful layout
 // intact if style resolution, measurement, or track validation fails.
 func (s *Switch) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {

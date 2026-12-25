@@ -141,6 +141,9 @@ func (p *picker) ID() ui.ID {
 	return p.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*picker) TabStop() bool { return true }
+
 func (p *picker) selectedIndex() int {
 	if p.state == nil || len(p.options) == 0 {
 		return -1

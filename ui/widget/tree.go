@@ -108,6 +108,9 @@ func (t *Tree) ID() ui.ID {
 	return t.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Tree) TabStop() bool { return true }
+
 func (t *Tree) flatten() {
 	previousLen := len(t.rows)
 	t.rows = t.rows[:0]

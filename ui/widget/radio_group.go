@@ -54,6 +54,9 @@ func (g *RadioGroup) ID() ui.ID {
 	return g.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*RadioGroup) TabStop() bool { return true }
+
 func (g *RadioGroup) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if parent == nil {
 		parent = &ui.LayoutContext{}

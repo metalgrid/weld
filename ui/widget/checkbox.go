@@ -61,6 +61,9 @@ func (c *Checkbox) ID() ui.ID {
 	return c.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Checkbox) TabStop() bool { return true }
+
 func (c *Checkbox) indicatorSize() float32 {
 	return max(c.style.IndicatorSize, c.textSize.Height)
 }
