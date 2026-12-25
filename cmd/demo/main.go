@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -13,8 +12,6 @@ import (
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/gofont/goregular"
 )
 
 const (
@@ -100,24 +97,10 @@ func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width,
 	d.themeState = themeState
 	style := widget.DefaultStyle()
 
-	fontDir, err := os.MkdirTemp("", "gosdlui-fonts")
-	if err != nil {
-		return fmt.Errorf("demo: create font directory: %w", err)
-	}
-	defer os.RemoveAll(fontDir)
-	regularPath := filepath.Join(fontDir, "regular.ttf")
-	monoPath := filepath.Join(fontDir, "mono.ttf")
-	if err := os.WriteFile(regularPath, goregular.TTF, 0o600); err != nil {
-		return fmt.Errorf("demo: write regular font: %w", err)
-	}
-	if err := os.WriteFile(monoPath, gomono.TTF, 0o600); err != nil {
-		return fmt.Errorf("demo: write mono font: %w", err)
-	}
-
 	buttons := d.buttonsPanel(style)
 	collections := d.collectionsPanel(style)
 	inputs := d.inputsPanel(style)
-	typography := d.typographyPanel(style, regularPath, monoPath)
+	typography := d.typographyPanel(style)
 	dropdowns := d.dropdownsPanel(style)
 	gallery := d.galleryPanel(style)
 	d.tabs = widget.NewTabs(ui.ID("tabs"), []widget.TabItem{
@@ -291,16 +274,16 @@ func (d *demo) chromePanel(tabs *widget.Tabs, style widget.Style) ui.Element {
 	return d.shell
 }
 
-func (d *demo) typographyPanel(style widget.Style, regularPath, monoPath string) ui.Element {
+func (d *demo) typographyPanel(style widget.Style) ui.Element {
 	previewStyle := style
-	previewStyle.FontPath = regularPath
+	previewStyle.FontPath = sdl3.GoRegularFontIdentifier
 	previewStyle.FontSize = 16
 	preview := widget.NewLabel(ui.ID("preview"), "Live preview", previewStyle)
 	fontState := widget.NewSelectionState()
 	fontState.Select(0)
 	fontPicker := widget.NewFontPickerWithOptions(ui.ID("font"), []widget.FontOption{
-		{Label: "Go Regular", Path: regularPath},
-		{Label: "Go Mono", Path: monoPath},
+		{Label: "Go Regular", Path: sdl3.GoRegularFontIdentifier},
+		{Label: "Go Mono", Path: sdl3.GoMonoFontIdentifier},
 	}, fontState, style, func(path string) {
 		previewStyle.FontPath = path
 		preview.SetFont(previewStyle.FontPath, previewStyle.FontSize)
@@ -426,6 +409,8 @@ func (d *demo) route(event ui.Event) error {
 	if missedClick || leftTextPanel {
 		d.router.Blur()
 	}
+	// The router must receive native focus-loss cancellation before sync
+	// stops the SDL text session. Logical keyboard focus stays in place.
 	return d.syncTextInput()
 }
 

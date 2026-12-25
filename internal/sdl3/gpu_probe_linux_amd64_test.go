@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 			gpuPlatformFrame, gpuPlatformError = checkGPUPlatform()
 		}
 	}
+	if os.Getenv("WELD_GPU_WORKLOAD_BENCH") == "1" && os.Args[0] == hardwareScrollChild {
+		hardwareScrollError = runHardwareScrollBenchmark()
+	}
 	os.Exit(m.Run())
 }
 

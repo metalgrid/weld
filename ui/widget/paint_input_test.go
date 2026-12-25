@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"unicode/utf8"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -12,6 +14,16 @@ func paintCommandsForWidget(element ui.Element) []ui.PaintCommand {
 	context := ui.NewPaintContext(ui.Point{})
 	element.Paint(context)
 	return context.Commands()
+}
+
+func paintedText(commands []ui.PaintCommand) []string {
+	var text []string
+	for _, command := range commands {
+		if command.Type == ui.PaintText {
+			text = append(text, command.Text)
+		}
+	}
+	return text
 }
 
 func countPaintCommands(commands []ui.PaintCommand, commandType ui.PaintCommandType) int {
@@ -36,6 +48,52 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(countPaintCommands(paintCommandsForWidget(checkbox), ui.PaintRoundedRect)).To(Equal(1))
 	})
 
+	ginkgo.DescribeTable("paints the preedit underline and only a known, non-empty selection", func(start, length int32, selection ui.Rect) {
+		state := NewTextState()
+		state.SetText("ab")
+		input := NewInputBox("field", state, DefaultStyle(), nil)
+		sheet, err := ui.ParseStyleSheet(`input { text-color: #123456; selection-color: #654321; padding: 3; }`)
+		Expect(err).NotTo(HaveOccurred())
+		textColor := ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 255}
+		selectionColor := ui.Color{R: 0x65, G: 0x43, B: 0x21, A: 255}
+		var router ui.Router
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(input.ID())).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "日e\u0301🙂", EditStart: start, EditLength: length})).To(BeTrue())
+		Expect(input.preedit).To(Equal(preedit{text: "日e\u0301🙂", start: start, length: length}))
+
+		layout := &ui.LayoutContext{StyleSheet: sheet, Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			Expect(utf8.ValidString(text)).To(BeTrue())
+			return ui.Size{Width: float32(utf8.RuneCountInString(text)) * 10, Height: 20}, nil
+		}}
+		_, err = input.Layout(layout, ui.Constraints{Max: ui.Size{Width: 58, Height: 100}})
+		Expect(err).NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		commands := paint.Commands()[2:] // Skip the field border and background.
+		if selection.Width > 0 {
+			Expect(commands[0].Type).To(Equal(ui.PaintRect))
+			Expect(commands[0].Rect).To(Equal(selection))
+			Expect(commands[0].Color).To(Equal(selectionColor))
+			commands = commands[1:]
+		}
+		Expect(commands).To(HaveLen(2))
+		Expect(commands[0].Type).To(Equal(ui.PaintText))
+		Expect(commands[0].Text).To(Equal("ab日e\u0301🙂"))
+		Expect(commands[0].Clip).NotTo(BeNil())
+		Expect(commands[0].Clip.Width).To(BeNumerically("<=", 58))
+		Expect(commands[1].Type).To(Equal(ui.PaintRect))
+		Expect(commands[1].Rect).To(Equal(ui.Rect{X: 23, Y: 22, Width: 40, Height: 1}))
+		Expect(commands[1].Color).To(Equal(textColor))
+	},
+		ginkgo.Entry("character offsets, not UTF-8 bytes or grapheme clusters", int32(2), int32(1), ui.Rect{X: 43, Y: 3, Width: 10, Height: 20}),
+		ginkgo.Entry("unknown start", int32(-1), int32(1), ui.Rect{}),
+		ginkgo.Entry("unknown length", int32(1), int32(-1), ui.Rect{}),
+		ginkgo.Entry("zero length", int32(1), int32(0), ui.Rect{}),
+		ginkgo.Entry("oversized length", int32(1), int32(2147483647), ui.Rect{X: 33, Y: 3, Width: 30, Height: 20}),
+		ginkgo.Entry("start past end", int32(8), int32(1), ui.Rect{}),
+	)
+
 	ginkgo.It("paints only the committed password mask after preedit", func() {
 		state := NewTextState()
 		state.SetText("secret")
@@ -49,13 +107,12 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(state.Text()).To(Equal("secret"))
 		Expect(calls).To(BeZero())
 
-		var painted []string
-		for _, command := range paintCommandsForWidget(password) {
-			if command.Type == ui.PaintText {
-				painted = append(painted, command.Text)
-			}
-		}
-		Expect(painted).To(Equal([]string{"••••••"}))
+		Expect(password.preedit).To(BeZero())
+		Expect(paintedText(paintCommandsForWidget(password))).To(Equal([]string{"••••••"}))
+		Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: "変換"})).To(BeTrue())
+		Expect(state.Text()).To(Equal("secret変換"))
+		Expect(calls).To(Equal(1))
+		Expect(paintedText(paintCommandsForWidget(password))).To(Equal([]string{"••••••••"}))
 	})
 
 	ginkgo.It("gives nine-slice backgrounds precedence over gradients", func() {
