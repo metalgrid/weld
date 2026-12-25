@@ -54,6 +54,23 @@ func (c *Container) ID() ID {
 	return c.id
 }
 
+// InputChildren visits the container's children in layout order.
+func (c *Container) InputChildren(yield func(Element, bool) bool) {
+	if c.styled != nil {
+		for _, child := range c.styled.children {
+			if !yield(child.element, true) {
+				return
+			}
+		}
+		return
+	}
+	for _, child := range c.children {
+		if !yield(child, true) {
+			return
+		}
+	}
+}
+
 // Layout computes child rectangles and returns the container size.
 func (c *Container) Layout(context *LayoutContext, constraints Constraints) (Size, error) {
 	if c.styled != nil {

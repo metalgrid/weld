@@ -82,6 +82,22 @@ func (s *Spaced) ID() ID {
 	return s.element.ID()
 }
 
+// InputChildren forwards traversal through the wrapper, which shares its
+// element's routing ID.
+func (s *Spaced) InputChildren(yield func(Element, bool) bool) {
+	if provider, ok := s.element.(InputChildrenProvider); ok {
+		provider.InputChildren(yield)
+	}
+}
+
+// TextInputIntent forwards the wrapped element's native text input request.
+func (s *Spaced) TextInputIntent(context *EventContext) TextInputIntent {
+	if provider, ok := s.element.(TextInputProvider); ok {
+		return provider.TextInputIntent(context)
+	}
+	return TextInputIntent{}
+}
+
 // StateMetadata returns the wrapped element's interaction state.
 func (s *Spaced) StateMetadata() StateMetadata {
 	if s == nil || s.element == nil {
