@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/ebitengine/purego v0.8.3
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jupiterrider/purego-sdl3 v0.0.0-20260514083405-8523da70a041
 	github.com/onsi/ginkgo/v2 v2.39.1
 	github.com/onsi/gomega v1.47.1
