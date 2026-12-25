@@ -9,6 +9,7 @@ import (
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -38,6 +39,7 @@ type window struct {
 	root       ui.Element
 	router     ui.Router
 	background ui.Color
+	a11y       *windowAccessibility // Set before the handle is shared, then fixed for the run.
 
 	// The optional predicate supports callers of the explicit registration path.
 	eligible func(ui.ID) bool
@@ -129,7 +131,13 @@ func (w *window) Post(fn func() error) error {
 // Close cancels unstarted callbacks and wakes the loop for a graceful exit.
 // If waking fails, Close can be retried.
 func (w *window) Close() error {
-	return w.mailbox.Close()
+	if err := w.mailbox.Close(); err != nil {
+		return err
+	}
+	if w.a11y != nil {
+		w.a11y.stopActions()
+	}
+	return nil
 }
 
 // run runs once on the thread that owns the platform. It releases UI and
@@ -140,11 +148,22 @@ func (w *window) run() (err error) {
 	}
 	w.ran = true
 	defer func() {
-		w.mailbox.Stop()
 		w.pointerDown = false
 		w.router.Stop()
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
+	if w.a11y != nil {
+		defer func() { err = errors.Join(err, w.a11y.close()) }()
+	}
+	defer w.mailbox.Stop()
+	if w.a11y != nil {
+		w.a11y.start()
+		if w.a11y.transport != nil {
+			if _, err := w.publishAccessibility(); err != nil {
+				return err
+			}
+		}
+	}
 
 	if err := w.reconcileInput(); err != nil {
 		return err
@@ -162,13 +181,22 @@ func (w *window) run() (err error) {
 
 func (w *window) invalidate() {
 	w.dirty, w.layoutDirty = true, true
+	if w.a11y != nil {
+		w.a11y.frameDirty = true
+	}
 }
 
 func (w *window) routeNative(result sdl3.EventResult) error {
 	if result == (sdl3.EventResult{}) {
 		return nil
 	}
+	var pending semantics.PendingAction
 	if result.Wake {
+		if w.a11y != nil && w.a11y.transport != nil {
+			// A request arriving during this batch belongs to a later wake,
+			// where callbacks posted during the batch still run first.
+			pending = w.a11y.handoff.CapturePending()
+		}
 		// SDL has already removed this notification. Work posted during
 		// Drain can now enqueue another wake for the next batch.
 		quit, err := w.mailbox.Drain()
@@ -184,6 +212,11 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 	if result.GeometryChanged {
 		w.invalidate()
+		if w.a11y != nil {
+			if err := w.dropAccessibilityFrame(); err != nil {
+				return err
+			}
+		}
 	}
 	if result.Redraw {
 		w.dirty = true
@@ -206,7 +239,13 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 	// SDL can change native focus without a logical input event. In case of
 	// focus loss, route its preedit cancellation before stopping the session.
-	return w.syncTextInput()
+	if err := w.syncTextInput(); err != nil {
+		return err
+	}
+	if pending != (semantics.PendingAction{}) {
+		return w.drainAccessibility(pending)
+	}
+	return nil
 }
 
 func (w *window) moveTabFocus(reverse bool) error {
@@ -343,6 +382,15 @@ func (w *window) frameSize() (ui.Size, error) {
 	if size == (ui.Size{}) {
 		w.cancelPointer()
 	}
+	if a := w.a11y; a != nil {
+		viewport := a.frame.viewport
+		if viewport != (ui.Rect{}) && size != (ui.Size{Width: viewport.Width, Height: viewport.Height}) {
+			w.invalidate()
+			if err := w.dropAccessibilityFrame(); err != nil {
+				return ui.Size{}, err
+			}
+		}
+	}
 	return size, nil
 }
 
@@ -359,6 +407,8 @@ func (w *window) layout(size ui.Size) error {
 }
 
 func (w *window) draw(size ui.Size) (bool, error) {
+	a := w.a11y
+	collectBounds := a != nil && a.transport != nil
 	var frame *ui.PaintContext
 	if size != (ui.Size{}) {
 		if err := w.layout(size); err != nil {
@@ -366,6 +416,9 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		}
 		ctx := ui.NewPaintContext(ui.Point{})
 		ctx.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
+		if collectBounds {
+			ctx.EnableAccessibilityBounds()
+		}
 		w.root.Paint(ctx)
 		result, err := w.platform.DrawFrame(w.background, ctx.Commands(), false)
 		if err != nil {
@@ -378,7 +431,25 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	if err := w.syncTextInput(); err != nil {
 		return false, err
 	}
-	return frame != nil, w.syncTextInputArea(frame)
+	if err := w.syncTextInputArea(frame); err != nil {
+		return false, err
+	}
+	if collectBounds {
+		// Input cleanup during layout or after painting can invalidate the
+		// frame. In that case, as with a skipped draw, expose no action bounds.
+		if w.layoutDirty {
+			a.frame = accessibilityFrame{}
+		} else {
+			a.frame = w.input.captureAccessibilityFrame(frame, size)
+		}
+		a.frameDirty = false
+		if _, err := w.publishAccessibility(); err != nil {
+			return false, err
+		}
+		a.handoff.WakePending(a.actionRetry)
+		a.actionRetry = semantics.PendingAction{}
+	}
+	return frame != nil, nil
 }
 
 func (w *window) syncTextInput() error {

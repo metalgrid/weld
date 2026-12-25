@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -52,6 +53,9 @@ func TestInvalidOptions(t *testing.T) {
 		{"translucent clear", func(o *weld.Options) { o.Background = ui.Color{A: 120} }, "background must be opaque"},
 		{"NUL in title", func(o *weld.Options) { o.Title = "a\x00b" }, "title must be UTF-8 without NUL"},
 		{"invalid UTF-8", func(o *weld.Options) { o.Title = "\xff" }, "title must be UTF-8 without NUL"},
+		{"NUL in accessibility name", func(o *weld.Options) { o.AccessibilityName = "a\x00b" }, "invalid accessibility application name"},
+		{"invalid accessibility UTF-8", func(o *weld.Options) { o.AccessibilityName = "\xff" }, "invalid accessibility application name"},
+		{"oversized accessibility name", func(o *weld.Options) { o.AccessibilityName = strings.Repeat("é", 2049) }, "invalid accessibility application name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := weld.Options{Width: 96, Height: 64}
@@ -90,7 +94,10 @@ func TestDummyRuntime(t *testing.T) {
 	}
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Args[0] = runtimeChild
-	cmd.Env = append(os.Environ(), "SDL_VIDEODRIVER=dummy", "SDL_RENDER_DRIVER=software")
+	private := t.TempDir()
+	cmd.Env = append(os.Environ(), "SDL_VIDEODRIVER=dummy", "SDL_RENDER_DRIVER=software",
+		"AT_SPI_BUS_ADDRESS=unix:path="+filepath.Join(private, "absent-atspi"),
+		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(private, "absent-session"))
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "WELD_RUNTIME_OK") {
 		t.Fatalf("dummy runtime child: %v (context: %v)\n%s", err, ctx.Err(), out)
@@ -98,15 +105,23 @@ func TestDummyRuntime(t *testing.T) {
 	if !strings.Contains(string(out), "weld: auto backend fell back to renderer:") {
 		t.Fatalf("auto fallback did not emit a diagnostic:\n%s", out)
 	}
+	if count := strings.Count(string(out), "weld: accessibility unavailable:"); count != 1 {
+		t.Fatalf("want one accessibility diagnostic from the opted-in, attached window, got %d:\n%s", count, out)
+	}
 }
 
 type paintProbe struct {
 	*ui.Container
 	painted chan struct{}
+	onPaint func()
 }
 
 func (p *paintProbe) Paint(ctx *ui.PaintContext) {
 	p.Container.Paint(ctx)
+	if p.onPaint != nil {
+		p.onPaint()
+		p.onPaint = nil
+	}
 	if p.painted != nil {
 		close(p.painted)
 		p.painted = nil
@@ -134,6 +149,10 @@ func checkDummyRuntime() {
 	invalid.Height = 0
 	err := weld.Run(invalid, unusedBuild)
 	assert(err != nil && strings.Contains(err.Error(), "height must be"), "validation before native init", err)
+	invalid = opts
+	invalid.AccessibilityName = "bad\x00name"
+	err = weld.Run(invalid, unusedBuild)
+	assert(err != nil && strings.Contains(err.Error(), "invalid accessibility application name"), "accessibility validation before native init", err)
 	err = weld.Run(opts, unusedBuild)
 	assert(err != nil && strings.Contains(err.Error(), "initialize video"), "invalid driver startup", err)
 	requireOK(os.Setenv("SDL_VIDEODRIVER", "dummy"))
@@ -166,8 +185,10 @@ func checkDummyRuntime() {
 	assert(handle.Backend() == weld.BackendRenderer && handle.FallbackReason() != nil, "cached auto fallback after shutdown", handle.FallbackReason())
 
 	opts.Backend = weld.BackendRenderer
+	accessible := opts
+	accessible.AccessibilityName = "Weld lifecycle test"
 	wantBuild := errors.New("test build error")
-	err = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+	err = weld.Run(accessible, func(w *weld.Window) (ui.Element, error) {
 		handle = w
 		assert(w.Backend() == weld.BackendRenderer && w.FallbackReason() == nil, "explicit renderer", w.FallbackReason())
 		assert(w.Post(nil) != nil, "nil callback accepted", nil)
@@ -177,12 +198,25 @@ func checkDummyRuntime() {
 	assert(errors.Is(err, wantBuild), "build error identity", err)
 	checkClosed(handle)
 
-	err = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
+	err = weld.Run(accessible, func(w *weld.Window) (ui.Element, error) {
 		handle = w
 		var root *ui.Container
 		return root, nil
 	})
 	assert(err != nil && strings.Contains(err.Error(), "nil element"), "typed nil root", err)
+	checkClosed(handle)
+
+	// The private bus address is unavailable. The attached window must still
+	// draw, run its callbacks and release its handle normally.
+	paintedWithNoService := false
+	requireOK(weld.Run(accessible, func(w *weld.Window) (ui.Element, error) {
+		handle = w
+		return &paintProbe{Container: ui.NewColumn("root"), onPaint: func() {
+			paintedWithNoService = true
+			requireOK(w.Post(w.Close))
+		}}, nil
+	}))
+	assert(paintedWithNoService, "unavailable accessibility service interrupted drawing", nil)
 	checkClosed(handle)
 
 	// Start a worker after the first Paint. Paint does not certify presentation.

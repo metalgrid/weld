@@ -15,7 +15,7 @@ func openAccessibilityTransport(name string, dispatch accessibilityDispatch) (ac
 // openATSPITransport bounds bus I/O with the startup context. The bridge may
 // spend additional time cleaning up a failed registration.
 func openATSPITransport(ctx context.Context, name string, dispatch accessibilityDispatch) (accessibilityTransport, error) {
-	bridge, err := atspi.Open(ctx, name, dispatch)
+	bridge, err := atspi.OpenWithActionHandoff(ctx, name, dispatch)
 	if err != nil {
 		return nil, err
 	}

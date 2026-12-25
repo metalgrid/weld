@@ -33,6 +33,11 @@ type Options struct {
 	Width, Height int      // Initial size in logical pixels; both must be positive and fit in int32.
 	Backend       Backend  // The zero value means BackendAuto.
 	Background    ui.Color // Opaque clear color; the zero value means opaque black.
+
+	// AccessibilityName opts in to Linux AT-SPI with this application name.
+	// Empty disables accessibility. A nonempty name must be UTF-8 without
+	// NUL and at most 4096 bytes. An unavailable service is nonfatal.
+	AccessibilityName string
 }
 
 // Window is a handle to one invocation of Run. Its methods may be called from
@@ -82,7 +87,7 @@ func Run(options Options, build func(*Window) (ui.Element, error)) error {
 		options.Background.A = 255
 	}
 
-	return window.Run(options.Title, int32(options.Width), int32(options.Height), string(options.Backend), options.Background,
+	return window.Run(options.Title, options.AccessibilityName, int32(options.Width), int32(options.Height), string(options.Backend), options.Background,
 		func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
 			return build(&Window{handle: h, backend: Backend(backend), fallback: fallback})
 		})
@@ -108,6 +113,9 @@ func (o Options) validate(missingBuild bool) error {
 	}
 	if strings.ContainsRune(o.Title, 0) || !utf8.ValidString(o.Title) {
 		errs = append(errs, errors.New("weld: title must be UTF-8 without NUL"))
+	}
+	if err := window.ValidateAccessibilityName(o.AccessibilityName); err != nil {
+		errs = append(errs, fmt.Errorf("weld: %w", err))
 	}
 	if o.Background != (ui.Color{}) && o.Background.A != 255 {
 		errs = append(errs, errors.New("weld: background must be opaque"))

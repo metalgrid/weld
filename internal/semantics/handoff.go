@@ -73,6 +73,35 @@ func (h *ActionHandoff) Request(ctx context.Context, id ui.ID, action Action) bo
 	}
 }
 
+// PendingAction identifies the request observed at wake entry. Its zero value
+// identifies no request. Capturing it does not start the action.
+type PendingAction struct{ request *actionRequest }
+
+// CapturePending records which request may be serviced after other wake work.
+func (h *ActionHandoff) CapturePending() PendingAction {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pending == nil || h.pending.started {
+		return PendingAction{}
+	}
+	return PendingAction{request: h.pending}
+}
+
+// WakePending requests another wake for a captured request whose first wake
+// could not service it. If waking fails, only that request is refused.
+func (h *ActionHandoff) WakePending(pending PendingAction) {
+	r := pending.request
+	if r == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pending == r && !r.started && h.wake() != nil {
+		h.pending = nil
+		r.result <- false
+	}
+}
+
 // Drain services a wake on the UI thread. Current must produce a fresh
 // snapshot from UI state. Dispatch must check the current live router or
 // action binding before applying the action and return whether it handled it.
@@ -80,9 +109,18 @@ func (h *ActionHandoff) Request(ctx context.Context, id ui.ID, action Action) bo
 // If either panics, Drain releases the waiter with false and lets the panic
 // continue on that thread.
 func (h *ActionHandoff) Drain(current func() (Snapshot, error), dispatch func(ui.ID, Action) bool) error {
+	return h.DrainPending(h.CapturePending(), current, dispatch)
+}
+
+// DrainPending behaves like Drain, but only services the captured request.
+// A request that arrived later or replaced a canceled one needs its own wake.
+func (h *ActionHandoff) DrainPending(pending PendingAction, current func() (Snapshot, error), dispatch func(ui.ID, Action) bool) error {
+	r := pending.request
+	if r == nil {
+		return nil
+	}
 	h.mu.Lock()
-	r := h.pending
-	if r == nil || r.started {
+	if h.pending != r || r.started {
 		h.mu.Unlock()
 		return nil
 	}
