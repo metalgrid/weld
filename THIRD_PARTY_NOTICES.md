@@ -185,6 +185,38 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <https://unlicense.org>
 ```
 
+## CSS lexer adapter
+
+`github.com/tdewolff/parse/v2` `v2.25.0` is MIT-licensed. Weld uses its CSS
+lexer in `internal/css`; the production demo still uses the existing resolver.
+Include the following notice in distributions that incorporate the adapter.
+The text is verbatim from the pinned module's [`LICENSE.md`](https://github.com/tdewolff/parse/blob/v2.25.0/LICENSE.md).
+
+```text
+Copyright (c) 2015 Taco de Wolff
+
+ Permission is hereby granted, free of charge, to any person
+ obtaining a copy of this software and associated documentation
+ files (the "Software"), to deal in the Software without
+ restriction, including without limitation the rights to use,
+ copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the
+ Software is furnished to do so, subject to the following
+ conditions:
+
+ The above copyright notice and this permission notice shall be
+ included in all copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## Test and tooling dependencies
 
 These additional `go.mod` pins are not in the local demo's package closure.
@@ -195,6 +227,7 @@ module cache provides the following evidence:
 | Module and pin | Upstream evidence |
 | --- | --- |
 | `github.com/onsi/ginkgo/v2` `v2.39.1`; `github.com/onsi/gomega` `v1.47.1` | Identical MIT `LICENSE` files. |
+| `github.com/tdewolff/test` `v1.0.12` | Upstream parse test dependency; its MIT `LICENSE.md` matches the CSS lexer notice above. |
 | `github.com/Masterminds/semver/v3` `v3.5.0`; `github.com/go-task/slim-sprig/v3` `v3.0.0` | Separate MIT `LICENSE.txt` files. |
 | `github.com/go-logr/logr` `v1.4.4`; `github.com/google/pprof` `v0.0.0-20261211224611-a146631e369a` | Apache-2.0 `LICENSE` files. `pprof` is a tooling/graph pin, not in the inspected `go test` package closure. |
 | `github.com/google/go-cmp` `v0.7.0` | Its own BSD-3-Clause `LICENSE` (different copyright notice from Go's). |

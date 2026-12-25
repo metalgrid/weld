@@ -7,6 +7,7 @@ require (
 	github.com/jupiterrider/purego-sdl3 v0.0.0-20260514083405-8523da70a041
 	github.com/onsi/ginkgo/v2 v2.39.1
 	github.com/onsi/gomega v1.47.1
+	github.com/tdewolff/parse/v2 v2.25.0
 	golang.org/x/image v0.49.0
 )
 
