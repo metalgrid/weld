@@ -4,6 +4,7 @@ package sdl3
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -13,8 +14,8 @@ import (
 // SDL_Quit is process-wide; only one Platform may own it at a time.
 var platformInUse atomic.Bool
 
-// Platform owns one SDL window and one rendering backend. Use it serially on
-// the SDL main thread; the caller must keep that goroutine locked to the thread.
+// Platform owns one SDL window and one rendering backend. Except for Wake,
+// use it serially on the SDL main thread with the caller locked to that thread.
 type Platform struct {
 	ownsSDL       bool
 	window        *sdl.Window
@@ -27,6 +28,9 @@ type Platform struct {
 	text          *textRenderer
 	images        map[string]*sdl.Texture
 	textInput     textInputSession
+
+	wakeMu    sync.Mutex // Serializes wake producers and disables them before SDL teardown.
+	wakeEvent sdl.EventType
 }
 
 // NewPlatform initializes SDL video and creates a resizable window with the SDL renderer.
@@ -66,6 +70,10 @@ func NewPlatformWithBackend(title string, width, height int32, backend Backend) 
 		}
 		p.backend = BackendRenderer
 	}
+	p.wakeEvent = sdl.EventType(sdl.RegisterEvents(1))
+	if p.wakeEvent == 0 {
+		return nil, errors.Join(errors.New("sdl3: allocate wake event type"), p.Close())
+	}
 	p.windowFocused = sdl.GetKeyboardFocus() == p.window
 	p.textInput = textInputSession{
 		start: p.startTextInput, clear: p.clearComposition,
@@ -91,6 +99,10 @@ func (p *Platform) Close() error {
 	if !p.ownsSDL {
 		return nil
 	}
+	p.wakeMu.Lock()
+	p.wakeEvent = 0
+	p.wakeMu.Unlock()
+
 	err := p.textInput.sync(ui.TextInputIntent{})
 	p.textInput = textInputSession{}
 	p.closeImages()
