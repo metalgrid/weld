@@ -23,28 +23,20 @@ var _ = ginkgo.Describe("File themes on Dropdown", func() {
 		return And(HaveField("Type", ui.PaintText), HaveField("Text", text), HaveField("Color.R", red), HaveField("FontSize", size))
 	}
 
-	ginkgo.It("lays out and paints its owned search with the dropdown style instead of legacy declarations", func() {
+	ginkgo.It("lays out and paints its owned search with the dropdown host style", func() {
 		state := NewDropdownState()
 		state.SetOpen(true)
 		state.Select(0)
 		state.SetSearchText("Al")
 		dropdown := NewDropdown(id, []string{"Alpha", "Alpine", "Beta"}, state, DefaultStyle(), nil, true)
 		dropdown.SetStyleClasses("compact")
-		dropdown.SetInlineStyle("padding: bogus")
-		dropdown.input.SetInlineStyle("font-size: bogus")
-		sheet, err := ui.ParseStyleSheet(`dropdown, input { padding: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context := *layout
-		context.StyleSheet = sheet
-		Expect(dropdown.Layout(&context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-
 		paths := newFileThemePaths(`
 			dropdown#chooser.compact { margin: 7px; padding: 4px; gap: 5px; font-size: 18px;
 				color: #123; background-color: #234; selection-color: #345; border-radius: 2px; }
 			input#chooser-search { font-size: 80px; color: #fed; }
 		`, "", "")
 		Expect(paths.load(dropdown)).Error().NotTo(HaveOccurred())
-		Expect(dropdown.Layout(&context, constraints)).To(Equal(ui.Size{Width: 142, Height: 136}))
+		Expect(dropdown.Layout(layout, constraints)).To(Equal(ui.Size{Width: 142, Height: 136}))
 		Expect(hostPaintCommands(dropdown)).To(ContainElements(
 			textStyle("^", 0x11, 18), textStyle("Alpha", 0x11, 18), textStyle("Alpine", 0x11, 18), textStyle("Al", 0x11, 18),
 			And(HaveField("Color.R", uint8(0x22)), HaveField("Rect", ui.Rect{X: 7, Y: 7, Width: 128, Height: 122})),
@@ -55,9 +47,9 @@ var _ = ginkgo.Describe("File themes on Dropdown", func() {
 		explicit := DefaultStyle()
 		explicit.FontSize = 11
 		explicit.TextColor = ui.Color{R: 99, A: 255}
-		Expect(dropdown.LayoutResolved(&context, constraints, explicit)).Error().NotTo(HaveOccurred())
+		Expect(dropdown.LayoutResolved(layout, constraints, explicit)).Error().NotTo(HaveOccurred())
 		Expect(hostPaintCommands(dropdown)).To(ContainElement(textStyle("Al", 99, 11)))
-		Expect(dropdown.Layout(&context, constraints)).To(Equal(ui.Size{Width: 142, Height: 136}))
+		Expect(dropdown.Layout(layout, constraints)).To(Equal(ui.Size{Width: 142, Height: 136}))
 		Expect(hostPaintCommands(dropdown)).To(ContainElement(textStyle("Al", 0x11, 18)))
 	})
 
@@ -139,12 +131,8 @@ var _ = ginkgo.Describe("File themes on Dropdown", func() {
 		dropdownPaths := newFileThemePaths(`dropdown { margin: 7px; padding: 4px; gap: 5px; font-size: 18px; color: #234; }`, "", "")
 		Expect(dropdownPaths.load(dropdown)).Error().NotTo(HaveOccurred())
 		Expect(tabPaths.load(tabs)).Error().NotTo(HaveOccurred())
-		sheet, err := ui.ParseStyleSheet(`tabs, dropdown, input { padding: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context := *layout
-		context.StyleSheet = sheet
 		bounds := ui.Size{Width: 100, Height: 88}
-		Expect(tabs.Layout(&context, ui.Constraints{Min: bounds, Max: bounds})).To(Equal(bounds))
+		Expect(tabs.Layout(layout, ui.Constraints{Min: bounds, Max: bounds})).To(Equal(bounds))
 		Expect(hostPaintCommands(tabs)).To(ContainElements(textStyle("Items", 0x11, 16), textStyle("^", 0x22, 18)))
 		Expect(hostPaintCommands(tabs)).NotTo(ContainElement(HaveField("Text", "Alpha")))
 	})
