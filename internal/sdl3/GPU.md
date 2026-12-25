@@ -219,11 +219,11 @@ Only `TTF_IMAGE_ALPHA` is supported; color, SDF and unknown kinds fail closed.
 Native traversal is capped at 32 nodes per run, with pointer, count, index
 and coordinate checks, and at 6,144 expanded triangle vertices per frame.
 This is a fixed-size 1× proof for at most 16 short single-line UTF-8 runs
-(256 bytes each). Empty strings and empty clips do not draw. A visible
-nonempty run with no atlas geometry (including whitespace-only text) is
-not supported. There is no production routing, mixed paint stream, wrapped
-layout, HiDPI, swapchain, recovery, or performance claim. The hardware
-fixtures do not force allocation across multiple atlas pages.
+(256 bytes each). Empty or whitespace-only runs and empty clips do not draw.
+This standalone fixture does not exercise production routing, mixed paint,
+wrapped layout, HiDPI, swapchain presentation or recovery. It leaves texts
+uncached and does not force allocation across multiple atlas pages.
+The mixed and responsive production paths are described below.
 
 Run all three proofs through the existing guarded main-thread child and
 20-second deadline. The atlas test does not write a PNG.
@@ -262,14 +262,14 @@ uploads, fence wait, readback and frame text destruction, not benchmarks.
 passed unchanged; a separate opt-in run under Go's race detector passed all
 three proofs.
 
-## T07d: unified offscreen paint list
+## T07d: shared mixed paint and offscreen proof
 
+The responsive GPU `Platform` and the fixed-size offscreen proof share mixed
+paint preparation, pipelines and text caching. The offscreen constructor
 `newGPUPaintRenderer(abi, device, width, height)` borrows the hardware Vulkan
-device on the same owning thread as the standalone proofs. It owns one fixed
-RGBA8 target and download buffer, both graphics pipelines, and the atlas engine,
-font cache, sampler, vertex buffer and upload buffer. `render([]ui.PaintCommand)`
-preflights the entire list, even clipped-out commands, before creating SDL_ttf
-texts or acquiring its paint command buffer. The supported operations are:
+device on its owning thread and owns a fixed RGBA8 target and download buffer.
+Both paths preflight the entire list, even clipped-out commands, before
+preparing SDL_ttf texts or acquiring a paint command buffer. Supported operations:
 
 - `PaintRect` and `PaintRoundedRect`, with T07b's hard pixel-center geometry.
   The 1× path rejects radii outside `[0, 64]` before clamping to the box.
@@ -301,16 +301,34 @@ runs for which SDL_ttf successfully returns no ink do not draw.
 
 Mixed paint reuses CPU vertex storage and one fixed GPU upload buffer and one
 fixed GPU vertex buffer (768 KiB each). All expanded text vertices are staged
-together in a single upload when there is text geometry; there is no vertex
-upload without it. SDL_ttf manages its own glyph texture uploads. The paint
-submission clears once to transparent black, draws in list order in one render
-pass, and downloads once. Adjacent text draws with contiguous vertex ranges
-coalesce only when their atlas texture and scissor match. A visible shape or
-effect draw breaks the batch; no textures or scissors are sorted. Text objects and
-their glyph slots stay alive through the render/readback fence. The result is a fresh Go-owned image of
-premultiplied RGBA8 pixels. Validation errors found in preflight do not close
-the renderer. A native preparation or frame failure is terminal: the renderer
-closes and the owner must tear down the device.
+together in one upload when there is text geometry; there is no vertex upload
+without it. SDL_ttf manages its own glyph texture uploads. Paint clears once
+and draws in list order in one render pass. Adjacent text draws with contiguous
+vertex ranges coalesce only when their atlas texture and scissor match. A visible
+shape or effect draw breaks the batch; no textures or scissors are sorted. The
+offscreen proof clears to transparent black and downloads once, returning a
+fresh Go-owned image of premultiplied RGBA8 pixels. Preflight validation errors
+do not close the renderer; a native preparation or frame failure is terminal
+and requires device teardown.
+
+### Retained GPU text
+
+Mixed paint retains immutable `TTF_Text` objects per atlas engine, keyed by the
+live font handle (face and effective size) and exact UTF-8 bytes. The LRU is
+bounded by 1,024 entries, 64 KiB of key text, and 49,152 expanded vertices worth
+of retained geometry (8,192 glyph quads). These are accounting limits, not a
+bound on native memory or atlas texture bytes, and do not replace the per-frame
+limits above. Entries already used in a frame cannot be evicted during it. A
+text that cannot fit without evicting one of those entries is frame-local. Both
+kinds keep their glyph slots alive through GPU completion on a successful frame;
+frame-local texts are then destroyed. Retained texts are destroyed before their
+engine on close or font eviction, before any native font handle can be recycled.
+A target-only resize keeps the cache; a new effective font size uses a different
+key.
+
+No borrowed draw sequences or expanded vertex data are cached. For each draw,
+the renderer uses the current origin, tint, clip and viewport. It rebuilds and
+uploads the frame's vertices even when every ink-bearing run is a cache hit.
 
 ```sh
 WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
@@ -333,12 +351,12 @@ passed (`WELD_GPU_PAINT_VALIDATED`), with maximum channel delta 1 and 344
 order-sensitive triple-overlap pixels. All three standalone hardware proofs
 also passed. The current mixed proof additionally checks sized text and icons
 against CPU rasters and native metrics, exercises cache pressure and eviction,
-and checks repeated-font commands and the vertex budget. This remains a private
-Linux/amd64 offscreen correctness proof. It does not drive the demo or a window,
-guarantee multipage atlases, or establish GPU performance or broader driver
-compatibility.
+and checks repeated-font commands and the vertex budget. This offscreen test
+exercises shared production paint code without driving the demo or a window.
+It does not guarantee multipage coverage or establish performance or broader
+driver compatibility.
 
-## T07f: private Wayland/Vulkan presentation
+## T07f: Wayland/Vulkan presentation
 
 On Linux/amd64, `newGPUPresenter(abi, device, window, sourceWidth, sourceHeight)`
 claims a resizable Wayland window on its locked SDL main thread. The caller owns
@@ -361,7 +379,7 @@ by the smaller axis scale and clamped to half the shorter physical side. A valid
 scaled radius can exceed 64 px. The shared preflight uses the intended drawable
 extent before allocating a target. A resize replaces only the target and its
 optional transfer; a failed replacement leaves the previous frame resources
-intact. The pipelines and font cache survive resize.
+intact. The pipelines, font cache and retained texts survive resize.
 
 `measureLogicalText` uses the same current viewport query, vertical font scale,
 and native size key as responsive paint. It converts native width and height
@@ -448,12 +466,71 @@ Mesa 26.3.3) matched all workload pixels exactly. The clips removed 9,973,
 10,077, and 10,342 ink pixels at offsets 0, 7, and 19 respectively. Each of the
 five frames recorded one atlas draw and one vertex upload (18,000 vertices,
 576,000 bytes), plus the background draw and one readback. The empty-frame
-fixture recorded no vertex uploads. These are counts of renderer work, not
-SDL_ttf glyph texture uploads or timing measurements. The workload covers one
-face and size, one atlas texture, and an offscreen target; it does not prove
-multipage behavior, workload presentation, HiDPI workload behavior, or
-production performance. Text objects are still created and destroyed each
-frame; they are not cached across scroll offsets.
+fixture recorded no vertex uploads. These counts predate retained text: the
+current mixed path can reuse the same label text across offsets but still
+uploads frame geometry. The fixture covers one face and size, one atlas
+texture, and an offscreen target; it does not exercise multipage atlases,
+workload presentation or HiDPI.
+
+### Same-device workload benchmark
+
+From the repository root in a live Wayland session on Linux/amd64 with hardware
+Vulkan and SDL3/SDL_ttf installed:
+
+```sh
+SDL_VIDEODRIVER=wayland WELD_GPU_WORKLOAD_BENCH=1 go test -v ./internal/sdl3 \
+  -run '^TestGPUWorkloadBenchmark$' -count=1 -timeout=150s
+```
+
+Look for `WELD_HARDWARE_SCROLL_BENCH_COMPLETED`. To compare revisions, run the
+same test at the baseline (`b3e2e92`, before retained text) and at `e0b236f`
+(with retained text). The cached SDL `gpu` renderer prepares 1,000 SDL_ttf texts
+and calls offscreen `RenderPresent`; direct `SDL_GPU` paints and submits on the
+same device. Both wait for GPU idle each frame. Each of five alternating-order
+repeats uses 120 warmup and 600 timed frames per path, cycling 20 scroll offsets
+at 1920×1080, 1× RGBA8, with 1,000 labels at 14 px. Separate pre-timing readbacks
+matched pixel-for-pixel at offsets 0, 7 and 19 in both captures.
+
+Captured on 2026-12-25: SDL 3.4.22, SDL_ttf 3.2.2, Wayland/Vulkan, Intel Iris Xe
+(RPL-P), Mesa 26.3.3, Go 1.27.5 (`nodwarf5`), `GOMAXPROCS=20`. Each cell below is
+the median of five repeat results, not a percentile pooled across repeats.
+Allocation columns are process-wide Go heap allocations per timed frame.
+
+| Capture | Path | p50 (ms) | p95 (ms) | p99 (ms) | Allocs/frame | Bytes/frame |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Before | Cached SDL | 2.079 | 4.636 | 5.969 | 11,019.00 | 621,539.20 |
+| Before | Direct GPU | 4.819 | 7.404 | 8.580 | 18,077.01 | 1,305,341.41 |
+| After | Cached SDL | 1.909 | 4.056 | 5.308 | 11,019.00 | 621,537.92 |
+| After | Direct GPU | 2.050 | 4.378 | 5.574 | 5,077.01 | 498,299.17 |
+
+Both captures recorded zero explicit application uploads per frame for cached
+SDL and one direct vertex upload (18,000 vertices, 576,000 bytes) and one text
+draw per frame for direct GPU. Those counts exclude SDL/SDL_ttf internal
+transfers, including glyph uploads; Go counters exclude native allocations.
+Direct GPU was closer to cached SDL in the later capture, but cached SDL also
+got faster between runs; these are revision comparisons, not a cache-only
+experiment. Warm timings exclude setup, first draw and readback. This is one
+serial offscreen workload on one device, not a window, swapchain, vsync,
+compositor, scanout or interactive frame-pacing benchmark.
+
+## Text shaping geometry and IME scope
+
+Both `Platform` backends offer optional `ShapeText` geometry to layout callers.
+It uses SDL_ttf with the same font as ordinary measurement, returning logical
+bounds for UTF-8 byte clusters and an end caret. GPU uses the current drawable
+scale and effective font size. Geometry is limited to one unwrapped LTR line:
+printable ASCII, Latin letters, U+0300–U+036F combining marks, private-use
+characters (including icons), and U+2022 for password masking. The input limit
+is 4,096 UTF-8 bytes on SDL and 256 on GPU. Cluster stops are not grapheme
+editing boundaries; this is not bidi, general-script or multiline layout.
+
+When geometry is unavailable, the optional layout API can report
+`ui.ErrTextShapeUnsupported` rather than guessing cluster stops. Ordinary
+measure and paint paths stay available within each backend's own limits;
+this is not a backend switch. Editor geometry still uses its existing
+measurement path, not native cluster stops. Tests cover preedit and forwarding
+clipped text-input geometry to SDL, not live IME composition or compositor
+placement of a candidate window.
 
 ## T07m: gradients and outward shadows
 
