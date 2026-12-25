@@ -1,6 +1,7 @@
 package sdl3
 
 import (
+	"runtime"
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -11,6 +12,7 @@ import (
 
 // This test view of SDL's text events lets us set the pointer that the binding
 // keeps private. Committed input uses only the common prefix through text.
+// Keep the payload pinned because sdl.Event storage is not scanned for pointers.
 type rawTextEvent struct {
 	sdl.CommonEvent
 	windowID sdl.WindowID
@@ -23,6 +25,10 @@ var _ = Describe("SDL text events", func() {
 	It("copies multibyte preedit and preserves the SDL character range", func() {
 		const preedit = "e\u0301日本"
 		buffer := []byte(preedit + "\x00")
+		var pinner runtime.Pinner
+		pinner.Pin(&buffer[0])
+		defer pinner.Unpin()
+
 		var raw sdl.Event
 		editing := (*rawTextEvent)(unsafe.Pointer(&raw))
 		editing.Type = sdl.EventTextEditing
@@ -37,10 +43,15 @@ var _ = Describe("SDL text events", func() {
 	})
 
 	It("keeps an empty preedit cancellation and preserves unset offsets", func() {
+		buffer := new(byte)
+		var pinner runtime.Pinner
+		pinner.Pin(buffer)
+		defer pinner.Unpin()
+
 		var raw sdl.Event
 		editing := (*rawTextEvent)(unsafe.Pointer(&raw))
 		editing.Type = sdl.EventTextEditing
-		editing.text = new(byte)
+		editing.text = buffer
 		editing.start, editing.length = -1, -1
 
 		Expect((&Platform{}).translateEvent(&raw)).To(Equal(ui.Event{
@@ -50,6 +61,10 @@ var _ = Describe("SDL text events", func() {
 
 	It("keeps committed text distinct from preedit", func() {
 		buffer := []byte("日本\x00")
+		var pinner runtime.Pinner
+		pinner.Pin(&buffer[0])
+		defer pinner.Unpin()
+
 		var raw sdl.Event
 		input := (*rawTextEvent)(unsafe.Pointer(&raw))
 		input.Type = sdl.EventTextInput
