@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/metalgrid/weld/ui"
@@ -68,7 +69,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 			Expect(utf8.ValidString(text)).To(BeTrue())
 			return ui.Size{Width: float32(utf8.RuneCountInString(text)) * 10, Height: 20}, nil
 		}}
-		_, err = input.Layout(layout, ui.Constraints{Max: ui.Size{Width: 58, Height: 100}})
+		_, err = input.Layout(layout, ui.Constraints{Max: ui.Size{Width: 68, Height: 100}})
 		Expect(err).NotTo(HaveOccurred())
 		paint := ui.NewPaintContext(ui.Point{})
 		input.Paint(paint)
@@ -83,12 +84,12 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(commands[0].Type).To(Equal(ui.PaintText))
 		Expect(commands[0].Text).To(Equal("ab日e\u0301🙂"))
 		Expect(commands[0].Clip).NotTo(BeNil())
-		Expect(commands[0].Clip.Width).To(BeNumerically("<=", 58))
+		Expect(commands[0].Clip.Width).To(Equal(float32(62)))
 		Expect(commands[1].Type).To(Equal(ui.PaintRect))
 		Expect(commands[1].Rect).To(Equal(ui.Rect{X: 23, Y: 22, Width: 40, Height: 1}))
 		Expect(commands[1].Color).To(Equal(textColor))
 	},
-		ginkgo.Entry("character offsets, not UTF-8 bytes or grapheme clusters", int32(2), int32(1), ui.Rect{X: 43, Y: 3, Width: 10, Height: 20}),
+		ginkgo.Entry("character offsets are rounded out to the touched grapheme", int32(2), int32(1), ui.Rect{X: 33, Y: 3, Width: 20, Height: 20}),
 		ginkgo.Entry("unknown start", int32(-1), int32(1), ui.Rect{}),
 		ginkgo.Entry("unknown length", int32(1), int32(-1), ui.Rect{}),
 		ginkgo.Entry("zero length", int32(1), int32(0), ui.Rect{}),
@@ -154,6 +155,100 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		ginkgo.Entry("unknown caret uses endpoint instead of measured width", int32(-1), int32(-1), float32(25), float32(0)),
 		ginkgo.Entry("caret beyond the composition clamps to the endpoint", int32(20), int32(1), float32(25), float32(0)),
 	)
+
+	ginkgo.DescribeTable("scrolls a bounded combined window without resizing the field", func(shape bool) {
+		style := DefaultStyle()
+		style.Padding = 3
+		state := NewTextState()
+		value := strings.Repeat("x", 400)
+		state.SetText(value)
+		input := NewInputBox("field", state, style, nil)
+		input.SetStateMetadata(ui.StateMetadata{Focus: true})
+		widthOf := func(text string) ui.Size {
+			Expect(utf8.ValidString(text)).To(BeTrue())
+			Expect(len(text)).To(BeNumerically("<=", inputWindowMaxBytes))
+			return ui.Size{Width: float32(utf8.RuneCountInString(text) * 10), Height: 16}
+		}
+		layout := &ui.LayoutContext{
+			Measure: func(text, _ string, _ float32) (ui.Size, error) { return widthOf(text), nil },
+			Shape: func(text, _ string, _ float32) (ui.TextGeometry, error) {
+				if !shape {
+					return ui.TextGeometry{}, ui.ErrTextShapeUnsupported
+				}
+				geometry := ui.TextGeometry{Size: widthOf(text)}
+				var x float32
+				for offset, r := range text {
+					geometry.Clusters = append(geometry.Clusters, ui.TextCluster{
+						Start: offset, End: offset + utf8.RuneLen(r), Bounds: ui.Rect{X: x, Width: 10, Height: 16},
+					})
+					x += 10
+				}
+				geometry.EndCaret = ui.Rect{X: x, Height: 16}
+				return geometry, nil
+			},
+		}
+		constraints := ui.Constraints{Max: ui.Size{Width: 34, Height: 40}}
+		before, err := input.Layout(layout, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(input.HandleEvent(nil, ui.Event{
+			Target: input.ID(), Type: ui.EventTextEditing, Text: "éA🙂suffix", EditStart: 1, EditLength: 1,
+		})).To(BeTrue())
+		after, err := input.Layout(layout, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(before))
+		paint := ui.NewPaintContext(ui.Point{X: 10, Y: 20})
+		input.Paint(paint)
+		commands := paint.Commands()[2:]
+		Expect(commands).To(HaveLen(4))
+		selection, text, underline, caret := commands[0], commands[1], commands[2], commands[3]
+		Expect(text.Text).To(Equal(strings.Repeat("x", 253) + "éA"))
+		Expect(text.Rect.X).To(BeNumerically("<", 13))
+		Expect(*text.Clip).To(Equal(ui.Rect{X: 13, Y: 23, Width: 28, Height: 16}))
+		Expect(selection.Rect).To(Equal(ui.Rect{X: 40, Y: 23, Width: 10, Height: 16}))
+		Expect(underline.Rect).To(Equal(ui.Rect{X: 30, Y: 38, Width: 20, Height: 1}))
+		Expect(caret.Rect).To(Equal(ui.Rect{X: 40, Y: 23, Width: 1, Height: 16}))
+		area, ok := paint.TextInputArea(input.ID())
+		Expect(ok).To(BeTrue())
+		Expect(area).To(Equal(ui.TextInputArea{Owner: "field", Bounds: ui.Rect{X: 10, Y: 20, Width: 34, Height: 22}, Cursor: caret.Rect.X}))
+		input.SetStateMetadata(ui.StateMetadata{})
+		Expect(input.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		paint = ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paintedText(paint.Commands())).To(Equal([]string{strings.Repeat("x", inputWindowMaxBytes)}))
+		Expect(paint.Commands()[2].Rect.X).To(BeNumerically("<", 3))
+		_, ok = paint.TextInputArea(input.ID())
+		Expect(ok).To(BeFalse())
+		Expect(state.Text()).To(Equal(value))
+	},
+		ginkgo.Entry("with shaped byte offsets", true),
+		ginkgo.Entry("with bounded fallback prefix measurements", false),
+	)
+
+	ginkgo.It("keeps a long placeholder at the left edge without exposing it as editable text", func() {
+		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		prefix := strings.Repeat("é", 128)
+		input.SetPlaceholder(prefix + "not visible")
+		var measured []string
+		layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			measured = append(measured, text)
+			return ui.Size{Width: 512, Height: 16}, nil
+		}}
+		for _, focus := range []bool{false, true} {
+			input.SetStateMetadata(ui.StateMetadata{Focus: focus})
+			Expect(input.Layout(layout, ui.Constraints{Max: ui.Size{Width: 40, Height: 40}})).Error().NotTo(HaveOccurred())
+			paint := ui.NewPaintContext(ui.Point{})
+			input.Paint(paint)
+			Expect(paintedText(paint.Commands())).To(Equal([]string{prefix}))
+			Expect(paint.Commands()[2].Rect.X).To(Equal(input.style.Padding))
+			area, ok := paint.TextInputArea(input.ID())
+			Expect(ok).To(Equal(focus))
+			if ok {
+				Expect(area.Cursor).To(Equal(input.style.Padding))
+			}
+		}
+		Expect(measured).To(Equal([]string{prefix, prefix}))
+		Expect(input.state.Text()).To(BeEmpty())
+	})
 
 	ginkgo.It("falls back only for unsupported shaping and propagates other failures", func() {
 		state := NewTextState()
@@ -226,13 +321,68 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 			Expect(ok).To(BeTrue())
 			Expect(area.Cursor).To(Equal(password.style.Padding + trial.caret))
 		}
-		Expect(shaped).To(Equal([]string{"••••••••", ""}))
+		longSecret := strings.Repeat("secret👩🏽‍💻", 300)
+		mask := strings.Repeat("•", inputWindowMaxBytes/len("•"))
+		state.SetText(longSecret)
+		for _, focus := range []bool{true, false} {
+			if !focus {
+				router.Blur()
+			}
+			Expect(password.Layout(layout, ui.Constraints{Max: ui.Size{Width: 24, Height: 100}})).Error().NotTo(HaveOccurred())
+			paint := ui.NewPaintContext(ui.Point{})
+			password.Paint(paint)
+			Expect(paintedText(paint.Commands())).To(Equal([]string{mask}))
+			_, ok := paint.TextInputArea(password.ID())
+			Expect(ok).To(Equal(focus))
+		}
+		Expect(state.Text()).To(Equal(longSecret))
+		Expect(shaped).To(Equal([]string{"••••••••", "", mask, mask}))
 		Expect(measured).To(Equal([]string{"Hint"}))
-		router.Blur()
+	})
+
+	ginkgo.It("paints the nested search window while filtering on the full query", func() {
+		tail := strings.Repeat("q", inputWindowMaxBytes)
+		state := NewDropdownState()
+		state.SetOpen(true)
+		state.SetSearchText("x" + tail)
+		dropdown := NewDropdown("search", []string{tail}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(dropdown.SearchInput())).To(Succeed())
+		Expect(router.Focus(dropdown.SearchInput().ID())).To(Succeed())
+		layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			Expect(len(text)).To(BeNumerically("<=", inputWindowMaxBytes))
+			return ui.Size{Width: float32(len(text) * 10), Height: 16}, nil
+		}}
+		Expect(dropdown.Layout(layout, ui.Constraints{Max: ui.Size{Width: 48, Height: 200}})).Error().NotTo(HaveOccurred())
 		paint := ui.NewPaintContext(ui.Point{})
-		password.Paint(paint)
-		_, ok := paint.TextInputArea(password.ID())
+		dropdown.Paint(paint)
+		Expect(paintedText(paint.Commands())).To(Equal([]string{"^", tail}))
+		Expect(dropdown.filtered).To(BeEmpty())
+		Expect(state.SearchText()).To(Equal("x" + tail))
+		caret := paint.Commands()[len(paint.Commands())-1]
+		area, ok := paint.TextInputArea(dropdown.ID())
+		Expect(ok).To(BeTrue())
+		Expect(area.Cursor).To(Equal(caret.Rect.X))
+		Expect(area.Bounds.Width).To(Equal(dropdown.inputRect.Width))
+		_, ok = paint.TextInputArea(dropdown.SearchInput().ID())
 		Expect(ok).To(BeFalse())
+	})
+
+	ginkgo.It("keeps accepted paste bytes and notifies once before grapheme backspace", func() {
+		state := NewTextState()
+		state.SetText("start\xff")
+		var changes []string
+		input := NewInputBox("field", state, DefaultStyle(), func(text string) { changes = append(changes, text) })
+		part := strings.Repeat("é\x80", 10000)
+		Expect(input.HandleEvent(nil, ui.Event{
+			Target: input.ID(), Type: ui.EventTextInput, Text: "\t" + part + "\x7f\n👩🏽‍💻",
+		})).To(BeTrue())
+		Expect(input.HandleEvent(nil, ui.Event{Target: input.ID(), Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(input.HandleEvent(nil, ui.Event{Target: input.ID(), Type: ui.EventTextInput, Text: "\n\x7f"})).To(BeTrue())
+		want := "start\xff" + part
+		Expect(state.Text()).To(Equal(want))
+		Expect(changes).To(Equal([]string{want + "👩🏽‍💻", want}))
 	})
 
 	ginkgo.It("gives nine-slice backgrounds precedence over gradients", func() {

@@ -190,14 +190,11 @@ func (b *textBox) displayText() string {
 	if b.state == nil {
 		return ""
 	}
-	if b.state.Text() == "" && b.placeholder != "" {
-		return b.placeholder
+	if b.state.Text() == "" {
+		// Anchor placeholders at the start; they are not editable text.
+		return makeInputWindow("", preedit{text: b.placeholder, start: 0}, false).text
 	}
-	if b.mask {
-		count, _ := b.state.graphemeStats()
-		return strings.Repeat("•", count)
-	}
-	return b.state.Text()
+	return makeInputWindow(b.state.Text(), preedit{}, b.mask).text
 }
 
 // Layout requires text state and returns style or measurement errors before
@@ -236,10 +233,12 @@ func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, 
 	if empty {
 		run = ""
 	}
+	var window inputWindow
 	if composing {
-		run = b.state.Text() + edit.text
+		window = makeInputWindow(b.state.Text(), edit, false)
+		run = window.text
 	}
-	if focused {
+	if focused || !empty {
 		var err error
 		geometry, err = context.ShapeText(run, b.style.FontPath, b.style.FontSize)
 		if err != nil && !errors.Is(err, ui.ErrTextShapeUnsupported) {
@@ -268,7 +267,7 @@ func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, 
 	}
 	if composing {
 		var err error
-		b.composition, err = b.layoutPreedit(context, edit, run, geometry, shaped)
+		b.composition, err = b.layoutPreedit(context, edit, window, geometry, shaped)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout preedit for %q: %w", b.id, err)
 		}
@@ -285,10 +284,10 @@ func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, 
 	return size, nil
 }
 
-// layoutPreedit places all decorations in one run. Without shaping geometry,
-// it estimates positions using only complete UTF-8 character prefixes.
-func (b *textBox) layoutPreedit(context *ui.LayoutContext, edit preedit, run string, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
-	committed := len(b.state.Text())
+// layoutPreedit places all decorations in the same display window. Without
+// shaping geometry, it measures only prefixes of that window.
+func (b *textBox) layoutPreedit(context *ui.LayoutContext, edit preedit, window inputWindow, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
+	run := window.text
 	size := geometry.Size
 	if !shaped {
 		var err error
@@ -316,8 +315,6 @@ func (b *textBox) layoutPreedit(context *ui.LayoutContext, edit preedit, run str
 		switch offset {
 		case 0:
 			width = 0
-		case committed:
-			width = b.textSize.Width
 		case len(run):
 		default:
 			prefix, err := context.MeasureText(run[:offset], b.style.FontPath, b.style.FontSize)
@@ -328,7 +325,7 @@ func (b *textBox) layoutPreedit(context *ui.LayoutContext, edit preedit, run str
 		}
 		return ui.Rect{X: min(width, size.Width), Height: size.Height}, nil
 	}
-	first, err := caretAt(committed, false)
+	first, err := caretAt(window.preeditStart, false)
 	if err != nil {
 		return preeditDisplay{}, err
 	}
@@ -336,26 +333,20 @@ func (b *textBox) layoutPreedit(context *ui.LayoutContext, edit preedit, run str
 	if err != nil {
 		return preeditDisplay{}, err
 	}
+	caret, err := caretAt(window.caret, false)
+	if err != nil {
+		return preeditDisplay{}, err
+	}
 	display := preeditDisplay{
-		edit: edit, text: run, size: size, caret: last,
+		edit: edit, text: run, size: size, caret: caret,
 		underline: ui.Rect{X: first.X, Y: max(0, size.Height-1), Width: max(0, last.X-first.X), Height: 1},
 	}
-	if edit.start >= 0 {
-		start := committed + edit.byteOffset(int64(edit.start))
-		display.caret, err = caretAt(start, false)
+	if window.selectionEnd > window.caret {
+		right, err := caretAt(window.selectionEnd, true)
 		if err != nil {
 			return preeditDisplay{}, err
 		}
-		if edit.length > 0 {
-			end := committed + edit.byteOffset(int64(edit.start)+int64(edit.length))
-			if end > start {
-				right, err := caretAt(end, true)
-				if err != nil {
-					return preeditDisplay{}, err
-				}
-				display.selection = ui.Rect{X: display.caret.X, Width: max(0, right.X-display.caret.X), Height: size.Height}
-			}
-		}
+		display.selection = ui.Rect{X: caret.X, Width: max(0, right.X-caret.X), Height: size.Height}
 	}
 	return display, nil
 }
@@ -380,16 +371,24 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
 		Width:  max(0, b.width-2),
 		Height: max(0, b.height-2),
 	}, b.style.BackgroundColor)
-	padding := b.style.Padding
-	textContext := contentContext.Child(ui.Point{X: padding, Y: padding})
 	display, size, caret := b.display, b.textSize, b.caret
 	// Do not paint a cached composition after it has changed or been cancelled.
-	composing := !b.mask && edit.text != "" && b.composition.edit == edit
+	composing := owner != "" && !b.mask && edit.text != "" && b.composition.edit == edit
 	if composing {
 		display, size, caret = b.composition.text, b.composition.size, b.composition.caret
-		if selection := b.composition.selection; selection.Width > 0 {
-			textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: selection, Color: b.style.SelectionColor})
-		}
+	}
+	padding := b.style.Padding
+	left := min(padding, b.width/2)
+	visibleWidth := b.width - 2*left
+	caret.Width = min(1, visibleWidth)
+	// Translate the run and its decorations together. Reserve a pixel for
+	// the caret even while unfocused so the text does not jump on focus.
+	visibleCaret := min(max(0, caret.X), visibleWidth-caret.Width)
+	viewport := contentContext.Child(ui.Point{X: left, Y: padding})
+	viewport.SetClip(ui.Rect{Width: visibleWidth, Height: max(0, b.height-2*padding)})
+	textContext := viewport.Child(ui.Point{X: visibleCaret - caret.X})
+	if selection := b.composition.selection; composing && selection.Width > 0 {
+		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: selection, Color: b.style.SelectionColor})
 	}
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
@@ -403,10 +402,12 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
 		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: underline, Color: b.style.TextColor})
 	}
 	if owner != "" {
-		caret.Width = 1
-		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: caret, Color: b.style.TextColor})
-		textContext.ReportTextInputArea(ui.TextInputArea{
-			Owner: owner, Bounds: ui.Rect{X: -padding, Y: -padding, Width: b.width, Height: b.height}, Cursor: caret.X,
+		if caret.Width > 0 {
+			textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: caret, Color: b.style.TextColor})
+		}
+		// Report the field clipped by its ancestors, not by the text viewport.
+		contentContext.ReportTextInputArea(ui.TextInputArea{
+			Owner: owner, Bounds: ui.Rect{Width: b.width, Height: b.height}, Cursor: left + visibleCaret,
 		})
 	}
 	contentContext.Append(textContext.Commands())
@@ -454,13 +455,23 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		return true
 	case ui.EventTextInput:
 		b.clearPreedit()
-		before := b.state.Text()
-		for _, r := range event.Text {
-			if r >= 32 && r != 127 {
-				b.state.Append(string(r))
+		// Copy surviving byte ranges rather than re-encoding runes. This
+		// preserves malformed bytes and appends the whole paste only once.
+		var filtered strings.Builder
+		start := 0
+		for i, r := range event.Text {
+			if r < 32 || r == 127 {
+				filtered.WriteString(event.Text[start:i])
+				start = i + 1
 			}
 		}
-		if before != b.state.Text() {
+		text := event.Text
+		if start != 0 {
+			filtered.WriteString(text[start:])
+			text = filtered.String()
+		}
+		if text != "" {
+			b.state.Append(text)
 			b.notify()
 		}
 		return true

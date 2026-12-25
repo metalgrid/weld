@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/metalgrid/weld/internal/icons"
@@ -490,6 +491,32 @@ func (d *demo) click(target ui.ID, pointer ui.Point) error {
 	return nil
 }
 
+// smokeEditorPaint verifies the routed fixture reaches a presented frame on
+// the selected backend. These fixtures are app events, not native typing.
+func (d *demo) smokeEditorPaint(want, forbidden string) error {
+	if err := d.frame(); err != nil {
+		return err
+	}
+	var visible bool
+	for _, command := range d.paintCommands {
+		if command.Type != ui.PaintText {
+			continue
+		}
+		if forbidden != "" && strings.Contains(command.Text, forbidden) {
+			return errors.New("demo: private fixture text reached paint")
+		}
+		if command.Text == want && command.Clip != nil && command.Clip.Width > 0 && command.Clip.Height > 0 &&
+			command.Rect.X < command.Clip.X+command.Clip.Width && command.Clip.X < command.Rect.X+command.Rect.Width &&
+			command.Rect.Y < command.Clip.Y+command.Clip.Height && command.Clip.Y < command.Rect.Y+command.Rect.Height {
+			visible = true
+		}
+	}
+	if !visible {
+		return errors.New("demo: editor display window was not visible in the presented frame")
+	}
+	return nil
+}
+
 func (d *demo) smoke() error {
 	d.themeErr = d.themeState.SetTheme(widget.PrismLight)
 	if d.themeErr != nil {
@@ -588,6 +615,23 @@ func (d *demo) smoke() error {
 	if d.inputState.Text() != "ab" {
 		return fmt.Errorf("demo: input text mismatch")
 	}
+	longInput := strings.Repeat("w", 600) + "INPUT"
+	if err := d.route(ui.Event{Type: ui.EventTextInput, Text: longInput}); err != nil {
+		return err
+	}
+	if err := d.smokeEditorPaint(strings.Repeat("w", 251)+"INPUT", ""); err != nil {
+		return fmt.Errorf("demo: long input: %w", err)
+	}
+	if err := d.route(ui.Event{Type: ui.EventTextEditing, Text: strings.Repeat("p", 400), EditStart: 4, EditLength: 3}); err != nil {
+		return err
+	}
+	if err := d.smokeEditorPaint(strings.Repeat("w", 246)+"INPUTppppp", ""); err != nil {
+		return fmt.Errorf("demo: long preedit: %w", err)
+	}
+	if d.inputState.Text() != "ab"+longInput {
+		return errors.New("demo: long input did not preserve the committed value during preedit")
+	}
+	d.inputState.SetText("ab")
 	if err := d.click("password", ui.Point{X: 10, Y: 10}); err != nil {
 		return err
 	}
@@ -597,6 +641,18 @@ func (d *demo) smoke() error {
 	if d.passwordState.Text() != "secret" {
 		return fmt.Errorf("demo: password text mismatch")
 	}
+	const privateFixture = "PRIVATE-WINDOW"
+	longPassword := strings.Repeat(privateFixture, 60)
+	if err := d.route(ui.Event{Type: ui.EventTextInput, Text: longPassword}); err != nil {
+		return err
+	}
+	if err := d.smokeEditorPaint(strings.Repeat("•", 85), privateFixture); err != nil {
+		return fmt.Errorf("demo: long password: %w", err)
+	}
+	if d.passwordState.Text() != "secret"+longPassword {
+		return errors.New("demo: long password did not preserve the value")
+	}
+	d.passwordState.SetText("secret")
 	if err := d.route(ui.Event{Type: ui.EventKeyDown, Target: d.tabs.ID(), Key: ui.Key("ArrowRight")}); err != nil {
 		return err
 	}
@@ -667,6 +723,20 @@ func (d *demo) smoke() error {
 	if d.searchableDropdownState.SearchText() != "Al" {
 		return fmt.Errorf("demo: searchable dropdown text mismatch")
 	}
+	if err := d.router.Focus("searchable-dropdown-search"); err != nil {
+		return err
+	}
+	longQuery := strings.Repeat("q", 600) + "QUERY"
+	if err := d.route(ui.Event{Type: ui.EventTextInput, Text: longQuery}); err != nil {
+		return err
+	}
+	if err := d.smokeEditorPaint(strings.Repeat("q", 251)+"QUERY", ""); err != nil {
+		return fmt.Errorf("demo: long nested search: %w", err)
+	}
+	if d.searchableDropdownState.SearchText() != "Al"+longQuery {
+		return errors.New("demo: long nested search did not preserve the query")
+	}
+	d.searchableDropdownState.SetSearchText("Al")
 	d.listState.Select(1)
 	clicks := d.clicks
 	for _, expected := range []string{"prism-dark", "prism-light"} {

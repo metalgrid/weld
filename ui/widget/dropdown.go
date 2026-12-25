@@ -351,7 +351,7 @@ func (d *Dropdown) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 	var menuHeight float32
 	var inputSize ui.Size
 	if d.searchable {
-		display := d.state.SearchText()
+		display := makeInputWindow(d.state.SearchText(), preedit{}, false).text
 		if display == "" {
 			display = " "
 		}

@@ -182,10 +182,13 @@ var _ = Describe("Demo routing", func() {
 			Expect(matches).To(HaveLen(1))
 			paint := matches[0]
 			Expect(paint.Clip).NotTo(BeNil())
-			left := int32(math.Floor(float64(paint.Clip.X)))
-			top := int32(math.Floor(float64(paint.Clip.Y)))
-			width := int32(math.Ceil(float64(paint.Clip.X)+float64(paint.Clip.Width))) - left
-			height := int32(math.Ceil(float64(paint.Clip.Y)+float64(paint.Clip.Height))) - top
+			// These fixtures fit without ancestor clipping. The native area
+			// includes the padding even though the glyph viewport does not.
+			padding := float64(style.Padding)
+			left := int32(math.Floor(float64(paint.Clip.X) - padding))
+			top := int32(math.Floor(float64(paint.Clip.Y) - padding))
+			width := int32(math.Ceil(float64(paint.Clip.X)+float64(paint.Clip.Width)+padding)) - left
+			height := int32(math.Ceil(float64(paint.Clip.Y)+float64(paint.Clip.Height)+padding)) - top
 			geometry, err := platform.ShapeText(run, paint.FontPath, paint.FontSize)
 			Expect(err).NotTo(HaveOccurred())
 			caret, err := geometry.CaretAt(byteOffset)
