@@ -127,3 +127,87 @@ On 2026-12-25, SDL 3.4.22 on Wayland/Vulkan with the Intel Iris Xe and Mesa
 26.3.3 driver listed above validated all 3,404 pixels with zero channel delta
 against the CPU reference (`WELD_GPU_RECT_VALIDATED`). The existing T04 test
 also passed with its original pixel counts and hash.
+
+## T07c: offscreen SDL_ttf GPU atlas proof
+
+The private Linux/amd64 proof creates an SDL_ttf GPU text engine on the same
+hardware-only Vulkan device used by T04 and T07b. It loads the embedded Go
+Regular (20 pt) and Prism's Font Awesome Free Solid (18 pt) from pinned memory
+streams. Each frame clears a reusable RGBA8 target to transparent black, draws
+tinted text at integer pixel origins with half-open integer scissors, and
+returns a fresh Go-owned image through the existing fenced download. The
+pipeline samples alpha with linear filtering and blends source-over into
+premultiplied RGBA. SDL_ttf supplies positions with Y up relative to the text
+origin; the proof maps them into the Y-down target without changing the UVs
+fed to the sampler.
+
+The pinned binding (`8523da70a041`) exposes the required SDL_ttf calls directly;
+there is no extra dynamic adapter. The installed SDL_ttf 3.2.2 header and the
+Go binding agree on the 56-byte, 8-byte-aligned `TTF_GPUAtlasDrawSequence`:
+atlas, XY, UV, vertex count, indices, index count, image type and next are at
+bytes 0, 8, 16, 24, 32, 40, 44 and 48. Points are two floats and indices/counts
+are signed 32-bit. Check the C signatures, member types and layouts against the
+headers and the Go layouts against the same expectations:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags sdl3 sdl3-ttf) \
+  -fsyntax-only internal/sdl3/testdata/gpu/atlas_abi.c
+go test ./internal/sdl3 -run '^TestGPUAtlasABI$' -count=1
+```
+
+The SDL_ttf getter returns the current text's engine data, not a caller-owned
+allocation. The sequence, XY/UV and index arrays are borrowed from the text's
+GPU representation; an update or destruction can invalidate them. The proof
+copies geometry immediately and never frees those arrays or releases the
+atlas texture itself. It keeps all texts unchanged and alive through the
+render/readback fence so glyph slots remain held. Texts are destroyed before
+the engine, the engine before the device, and fonts before closing and
+unpinning their streams. After a native frame failure the renderer closes
+and its owner tears down the device; there is no retry.
+
+Only `TTF_IMAGE_ALPHA` is supported; color, SDF and unknown kinds fail closed.
+Native traversal is capped at 32 nodes per run, with pointer, count, index
+and coordinate checks, and at 6,144 expanded triangle vertices per frame.
+This is a fixed-size 1× proof for at most 16 short single-line UTF-8 runs
+(256 bytes each). Empty strings and empty clips do not draw. A visible
+nonempty run with no atlas geometry (including whitespace-only text) is
+not supported. There is no production routing, mixed paint stream, wrapped
+layout, HiDPI, swapchain, recovery, or performance claim. The hardware
+fixtures do not force allocation across multiple atlas pages.
+
+Run all three proofs through the existing guarded main-thread child and
+20-second deadline. The atlas test does not write a PNG.
+
+```sh
+WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
+  -run '^TestGPUOffscreen(Rects|Atlas)?$' -count=1 -timeout=40s
+```
+
+The atlas child compares every pixel against independent
+`TTF_RenderText_Blended` CPU rasterization, positioned, clipped and blended
+on the CPU without using atlas geometry. Ink bounds and clear pixels must
+match exactly; ink channels allow up to two RGBA8 steps for sampling and
+fixed-function blend rounding. The fixture verifies both font runs, partial
+glyph clipping and a fully disjoint clip. It checks that later frames cannot
+change earlier Go readbacks, that replay matches the first frame bit-for-bit,
+and that closing returns SDL_ttf's initialization count to its starting value.
+
+### Captured atlas evidence
+
+2026-12-25, SDL 3.4.22 and SDL_ttf 3.2.2 on Wayland/Vulkan with the Intel Iris
+Xe and Mesa 26.3.3 driver listed above: all 36,864 pixels across four 128×72
+frames passed (`WELD_GPU_ATLAS_VALIDATED`).
+
+| Frame | Reference ink pixels | Max channel delta | Render + readback | Raw RGBA8 SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| First text and search icon | 802 | 1 | 13.925 ms | `514ae8f135ab07aac92a6c2da7121cb2743a2dbb21a3a9a91507196811b63925` |
+| Changed, clipped text and check icon | 382 | 1 | 3.138 ms | `b0f31dc6cd1f2a72554420d692a3d0cd73777d5640a57b87f63dc3ad42317923` |
+| Clear only | 0 | 0 | 2.214 ms | `1c0273095382988333e2f2b5ae487cea460737ed9be65cbad9c5de537f95bf75` |
+| Replay of first | 802 | 1 | 0.923 ms | Same as first |
+
+The times are single-run wall-clock observations including text creation,
+uploads, fence wait, readback and frame text destruction, not benchmarks.
+`TTF_GetTextSize` on GPU-engine texts matched `TTF_GetStringSize` exactly:
+`Weld Agj` at 81×24 and the search icon U+F002 at 19×20. T04 and T07b also
+passed unchanged; a separate opt-in run under Go's race detector passed all
+three proofs.
