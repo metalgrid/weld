@@ -23,10 +23,15 @@ type nativePlatform struct {
 	area     ui.TextInputArea
 	drawn    []ui.PaintCommand
 	skipDraw bool
+	draws    int
+	wait     func() sdl3.EventResult
 }
 
 func (*nativePlatform) PollEventResult() (sdl3.EventResult, bool) { return sdl3.EventResult{}, false }
-func (*nativePlatform) WaitEvent() (sdl3.EventResult, error)      { panic("unexpected wait") }
+func (n *nativePlatform) WaitEvent() (sdl3.EventResult, error) {
+	Expect(n.wait).NotTo(BeNil(), "unexpected untimed wait")
+	return n.wait(), nil
+}
 func (*nativePlatform) WaitEventTimeout(time.Duration) (sdl3.EventResult, bool, error) {
 	panic("unexpected timed wait")
 }
@@ -39,6 +44,7 @@ func (n *nativePlatform) DrawFrame(_ ui.Color, commands []ui.PaintCommand, _ boo
 	if n.skipDraw {
 		return sdl3.FrameResult{}, nil
 	}
+	n.draws++
 	n.drawn = commands
 	return sdl3.FrameResult{Presented: true}, nil
 }
@@ -109,6 +115,30 @@ var _ = Describe("Prism native routing", func() {
 		route(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
 		route(ui.Event{Type: ui.EventPointerUp, Pointer: pos})
 	}
+
+	It("presents on wake but not for idle events or quit", func() {
+		p.dirty, p.layoutDirty = true, true
+		waits := 0
+		n.wait = func() sdl3.EventResult {
+			waits++
+			Expect(p.dirty).To(BeFalse())
+			Expect(n.area.Owner).To(Equal(ui.ID("editor")))
+			switch waits {
+			case 1:
+				Expect(n.draws).To(Equal(1))
+				return sdl3.EventResult{}
+			case 2:
+				Expect(n.draws).To(Equal(1))
+				return sdl3.EventResult{Wake: true}
+			default:
+				Expect(n.draws).To(Equal(2))
+				return sdl3.EventResult{Event: ui.Event{Type: ui.EventQuit}}
+			}
+		}
+		Expect(p.runEventLoop()).To(Succeed())
+		Expect(waits).To(Equal(3))
+		Expect(n.draws).To(Equal(2))
+	})
 
 	It("changes native owner before presentation and publishes only the new presented caret", func() {
 		Expect(p.routeNative(sdl3.EventResult{Redraw: true})).To(Succeed())
