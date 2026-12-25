@@ -17,15 +17,32 @@ import (
 )
 
 const (
-	windowWidth  = 1024
-	windowHeight = 720
-	maxDimension = 1920
-	frameDelay   = 16 * time.Millisecond
-	frameTimeout = 5 * time.Second
+	windowWidth   = 1024
+	windowHeight  = 720
+	maxDimension  = 1920
+	maxEventBatch = 256
+	frameDelay    = 16 * time.Millisecond
+	frameTimeout  = 5 * time.Second
 )
 
+// demoPlatform is the window-thread API used by both interactive and one-shot frames.
+type demoPlatform interface {
+	PollEventResult() (sdl3.EventResult, bool)
+	WaitEvent() (sdl3.EventResult, error)
+	WaitEventTimeout(time.Duration) (sdl3.EventResult, bool, error)
+	FrameSize() (ui.Size, error)
+	MeasureText(string, string, float32) (ui.Size, error)
+	ShapeText(string, string, float32) (ui.TextGeometry, error)
+	DrawFrame(ui.Color, []ui.PaintCommand, bool) (sdl3.FrameResult, error)
+	SetTextInput(ui.TextInputIntent) error
+	SyncTextInputArea(*ui.PaintContext) error
+}
+
 type demo struct {
-	platform                *sdl3.Platform
+	platform                demoPlatform
+	onWake                  func() error // Optional UI-thread work, before invalidation and text input sync.
+	dirty                   bool
+	hitLayoutDirty          bool
 	router                  ui.Router
 	tabs                    *widget.Tabs
 	content                 ui.Element
@@ -339,32 +356,122 @@ func (d *demo) validateDimensions(width, height int) error {
 }
 
 func (d *demo) runEventLoop() error {
+	d.dirty, d.hitLayoutDirty = true, true
+	var first *sdl3.EventResult
+	var retryAt time.Time
 	for {
-		if _, err := d.drawFrame(false); err != nil {
+		full, quit, err := d.pumpEvents(first)
+		if quit || err != nil {
 			return err
 		}
-		if quit, err := d.pumpEvents(); quit || err != nil {
-			return err
+		first = nil
+		if d.dirty {
+			size, err := d.frameSize()
+			if err != nil {
+				return err
+			}
+			// Check visibility even during a retry so a hidden or empty
+			// drawable switches back to an untimed wait immediately.
+			if size == (ui.Size{}) || !time.Now().Before(retryAt) {
+				frame, err := d.drawFrameAt(size, false)
+				if err != nil {
+					return err
+				}
+				d.dirty = size != (ui.Size{}) && !frame.Presented
+				retryAt = time.Time{}
+				if d.dirty {
+					retryAt = time.Now().Add(frameDelay)
+				}
+			}
 		}
-		time.Sleep(frameDelay)
+		if full {
+			continue
+		}
+		if retryAt.IsZero() {
+			result, err := d.platform.WaitEvent()
+			if err != nil {
+				return fmt.Errorf("demo: wait for event: %w", err)
+			}
+			first = &result
+		} else if remaining := time.Until(retryAt); remaining > 0 {
+			result, ok, err := d.platform.WaitEventTimeout(remaining)
+			if err != nil {
+				return fmt.Errorf("demo: wait to retry frame: %w", err)
+			}
+			if ok {
+				first = &result
+			} else {
+				retryAt = time.Time{}
+			}
+		}
 	}
 }
 
-func (d *demo) pumpEvents() (quit bool, err error) {
-	// Use a bounded batch so continuous input cannot starve the next frame.
-	for range 256 {
-		event, ok := d.platform.PollEvent()
-		if !ok {
-			break
+func (d *demo) pumpEvents(first *sdl3.EventResult) (full, quit bool, err error) {
+	// Count the event consumed by the wait against the same fairness limit.
+	for range maxEventBatch {
+		var result sdl3.EventResult
+		if first != nil {
+			result, first = *first, nil
+		} else {
+			var ok bool
+			result, ok = d.platform.PollEventResult()
+			if !ok {
+				return false, false, nil
+			}
 		}
-		if event.Type == ui.EventQuit {
-			return true, nil
+		if result.Event.Type == ui.EventQuit {
+			return false, true, nil
 		}
-		if err := d.route(event); err != nil {
-			return false, err
+		if err := d.routeNative(result); err != nil {
+			return false, false, err
 		}
 	}
-	return false, nil
+	return true, false, nil
+}
+
+func (d *demo) routeNative(result sdl3.EventResult) error {
+	event := result.Event
+	cancelPointer := result.FocusLost || result.CancelPointer
+	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !cancelPointer && !result.Wake {
+		return nil
+	}
+	if result.Wake && d.onWake != nil {
+		if err := d.onWake(); err != nil {
+			return fmt.Errorf("demo: service UI wake: %w", err)
+		}
+	}
+	if cancelPointer {
+		d.router.CancelPointer()
+	}
+	if result.GeometryChanged || cancelPointer || result.Wake {
+		d.hitLayoutDirty = true
+	}
+	d.dirty = true
+	switch event.Type {
+	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
+		if d.hitLayoutDirty || d.viewport == (ui.Size{}) {
+			size, err := d.frameSize()
+			if err != nil {
+				return err
+			}
+			if size == (ui.Size{}) {
+				return nil // No visible surface to hit-test.
+			}
+			if err := d.layout(size); err != nil {
+				return err
+			}
+		}
+	}
+	// These inputs may change selection, open a popup, scroll, or change
+	// layout through a callback. Refresh before the next positional event.
+	switch event.Type {
+	case ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel, ui.EventKeyDown, ui.EventTextInput, ui.EventTextEditing:
+		d.hitLayoutDirty = true
+	}
+	// SDL delivers IME cancellation in Event. Route it before sync stops
+	// the native session; neither kind of cancellation blurs logical focus.
+	return d.route(event)
 }
 
 // frame requires a presentation before smoke advances to its next action.
@@ -376,7 +483,7 @@ func (d *demo) frame() error {
 func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResult, error) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		quit, err := d.pumpEvents()
+		_, quit, err := d.pumpEvents(nil)
 		if err != nil {
 			return sdl3.FrameResult{}, err
 		}
@@ -398,7 +505,40 @@ func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResu
 	return sdl3.FrameResult{}, fmt.Errorf("demo: no frame presented within %s", timeout)
 }
 
-func (d *demo) drawFrame(capture bool) (_ sdl3.FrameResult, frameErr error) {
+func (d *demo) frameSize() (ui.Size, error) {
+	size, err := d.platform.FrameSize()
+	if err != nil {
+		return ui.Size{}, errors.Join(fmt.Errorf("demo: frame size: %w", err), d.syncTextInputArea(nil))
+	}
+	if size == (ui.Size{}) {
+		// Positional input can observe a missing drawable before any frame does.
+		d.router.CancelPointer()
+		d.viewport, d.hitLayoutDirty = ui.Size{}, true
+	}
+	return size, nil
+}
+
+func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
+	size, err := d.frameSize()
+	if err != nil {
+		return sdl3.FrameResult{}, err
+	}
+	return d.drawFrameAt(size, capture)
+}
+
+func (d *demo) layout(size ui.Size) error {
+	if d.themeErr != nil {
+		return fmt.Errorf("demo: set theme: %w", d.themeErr)
+	}
+	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText})
+	if _, err := d.content.Layout(layoutContext, ui.Constraints{Min: size, Max: size}); err != nil {
+		return fmt.Errorf("demo: layout: %w", err)
+	}
+	d.viewport, d.hitLayoutDirty = size, false
+	return nil
+}
+
+func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, frameErr error) {
 	var presented *ui.PaintContext
 	defer func() {
 		// Synchronize the owner before publishing geometry. A skipped or
@@ -409,25 +549,16 @@ func (d *demo) drawFrame(capture bool) (_ sdl3.FrameResult, frameErr error) {
 				presented = nil
 			}
 		}
-		if err := d.platform.SyncTextInputArea(presented); err != nil {
-			frameErr = errors.Join(frameErr, fmt.Errorf("demo: sync text input area: %w", err))
-		}
+		frameErr = errors.Join(frameErr, d.syncTextInputArea(presented))
 	}()
 	if d.themeErr != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
-	size, err := d.platform.FrameSize()
-	if err != nil {
-		return sdl3.FrameResult{}, fmt.Errorf("demo: frame size: %w", err)
-	}
 	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
 	}
-	d.viewport = size
-	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText})
-	constraints := ui.Constraints{Min: size, Max: size}
-	if _, err := d.content.Layout(layoutContext, constraints); err != nil {
-		return sdl3.FrameResult{}, fmt.Errorf("demo: layout: %w", err)
+	if err := d.layout(size); err != nil {
+		return sdl3.FrameResult{}, err
 	}
 	clearColor := ui.Color{R: 24, G: 28, B: 36, A: 255}
 	if d.themeState.Theme() != nil {
@@ -447,29 +578,38 @@ func (d *demo) drawFrame(capture bool) (_ sdl3.FrameResult, frameErr error) {
 	return result, nil
 }
 
+func (d *demo) syncTextInputArea(frame *ui.PaintContext) error {
+	if err := d.platform.SyncTextInputArea(frame); err != nil {
+		return fmt.Errorf("demo: sync text input area: %w", err)
+	}
+	return nil
+}
+
 func (d *demo) route(event ui.Event) error {
 	if event.Type == ui.EventNone {
-		// SDL updates keyboard-focus state while polling, not while routing.
+		// SDL can update native keyboard focus without a logical input event.
 		return d.syncTextInput()
 	}
 	selected := d.tabState.Selected()
-	if event.Target == "" && event.Type == ui.EventMouseWheel {
-		event.Target = d.content.ID()
-	}
-	if event.Target == "" && (event.Type == ui.EventPointerMove || event.Type == ui.EventPointerDown || event.Type == ui.EventPointerUp) {
-		event.Target = d.content.ID()
+	if event.Target == "" {
+		switch event.Type {
+		case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
+			event.Target = d.content.ID()
+		}
 	}
 	handled, err := d.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("demo: route event: %w", err)
 	}
 	missedClick := event.Type == ui.EventPointerDown && !handled
-	leftTextPanel := selected != d.tabState.Selected() && d.router.TextInput().Owner != ""
-	if missedClick || leftTextPanel {
+	tabChanged := selected != d.tabState.Selected()
+	if tabChanged {
+		// A keyboard tab change can leave a press in the old panel.
+		d.router.CancelPointer()
+	}
+	if missedClick || (tabChanged && d.router.TextInput().Owner != "") {
 		d.router.Blur()
 	}
-	// The router must receive native focus-loss cancellation before sync
-	// stops the SDL text session. Logical keyboard focus stays in place.
 	return d.syncTextInput()
 }
 
