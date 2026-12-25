@@ -94,6 +94,80 @@ var _ = ginkgo.Describe("Slider", func() {
 		Expect(state.Value()).To(Equal(float32(8)))
 	})
 
+	ginkgo.It("paints optional file theme parts without changing slider hits or drag endpoints", func() {
+		style := DefaultStyle()
+		style.Padding, style.IndicatorSize = 5, 10
+		state := NewSliderState()
+		var changes []float32
+		slider := NewSlider("volume", state, 0, 4, 1, style, func(value float32) {
+			changes = append(changes, value)
+		})
+		panel := ui.NewColumn("panel", slider)
+		constraints := ui.Constraints{Max: ui.Size{Width: 250, Height: 100}}
+		paths := newFileThemePaths(`
+			slider#volume:hover:focus:active { selection-color: #fed; }
+		`, `
+			slider#volume::part(track) { background-color: #123; }
+			slider#volume::part(range) { background-color: #456; padding: 80px; }
+			slider#volume::part(thumb) { background-color: #789; }
+			slider#volume:hover:focus:active::part(thumb) { background-color: #abc; }
+		`, `
+			slider#volume::part(track) { background-color: transparent; }
+			slider#volume::part(range) { color: #fff; }
+		`)
+		theme, err := paths.load(slider)
+		Expect(err).NotTo(HaveOccurred())
+		size := ui.Size{Width: 160, Height: 20}
+		Expect(panel.Layout(nil, constraints)).To(Equal(size))
+		clip := new(ui.Rect{Width: 160, Height: 20})
+		track := ui.PaintCommand{
+			Rect:  ui.Rect{X: 10, Y: 8, Width: 140, Height: 4},
+			Color: ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}, Clip: clip,
+		}
+		fill := track
+		fill.Color = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+		thumb := ui.PaintCommand{
+			Rect:  ui.Rect{X: 5, Y: 5, Width: 10, Height: 10},
+			Color: ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}, Clip: clip,
+		}
+		Expect(hostPaintCommands(slider)).To(Equal([]ui.PaintCommand{track, thumb}))
+
+		var router ui.Router
+		Expect(router.Register(panel)).To(Succeed())
+		Expect(router.Register(slider)).To(Succeed())
+		point := ui.Point{X: 45, Y: 10}
+		route(&router, ui.Event{Type: ui.EventPointerMove, Target: panel.ID(), Pointer: point})
+		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: panel.ID(), Pointer: point})).To(BeTrue())
+		Expect(router.Focused()).To(Equal(slider.ID()))
+		Expect(panel.Layout(nil, constraints)).To(Equal(size))
+		fill.Rect.Width = 35
+		thumb.Rect.X = 40
+		thumb.Color = ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 255}
+		active := []ui.PaintCommand{track, fill, thumb}
+		Expect(hostPaintCommands(slider)).To(Equal(active))
+
+		Expect(theme.SetDark(true)).To(Succeed())
+		badStyle := style
+		badStyle.IndicatorSize = -1
+		Expect(slider.LayoutResolved(nil, constraints, badStyle)).Error().To(HaveOccurred())
+		Expect(hostPaintCommands(slider)).To(Equal(active))
+		Expect(panel.Layout(nil, constraints)).To(Equal(size))
+		fill.Color = ui.Color{R: 0xff, G: 0xee, B: 0xdd, A: 255}
+		thumb.Color = fill.Color
+		Expect(hostPaintCommands(slider)).To(Equal([]ui.PaintCommand{fill, thumb}))
+
+		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: panel.ID(), Pointer: ui.Point{X: 80, Y: 10}})).To(BeTrue())
+		Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: panel.ID(), Pointer: ui.Point{X: 155, Y: 10}})).To(BeTrue())
+		Expect(changes).To(Equal([]float32{1, 2, 4}))
+		fill.Rect.Width = track.Rect.Width
+		thumb.Rect.X = 145
+		Expect(hostPaintCommands(slider)).To(Equal([]ui.PaintCommand{fill, thumb}))
+
+		Expect(slider.LayoutResolved(nil, constraints, style)).To(Equal(size))
+		track.Color, fill.Color, thumb.Color = style.BackgroundColor, style.SelectionColor, style.SelectionColor
+		Expect(hostPaintCommands(slider)).To(Equal([]ui.PaintCommand{track, fill, thumb}))
+	})
+
 	ginkgo.It("validates the state, range, and dimensions of resolved sliders", func() {
 		style := DefaultStyle()
 		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}

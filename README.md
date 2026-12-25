@@ -186,6 +186,18 @@ Focusing the nested search field keeps editing active without matching
 committed by successful ordinary layout and cleared by successful
 `LayoutResolved`. They do not change geometry, hit testing, or text clipping.
 
+Slider exposes `::part(track)`, `::part(range)`, and `::part(thumb)`.
+ProgressBar exposes `::part(track)` and `::part(range)`. Use `range` for the
+filled portion; `fill` is reserved for presentation effects. For example,
+`slider:focus::part(thumb) { background-color: #abc; }` changes the thumb fill
+when the slider has focus. These parts consume only `background-color`.
+Omitting it keeps the existing fill, including any gradient or image.
+Declaring it replaces that part's fill; `transparent` skips the fill without
+removing its shadow. ProgressBar's track uses the existing full background
+rectangle, and its range stays inside the padding. These colors follow the
+same layout and state rules as the other parts and don't change slider input
+or the widths painted at the minimum and maximum values.
+
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
 ordinary layout. A Dropdown's owned search field uses the dropdown's resolved
 style without its margin. The field is not registered separately with the file
