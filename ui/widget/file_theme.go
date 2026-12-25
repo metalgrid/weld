@@ -44,10 +44,10 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
 // Switch, Slider, ProgressBar, List, Tree, DataTable, Tabs, Dropdown, FontPicker,
-// FontSizePicker, and RadioGroup. Use ordinary Layout; attached elements ignore
-// LayoutContext.StyleSheet and inline declarations. A Dropdown's owned search
-// field and a RadioGroup's owned radio options use their host's resolved style
-// without its margin. They are not separate selector targets.
+// FontSizePicker, and RadioGroup. Use ordinary Layout with attached elements.
+// A Dropdown's owned search field and a RadioGroup's owned radio options use
+// their host's resolved style without its margin. They are not separate
+// selector targets.
 func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
 	if len(elements) == 0 || len(elements) > css.MaxSparseHosts {
 		return nil, fmt.Errorf("widget: file theme requires 1 to %d elements, got %d", css.MaxSparseHosts, len(elements))
@@ -182,7 +182,7 @@ func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
 
 // HostStyle returns an owned snapshot of the element's compiled host style for
 // the active palette and current selector state. It uses the ID, classes, and
-// defaults frozen by LoadFileTheme and ignores inline and legacy stylesheets.
+// defaults frozen by LoadFileTheme.
 // The snapshot excludes named parts (including the Switch track and thumb).
 //
 // Call HostStyle on the UI thread. It does not lay out the widget, measure
