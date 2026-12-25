@@ -91,8 +91,21 @@ func (p *Platform) WindowSize() (ui.Size, error) {
 	return ui.Size{Width: float32(width), Height: float32(height)}, nil
 }
 
-// Clear sets the draw color and clears the renderer.
+func (p *Platform) requireRenderer(operation string) error {
+	if !p.ownsSDL {
+		return errors.New("sdl3: Platform is closed")
+	}
+	if p.renderer == nil {
+		return fmt.Errorf("sdl3: %s requires the SDL renderer; use DrawFrame with GPU", operation)
+	}
+	return nil
+}
+
+// Clear sets the draw color and clears the SDL renderer.
 func (p *Platform) Clear(r, g, b, a uint8) error {
+	if err := p.requireRenderer("clear"); err != nil {
+		return err
+	}
 	if !sdl.SetRenderDrawColor(p.renderer, r, g, b, a) {
 		return fmt.Errorf("sdl3: set render color: %w", errors.New(sdl.GetError()))
 	}
@@ -102,8 +115,11 @@ func (p *Platform) Clear(r, g, b, a uint8) error {
 	return nil
 }
 
-// Present displays the current renderer contents.
+// Present displays the current SDL renderer contents.
 func (p *Platform) Present() error {
+	if err := p.requireRenderer("present"); err != nil {
+		return err
+	}
 	if !sdl.RenderPresent(p.renderer) {
 		return fmt.Errorf("sdl3: present renderer: %w", errors.New(sdl.GetError()))
 	}

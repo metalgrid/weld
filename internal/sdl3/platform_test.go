@@ -23,6 +23,17 @@ var _ = Describe("Platform", func() {
 		Expect(platform.Present()).To(Succeed())
 	})
 
+	It("refuses renderer calls after shutdown", func() {
+		p, err := NewPlatform("closed", 32, 24)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Close()).To(Succeed())
+
+		_, measureErr := p.MeasureText("Hello", "", 16)
+		for _, err := range []error{p.Clear(0, 0, 0, 255), p.Render(nil), p.Present(), p.Screenshot(""), measureErr} {
+			Expect(err).To(MatchError("sdl3: Platform is closed"))
+		}
+	})
+
 	It("keeps SDL with the first owner until close", func() {
 		first, err := NewPlatform("first", 32, 24)
 		Expect(err).NotTo(HaveOccurred())

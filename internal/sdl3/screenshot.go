@@ -11,7 +11,8 @@ import (
 	"github.com/jupiterrider/purego-sdl3/sdl"
 )
 
-// Screenshot writes the current renderer contents to a PNG file.
+// Screenshot writes the current SDL renderer contents to a PNG file.
+// On GPU, request capture through DrawFrame and write its result instead.
 func (p *Platform) Screenshot(path string) error {
 	img, err := p.captureScreenshot()
 	if err != nil {
@@ -21,6 +22,9 @@ func (p *Platform) Screenshot(path string) error {
 }
 
 func (p *Platform) captureScreenshot() (*image.RGBA, error) {
+	if err := p.requireRenderer("screenshot"); err != nil {
+		return nil, err
+	}
 	size, err := p.WindowSize()
 	if err != nil {
 		return nil, fmt.Errorf("sdl3: screenshot window size: %w", err)
