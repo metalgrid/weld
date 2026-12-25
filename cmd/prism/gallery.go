@@ -21,11 +21,30 @@ const (
 )
 
 type hit struct {
-	id       ui.ID
-	rect     ui.Rect
-	content  bool
-	activate func()
-	button   *widget.Button
+	id            ui.ID
+	rect          ui.Rect
+	content       bool
+	activate      func()
+	target        ui.Element
+	activationKey ui.Key // Adapts Enter and Space for targets that handle only one.
+}
+
+// The gallery owns hit testing, focus, and press capture. Only an eligible
+// release or keyboard activation reaches the widget, through the event
+// context so disabled widgets still refuse delivery.
+func (h hit) handleActivation(e ui.Event) bool {
+	if h.target != nil {
+		e.Target = h.id
+		if e.Type == ui.EventKeyDown && h.activationKey != "" && (e.Key == "Enter" || e.Key == "Space") {
+			e.Key = h.activationKey
+		}
+		return (*ui.EventContext)(nil).HandleEvent(h.target, e)
+	}
+	if h.activate != nil {
+		h.activate()
+		return true
+	}
+	return false
 }
 
 type editor struct {

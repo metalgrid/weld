@@ -129,6 +129,14 @@ func (v *galleryView) add(id ui.ID, r ui.Rect, action func()) {
 	}
 }
 
+func (v *galleryView) addElement(r ui.Rect, target ui.Element, activationKey ui.Key) {
+	if valid(r) {
+		v.g.hits = append(v.g.hits, hit{
+			id: target.ID(), rect: r, content: v.content, target: target, activationKey: activationKey,
+		})
+	}
+}
+
 func (v *galleryView) state(id ui.ID, base visualState) visualState {
 	if base&disabled != 0 {
 		return base
