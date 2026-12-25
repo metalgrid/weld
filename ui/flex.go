@@ -1,6 +1,9 @@
 package ui
 
-import "math"
+import (
+	"math"
+	"math/big"
+)
 
 type flexDirection uint8
 
@@ -174,7 +177,6 @@ func (items flexLine) distribute(budget float64, grow bool) {
 		if weights == 0 {
 			return
 		}
-		var violation float64
 		for i := range items {
 			a := &items[i]
 			if a.frozen {
@@ -186,10 +188,23 @@ func (items flexLine) distribute(budget float64, grow bool) {
 				// Equal shrink factors reduce to allocating the remaining
 				// budget by basis, without subtracting nearly equal large sizes.
 				proposed = remaining * (a.main.basis / bases)
+			} else if !grow && math.Abs(proposed) <= a.main.basis*0x1p-20 {
+				// Recompute the whole pass before testing any bounds when
+				// cancellation could cost bits needed by float32 geometry.
+				items.preciseShrink(budget)
+				break
 			}
-			a.target = a.main.clamp(proposed)
-			a.violation = a.target - proposed
-			violation += a.violation
+			a.target = proposed
+		}
+		var violation float64
+		for i := range items {
+			a := &items[i]
+			if !a.frozen {
+				proposed := a.target
+				a.target = a.main.clamp(proposed)
+				a.violation = a.target - proposed
+				violation += a.violation
+			}
 		}
 		if violation == 0 {
 			return
@@ -200,6 +215,42 @@ func (items flexLine) distribute(budget float64, grow bool) {
 				a.frozen = true
 			}
 		}
+	}
+}
+
+// preciseShrink computes (basis*weights + free*basis*factor)/weights, delaying
+// division until after cancellation. The fixed precision covers the exponent
+// span of three float32-derived factors plus a slice-length sum: the smallest
+// product unit is 2^-447, and the magnitude stays below 2^460. This pass is
+// linear in item count and never changes which items are already frozen.
+func (items flexLine) preciseShrink(budget float64) {
+	const precision = 1024
+	var free, weights, basis, factor, weight, target big.Float
+	free.SetPrec(precision).SetFloat64(budget)
+	weights.SetPrec(precision)
+	weight.SetPrec(precision)
+	target.SetPrec(precision)
+	for _, a := range items {
+		if a.frozen {
+			free.Sub(&free, basis.SetFloat64(a.target))
+		} else {
+			basis.SetFloat64(a.main.basis)
+			free.Sub(&free, &basis)
+			weight.Mul(&basis, factor.SetFloat64(a.factor))
+			weights.Add(&weights, &weight)
+		}
+	}
+	for i := range items {
+		a := &items[i]
+		if a.frozen {
+			continue
+		}
+		basis.SetFloat64(a.main.basis)
+		weight.Mul(&basis, factor.SetFloat64(a.factor))
+		target.Mul(&basis, &weights)
+		target.Add(&target, weight.Mul(&weight, &free))
+		target.Quo(&target, &weights)
+		a.target, _ = target.Float64()
 	}
 }
 

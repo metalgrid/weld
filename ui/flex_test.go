@@ -164,6 +164,36 @@ var _ = Describe("Single-line flex allocation", func() {
 		Expect(placements[1].border).To(Equal(Rect{X: 10, Width: 13}))
 	})
 
+	DescribeTable("retains the weighted split for extreme uneven shrink bases", func(minimum string, reverse bool, largeWidth float32) {
+		large := flexItem{style: compileSizing("width: 1e38px; flex-shrink: 2;" + minimum)}
+		small := flexItem{style: compileSizing("width: 20px; flex-shrink: 1;")}
+		smallWidth := 100 - largeWidth
+		items := []flexItem{large, small}
+		want := []Rect{{Width: largeWidth}, {X: largeWidth, Width: smallWidth}}
+		if reverse {
+			items = []flexItem{small, large}
+			want = []Rect{{Width: smallWidth}, {X: smallWidth, Width: largeWidth}}
+		}
+		placements := flexHorizontal.allocate(compileSizing(""), Size{Width: 100}, items)
+		Expect([]Rect{placements[0].border, placements[1].border}).To(Equal(want))
+	},
+		Entry("without a minimum", "", false, float32(90)),
+		Entry("without a minimum in reverse order", "", true, float32(90)),
+		Entry("with a minimum below the true target", "min-width: 2px;", false, float32(90)),
+		Entry("with a minimum below the true target in reverse order", "min-width: 2px;", true, float32(90)),
+		Entry("with a minimum above the true target", "min-width: 95px;", false, float32(95)),
+	)
+
+	It("freezes only the smaller basis when its higher factor exhausts it", func() {
+		items := []flexItem{
+			{style: compileSizing("width: 1e38px; min-width: 2px; flex-shrink: 1;")},
+			{style: compileSizing("width: 20px; flex-shrink: 2;")},
+		}
+		placements := flexHorizontal.allocate(compileSizing(""), Size{Width: 100}, items)
+		Expect(placements[0].border).To(Equal(Rect{Width: 100}))
+		Expect(placements[1].border).To(Equal(Rect{X: 100}))
+	})
+
 	It("saturates extreme overflow coordinates without corrupting border dimensions", func() {
 		container := compileSizing("gap: 3.402823466e38px; justify-content: center; align-items: stretch;")
 		item := flexItem{style: compileSizing(`
