@@ -26,6 +26,9 @@ var (
 func TestMain(m *testing.M) {
 	// Run SDL video setup and teardown on the child's main thread, not
 	// the testing goroutine. The parent enforces a deadline on native calls.
+	if isWaylandWakeChild() {
+		waylandWakeError = checkWaylandWake()
+	}
 	if os.Getenv("WELD_GPU_TEST") == "1" {
 		switch os.Args[0] {
 		case gpuProbeChild:

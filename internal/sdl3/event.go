@@ -22,39 +22,75 @@ func (p *Platform) normalizeKey(name string) ui.Key {
 	}
 }
 
-// PollEvent returns the next platform-neutral SDL event, if one is pending.
+// EventResult describes one dequeued event without exposing native event types.
+// A zero result means the event had no effect, not that the queue was empty.
+type EventResult struct {
+	Event           ui.Event
+	Redraw          bool
+	GeometryChanged bool // Recheck the logical viewport and drawable dimensions.
+	FocusLost       bool // Cancel interactions, even when there is no IME session.
+	Wake            bool
+}
+
+// PollEvent returns the next UI event, if a native event was pending. A native
+// event with no UI mapping still returns true.
 func (p *Platform) PollEvent() (ui.Event, bool) {
+	result, ok := p.PollEventResult()
+	return result.Event, ok
+}
+
+// PollEventResult removes and processes one pending native event without waiting.
+func (p *Platform) PollEventResult() (EventResult, bool) {
 	var raw sdl.Event
-	if !sdl.PollEvent(&raw) {
-		return ui.Event{}, false
+	if !p.ownsSDL || !sdl.PollEvent(&raw) {
+		return EventResult{}, false
+	}
+	return p.processEvent(&raw), true
+}
+
+func (p *Platform) processEvent(raw *sdl.Event) EventResult {
+	typ := raw.Type()
+	if p.wakeEvent != 0 && typ == p.wakeEvent {
+		return EventResult{Wake: true}
+	}
+	if typ >= sdl.EventWindowFirst && typ <= sdl.EventWindowLast && raw.Window().WindowID != p.windowID {
+		return EventResult{}
 	}
 	intent := p.textInput.current
-	switch raw.Type() {
-	case sdl.EventWindowFocusGained, sdl.EventWindowFocusLost:
-		if raw.Window().WindowID != p.windowID {
-			return ui.Event{}, true
-		}
+	switch typ {
+	case sdl.EventWindowExposed:
+		return EventResult{Redraw: true}
+	case sdl.EventWindowResized, sdl.EventWindowPixelSizeChanged, sdl.EventWindowDisplayScaleChanged,
+		sdl.EventWindowDisplayChanged, sdl.EventWindowRestored, sdl.EventWindowMaximized, sdl.EventWindowShown:
+		return EventResult{Redraw: true, GeometryChanged: true}
+	case sdl.EventWindowMinimized, sdl.EventWindowHidden:
+		return EventResult{GeometryChanged: true}
+	case sdl.EventWindowFocusGained:
+		p.windowFocused = true
+		return EventResult{Redraw: true}
+	case sdl.EventWindowFocusLost:
 		wasFocused := p.windowFocused
-		p.windowFocused = raw.Type() == sdl.EventWindowFocusGained
-		if wasFocused && !p.windowFocused && intent.Mode == ui.TextInputText {
+		p.windowFocused = false
+		result := EventResult{Redraw: true, FocusLost: true}
+		if wasFocused && intent.Mode == ui.TextInputText {
 			// Cancel in the logical editor before the caller syncs and stops
 			// native input. The router still knows the actual focus target.
-			return ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}, true
+			result.Event = ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}
 		}
-		return ui.Event{}, true
+		return result
 	case sdl.EventTextEditing:
 		// Do not copy uncommitted password input into application events.
 		if !p.windowFocused || intent.Mode != ui.TextInputText || raw.Edit().WindowID != p.windowID {
-			return ui.Event{}, true
+			return EventResult{}
 		}
 	case sdl.EventTextInput:
 		if !p.windowFocused || intent.Mode == ui.TextInputNone || raw.Text().WindowID != p.windowID {
-			return ui.Event{}, true
+			return EventResult{}
 		}
 	}
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
-	return p.translateEvent(&raw), true
+	return EventResult{Event: p.translateEvent(raw)}
 }
 
 func (p *Platform) translateEvent(raw *sdl.Event) ui.Event {

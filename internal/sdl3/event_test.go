@@ -76,6 +76,29 @@ var _ = Describe("SDL text events", func() {
 	})
 })
 
+var _ = Describe("SDL window events", func() {
+	DescribeTable("reports only events for its own window", func(typ sdl.EventType, want EventResult) {
+		p := &Platform{windowID: 1}
+		var raw sdl.Event
+		e := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
+		e.Type, e.WindowID = typ, 2
+		Expect(p.processEvent(&raw)).To(BeZero())
+		Expect(p.windowFocused).To(BeFalse())
+		e.WindowID = p.windowID
+		Expect(p.processEvent(&raw)).To(Equal(want))
+	},
+		Entry("expose", sdl.EventWindowExposed, EventResult{Redraw: true}),
+		Entry("resize", sdl.EventWindowResized, EventResult{Redraw: true, GeometryChanged: true}),
+		Entry("pixel size", sdl.EventWindowPixelSizeChanged, EventResult{Redraw: true, GeometryChanged: true}),
+		Entry("scale", sdl.EventWindowDisplayScaleChanged, EventResult{Redraw: true, GeometryChanged: true}),
+		Entry("restore", sdl.EventWindowRestored, EventResult{Redraw: true, GeometryChanged: true}),
+		Entry("minimize", sdl.EventWindowMinimized, EventResult{GeometryChanged: true}),
+		Entry("focus gain", sdl.EventWindowFocusGained, EventResult{Redraw: true}),
+		Entry("focus loss", sdl.EventWindowFocusLost, EventResult{Redraw: true, FocusLost: true}),
+		Entry("close request", sdl.EventWindowCloseRequested, EventResult{Event: ui.Event{Type: ui.EventQuit}}),
+	)
+})
+
 var _ = Describe("Mouse wheel events", func() {
 	It("translates wheel deltas and pointer coordinates", func() {
 		platform, err := NewPlatform("wheel test", 320, 240)
