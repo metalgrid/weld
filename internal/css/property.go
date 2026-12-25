@@ -55,10 +55,8 @@ const (
 	justifyContentSyntax
 )
 
-// compileProperty interprets an already expanded declaration value. On error
-// it returns no assignments. Unknown names point at the value range because
-// this leaf does not receive a span for the name.
-func compileProperty(name string, value TokenRange) ([]assignment, error) {
+// lookupProperty checks names without requiring a value or variable scope.
+func lookupProperty(name string) (propertySlot, propertySyntax, [4]propertySlot) {
 	slot := propertySlot(propertyLowerASCII(name))
 	var syntax propertySyntax
 	var sides [4]propertySlot
@@ -90,6 +88,17 @@ func compileProperty(name string, value TokenRange) ([]assignment, error) {
 	case "justify-content":
 		syntax = justifyContentSyntax
 	default:
+		return "", 0, sides
+	}
+	return slot, syntax, sides
+}
+
+// compileProperty interprets an already expanded declaration value. On error
+// it returns no assignments. Unknown names point at the value range because
+// this leaf does not receive a span for the name.
+func compileProperty(name string, value TokenRange) ([]assignment, error) {
+	slot, syntax, sides := lookupProperty(name)
+	if slot == "" {
 		return nil, &Diagnostic{value.Span(), fmt.Sprintf("unknown property %q", name)}
 	}
 
