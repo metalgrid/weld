@@ -41,6 +41,44 @@ var _ = Describe("SDL frames", func() {
 		Expect(result.Screenshot.RGBAAt(10, 10)).To(Equal(color.RGBA{G: 255, A: 255}))
 	})
 
+	DescribeTable("composites rectangle alpha over an opaque frame without drawing outside the clip",
+		func(alpha uint8, initialMode sdl.BlendMode, want color.RGBA) {
+			if initialMode != sdl.BlendModeNone {
+				Expect(sdl.SetRenderDrawBlendMode(platform.renderer, initialMode)).To(BeTrue())
+			}
+			var mode sdl.BlendMode
+			Expect(sdl.GetRenderDrawBlendMode(platform.renderer, &mode)).To(BeTrue())
+			Expect(mode).To(Equal(initialMode))
+
+			result, err := platform.DrawFrame(ui.Color{B: 255, A: 255}, []ui.PaintCommand{{
+				Type:  ui.PaintRect,
+				Rect:  ui.Rect{X: 2, Y: 2, Width: 12, Height: 12},
+				Color: ui.Color{R: 255, A: alpha},
+				Clip:  new(ui.Rect{X: 6, Y: 6, Width: 4, Height: 4}),
+			}}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Presented).To(BeTrue())
+			Expect(result.Screenshot).NotTo(BeNil())
+			inside := result.Screenshot.RGBAAt(7, 7)
+			if alpha == 0 || alpha == 255 {
+				Expect(inside).To(Equal(want))
+			} else {
+				// SDL render drivers can round the blended RGB channels differently.
+				Expect(inside.R).To(BeNumerically("~", want.R, 1), "pixel: %v", inside)
+				Expect(inside.B).To(BeNumerically("~", want.B, 1), "pixel: %v", inside)
+				Expect(inside.G).To(Equal(want.G))
+				Expect(inside.A).To(Equal(want.A))
+			}
+			Expect(result.Screenshot.RGBAAt(3, 3)).To(Equal(color.RGBA{B: 255, A: 255}))
+			Expect(sdl.GetRenderDrawBlendMode(platform.renderer, &mode)).To(BeTrue())
+			Expect(mode).To(Equal(initialMode))
+		},
+		Entry("fully transparent", uint8(0), sdl.BlendMode(sdl.BlendModeNone), color.RGBA{B: 255, A: 255}),
+		Entry("translucent", uint8(128), sdl.BlendMode(sdl.BlendModeNone), color.RGBA{R: 128, B: 127, A: 255}),
+		Entry("opaque", uint8(255), sdl.BlendMode(sdl.BlendModeNone), color.RGBA{R: 255, A: 255}),
+		Entry("translucent with a caller blend mode", uint8(128), sdl.BlendMode(sdl.BlendModeAdd), color.RGBA{R: 128, B: 127, A: 255}),
+	)
+
 	It("presents without reading pixels unless capture was requested", func() {
 		// An empty viewport leaves nothing for SDL to read, but can still present.
 		Expect(sdl.SetRenderViewport(platform.renderer, &sdl.Rect{})).To(BeTrue())
