@@ -8,6 +8,37 @@ import (
 	"testing"
 )
 
+func TestSparseOptionalParts(t *testing.T) {
+	hosts := []SparseHost{
+		{Subject: Subject{Type: "list", ID: "one", Classes: []string{"items"}}, Allowed: StateFocus, Parts: []string{"fixed"}, OptionalParts: []string{"row", "other"}},
+		{Subject: Subject{Type: "list", ID: "two", Classes: []string{"items"}}, OptionalParts: []string{"row"}},
+	}
+	base := []Source{{"base.css", `#one::part(other) {} list::part(fixed) {}`}}
+	dark := []Source{{"dark.css", `list:focus.items::part(row), #missing::part(other) { color: #123; }`}}
+	plan, err := CompileSparse(hosts, base, nil, dark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index, ok := plan.Lookup(0, StateFocus, "row"); !ok || index < 0 {
+		t.Fatalf("focused row = %d, %t; want a registered target", index, ok)
+	}
+	if index, ok := plan.Lookup(0, 0, "fixed"); !ok || index != -1 {
+		t.Fatalf("unused fixed part = %d, %t; want a legal part without a target", index, ok)
+	}
+	for _, part := range []struct {
+		host int
+		name string
+	}{{0, "other"}, {1, "row"}} {
+		if index, ok := plan.Lookup(part.host, 0, part.name); ok || index != -1 {
+			t.Fatalf("untargeted optional part = %d, %t; want no target", index, ok)
+		}
+	}
+	parts, err := DenseFallbackParts(hosts, base, nil, dark)
+	if err != nil || !reflect.DeepEqual(parts, [][]string{{"row"}, nil}) {
+		t.Fatalf("DenseFallbackParts() = %v, %v; want only the first host's row", parts, err)
+	}
+}
+
 func TestSparseMatchesDense(t *testing.T) {
 	base := []Source{{"base.css", `
 		:root { --ink: #00f; color: #000; }
@@ -28,11 +59,11 @@ func TestSparseMatchesDense(t *testing.T) {
 	`}}
 	icon := []string{"unused", "icon"}
 	hosts := []SparseHost{
-		{Subject{Type: "button", ID: "pin", Classes: []string{"base", "extra"}}, allSparseStates, icon},
-		{Subject{Type: "button", ID: "first", Classes: []string{"base"}}, allSparseStates, icon},
-		{Subject{Type: "button", ID: "second", Classes: []string{"extra", "base", "base"}}, allSparseStates &^ StateActive, []string{"icon"}},
-		{Subject{Type: "button", ID: "first", Classes: []string{"base"}}, StateHover, icon},
-		{Subject{Type: "label"}, StateFocus, []string{"unused"}},
+		{Subject: Subject{Type: "button", ID: "pin", Classes: []string{"base", "extra"}}, Allowed: allSparseStates, Parts: icon},
+		{Subject: Subject{Type: "button", ID: "first", Classes: []string{"base"}}, Allowed: allSparseStates, Parts: icon},
+		{Subject: Subject{Type: "button", ID: "second", Classes: []string{"extra", "base", "base"}}, Allowed: allSparseStates &^ StateActive, Parts: []string{"icon"}},
+		{Subject: Subject{Type: "button", ID: "first", Classes: []string{"base"}}, Allowed: StateHover, Parts: icon},
+		{Subject: Subject{Type: "label"}, Allowed: StateFocus, Parts: []string{"unused"}},
 	}
 	plan, err := CompileSparse(hosts, base, light, dark)
 	if err != nil {
@@ -167,13 +198,13 @@ func TestSparsePreservesValidation(t *testing.T) {
 func sparseScale() ([]SparseHost, []Source) {
 	hosts := make([]SparseHost, 0, 1300)
 	for i := range 1000 {
-		hosts = append(hosts, SparseHost{Subject{Type: "button", ID: fmt.Sprintf("b%d", i)}, allSparseStates, []string{"unused"}})
+		hosts = append(hosts, SparseHost{Subject: Subject{Type: "button", ID: fmt.Sprintf("b%d", i)}, Allowed: allSparseStates, Parts: []string{"unused"}})
 	}
 	for i := range 200 {
 		hosts = append(hosts, SparseHost{Subject: Subject{Type: "label", ID: fmt.Sprintf("l%d", i)}})
 	}
 	for i := range 100 {
-		hosts = append(hosts, SparseHost{Subject{Type: "switch", ID: fmt.Sprintf("s%d", i)}, allSparseStates, []string{"track", "thumb", "unused"}})
+		hosts = append(hosts, SparseHost{Subject: Subject{Type: "switch", ID: fmt.Sprintf("s%d", i)}, Allowed: allSparseStates, Parts: []string{"track", "thumb", "unused"}})
 	}
 	return hosts, []Source{{"scale.css", `
 		button:hover { color: #00f; }
