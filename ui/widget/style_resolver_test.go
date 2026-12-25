@@ -1,6 +1,11 @@
 package widget
 
 import (
+	"reflect"
+	"testing"
+
+	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -17,6 +22,192 @@ func (e *resolverTestElement) Layout(*ui.LayoutContext, ui.Constraints) (ui.Size
 }
 func (e *resolverTestElement) Paint(*ui.PaintContext)                      {}
 func (e *resolverTestElement) HandleEvent(*ui.EventContext, ui.Event) bool { return true }
+
+func hostPaintCommands(element ui.Element) []ui.PaintCommand {
+	context := ui.NewPaintContext(ui.Point{})
+	element.Paint(context)
+	return context.Commands()
+}
+
+var _ = ginkgo.Describe("Compiled host layout", func() {
+	const key = "registered-host"
+	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+
+	ginkgo.DescribeTable("uses compiled layout and paint, then restores legacy declarations when detached",
+		func(typeName string, makeWidget func(Style) (ui.Element, *styleMetadata)) {
+			defaults := DefaultStyle()
+			defaults.FontPath = "default-font"
+			element, meta := makeWidget(defaults)
+			meta.SetStyleClasses("primary")
+			meta.SetInlineStyle("font-size: bogus")
+			badSheet, err := ui.ParseStyleSheet(`button, label { padding: bogus; }`)
+			Expect(err).NotTo(HaveOccurred())
+			context := &ui.LayoutContext{StyleSheet: badSheet, Measure: func(_, _ string, size float32) (ui.Size, error) {
+				return ui.Size{Width: size / 2, Height: size}, nil
+			}}
+			bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
+				Key: key, Type: typeName, ID: "save", Classes: []string{"primary"},
+				States: []presentation.State{presentation.Hovered | presentation.Focused},
+			}}, css.ThemeLight)
+			Expect(err).NotTo(HaveOccurred())
+			base := []css.Source{{Name: "host.css", Text: `
+				#save.primary { font-size: 20px; padding: 2px; margin: 1px 2px 3px 4px; color: #123; }
+				#save.primary:hover:focus { font-size: 24px; padding: 0; color: transparent; }
+			`}}
+			Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+			meta.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
+			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 20, Height: 28}))
+			Expect(hostPaintCommands(element)).To(ContainElement(And(
+				HaveField("Text", "Save"), HaveField("FontSize", float32(20)), HaveField("FontPath", defaults.FontPath),
+				HaveField("Color", ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}),
+				HaveField("Rect", ui.Rect{X: 6, Y: 3, Width: 10, Height: 20}),
+			)))
+
+			meta.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true})
+			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 18, Height: 28}))
+			Expect(hostPaintCommands(element)).To(ContainElement(And(
+				HaveField("Text", "Save"), HaveField("FontSize", float32(24)), HaveField("Color", ui.Color{}),
+				HaveField("Rect", ui.Rect{X: 4, Y: 1, Width: 12, Height: 24}),
+			)))
+
+			Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 24, Height: 32}))
+			Expect(hostPaintCommands(element)).To(ContainElement(And(
+				HaveField("Text", "Save"), HaveField("FontSize", defaults.FontSize), HaveField("Color", defaults.TextColor),
+			)))
+			Expect(meta.StyleMetadata()).To(Equal(ui.StyleMetadata{Type: typeName, Classes: []string{"primary"}}))
+			Expect(meta.InlineStyle()).To(Equal("font-size: bogus"))
+
+			meta.hostBinding = nil
+			Expect(element.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+			legacy, err := ui.ParseStyleSheet(`#save { font-size: 18; padding: 3; color: #456; }`)
+			Expect(err).NotTo(HaveOccurred())
+			context.StyleSheet = legacy
+			Expect(element.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+			meta.SetInlineStyle("font-size: 14")
+			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 13, Height: 20}))
+			Expect(hostPaintCommands(element)).To(ContainElement(And(
+				HaveField("Text", "Save"), HaveField("FontSize", float32(14)),
+				HaveField("Color", ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}),
+			)))
+		},
+		ginkgo.Entry("button", "button", func(style Style) (ui.Element, *styleMetadata) {
+			button := NewButton("save", "Save", style, nil)
+			return button, &button.styleMetadata
+		}),
+		ginkgo.Entry("label", "label", func(style Style) (ui.Element, *styleMetadata) {
+			label := NewLabel("save", "Save", style)
+			return label, &label.styleMetadata
+		}),
+	)
+
+	ginkgo.It("lays out and paints a choice indicator with compiled host values", func() {
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
+			Key: key, Type: "checkbox", ID: "choice", States: []presentation.State{presentation.Pressed | presentation.Disabled},
+		}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		base := []css.Source{{Name: "choice.css", Text: `
+			#choice { indicator-size: 20px; gap: 5px; padding: 0; background-color: #123; }
+			#choice:active:disabled { indicator-size: 24px; gap: 0; selection-color: transparent; border-radius: 3px; }
+		`}}
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		state := NewCheckboxState()
+		choice := NewCheckbox("choice", "On", state, DefaultStyle(), nil)
+		choice.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
+		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 10, Height: 12}, nil
+		}}
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 35, Height: 20}))
+		commands := hostPaintCommands(choice)
+		Expect(commands).To(HaveLen(2))
+		Expect(commands[0].Color).To(Equal(ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}))
+		Expect(commands[1].Rect.X).To(Equal(float32(25)))
+
+		state.SetChecked(true)
+		choice.SetStateMetadata(ui.StateMetadata{Active: true, Disabled: true})
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 34, Height: 24}))
+		commands = hostPaintCommands(choice)
+		Expect(commands).To(HaveLen(3))
+		Expect(commands[0].Type).To(Equal(ui.PaintRoundedRect))
+		Expect(commands[0].RoundedRect.Radius).To(Equal(float32(3)))
+		Expect(commands[0].Color).To(BeZero())
+		Expect(commands[1].Text).To(Equal("x"))
+		Expect(commands[2].Rect.X).To(Equal(float32(24)))
+	})
+
+	ginkgo.It("reports binding and projection failures without falling back or replacing the last paint style", func() {
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: key, Type: "button"}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		button := NewButton("save", "Save", DefaultStyle(), nil)
+		Expect(button.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+		previous := hostPaintCommands(button)
+		button.hostBinding = &hostCSSBinding{key: key}
+		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("requires presentation bindings")))
+		button.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
+		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("published CSS snapshot")))
+		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+		button.SetStateMetadata(ui.StateMetadata{Hover: true})
+		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("no registered state")))
+		button.hostBinding = &hostCSSBinding{bindings: bindings, key: "unregistered"}
+		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`"unregistered" is not registered`)))
+		button.SetStateMetadata(ui.StateMetadata{})
+		button.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
+		Expect(bindings.Reload([]css.Source{{Name: "asymmetric.css", Text: `button { padding: 1px 2px; }`}}, nil, nil)).To(Succeed())
+		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("nonuniform effective padding")))
+		Expect(hostPaintCommands(button)).To(Equal(previous))
+	})
+})
+
+func BenchmarkButtonHostLayout(b *testing.B) {
+	const rules = `button#save.primary { font-size: 20px; padding: 2px; color: #123; background-color: #456; border-radius: 3px; margin: 1px 2px 3px 4px; }`
+	sheet, err := ui.ParseStyleSheet(rules)
+	if err != nil {
+		b.Fatal(err)
+	}
+	bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
+		Key: "host", Type: "button", ID: "save", Classes: []string{"primary"},
+	}}, css.ThemeLight)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := bindings.Reload([]css.Source{{Name: "host.css", Text: rules}}, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	legacy := NewButton("save", "Save", DefaultStyle(), nil)
+	compiled := NewButton("save", "Save", DefaultStyle(), nil)
+	legacy.SetStyleClasses("primary")
+	compiled.SetStyleClasses("primary")
+	compiled.hostBinding = &hostCSSBinding{bindings: bindings, key: "host"}
+	context := &ui.LayoutContext{StyleSheet: sheet}
+	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+	want, err := legacy.Layout(context, constraints)
+	if err != nil {
+		b.Fatal(err)
+	}
+	got, err := compiled.Layout(context, constraints)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if got != want || !reflect.DeepEqual(hostPaintCommands(compiled), hostPaintCommands(legacy)) {
+		b.Fatal("compiled and legacy paths produce different geometry or commands")
+	}
+	for _, tc := range []struct {
+		name   string
+		button *Button
+	}{
+		{"LegacyStylesheet", legacy},
+		{"CompiledSnapshot", compiled},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := tc.button.Layout(context, constraints); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 var _ = ginkgo.Describe("Widget style resolution", func() {
 	ginkgo.It("resolves defaults, stylesheet rules, and inline declarations", func() {

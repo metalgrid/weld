@@ -9,10 +9,63 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
+// hostCSSBinding identifies a registered host across theme changes and reloads.
+// A nil binding leaves ordinary layout on the legacy stylesheet path.
+type hostCSSBinding struct {
+	bindings *presentation.Bindings
+	key      string
+}
+
+func (b *hostCSSBinding) snapshot(metadata ui.StateMetadata) (presentation.Binding, error) {
+	if b.bindings == nil {
+		return presentation.Binding{}, errors.New("widget: compiled host requires presentation bindings")
+	}
+	frame, ok := b.bindings.Snapshot()
+	if !ok {
+		return presentation.Binding{}, errors.New("widget: compiled host requires a published CSS snapshot")
+	}
+	var state presentation.State
+	if metadata.Hover {
+		state |= presentation.Hovered
+	}
+	if metadata.Focus {
+		state |= presentation.Focused
+	}
+	if metadata.Active {
+		state |= presentation.Pressed
+	}
+	if metadata.Disabled {
+		state |= presentation.Disabled
+	}
+	if binding, ok := frame.Lookup(b.key, state); ok {
+		return binding, nil
+	}
+	if state != 0 {
+		if _, ok := frame.Lookup(b.key, 0); ok {
+			return presentation.Binding{}, fmt.Errorf("widget: compiled host key %.32q has no registered state %#x", b.key, state)
+		}
+	}
+	return presentation.Binding{}, fmt.Errorf("widget: compiled host key %.32q is not registered (%d bytes)", b.key, len(b.key))
+}
+
 func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Element, target *Style) error {
+	if m.hostBinding != nil {
+		binding, err := m.hostBinding.snapshot(m.state)
+		if err != nil {
+			return fmt.Errorf("widget: resolve style %q: %w", element.ID(), err)
+		}
+		style, err := m.defaultStyle.withHostSlots(binding.Slots(presentation.Host))
+		if err != nil {
+			return fmt.Errorf("widget: resolve style %q: %w", element.ID(), err)
+		}
+		*target = style
+		return nil
+	}
+
 	inline := m.inline
 	if provider, ok := element.(ui.InlineStyleProvider); ok {
 		inline = provider.InlineStyle()

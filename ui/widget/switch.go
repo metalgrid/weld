@@ -58,7 +58,8 @@ type Switch struct {
 
 // switchCSSBinding can be shared by switches using the same registered identity.
 // The caller chooses that identity before layout. A bound switch uses constructor
-// defaults and compiled values, not legacy styles.
+// defaults and compiled values, not legacy styles. This private proof selects
+// only checked or unchecked; it does not combine checked with interaction metadata.
 type switchCSSBinding struct {
 	bindings *presentation.Bindings
 	key      string
@@ -129,26 +130,28 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		return ui.Size{}, errors.New("widget: switch state is required")
 	}
 	var style Style
-	if resolved != nil {
+	switch {
+	case resolved != nil:
 		var err error
 		style, err = resolved.resolvedCopy()
 		if err != nil {
 			return ui.Size{}, err
 		}
-	} else {
-		if s.compiled == nil {
-			if err := s.resolveStyle(context, s, &style); err != nil {
-				return ui.Size{}, err
-			}
-		} else {
-			host := s.compiled.snapshot(s.state.Checked()).Slots(presentation.Host)
-			style = s.defaultStyle.clone()
-			if gap, ok := host.Length("gap"); ok {
-				style.ItemGap = gap.PX
-			}
-			if indicatorSize, ok := host.Length("indicator-size"); ok {
-				style.IndicatorSize = indicatorSize.PX
-			}
+	case s.compiled != nil:
+		binding := s.compiled.snapshot(s.state.Checked())
+		var err error
+		style, err = s.defaultStyle.withHostSlots(binding.Slots(presentation.Host))
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: resolve switch style %q: %w", s.id, err)
+		}
+		// Paint reads the host label and named part colors live. Keep the
+		// constructor fallbacks so a removed slot cannot expose an old color.
+		style.TextColor = s.defaultStyle.TextColor
+		style.BackgroundColor = s.defaultStyle.BackgroundColor
+		style.SelectionColor = s.defaultStyle.SelectionColor
+	default:
+		if err := s.resolveStyle(context, s, &style); err != nil {
+			return ui.Size{}, err
 		}
 		if err := style.validate(); err != nil {
 			return ui.Size{}, err
@@ -160,16 +163,28 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		return ui.Size{}, fmt.Errorf("widget: measure switch %q: %w", s.id, err)
 	}
 	trackHeight := max(style.IndicatorSize, textSize.Height)
-	// Both parts use half the full track height as their radius, even when clipped.
-	if err := (ui.RoundedRect{Radius: trackHeight / 2}).Validate(); err != nil {
-		return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
-	}
 	track := ui.Size{Width: 2 * trackHeight, Height: trackHeight}
 	contentSize := ui.Size{
 		Width:  2*style.Padding + track.Width + style.ItemGap + textSize.Width,
 		Height: 2*style.Padding + track.Height,
-	}.Constrain(contentConstraints)
-	size := style.outerSize(contentSize).Constrain(constraints)
+	}
+	if !finiteDimension(contentSize.Width) || !finiteDimension(contentSize.Height) || !finiteDimension(textSize.Height) {
+		return ui.Size{}, fmt.Errorf("widget: switch %q geometry must be finite", s.id)
+	}
+	// An image replaces the rounded fill, but not a shadow that inherits its radius.
+	// Both parts use half the full track height as their radius, even when clipped.
+	radius := trackHeight / 2
+	if !style.hasBackgroundImage() {
+		if err := (ui.RoundedRect{Radius: radius}).Validate(); err != nil {
+			return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
+		}
+	}
+	if style.Shadow != nil && style.Shadow.Radius == 0 {
+		if err := style.shadowForPaint(radius).Validate(); err != nil {
+			return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
+		}
+	}
+	size := style.outerSize(contentSize.Constrain(contentConstraints)).Constrain(constraints)
 	insets := style.layoutInsets()
 
 	s.style = style
@@ -188,7 +203,7 @@ func (s *Switch) paintPart(context *ui.PaintContext, rect ui.Rect, color ui.Colo
 	style.paintRect(context, rect, color)
 }
 
-// Paint emits a rounded track, thumb, and label after a successful layout. The
+// Paint emits the track, thumb, and label after a successful layout. The
 // thumb position and colors reflect the external checked state. Compiled paint
 // values are live; track dimensions and label gap come from the last layout.
 func (s *Switch) Paint(context *ui.PaintContext) {

@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -35,6 +36,7 @@ type styleMetadata struct {
 	inline       string
 	defaultStyle Style
 	state        ui.StateMetadata
+	hostBinding  *hostCSSBinding
 }
 
 // StyleMetadata returns the widget's selector metadata.
@@ -128,18 +130,27 @@ func (s Style) paintBackground(context *ui.PaintContext, rect ui.Rect) {
 	s.paintRect(context, rect, s.BackgroundColor)
 }
 
+func (s Style) hasBackgroundImage() bool {
+	return s.Background != nil && s.Background.Path != ""
+}
+
+// shadowForPaint returns the shadow payload, inheriting the fill radius when unset.
+func (s Style) shadowForPaint(radius float32) ui.Shadow {
+	shadow := *s.Shadow
+	if shadow.Radius == 0 {
+		shadow.Radius = radius
+	}
+	return shadow
+}
+
 // paintRect emits the background primitives shared by surfaces and direct
 // rectangle paint paths. Nine-slice images take precedence over gradients.
 func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
 	if s.Shadow != nil {
-		shadow := *s.Shadow
-		if shadow.Radius == 0 {
-			shadow.Radius = s.BorderRadius
-		}
-		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: shadow})
+		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: s.shadowForPaint(s.BorderRadius)})
 	}
-	if s.Background != nil {
-		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: s.Background})
+	if s.hasBackgroundImage() {
+		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: new(*s.Background)})
 		return
 	}
 	if s.BorderRadius > 0 {
@@ -166,6 +177,38 @@ func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color)
 	context.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: rect, Color: color})
 }
 
+// withHostSlots overlays the compiled host fields that Style can represent.
+// Missing values retain defaults, including missing individual padding sides.
+func (s Style) withHostSlots(slots presentation.Slots) (Style, error) {
+	if color, ok := slots.Color("color"); ok {
+		s.TextColor = color
+	}
+	if color, ok := slots.Color("background-color"); ok {
+		s.BackgroundColor = color
+	}
+	if color, ok := slots.Color("selection-color"); ok {
+		s.SelectionColor = color
+	}
+	s.FontSize = slots.Pixels("font-size", s.FontSize)
+	s.ItemGap = slots.Pixels("gap", s.ItemGap)
+	s.IndicatorSize = slots.Pixels("indicator-size", s.IndicatorSize)
+	s.BorderRadius = slots.Pixels("border-radius", s.BorderRadius)
+	s.Margin = ui.Edges{
+		Top:    slots.Pixels("margin-top", s.Margin.Top),
+		Right:  slots.Pixels("margin-right", s.Margin.Right),
+		Bottom: slots.Pixels("margin-bottom", s.Margin.Bottom),
+		Left:   slots.Pixels("margin-left", s.Margin.Left),
+	}
+	padding := slots.Pixels("padding-top", s.Padding)
+	if padding != slots.Pixels("padding-right", s.Padding) ||
+		padding != slots.Pixels("padding-bottom", s.Padding) ||
+		padding != slots.Pixels("padding-left", s.Padding) {
+		return Style{}, errors.New("widget: nonuniform effective padding is not supported")
+	}
+	s.Padding = padding
+	return s.resolvedCopy()
+}
+
 // resolvedCopy prepares a complete typed style without changing its source.
 func (s Style) resolvedCopy() (Style, error) {
 	// As with declarations, a slice without an image path is not a background.
@@ -183,10 +226,15 @@ func (s Style) resolvedCopy() (Style, error) {
 
 // Typed callers do not get the legacy parser's finite-number checks.
 func (s Style) hasFiniteDimensions() bool {
-	finite := func(n float32) bool { return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0) }
-	edgesFinite := func(e ui.Edges) bool { return finite(e.Top) && finite(e.Right) && finite(e.Bottom) && finite(e.Left) }
-	return finite(s.FontSize) && finite(s.Padding) && finite(s.IndicatorSize) && finite(s.ItemGap) &&
+	edgesFinite := func(e ui.Edges) bool {
+		return finiteDimension(e.Top) && finiteDimension(e.Right) && finiteDimension(e.Bottom) && finiteDimension(e.Left)
+	}
+	return finiteDimension(s.FontSize) && finiteDimension(s.Padding) && finiteDimension(s.IndicatorSize) && finiteDimension(s.ItemGap) &&
 		edgesFinite(s.Margin) && (s.Background == nil || edgesFinite(s.Background.Slice))
+}
+
+func finiteDimension(n float32) bool {
+	return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0)
 }
 
 func (s Style) validate() error {
