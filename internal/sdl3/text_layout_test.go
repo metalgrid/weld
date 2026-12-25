@@ -6,43 +6,24 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"golang.org/x/image/font/gofont/goregular"
 )
 
-type textLayoutFixture struct{ data []byte }
-
-func (f textLayoutFixture) withFont(check func(*ttf.Font)) {
-	// Use Go defers inside a single spec node: separate Ginkgo cleanup nodes
-	// would not establish that SDL_ttf teardown is on this same OS thread.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	Expect(ttf.Init()).To(BeTrue(), "SDL_ttf: %s", sdl.GetError())
-	defer ttf.Quit()
-	stream := sdl.IOFromConstMem(f.data)
-	Expect(stream).NotTo(BeNil())
-	font := ttf.OpenFontIO(stream, true, 20)
-	Expect(font).NotTo(BeNil(), "SDL_ttf: %s", sdl.GetError())
-	defer ttf.CloseFont(font)
-	check(font)
-}
-
-func (l textLayout) expectCurrentSize(font *ttf.Font, value string) {
-	// This is the same native measurement used by Platform.MeasureText, on
-	// the very same font, without needing a window or a render text engine.
-	var w, h int32
-	Expect(ttf.GetStringSize(font, value, uint64(len(value)), &w, &h)).To(BeTrue())
-	Expect(l.width).To(Equal(w))
-	Expect(l.height).To(Equal(h))
-}
-
-var _ = Describe("Native SDL_ttf text layout proof", func() {
-	regular := textLayoutFixture{data: goregular.TTF}
-	icon := textLayoutFixture{data: icons.FontTTF}
+var _ = Describe("Platform text geometry", func() {
+	withPlatform := func(check func(*Platform)) {
+		// Use one spec node for native creation, calls and teardown, all on
+		// the same OS thread.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		p, err := NewPlatform("text geometry", 100, 50)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(p.Close()).To(Succeed()) }()
+		check(p)
+	}
 
 	requireHarfBuzz := func() {
 		ttfMajor, ttfMinor, ttfPatch := ttf.Version()
@@ -58,154 +39,185 @@ var _ = Describe("Native SDL_ttf text layout proof", func() {
 		Skip(missing)
 	}
 
-	It("measures Go Regular and maps multibyte offsets and native point hits", func() {
-		regular.withFont(func(font *ttf.Font) {
+	It("matches renderer measurement and hits multibyte cluster boundaries", func() {
+		withPlatform(func(p *Platform) {
 			const value = "AéB"
-			layout, err := probeTextLayout(font, value)
+			size, err := p.MeasureText(value, "", 20)
 			Expect(err).NotTo(HaveOccurred())
-			layout.expectCurrentSize(font, value)
-			Expect(layout.clusters).To(HaveLen(3))
+			font := p.text.fonts[fontKey{size: 20}]
+			Expect(font).NotTo(BeNil())
+			layout, err := p.ShapeText(value, "", 20)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.text.fonts).To(HaveLen(1))
+			Expect(p.text.fonts[fontKey{size: 20}]).To(BeIdenticalTo(font))
+			Expect(layout.Size).To(Equal(size))
+			Expect(layout.Clusters).To(HaveLen(3))
 			for i, offsets := range [][2]int{{0, 1}, {1, 3}, {3, 4}} {
-				c := layout.clusters[i]
-				Expect([2]int{c.start, c.end}).To(Equal(offsets))
-				Expect(c.rect.W).To(BeNumerically(">", 0))
-				Expect(c.rect.H).To(BeNumerically(">", 0))
-				Expect(layout.caretAt(c.start)).To(Equal(sdl.Rect{X: c.rect.X, Y: c.rect.Y, H: c.rect.H}))
+				c := layout.Clusters[i]
+				Expect([2]int{c.Start, c.End}).To(Equal(offsets))
+				Expect(c.Bounds.Width).To(BeNumerically(">", 0))
+				Expect(c.Bounds.Height).To(BeNumerically(">", 0))
+				Expect(layout.CaretAt(c.Start)).To(Equal(ui.Rect{X: c.Bounds.X, Y: c.Bounds.Y, Height: c.Bounds.Height}))
 			}
-			for _, offset := range []int{-1, 2, len(value) + 1} {
-				Expect(layout.caretAt(offset)).Error().To(MatchError(ContainSubstring("not a layout cluster boundary")))
-			}
-			end, err := layout.caretAt(len(value))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(end.W).To(BeZero())
-			Expect(end.X).To(BeNumerically(">", layout.clusters[2].rect.X))
-			middle := layout.clusters[1].rect
-			y := middle.Y + middle.H/2
-			layout, err = probeTextLayout(font, value,
-				sdl.Point{X: -1, Y: y},
-				sdl.Point{X: middle.X + middle.W/4, Y: y},
-				sdl.Point{X: middle.X + 3*middle.W/4, Y: y},
-				sdl.Point{X: end.X, Y: y},
-				sdl.Point{X: end.X + 50, Y: y},
-			)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(layout.hits).To(Equal([]int{0, 1, 3, 4, 4}))
+			Expect(layout.CaretAt(2)).Error().To(MatchError(ContainSubstring("not a shaping cluster boundary")))
+			middle, right := layout.Clusters[1].Bounds.X, layout.Clusters[2].Bounds.X
+			Expect(layout.HitTest(middle + (right-middle)/4)).To(Equal(1))
+			Expect(layout.HitTest(right - (right-middle)/4)).To(Equal(3))
+			Expect(layout.HitTest(-50)).To(BeZero())
+			Expect(layout.HitTest(layout.EndCaret.X)).To(Equal(len(value)))
 		})
 	})
 
-	It("observes HarfBuzz and keeps a decomposed Go Regular sample in one shaping cluster", func() {
-		requireHarfBuzz()
-		regular.withFont(func(font *ttf.Font) {
+	It("keeps a decomposed Go Regular sample in one native shaping cluster", func() {
+		withPlatform(func(p *Platform) {
 			const value = "e\u0301x"
-			layout, err := probeTextLayout(font, value)
+			layout, err := p.ShapeText(value, "", 20)
 			Expect(err).NotTo(HaveOccurred())
-			layout.expectCurrentSize(font, value)
-			Expect(layout.clusters).To(HaveLen(2))
-			first := layout.clusters[0]
-			Expect(first.start).To(Equal(0))
-			Expect(first.end).To(Equal(len("e\u0301")))
-			Expect(layout.clusters[1].start).To(Equal(first.end))
-			Expect(layout.caretAt(1)).Error().To(MatchError(ContainSubstring("not a layout cluster boundary")))
-			Expect(layout.caretAt(2)).Error().To(MatchError(ContainSubstring("not a layout cluster boundary")))
-			layout, err = probeTextLayout(font, value, sdl.Point{X: first.rect.X + first.rect.W - 1, Y: first.rect.H / 2})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(layout.hits).To(Equal([]int{first.end}))
-		})
-	})
-
-	It("matches the native endpoint for trailing spaces independently of measured width", func() {
-		regular.withFont(func(font *ttf.Font) {
-			const value = "A  "
-			text := ttf.CreateText(nil, font, value, uint64(len(value)))
-			Expect(text).NotTo(BeNil())
-			defer ttf.DestroyText(text)
-			var nativeEnd ttf.SubString
-			Expect(ttf.GetTextSubString(text, int32(len(value)), &nativeEnd)).To(BeTrue())
-
-			layout, err := probeTextLayout(font, value)
-			Expect(err).NotTo(HaveOccurred())
-			layout.expectCurrentSize(font, value)
-			Expect(layout.caretAt(len(value))).To(Equal(nativeEnd.Rect))
-			layout, err = probeTextLayout(font, value, sdl.Point{
-				X: max(nativeEnd.Rect.X, layout.width) + 10,
-				Y: nativeEnd.Rect.Y + nativeEnd.Rect.H/2,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(layout.hits).To(Equal([]int{len(value)}))
-		})
-	})
-
-	It("preserves embedded icon geometry after repeated native text teardown", func() {
-		var snapshot textLayout
-		icon.withFont(func(font *ttf.Font) {
-			value := string([]rune{icons.IconClose, icons.IconSearch})
-			var err error
-			snapshot, err = probeTextLayout(font, value)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(snapshot.clusters).To(HaveLen(2))
-			Expect(snapshot.clusters[1].start).To(Equal(len(string(icons.IconClose))))
-			Expect(snapshot.clusters[1].end).To(Equal(len(value)))
-			Expect(snapshot.clusters[1].rect.W).To(BeNumerically(">", 0))
-			for range 100 {
-				layout, err := probeTextLayout(font, value)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(layout).To(Equal(snapshot))
+			requireHarfBuzz()
+			Expect(p.MeasureText(value, "", 20)).To(Equal(layout.Size))
+			Expect(layout.Clusters).To(HaveLen(2))
+			first := layout.Clusters[0]
+			Expect(first.Start).To(Equal(0))
+			Expect(first.End).To(Equal(len("e\u0301")))
+			Expect(layout.Clusters[1].Start).To(Equal(first.End))
+			for _, interior := range []int{1, 2} {
+				Expect(layout.CaretAt(interior)).Error().To(MatchError(ContainSubstring("not a shaping cluster boundary")))
 			}
-			snapshot.expectCurrentSize(font, value)
+			Expect(layout.HitTest(first.Bounds.X + first.Bounds.Width - 1)).To(Equal(first.End))
 		})
-		// Caret queries need neither a native text object nor a live font.
-		Expect(snapshot.caretAt(snapshot.byteLen)).To(Equal(snapshot.endCaret))
 	})
 
-	It("reports empty native text without substituting the legacy font height", func() {
-		regular.withFont(func(font *ttf.Font) {
-			layout, err := probeTextLayout(font, "", sdl.Point{X: 20, Y: -5})
+	It("does not invent a caret inside a native ligature", func() {
+		// These fonts are optional. The Go Regular fixture has no GSUB table,
+		// while DejaVu Sans shapes ffi into one cluster using HarfBuzz.
+		var path string
+		for _, candidate := range []string{
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+		} {
+			if _, err := os.Stat(candidate); err == nil {
+				path = candidate
+				break
+			}
+		}
+		if path == "" {
+			Skip("optional DejaVu Sans font not installed")
+		}
+		withPlatform(func(p *Platform) {
+			const value = "ffi"
+			layout, err := p.ShapeText(value, path, 20)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(layout.width).To(BeZero())
-			Expect(layout.height).To(BeZero())
-			Expect(layout.clusters).To(BeEmpty())
-			Expect(layout.caretAt(0)).To(Equal(sdl.Rect{}))
-			Expect(layout.hits).To(Equal([]int{0}))
-			var w, h int32
-			Expect(ttf.GetStringSize(font, "", 0, &w, &h)).To(BeTrue())
-			Expect(w).To(Equal(layout.width))
-			Expect(h).To(BeNumerically(">", layout.height))
+			requireHarfBuzz()
+			Expect(p.MeasureText(value, path, 20)).To(Equal(layout.Size))
+			Expect(layout.Clusters).To(HaveLen(1))
+			Expect(layout.Clusters[0].Start).To(BeZero())
+			Expect(layout.Clusters[0].End).To(Equal(len(value)))
+			for _, interior := range []int{1, 2} {
+				Expect(layout.CaretAt(interior)).Error().To(MatchError(ContainSubstring("not a shaping cluster boundary")))
+			}
+			Expect(layout.HitTest(layout.EndCaret.X)).To(Equal(len(value)))
 		})
 	})
 
-	It("terminates traversal at the byte limit", func() {
-		regular.withFont(func(font *ttf.Font) {
+	It("uses the native endpoint for trailing spaces independently of measured width", func() {
+		withPlatform(func(p *Platform) {
+			for _, value := range []string{"A  ", "   "} {
+				layout, err := p.ShapeText(value, "", 20)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(p.MeasureText(value, "", 20)).To(Equal(layout.Size))
+				font := p.text.fonts[fontKey{size: 20}]
+				text := ttf.CreateText(nil, font, value, uint64(len(value)))
+				Expect(text).NotTo(BeNil())
+				defer ttf.DestroyText(text)
+				var end ttf.SubString
+				Expect(ttf.GetTextSubString(text, int32(len(value)), &end)).To(BeTrue())
+				Expect(layout.CaretAt(len(value))).To(Equal(layoutRect(end.Rect)))
+				Expect(layout.HitTest(layout.EndCaret.X + 10)).To(Equal(len(value)))
+			}
+		})
+	})
+
+	It("keeps icon geometry after repeated native text teardown and platform close", func() {
+		const size = 20
+		value := string([]rune{icons.IconClose, icons.IconSearch})
+		var snapshot ui.TextGeometry
+		withPlatform(func(p *Platform) {
+			var err error
+			snapshot, err = p.ShapeText(value, icons.FontIdentifier, size)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(snapshot.Clusters).To(HaveLen(2))
+			Expect(snapshot.Clusters[1].Start).To(Equal(len(string(icons.IconClose))))
+			Expect(snapshot.Clusters[1].End).To(Equal(len(value)))
+			Expect(snapshot.Clusters[1].Bounds.Width).To(BeNumerically(">", 0))
+			for range 100 {
+				Expect(p.ShapeText(value, icons.FontIdentifier, size)).To(Equal(snapshot))
+			}
+			Expect(p.MeasureText(value, icons.FontIdentifier, size)).To(Equal(snapshot.Size))
+			Expect(p.Close()).To(Succeed())
+			Expect(p.ShapeText(value, icons.FontIdentifier, size)).Error().To(MatchError("sdl3: Platform is closed"))
+		})
+		Expect(snapshot.CaretAt(len(value))).To(Equal(snapshot.EndCaret))
+		Expect(snapshot.HitTest(snapshot.EndCaret.X)).To(Equal(len(value)))
+	})
+
+	It("retains the measured line height and one caret for empty text", func() {
+		withPlatform(func(p *Platform) {
+			layout, err := p.ShapeText("", "", 20)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.MeasureText("", "", 20)).To(Equal(layout.Size))
+			Expect(layout.Size.Width).To(BeZero())
+			Expect(layout.Size.Height).To(BeNumerically(">", 0))
+			Expect(layout.Clusters).To(BeEmpty())
+			Expect(layout.CaretAt(0)).To(Equal(ui.Rect{Height: layout.Size.Height}))
+			Expect(layout.HitTest(20)).To(BeZero())
+		})
+	})
+
+	It("terminates traversal at the renderer byte limit", func() {
+		withPlatform(func(p *Platform) {
 			value := strings.Repeat("a", maxTextLayoutBytes)
-			layout, err := probeTextLayout(font, value)
+			layout, err := p.ShapeText(value, "", 20)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(layout.clusters).To(HaveLen(maxTextLayoutBytes))
-			Expect(layout.clusters[maxTextLayoutBytes-1].end).To(Equal(len(value)))
-			layout.expectCurrentSize(font, value)
+			Expect(layout.Clusters).To(HaveLen(maxTextLayoutBytes))
+			Expect(layout.Clusters[maxTextLayoutBytes-1].End).To(Equal(len(value)))
+			Expect(p.MeasureText(value, "", 20)).To(Equal(layout.Size))
 		})
 	})
 
-	It("rejects a missing font", func() {
-		Expect(probeTextLayout(nil, "a")).Error().To(MatchError(ContainSubstring("requires a font")))
-	})
-
-	It("rejects a non-LTR font direction without changing it", func() {
-		requireHarfBuzz()
-		regular.withFont(func(font *ttf.Font) {
+	It("rejects a non-LTR cached font direction without changing it", func() {
+		withPlatform(func(p *Platform) {
+			_, err := p.MeasureText("a", "", 20)
+			Expect(err).NotTo(HaveOccurred())
+			requireHarfBuzz()
+			font := p.text.fonts[fontKey{size: 20}]
 			Expect(ttf.SetFontDirection(font, ttf.DirectionRtl)).To(BeTrue())
-			Expect(probeTextLayout(font, "a")).Error().To(MatchError(ContainSubstring("font direction")))
+			Expect(p.ShapeText("a", "", 20)).Error().To(MatchError(ContainSubstring("font direction")))
 			Expect(ttf.GetFontDirection(font)).To(Equal(ttf.DirectionRtl))
 		})
 	})
 
-	It("rejects points outside the safe native search range", func() {
-		regular.withFont(func(font *ttf.Font) {
-			Expect(probeTextLayout(font, "a", sdl.Point{Y: -maxTextLayoutPixels - 1})).Error().To(MatchError(ContainSubstring("pixel range")))
+	It("still measures and draws scripts outside the geometry repertoire", func() {
+		withPlatform(func(p *Platform) {
+			const value = "κόσμος"
+			Expect(p.ShapeText(value, "", 20)).Error().To(MatchError(ui.ErrTextShapeUnsupported))
+			size, err := p.MeasureText(value, "", 20)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(size.Width).To(BeNumerically(">", 0))
+			_, err = p.DrawFrame(ui.Color{A: 255}, []ui.PaintCommand{{
+				Type: ui.PaintText, Text: value, FontSize: 20, Color: ui.Color{R: 255, A: 255},
+			}}, false)
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 
 	DescribeTable("rejects unsupported input before creating native text", func(value, message string) {
-		regular.withFont(func(font *ttf.Font) {
-			Expect(probeTextLayout(font, value)).Error().To(MatchError(ContainSubstring(message)))
+		withPlatform(func(p *Platform) {
+			layout, err := p.ShapeText(value, "", 20)
+			Expect(err).To(MatchError(ui.ErrTextShapeUnsupported))
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(layout).To(BeZero())
+			Expect(p.text).To(BeNil())
 		})
 	},
 		Entry("invalid UTF-8", "a\xff", "valid UTF-8"),
