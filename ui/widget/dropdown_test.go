@@ -228,6 +228,47 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(state.SearchText()).To(Equal("Al"))
 	})
 
+	ginkgo.DescribeTable("returns search focus to the dropdown on keyboard close",
+		func(key ui.Key, selected int) {
+			state := NewDropdownState()
+			dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), nil, true)
+			input := dropdown.SearchInput()
+			var router ui.Router
+			Expect(router.Register(dropdown)).To(Succeed())
+			Expect(router.Register(input)).To(Succeed())
+			Expect(router.Focus(dropdown.ID())).To(Succeed())
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+			Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: input.ID()})).To(BeTrue())
+			Expect(router.Focused()).To(Equal(input.ID()))
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: key})).To(BeTrue())
+			Expect(state.Open()).To(BeFalse())
+			Expect(state.Selected()).To(Equal(selected))
+			Expect(router.Focused()).To(Equal(dropdown.ID()))
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+			Expect(state.Open()).To(BeTrue())
+		},
+		ginkgo.Entry("Escape", ui.Key("Escape"), -1),
+		ginkgo.Entry("selection with Enter", ui.Key("Enter"), 0),
+	)
+
+	ginkgo.It("does not return focus to a dropdown disabled by its selection callback", func() {
+		var router ui.Router
+		state := NewDropdownState()
+		dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), func(int) {
+			Expect(router.SetDisabled("search", true)).To(Succeed())
+		}, true)
+		input := dropdown.SearchInput()
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(router.Focus(input.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(state.Open()).To(BeFalse())
+		Expect(router.Focused()).NotTo(Equal(dropdown.ID()))
+		Expect(router.TextInput()).To(BeZero())
+	})
+
 	ginkgo.It("ignores preedit in both the open dropdown and its focused search field", func() {
 		state := NewDropdownState()
 		state.SetOpen(true)

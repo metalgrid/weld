@@ -519,18 +519,20 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		return false
 	}
 	switch event.Key {
-	case "Escape":
-		d.closeMenu()
-		return true
 	case "ArrowDown":
 		d.moveActive(1)
 		return true
 	case "ArrowUp":
 		d.moveActive(-1)
 		return true
-	case "Enter", " ", "Space":
-		if index := d.state.activeIndex(); index >= 0 {
+	case "Escape", "Enter", " ", "Space":
+		if event.Key == "Escape" {
+			d.closeMenu()
+		} else if index := d.state.activeIndex(); index >= 0 {
 			d.selectOption(index)
+		}
+		if !d.state.Open() && d.input != nil && d.input.StateMetadata().Focus && !context.IsDisabled(d) {
+			_ = context.Focus(d.id)
 		}
 		return true
 	case "Backspace":
