@@ -28,6 +28,25 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 	if !sdl.PollEvent(&raw) {
 		return ui.Event{}, false
 	}
+	intent := p.textInput.current
+	switch raw.Type() {
+	case sdl.EventWindowFocusGained, sdl.EventWindowFocusLost:
+		if raw.Window().WindowID == p.windowID {
+			p.windowFocused = raw.Type() == sdl.EventWindowFocusGained
+		}
+		return ui.Event{}, true
+	case sdl.EventTextEditing:
+		// Do not copy uncommitted password input into application events.
+		if !p.windowFocused || intent.Mode != ui.TextInputText || raw.Edit().WindowID != p.windowID {
+			return ui.Event{}, true
+		}
+	case sdl.EventTextInput:
+		if !p.windowFocused || intent.Mode == ui.TextInputNone || raw.Text().WindowID != p.windowID {
+			return ui.Event{}, true
+		}
+	}
+	// The native session owner can span multiple UI focus targets.
+	// Leave targeting to the router, as with other keyboard events.
 	return p.translateEvent(&raw), true
 }
 
