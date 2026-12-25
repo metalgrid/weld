@@ -331,7 +331,7 @@ func (d *Dropdown) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 }
 
 // LayoutResolved lays out the dropdown with a complete style for this call.
-// It bypasses legacy declarations for both the dropdown and its search field,
+// It bypasses the file theme for both the dropdown and its search field,
 // without changing their defaults. The margin applies only to the dropdown.
 func (d *Dropdown) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return d.layout(context, constraints, &style)
@@ -344,7 +344,7 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 	d.clearInactivePreedit()
 	var optionColors, searchColors partColors
 	if resolved == nil {
-		binding, err := d.resolveStyleWithParts(context, d, &d.style)
+		binding, err := d.resolveStyleWithParts(d, &d.style)
 		if err != nil {
 			return ui.Size{}, err
 		}
@@ -458,7 +458,7 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		if resolved == nil && d.hostBinding == nil {
 			_, err = d.input.Layout(inputContext, inputConstraints)
 		} else {
-			// Use the style that sized the search field, not its legacy declarations.
+			// Use the same style that sized the search field.
 			inputStyle := d.style
 			inputStyle.Margin = ui.Edges{}
 			_, err = d.input.LayoutResolved(inputContext, inputConstraints, inputStyle)

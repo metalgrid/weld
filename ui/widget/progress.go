@@ -60,23 +60,23 @@ func (p *ProgressBar) ID() ui.ID {
 // Layout validates the progress bar and caches its paintable content size.
 // The default bar is 120 units wide; layout constraints can reduce or enlarge
 // that size within their stated bounds.
-func (p *ProgressBar) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return p.layout(context, constraints, nil)
+func (p *ProgressBar) Layout(_ *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return p.layout(constraints, nil)
 }
 
-// LayoutResolved lays out the progress bar with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
-func (p *ProgressBar) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return p.layout(context, constraints, &style)
+// LayoutResolved lays out the progress bar with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
+func (p *ProgressBar) LayoutResolved(_ *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return p.layout(constraints, &style)
 }
 
-func (p *ProgressBar) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if err := p.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
 	var trackColors, rangeColors partColors
 	if resolved == nil {
-		binding, err := p.resolveStyleWithParts(context, p, &p.style)
+		binding, err := p.resolveStyleWithParts(p, &p.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

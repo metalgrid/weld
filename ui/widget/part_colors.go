@@ -19,9 +19,10 @@ func newPartColors(binding presentation.Binding, name string) partColors {
 	return partColors{text: text, fill: fill, hasText: hasText, hasFill: hasFill}
 }
 
-func (m *styleMetadata) resolveStyleWithParts(context *ui.LayoutContext, element ui.Element, target *Style) (presentation.Binding, error) {
+func (m *styleMetadata) resolveStyleWithParts(element ui.Element, target *Style) (presentation.Binding, error) {
 	if m.hostBinding == nil {
-		return presentation.Binding{}, m.resolveStyle(element, target)
+		*target = m.defaultStyle.clone()
+		return presentation.Binding{}, nil
 	}
 	style, binding, err := m.resolveHostAndParts(element, false)
 	if err != nil {

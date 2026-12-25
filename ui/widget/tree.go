@@ -172,8 +172,8 @@ func (t *Tree) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui
 	return t.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the tree with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
+// LayoutResolved lays out the tree with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
 func (t *Tree) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return t.layout(context, constraints, &style)
 }
@@ -186,7 +186,7 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = t.resolveStyleWithParts(context, t, &t.style)
+		binding, err = t.resolveStyleWithParts(t, &t.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

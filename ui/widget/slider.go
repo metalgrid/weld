@@ -139,17 +139,17 @@ func (s *Slider) setValue(value float32) {
 
 // Layout validates state, range, and style before caching the geometry used
 // for painting and pointer conversion.
-func (s *Slider) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return s.layout(context, constraints, nil)
+func (s *Slider) Layout(_ *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return s.layout(constraints, nil)
 }
 
-// LayoutResolved lays out the slider with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
-func (s *Slider) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return s.layout(context, constraints, &style)
+// LayoutResolved lays out the slider with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
+func (s *Slider) LayoutResolved(_ *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return s.layout(constraints, &style)
 }
 
-func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (s *Slider) layout(constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if s.state == nil {
 		return ui.Size{}, errors.New("widget: slider state is required")
 	}
@@ -158,7 +158,7 @@ func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	}
 	var trackColors, rangeColors, thumbColors partColors
 	if resolved == nil {
-		binding, err := s.resolveStyleWithParts(context, s, &s.style)
+		binding, err := s.resolveStyleWithParts(s, &s.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

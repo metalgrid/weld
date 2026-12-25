@@ -79,8 +79,8 @@ func (t *DataTable) Layout(context *ui.LayoutContext, constraints ui.Constraints
 	return t.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the data table with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
+// LayoutResolved lays out the data table with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
 func (t *DataTable) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return t.layout(context, constraints, &style)
 }
@@ -92,7 +92,7 @@ func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = t.resolveStyleWithParts(context, t, &t.style)
+		binding, err = t.resolveStyleWithParts(t, &t.style)
 		if err != nil {
 			return ui.Size{}, err
 		}
