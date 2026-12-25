@@ -87,6 +87,9 @@ func shapeTextPixels(font *ttf.Font, value string) (ui.TextGeometry, error) {
 		if !ttf.GetStringSize(font, "", 0, &w, &h) {
 			return ui.TextGeometry{}, fmt.Errorf("sdl3: measure empty layout text: %s", sdl.GetError())
 		}
+		if h < 0 || h > maxTextLayoutPixels {
+			return ui.TextGeometry{}, fmt.Errorf("sdl3: text layout size is outside the supported pixel range: %w", ui.ErrTextShapeUnsupported)
+		}
 		return ui.TextGeometry{Size: ui.Size{Height: float32(h)}, EndCaret: ui.Rect{Height: float32(h)}}, nil
 	}
 	text := ttf.CreateText(nil, font, value, uint64(len(value)))
