@@ -2,6 +2,7 @@ package sdl3
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 
@@ -43,6 +44,20 @@ var _ = Describe("Native SDL_ttf text layout proof", func() {
 	regular := textLayoutFixture{data: goregular.TTF}
 	icon := textLayoutFixture{data: icons.FontTTF}
 
+	requireHarfBuzz := func() {
+		ttfMajor, ttfMinor, ttfPatch := ttf.Version()
+		hbMajor, hbMinor, hbPatch := ttf.GetHarfBuzzVersion()
+		fmt.Fprintf(GinkgoWriter, "SDL_ttf %d.%d.%d; HarfBuzz %d.%d.%d\n", ttfMajor, ttfMinor, ttfPatch, hbMajor, hbMinor, hbPatch)
+		if hbMajor != 0 || hbMinor != 0 || hbPatch != 0 {
+			return
+		}
+		const missing = "SDL_ttf reports no HarfBuzz support (0.0.0)"
+		if os.Getenv("WELD_REQUIRE_HARFBUZZ") == "1" {
+			Fail(missing + " with WELD_REQUIRE_HARFBUZZ=1")
+		}
+		Skip(missing)
+	}
+
 	It("measures Go Regular and maps multibyte offsets and native point hits", func() {
 		regular.withFont(func(font *ttf.Font) {
 			const value = "AéB"
@@ -79,11 +94,8 @@ var _ = Describe("Native SDL_ttf text layout proof", func() {
 	})
 
 	It("observes HarfBuzz and keeps a decomposed Go Regular sample in one shaping cluster", func() {
+		requireHarfBuzz()
 		regular.withFont(func(font *ttf.Font) {
-			ttfMajor, ttfMinor, ttfPatch := ttf.Version()
-			hbMajor, hbMinor, hbPatch := ttf.GetHarfBuzzVersion()
-			fmt.Fprintf(GinkgoWriter, "SDL_ttf %d.%d.%d; HarfBuzz %d.%d.%d\n", ttfMajor, ttfMinor, ttfPatch, hbMajor, hbMinor, hbPatch)
-			Expect(hbMajor).To(BeNumerically(">", 0), "this spec must exercise a HarfBuzz-enabled build")
 			const value = "e\u0301x"
 			layout, err := probeTextLayout(font, value)
 			Expect(err).NotTo(HaveOccurred())
@@ -101,16 +113,23 @@ var _ = Describe("Native SDL_ttf text layout proof", func() {
 		})
 	})
 
-	It("uses the native endpoint rather than measured width for trailing spaces", func() {
+	It("matches the native endpoint for trailing spaces independently of measured width", func() {
 		regular.withFont(func(font *ttf.Font) {
 			const value = "A  "
+			text := ttf.CreateText(nil, font, value, uint64(len(value)))
+			Expect(text).NotTo(BeNil())
+			defer ttf.DestroyText(text)
+			var nativeEnd ttf.SubString
+			Expect(ttf.GetTextSubString(text, int32(len(value)), &nativeEnd)).To(BeTrue())
+
 			layout, err := probeTextLayout(font, value)
 			Expect(err).NotTo(HaveOccurred())
 			layout.expectCurrentSize(font, value)
-			end, err := layout.caretAt(len(value))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(end.X).To(BeNumerically("<", layout.width))
-			layout, err = probeTextLayout(font, value, sdl.Point{X: layout.width + 10, Y: layout.height / 2})
+			Expect(layout.caretAt(len(value))).To(Equal(nativeEnd.Rect))
+			layout, err = probeTextLayout(font, value, sdl.Point{
+				X: max(nativeEnd.Rect.X, layout.width) + 10,
+				Y: nativeEnd.Rect.Y + nativeEnd.Rect.H/2,
+			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(layout.hits).To(Equal([]int{len(value)}))
 		})
@@ -170,6 +189,7 @@ var _ = Describe("Native SDL_ttf text layout proof", func() {
 	})
 
 	It("rejects a non-LTR font direction without changing it", func() {
+		requireHarfBuzz()
 		regular.withFont(func(font *ttf.Font) {
 			Expect(ttf.SetFontDirection(font, ttf.DirectionRtl)).To(BeTrue())
 			Expect(probeTextLayout(font, "a")).Error().To(MatchError(ContainSubstring("font direction")))
