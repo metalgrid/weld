@@ -269,10 +269,33 @@ func (d *demo) dropdownsPanel(style widget.Style) ui.Element {
 	plain := widget.NewDropdown(ui.ID("plain-dropdown"), []string{"Alpha", "Beta"}, d.plainDropdownState, style, nil)
 	searchLabel := widget.NewLabel(ui.ID("searchable-dropdown-label"), "Dropdown with search", style)
 	searchable := widget.NewDropdown(ui.ID("searchable-dropdown"), []string{"Alpha", "Beta", "Alpine"}, d.searchableDropdownState, style, nil, true)
-	panel := ui.NewColumn(ui.ID("dropdowns-panel"), themeSwitch, plainLabel, plain, searchLabel, searchable)
+	const panelID ui.ID = "dropdowns-panel"
+	stacked := ui.NewColumn(panelID, themeSwitch, plainLabel, plain, searchLabel, searchable)
+	compact := ui.NewGrid(panelID, 1, 2,
+		ui.GridCell{Column: 0, Element: ui.NewColumn("plain-dropdown-column", themeSwitch, plainLabel, plain)},
+		ui.GridCell{Column: 1, Element: ui.NewColumn("searchable-dropdown-column", searchLabel, searchable)},
+	)
+	panel := &dropdownsLayout{Element: stacked, stacked: stacked, compact: compact}
 	d.addThemedElements(themeSwitch, plainLabel, plain, searchLabel, searchable)
 	d.elements = append(d.elements, searchable.SearchInput(), panel)
 	return panel
+}
+
+// Both layouts share the same controls and routing ID. Paint and hit testing
+// use the layout chosen for the current tab content area.
+type dropdownsLayout struct {
+	ui.Element
+	stacked, compact ui.Element
+}
+
+func (p *dropdownsLayout) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	p.Element = p.stacked
+	// At short heights a single column leaves too little room for the search
+	// menu. Use two columns when there is room for both labels.
+	if constraints.Max.Height < 400 && constraints.Max.Width >= 480 {
+		p.Element = p.compact
+	}
+	return p.Element.Layout(context, constraints)
 }
 
 func (d *demo) galleryPanel(style widget.Style) ui.Element {
