@@ -18,9 +18,13 @@ import (
 type hostCSSBinding struct {
 	bindings *presentation.Bindings
 	key      string
+
+	// A Switch can paint live only after this attachment has laid out a pair.
+	paintInteraction presentation.State
+	paintReady       bool
 }
 
-func newHostCSSBinding(bindings *presentation.Bindings, key string) (*hostCSSBinding, error) {
+func newHostCSSBinding(bindings *presentation.Bindings, key, typeName string) (*hostCSSBinding, error) {
 	if bindings == nil {
 		return nil, errors.New("widget: compiled host requires presentation bindings")
 	}
@@ -28,15 +32,29 @@ func newHostCSSBinding(bindings *presentation.Bindings, key string) (*hostCSSBin
 	if !ok {
 		return nil, errors.New("widget: compiled host requires a published CSS snapshot")
 	}
-	if _, ok := frame.Lookup(key, 0); !ok {
+	host, ok := frame.Lookup(key, 0)
+	if !ok {
 		return nil, fmt.Errorf("widget: compiled host key %.32q is not registered (%d bytes)", key, len(key))
 	}
-	return &hostCSSBinding{bindings: bindings, key: strings.Clone(key)}, nil
+	binding := hostCSSBinding{bindings: bindings, key: key}
+	if typeName == "switch" {
+		if _, err := binding.lookup(frame, presentation.Checked); err != nil {
+			return nil, err
+		}
+		// Named parts are shared by all states of a registered subject.
+		for _, part := range [...]string{"track", "thumb"} {
+			if _, ok := host.PartSlots(part); !ok {
+				return nil, fmt.Errorf("widget: compiled switch key %.32q is missing part %q", key, part)
+			}
+		}
+	}
+	binding.key = strings.Clone(key)
+	return &binding, nil
 }
 
 // attachHostCSS replaces the attachment only after validating the new host.
 func (m *styleMetadata) attachHostCSS(bindings *presentation.Bindings, key string) error {
-	binding, err := newHostCSSBinding(bindings, key)
+	binding, err := newHostCSSBinding(bindings, key, m.typeName)
 	if err != nil {
 		return err
 	}
@@ -73,6 +91,13 @@ func (m *styleMetadata) interactionState() presentation.State {
 		state |= presentation.Disabled
 	}
 	return state
+}
+
+func checkedState(checked bool) presentation.State {
+	if checked {
+		return presentation.Checked
+	}
+	return 0
 }
 
 func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Element, target *Style) error {
