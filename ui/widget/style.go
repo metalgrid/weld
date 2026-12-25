@@ -36,6 +36,7 @@ type styleMetadata struct {
 	inline       string
 	defaultStyle Style
 	state        ui.StateMetadata
+	hostBinding  *hostCSSBinding
 }
 
 // StyleMetadata returns the widget's selector metadata.
