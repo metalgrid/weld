@@ -1,10 +1,12 @@
 // Package presentation binds a finite set of control styles to compiled CSS
-// and paint values. Callers own control behavior, class names and theme paths.
+// and paint values. Callers own control behavior, selector identity and theme paths.
 package presentation
 
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -26,7 +28,7 @@ const (
 	allStates = Hovered | Focused | Pressed | Checked | Disabled | Selected
 )
 
-// Part identifies the host or a named part of the host.
+// Part identifies the host or one of its built-in parts.
 type Part uint8
 
 const (
@@ -51,62 +53,183 @@ type ClassSpec struct {
 	States []State
 }
 
-type key struct {
-	class string
+// SubjectSpec registers one widget identity. Key identifies it to Frame.Lookup
+// and is not a CSS selector. Keys and CSS identities must both be unique.
+// State zero and the built-in parts are implicit; States lists additional
+// nonzero combinations and Parts adds distinct, nonempty named parts.
+type SubjectSpec struct {
+	Key     string
+	Type    string
+	ID      string
+	Classes []string
+	States  []State
+	Parts   []string
+}
+
+type lookupKey struct {
+	name  string
 	state State
 }
 
+type target struct {
+	first int            // CSS index of the host; its parts immediately follow.
+	parts map[string]int // Additional named part offsets, shared across states.
+}
+
+type catalog struct {
+	indices map[lookupKey]int
+	hosts   []target
+}
+
 // Bindings owns the fixed registry and publishes complete prepared palettes.
-// Use New to construct it and do not copy it after first use.
+// Construct it with New or NewSubjects and do not copy it after first use.
 type Bindings struct {
 	registry *css.Registry
-	indices  map[key]int
+	catalog  *catalog
 	initial  css.Theme
 	writers  sync.Mutex
 	current  atomic.Pointer[publication]
 }
 
-// New fixes the class and state registry without retaining the caller's specs.
+// New registers each class as both the lookup key and the only CSS class.
 // The first successful reload makes a frame available.
 func New(specs []ClassSpec, initial css.Theme) (*Bindings, error) {
-	if initial != css.ThemeLight && initial != css.ThemeDark {
-		return nil, fmt.Errorf("presentation: invalid theme %d", initial)
+	if len(specs) > (css.MaxSubjects-1)/int(partCount) {
+		return nil, subjectLimitError()
 	}
-	b := &Bindings{indices: make(map[key]int), initial: initial}
-	subjects := []css.Subject{{Root: true}}
-	for _, spec := range specs {
+	subjects := make([]SubjectSpec, len(specs))
+	for i, spec := range specs {
 		if spec.Class == "" {
 			return nil, errors.New("presentation: empty class")
 		}
-		for i := range len(spec.States) + 1 {
-			var state State
-			if i > 0 {
-				state = spec.States[i-1]
-			}
-			if state & ^allStates != 0 {
-				return nil, fmt.Errorf("presentation: invalid state %d for class %q", state, spec.Class)
-			}
-			k := key{spec.Class, state}
-			if _, ok := b.indices[k]; ok {
-				return nil, fmt.Errorf("presentation: duplicate class %q state %d", spec.Class, state)
-			}
-			b.indices[k] = len(b.indices)
-			classes := []string{spec.Class}
-			for _, name := range partNames {
-				subjects = append(subjects, css.Subject{
-					Classes: classes, Part: name,
-					Hover: state&Hovered != 0, Focus: state&Focused != 0, Active: state&Pressed != 0,
-					Checked: state&Checked != 0, Selected: state&Selected != 0, Disabled: state&Disabled != 0,
-				})
-			}
+		subjects[i] = SubjectSpec{Key: spec.Class, Classes: []string{spec.Class}, States: spec.States}
+	}
+	return NewSubjects(subjects, initial)
+}
+
+// NewSubjects fixes the widget registry without retaining caller-owned storage.
+// The first successful reload makes a frame available.
+func NewSubjects(specs []SubjectSpec, initial css.Theme) (*Bindings, error) {
+	if initial != css.ThemeLight && initial != css.ThemeDark {
+		return nil, fmt.Errorf("presentation: invalid theme %d", initial)
+	}
+	count := 1 // The root is shared by every host.
+	for _, spec := range specs {
+		remaining := css.MaxSubjects - count
+		if len(spec.Parts) > remaining-int(partCount) {
+			return nil, subjectLimitError()
+		}
+		width := int(partCount) + len(spec.Parts)
+		if len(spec.States) >= remaining/width {
+			return nil, subjectLimitError()
+		}
+		count += width * (1 + len(spec.States))
+	}
+
+	c := &catalog{indices: make(map[lookupKey]int)}
+	subjects := make([]css.Subject, 1, count)
+	subjects[0].Root = true
+	for _, spec := range specs {
+		var err error
+		subjects, err = c.register(subjects, spec)
+		if err != nil {
+			return nil, err
 		}
 	}
 	registry, err := css.NewRegistry(subjects)
 	if err != nil {
 		return nil, fmt.Errorf("presentation: %w", err)
 	}
-	b.registry = registry
-	return b, nil
+	return &Bindings{registry: registry, catalog: c, initial: initial}, nil
+}
+
+func subjectLimitError() error {
+	return fmt.Errorf("presentation: registry subject limit exceeded (%d)", css.MaxSubjects)
+}
+
+func (c *catalog) register(subjects []css.Subject, spec SubjectSpec) ([]css.Subject, error) {
+	if spec.Key == "" {
+		return nil, errors.New("presentation: empty key")
+	}
+	if _, exists := c.indices[lookupKey{name: spec.Key}]; exists {
+		return nil, fmt.Errorf("presentation: duplicate key %q", spec.Key)
+	}
+	if err := spec.checkNameSizes(); err != nil {
+		return nil, err
+	}
+	name := strings.Clone(spec.Key)
+	classes := slices.Clone(spec.Classes)
+	for i, class := range classes {
+		classes[i] = strings.Clone(class)
+	}
+	typ, id := strings.Clone(spec.Type), strings.Clone(spec.ID)
+	var extra map[string]int
+	parts := partNames[:]
+	if len(spec.Parts) != 0 {
+		extra = make(map[string]int, len(spec.Parts))
+		parts = slices.Clone(parts)
+		for _, part := range spec.Parts {
+			if part == "" {
+				return nil, fmt.Errorf("presentation: empty part for key %q", name)
+			}
+			if _, exists := extra[part]; exists || slices.Contains(partNames[:], part) {
+				return nil, fmt.Errorf("presentation: duplicate part %q for key %q", part, name)
+			}
+			part = strings.Clone(part)
+			extra[part] = len(parts)
+			parts = append(parts, part)
+		}
+	}
+	for i := range 1 + len(spec.States) {
+		var state State
+		if i != 0 {
+			state = spec.States[i-1]
+		}
+		if state & ^allStates != 0 {
+			return nil, fmt.Errorf("presentation: invalid state %d for key %q", state, name)
+		}
+		k := lookupKey{name, state}
+		if _, exists := c.indices[k]; exists {
+			return nil, fmt.Errorf("presentation: duplicate state %d for key %q", state, name)
+		}
+		c.indices[k] = len(c.hosts)
+		c.hosts = append(c.hosts, target{first: len(subjects), parts: extra})
+		for _, part := range parts {
+			subjects = append(subjects, css.Subject{
+				Type: typ, ID: id, Classes: classes, Part: part,
+				Hover: state&Hovered != 0, Focus: state&Focused != 0, Active: state&Pressed != 0,
+				Checked: state&Checked != 0, Selected: state&Selected != 0, Disabled: state&Disabled != 0,
+			})
+		}
+	}
+	return subjects, nil
+}
+
+var errSubjectNameSize = errors.New("presentation: registry class or name size limit exceeded")
+
+func (s SubjectSpec) checkNameSizes() error {
+	// Mirror the CSS registry limits before copying names. NewRegistry still
+	// validates each expanded subject, including canonical CSS identity.
+	const maxClasses, maxNameBytes = 64, 4096
+	if len(s.Classes) > maxClasses {
+		return errSubjectNameSize
+	}
+	longestPart := 0
+	for _, names := range [][]string{partNames[:], s.Parts} {
+		for _, name := range names {
+			longestPart = max(longestPart, len(name))
+		}
+	}
+	remaining := maxNameBytes - longestPart
+	for _, names := range [][]string{{s.Type, s.ID}, s.Classes} {
+		for _, name := range names {
+			if len(name) > remaining {
+				return errSubjectNameSize
+			}
+			remaining -= len(name)
+		}
+	}
+	return nil
 }
 
 // Reload compiles both variants from source and publishes their prepared paint
@@ -143,11 +266,11 @@ func (b *Bindings) reload(load func(*css.Reloader) error) error {
 		return err
 	}
 	styles, _ := staging.Snapshot() // A successful load always produces a CSS snapshot.
-	prepared := &palettes{indices: b.indices, styles: styles}
+	prepared := &palettes{catalog: b.catalog, styles: styles}
 	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
-		paints := make([]paint, len(b.indices))
-		for host := range paints {
-			part := func(p Part) css.Style { return prepared.style(theme, host, p) }
+		paints := make([]paint, len(b.catalog.hosts))
+		for host, target := range b.catalog.hosts {
+			part := func(p Part) css.Style { return prepared.style(theme, target.first+int(p)) }
 			paints[host] = paint{
 				surface: surface.NewStyle(part(Host), surface.Parts{
 					Top: part(Top), Highlight: part(Highlight), Shadow: part(Shadow), Glow: part(Glow),
@@ -190,15 +313,13 @@ type paint struct {
 }
 
 type palettes struct {
-	indices map[key]int
+	catalog *catalog
 	styles  css.Snapshot
 	paint   [2][]paint
 }
 
-func (p *palettes) style(theme css.Theme, host int, part Part) css.Style {
-	// CSS index zero belongs to the root. The remaining subjects are groups
-	// of one host and its parts; paint caches have only one entry per group.
-	style, _ := p.styles.Style(theme, 1+host*int(partCount)+int(part))
+func (p *palettes) style(theme css.Theme, index int) css.Style {
+	style, _ := p.styles.Style(theme, index)
 	return style
 }
 
@@ -225,10 +346,10 @@ func (f Frame) ActiveTheme() css.Theme { return f.data.active }
 // Generation identifies the publication, starting at one for each Bindings.
 func (f Frame) Generation() uint64 { return f.data.generation }
 
-// Lookup returns the exact compiled class and state, without falling back to
-// another state or class. A miss returns an empty binding and false.
-func (f Frame) Lookup(class string, state State) (Binding, bool) {
-	host, ok := f.data.palettes.indices[key{class, state}]
+// Lookup returns the exact compiled key and state, without falling back to
+// another state or matching a CSS selector. A miss returns an empty binding and false.
+func (f Frame) Lookup(key string, state State) (Binding, bool) {
+	host, ok := f.data.palettes.catalog.indices[lookupKey{key, state}]
 	if !ok {
 		return Binding{}, false
 	}
@@ -256,12 +377,31 @@ func (b Binding) Fill() surface.Fill {
 	return b.data.palettes.paint[b.data.active][b.host].fill
 }
 
-// Slots returns the compiled slot values for the host or a named part.
+// Slots returns the compiled slot values for the host or a built-in part.
 func (b Binding) Slots(part Part) Slots {
 	if b.data == nil || part >= partCount {
 		return Slots{}
 	}
-	return Slots{b.data.palettes.style(b.data.active, b.host, part)}
+	p := b.data.palettes
+	return Slots{p.style(b.data.active, p.catalog.hosts[b.host].first+int(part))}
+}
+
+// PartSlots returns the slots for a registered built-in or additional part.
+// An unknown or empty name returns empty slots and false.
+func (b Binding) PartSlots(name string) (Slots, bool) {
+	if b.data == nil || name == "" {
+		return Slots{}, false
+	}
+	if part := slices.Index(partNames[:], name); part >= 0 {
+		return b.Slots(Part(part)), true
+	}
+	p := b.data.palettes
+	target := p.catalog.hosts[b.host]
+	offset, ok := target.parts[name]
+	if !ok {
+		return Slots{}, false
+	}
+	return Slots{p.style(b.data.active, target.first+offset)}, true
 }
 
 // Slots is an immutable view of typed CSS values, with no default values
