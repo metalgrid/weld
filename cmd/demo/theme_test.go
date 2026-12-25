@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -40,67 +41,67 @@ var _ = Describe("Demo file theme", func() {
 	}
 
 	DescribeTable("loads the default file palette from the package directory",
-		func(name string, expected *widget.Theme) {
+		func(name string, ink, background ui.Color) {
 			d := newDemo()
 			Expect(d.prepare(name, "", "gallery")).To(Succeed())
 			painted := paintedText(d)
-			Expect(painted["Reference controls"].Color).To(Equal(expected.Palette.TextColor))
-			Expect(painted["Prism — Widget gallery"].Color).To(Equal(expected.Palette.TextColor))
+			Expect(painted["Reference controls"].Color).To(Equal(ink))
+			Expect(painted["Prism — Widget gallery"].Color).To(Equal(ink))
 			clear, err := d.windowClear()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(clear).To(Equal(expected.Palette.BackgroundColor))
+			Expect(clear).To(Equal(background))
 		},
-		Entry("light", "light", widget.PrismLight),
-		Entry("dark", "dark", widget.PrismDark),
+		Entry("light", "light", ui.Color{R: 24, G: 32, B: 48, A: 255}, ui.Color{R: 224, G: 235, B: 250, A: 255}),
+		Entry("dark", "dark", ui.Color{R: 238, G: 242, B: 255, A: 255}, ui.Color{R: 23, G: 32, B: 46, A: 255}),
 	)
 
-	DescribeTable("matches legacy geometry and every paint command for all Gallery controls",
+	DescribeTable("preserves geometry and every paint command for all Gallery controls",
 		func(name string) {
+			// These frames were recorded from the old stylesheet-based reference at e967495.
+			data, err := os.ReadFile(filepath.Join("testdata", "gallery-"+name+".json"))
+			Expect(err).NotTo(HaveOccurred())
+			var expected map[string]struct {
+				Size     ui.Size
+				Commands []ui.PaintCommand
+			}
+			Expect(json.Unmarshal(data, &expected, json.RejectUnknownMembers(true))).To(Succeed())
+
 			d := newDemo()
 			Expect(d.prepare(name, "", "gallery")).To(Succeed())
 			controls := make(map[ui.ID]ui.Element)
 			for _, element := range d.elements {
 				controls[element.ID()] = element
 			}
-			style := widget.DefaultStyle()
-			legacy := []ui.Element{
-				widget.NewLabel("gallery-label", "Reference controls", style),
-				widget.NewSlider("gallery-slider", d.gallerySliderState, 0, 100, 1, style, nil),
-				widget.NewSwitch("gallery-switch", "Enabled", d.gallerySwitchState, style, nil),
-				widget.NewProgressBar("gallery-progress", d.galleryProgress.Value(), style),
-				widget.NewDataTable("gallery-table", []string{"Name", "Status"}, d.galleryTable.Rows(), style),
-			}
-			legacyTheme := widget.PrismLight
-			if name == "dark" {
-				legacyTheme = widget.PrismDark
-			}
-			context := &ui.LayoutContext{StyleSheet: legacyTheme.Stylesheet}
-			compare := func(control, reference ui.Element, constraints ui.Constraints) {
+			compare := func(id ui.ID, snapshot string, constraints ui.Constraints) {
 				GinkgoHelper()
-				Expect(control).NotTo(BeNil(), "missing Gallery control %s", reference.ID())
-				wantSize, err := reference.Layout(context, constraints)
-				Expect(err).NotTo(HaveOccurred())
+				control := controls[id]
+				Expect(control).NotTo(BeNil(), "missing Gallery control %s", id)
+				Expect(expected).To(HaveKey(snapshot))
+				want := expected[snapshot]
 				size, err := control.Layout(nil, constraints)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(size).To(Equal(wantSize), "%s layout at %v", reference.ID(), constraints)
-				want, got := ui.NewPaintContext(ui.Point{}), ui.NewPaintContext(ui.Point{})
-				reference.Paint(want)
-				control.Paint(got)
-				Expect(got.Commands()).To(Equal(want.Commands()), "%s paint at %v", reference.ID(), constraints)
+				Expect(size).To(Equal(want.Size), "%s layout at %v", snapshot, constraints)
+				paint := ui.NewPaintContext(ui.Point{})
+				control.Paint(paint)
+				Expect(paint.Commands()).To(Equal(want.Commands), "%s paint at %v", snapshot, constraints)
 			}
-			for _, reference := range legacy {
-				compare(controls[reference.ID()], reference, ui.Constraints{Max: ui.Size{Width: 400, Height: 160}})
+			for _, id := range []ui.ID{"gallery-label", "gallery-slider", "gallery-switch", "gallery-progress", "gallery-table"} {
+				compare(id, string(id), ui.Constraints{Max: ui.Size{Width: 400, Height: 160}})
 			}
-			panel := ui.NewColumn("gallery-panel", legacy...)
-			for _, checked := range []bool{false, true} {
-				d.gallerySwitchState.SetChecked(checked)
+			for _, choice := range []struct {
+				name    string
+				checked bool
+			}{{"unchecked", false}, {"checked", true}} {
+				d.gallerySwitchState.SetChecked(choice.checked)
 				for _, state := range []ui.StateMetadata{
 					{}, {Hover: true, Focus: true, Active: true}, {Disabled: true},
 				} {
+					// The recorded frames did not change across these interaction states.
 					controls["gallery-switch"].(*widget.Switch).SetStateMetadata(state)
-					for _, size := range []ui.Size{{Width: 220, Height: 300}, {Width: 800, Height: 600}} {
-						compare(controls[panel.ID()], panel, ui.Constraints{Min: size, Max: size})
-					}
+					narrow := ui.Size{Width: 220, Height: 300}
+					wide := ui.Size{Width: 800, Height: 600}
+					compare("gallery-panel", "panel-"+choice.name+"-narrow", ui.Constraints{Min: narrow, Max: narrow})
+					compare("gallery-panel", "panel-"+choice.name+"-wide", ui.Constraints{Min: wide, Max: wide})
 				}
 			}
 		},
