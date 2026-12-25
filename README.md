@@ -96,6 +96,56 @@ The canonical length slot is `indicator-size`; an explicit zero is distinct
 from an absent declaration. Changing, adding, or removing the compiled value
 invalidates measurement, paint, and semantic bounds.
 
+## File themes for widgets
+
+Call `widget.LoadFileTheme(base, light, dark, elements...)` with three trusted
+local CSS file paths and the widget instances to attach. It starts in light
+mode. Call `theme.SetDark(true)` to switch to the already compiled dark palette,
+or `theme.Reload()` to reread all three files and keep the active mode. A failed
+load leaves previous attachments intact; a failed reload keeps both palettes,
+even if only the inactive one is invalid. Call these methods on the UI thread
+between frames and run ordinary `Layout` again after a successful change.
+
+Registration snapshots widget IDs (which must be nonempty and unique), classes,
+and style defaults. It does not follow children or track subsequent class or
+fallback changes (including `Label.SetFont`). A new load replaces attachments
+only on the widgets it lists; there is no detach operation. The registry has a
+shared budget of 1,023 host/state/part entries,
+so at most 63 widgets fit, and fewer fit with checked controls or Switch parts.
+
+All supported widgets use `margin` and uniform effective `padding` (including
+side longhands). The table lists the other CSS fields each control uses; lengths
+are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
+
+| Widget (type selector) | Other fields used |
+| --- | --- |
+| Button (`button`), DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; DataTable also uses `indicator-size` for minimum column width. |
+| Label (`label`) | `color`, `font-size` |
+| InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `selection-color` (outer well and IME selection where applicable) |
+| Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
+| Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
+| Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`; only `background-color` on `::part(track)` and `::part(thumb)` changes their fills. |
+| Slider (`slider`), ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
+| List (`list`), Tree (`tree`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius` |
+
+Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
+selectors. Checkbox, Radio, and Switch also support `:checked` in combination
+with these states. There are no row, cell, or tab selectors, child or descendant
+selectors, or automatic reflow. Custom properties can be defined at `:root` and
+used with `var()`. Fields the compiler accepts but the widget does not consume
+have no effect. CSS does not set font paths, images, gradients, or shadows here;
+existing constructor style defaults still apply. Layout can still fail, for
+example if text measurement makes a Switch track too tall.
+
+Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
+ordinary layout. `LayoutResolved`, where available, bypasses the file theme for
+that call. Containers, Tabs, Dropdown, RadioGroup, the font pickers, and custom
+elements are not attachable. For a runnable example using only public packages:
+
+```sh
+go test ./ui/widget -run '^ExampleLoadFileTheme$' -v
+```
+
 ## Prism themes
 
 Use `widget.PrismLight` or `widget.PrismDark` with `widget.ThemeState`.
