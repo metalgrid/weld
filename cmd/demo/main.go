@@ -11,25 +11,23 @@ import (
 	"time"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 )
 
 const (
-	windowWidth   = 1024
-	windowHeight  = 720
-	maxDimension  = 1920
-	maxEventBatch = 256
-	frameDelay    = 16 * time.Millisecond
-	frameTimeout  = 5 * time.Second
+	windowWidth  = 1024
+	windowHeight = 720
+	maxDimension = 1920
+	frameDelay   = 16 * time.Millisecond
+	frameTimeout = 5 * time.Second
 )
 
 // demoPlatform is the window-thread API used by both interactive and one-shot frames.
 type demoPlatform interface {
-	PollEventResult() (sdl3.EventResult, bool)
-	WaitEvent() (sdl3.EventResult, error)
-	WaitEventTimeout(time.Duration) (sdl3.EventResult, bool, error)
+	runloop.EventSource
 	FrameSize() (ui.Size, error)
 	MeasureText(string, string, float32) (ui.Size, error)
 	ShapeText(string, string, float32) (ui.TextGeometry, error)
@@ -386,77 +384,14 @@ func (d *demo) validateDimensions(width, height int) error {
 
 func (d *demo) runEventLoop() error {
 	d.dirty, d.hitLayoutDirty = true, true
-	var first *sdl3.EventResult
-	var retryAt time.Time
-	for {
-		full, quit, err := d.pumpEvents(first)
-		if quit || err != nil {
-			return err
-		}
-		first = nil
-		if d.dirty {
-			size, err := d.frameSize()
-			if err != nil {
-				return err
-			}
-			// Check visibility even during a retry so a hidden or empty
-			// drawable switches back to an untimed wait immediately.
-			if size == (ui.Size{}) || !time.Now().Before(retryAt) {
-				frame, err := d.drawFrameAt(size, false)
-				if err != nil {
-					return err
-				}
-				d.dirty = size != (ui.Size{}) && !frame.Presented
-				retryAt = time.Time{}
-				if d.dirty {
-					retryAt = time.Now().Add(frameDelay)
-				}
-			}
-		}
-		if full {
-			continue
-		}
-		if retryAt.IsZero() {
-			result, err := d.platform.WaitEvent()
-			if err != nil {
-				return fmt.Errorf("demo: wait for event: %w", err)
-			}
-			first = &result
-		} else if remaining := time.Until(retryAt); remaining > 0 {
-			result, ok, err := d.platform.WaitEventTimeout(remaining)
-			if err != nil {
-				return fmt.Errorf("demo: wait to retry frame: %w", err)
-			}
-			if ok {
-				first = &result
-			} else {
-				retryAt = time.Time{}
-			}
-		}
-	}
-}
-
-func (d *demo) pumpEvents(first *sdl3.EventResult) (full, quit bool, err error) {
-	// Count the event consumed by the wait against the same fairness limit.
-	for range maxEventBatch {
-		var result sdl3.EventResult
-		if first != nil {
-			result, first = *first, nil
-		} else {
-			var ok bool
-			result, ok = d.platform.PollEventResult()
-			if !ok {
-				return false, false, nil
-			}
-		}
-		if result.Event.Type == ui.EventQuit {
-			return false, true, nil
-		}
-		if err := d.routeNative(result); err != nil {
-			return false, false, err
-		}
-	}
-	return true, false, nil
+	return runloop.New(d.platform, d.routeNative).Run("demo", runloop.Frame{
+		Dirty: &d.dirty,
+		Size:  d.frameSize,
+		Draw: func(size ui.Size) (bool, error) {
+			frame, err := d.drawFrameAt(size, false)
+			return frame.Presented, err
+		},
+	})
 }
 
 func (d *demo) routeNative(result sdl3.EventResult) error {
@@ -511,8 +446,9 @@ func (d *demo) frame() error {
 
 func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResult, error) {
 	deadline := time.Now().Add(timeout)
+	loop := runloop.New(d.platform, d.routeNative)
 	for time.Now().Before(deadline) {
-		_, quit, err := d.pumpEvents(nil)
+		_, quit, err := loop.Drain(nil)
 		if err != nil {
 			return sdl3.FrameResult{}, err
 		}
