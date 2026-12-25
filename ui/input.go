@@ -40,7 +40,8 @@ const (
 	TextInputPassword
 )
 
-// TextInputIntent identifies the focused owner and how it accepts native text.
+// TextInputIntent identifies the logical editor and its native text mode.
+// Its owner need not be the focused event target.
 type TextInputIntent struct {
 	Owner ID
 	Mode  TextInputMode
@@ -49,7 +50,7 @@ type TextInputIntent struct {
 // TextInputProvider is an optional element capability. The context lets
 // composite elements account for disabled parents or children.
 type TextInputProvider interface {
-	TextInputMode(*EventContext) TextInputMode
+	TextInputIntent(*EventContext) TextInputIntent
 }
 
 // Key identifies a logical key.
@@ -132,9 +133,7 @@ func (r *Router) TextInput() TextInputIntent {
 		return TextInputIntent{}
 	}
 	if provider, ok := element.(TextInputProvider); ok {
-		if mode := provider.TextInputMode(context); mode != TextInputNone {
-			return TextInputIntent{Owner: r.focused, Mode: mode}
-		}
+		return provider.TextInputIntent(context)
 	}
 	return TextInputIntent{}
 }

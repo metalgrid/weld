@@ -207,7 +207,8 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		pointer := ui.Point{X: origin.X + rect.X + rect.Width/2, Y: origin.Y + rect.Y + rect.Height/2}
 		for _, typ := range []ui.EventType{ui.EventPointerDown, ui.EventPointerUp} {
 			Expect(route(&router, ui.Event{Type: typ, Target: dropdown.ID(), Pointer: pointer})).To(BeTrue())
-			Expect(router.TextInput()).To(Equal(ui.TextInputIntent{Owner: input.ID(), Mode: ui.TextInputText}))
+			Expect(router.Focused()).To(Equal(input.ID()))
+			Expect(router.TextInput()).To(Equal(ui.TextInputIntent{Owner: dropdown.ID(), Mode: ui.TextInputText}))
 		}
 
 		Expect(router.SetDisabled(dropdown.ID(), true)).To(Succeed())
@@ -267,6 +268,25 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(state.Open()).To(BeFalse())
 		Expect(router.Focused()).NotTo(Equal(dropdown.ID()))
 		Expect(router.TextInput()).To(BeZero())
+	})
+
+	ginkgo.It("uses the dropdown as the focus target when search is not registered", func() {
+		state := NewDropdownState()
+		dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		_, err := dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
+		Expect(err).NotTo(HaveOccurred())
+		rect := dropdown.inputRect
+		origin := dropdown.style.contentOrigin()
+		pointer := ui.Point{X: origin.X + rect.X + rect.Width/2, Y: origin.Y + rect.Y + rect.Height/2}
+		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: dropdown.ID(), Pointer: pointer})).To(BeTrue())
+		Expect(router.Focused()).To(Equal(dropdown.ID()))
+		Expect(router.TextInput()).To(Equal(ui.TextInputIntent{Owner: dropdown.ID(), Mode: ui.TextInputText}))
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "Al"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("Al"))
 	})
 
 	ginkgo.It("ignores preedit in both the open dropdown and its focused search field", func() {

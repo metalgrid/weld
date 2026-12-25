@@ -151,6 +151,31 @@ var _ = Describe("Demo routing", func() {
 			Expect(d.route(event)).To(Succeed())
 		}
 		route := func(event ui.Event) { Expect(d.route(event)).To(Succeed()) }
+		poll := func() ui.Event {
+			event, ok := platform.PollEvent()
+			if !ok {
+				// SDL's polling sentinel can precede injected events.
+				event, ok = platform.PollEvent()
+			}
+			Expect(ok).To(BeTrue())
+			return event
+		}
+		buffer := []byte("lp\x00")
+		var pin runtime.Pinner
+		pin.Pin(&buffer[0])
+		defer pin.Unpin()
+		pushText := func(typ sdl.EventType) {
+			// The binding keeps the text pointer private. Both event types
+			// share this ABI prefix; the rest of the SDL union stays zero.
+			var raw sdl.Event
+			text := (*struct {
+				sdl.CommonEvent
+				window sdl.WindowID
+				text   *byte
+			})(unsafe.Pointer(&raw))
+			text.Type, text.window, text.text = typ, sdl.GetWindowID(window), &buffer[0]
+			Expect(sdl.PushEvent(&raw)).To(BeTrue())
+		}
 
 		focusWindow(sdl.EventWindowFocusGained)
 		active(false)
@@ -184,14 +209,74 @@ var _ = Describe("Demo routing", func() {
 			route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})
 			active(id == "searchable-dropdown")
 		}
-		Expect(d.router.Focus("searchable-dropdown-search")).To(Succeed())
+		const dropdownID ui.ID = "searchable-dropdown"
+		var dropdown *widget.Dropdown
+		for _, element := range d.elements[start:] {
+			if element.ID() == dropdownID {
+				dropdown = element.(*widget.Dropdown)
+				break
+			}
+		}
+		Expect(dropdown).NotTo(BeNil())
+		d.content = dropdown
+		route(ui.Event{Type: ui.EventTextInput, Text: "A"})
+		_, err = dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
+		Expect(err).NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		dropdown.Paint(paint)
+		var searchTextRects []ui.Rect
+		for _, cmd := range paint.Commands() {
+			if cmd.Type == ui.PaintText && cmd.Text == "A" {
+				searchTextRects = append(searchTextRects, cmd.Rect)
+			}
+		}
+		Expect(searchTextRects).To(HaveLen(1))
+		searchText := searchTextRects[0]
+		var raw sdl.Event
+		button := (*sdl.MouseButtonEvent)(unsafe.Pointer(&raw))
+		button.Type, button.WindowID = sdl.EventMouseButtonDown, sdl.GetWindowID(window)
+		button.X, button.Y = searchText.X+searchText.Width/2, searchText.Y+searchText.Height/2
+		Expect(sdl.PushEvent(&raw)).To(BeTrue())
+		pushText(sdl.EventTextInput)
+		route(poll())
+		Expect(d.router.Focused()).To(Equal(dropdown.SearchInput().ID()))
+		active(true)
+		Expect(sdl.HasEvent(sdl.EventTextInput)).To(BeTrue(), "search focus must not discard the editor's queued commit")
+		route(poll())
+		Expect(d.searchableDropdownState.SearchText()).To(Equal("Alp"))
+		press := func(keycode sdl.Keycode) {
+			var raw sdl.Event
+			key := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
+			key.Type, key.WindowID, key.Key = sdl.EventKeyDown, sdl.GetWindowID(window), keycode
+			Expect(sdl.PushEvent(&raw)).To(BeTrue())
+			route(poll())
+		}
+		press(sdl.KeycodeBackspace)
+		press(sdl.KeycodeEscape)
+		active(false)
+		Expect(d.router.Focused()).To(Equal(dropdownID))
+		press(sdl.KeycodeReturn)
+		active(true)
+		Expect(d.searchableDropdownState.SearchText()).To(Equal("Al"))
+
+		pushText(sdl.EventTextInput)
+		Expect(d.router.SetDisabled(dropdown.SearchInput().ID(), true)).To(Succeed())
+		route(ui.Event{})
+		active(false)
+		Expect(sdl.HasEvent(sdl.EventTextInput)).To(BeFalse())
+		Expect(d.router.SetDisabled(dropdown.SearchInput().ID(), false)).To(Succeed())
 		route(ui.Event{})
 		active(true)
-		route(ui.Event{Type: ui.EventTextInput, Text: "Alp"})
-		route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})
-		route(ui.Event{Type: ui.EventKeyDown, Key: "Escape"})
-		active(false)
-		Expect(d.searchableDropdownState.SearchText()).To(Equal("Al"))
+
+		pushText(sdl.EventTextInput)
+		route(ui.Event{Type: ui.EventPointerDown, Target: "password"})
+		active(true)
+		Expect(sdl.HasEvent(sdl.EventTextInput)).To(BeFalse(), "a different editor must not inherit the queued commit")
+		pushText(sdl.EventTextEditing)
+		Expect(poll()).To(BeZero())
+		pushText(sdl.EventTextInput)
+		route(poll())
+		Expect(d.passwordState.Text()).To(Equal("examplelp"))
 	})
 
 	DescribeTable("keeps complete tab labels visible within the shell",

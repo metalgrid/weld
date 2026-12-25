@@ -131,12 +131,12 @@ type dropdownInput struct {
 	dropdown *Dropdown
 }
 
-func (i *dropdownInput) TextInputMode(context *ui.EventContext) ui.TextInputMode {
-	return i.dropdown.TextInputMode(context)
+func (i *dropdownInput) TextInputIntent(context *ui.EventContext) ui.TextInputIntent {
+	return i.dropdown.TextInputIntent(context)
 }
 
 func (i *dropdownInput) HandleEvent(context *ui.EventContext, event ui.Event) bool {
-	if i.TextInputMode(context) == ui.TextInputNone {
+	if !i.dropdown.canSearch(context) {
 		return false
 	}
 	if event.Type == ui.EventTextInput || event.Type == ui.EventKeyDown && event.Key == "Backspace" {
@@ -163,12 +163,16 @@ func (d *Dropdown) SearchInput() ui.Element {
 	return d.input
 }
 
-// TextInputMode requests text for an open, enabled search field.
-func (d *Dropdown) TextInputMode(context *ui.EventContext) ui.TextInputMode {
-	if d.input == nil || !d.state.Open() || context.IsDisabled(d) || context.IsDisabled(d.input) {
-		return ui.TextInputNone
+// TextInputIntent gives the dropdown and its nested search one native owner.
+func (d *Dropdown) TextInputIntent(context *ui.EventContext) ui.TextInputIntent {
+	if !d.canSearch(context) {
+		return ui.TextInputIntent{}
 	}
-	return d.input.InputBox.TextInputMode(context)
+	return ui.TextInputIntent{Owner: d.id, Mode: ui.TextInputText}
+}
+
+func (d *Dropdown) canSearch(context *ui.EventContext) bool {
+	return d.input != nil && d.state.Open() && !context.IsDisabled(d) && !context.IsDisabled(d.input)
 }
 
 func (d *Dropdown) searchChanged(string) {
@@ -536,7 +540,7 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		}
 		return true
 	case "Backspace":
-		if d.TextInputMode(context) != ui.TextInputNone {
+		if d.canSearch(context) {
 			event.Target = d.input.ID()
 			return d.input.HandleEvent(context, event)
 		}
@@ -567,7 +571,7 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventPointerDown:
 		origin := d.style.contentOrigin()
 		pointer := ui.Point{X: event.Pointer.X - origin.X, Y: event.Pointer.Y - origin.Y}
-		if d.TextInputMode(context) != ui.TextInputNone && (fromInput || d.inputRect.Contains(pointer)) {
+		if d.canSearch(context) && (fromInput || d.inputRect.Contains(pointer)) {
 			if context.Focus(d.input.ID()) == nil {
 				return true
 			}
@@ -577,7 +581,7 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventPointerUp:
 		return d.handlePointer(event)
 	case ui.EventTextInput:
-		if d.TextInputMode(context) == ui.TextInputNone {
+		if !d.canSearch(context) {
 			return false
 		}
 		event.Target = d.input.ID()

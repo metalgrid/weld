@@ -27,11 +27,16 @@ func (e *recordingElement) HandleEvent(_ *EventContext, event Event) bool {
 
 type textIntentElement struct {
 	interactionElement
-	mode TextInputMode
+	mode  TextInputMode
+	owner ID
 }
 
-func (e *textIntentElement) TextInputMode(*EventContext) TextInputMode {
-	return e.mode
+func (e *textIntentElement) TextInputIntent(*EventContext) TextInputIntent {
+	owner := e.owner
+	if owner == "" {
+		owner = e.ID()
+	}
+	return TextInputIntent{Owner: owner, Mode: e.mode}
 }
 
 type interactionElement struct {
@@ -107,6 +112,25 @@ var _ = Describe("Router", func() {
 		Expect(router.SetDisabled(text.id, true)).To(Succeed())
 		Expect(router.SetDisabled(text.id, false)).To(Succeed())
 		Expect(router.TextInput()).To(BeZero())
+	})
+
+	It("routes preedit to actual focus, not to the logical native owner", func() {
+		var router Router
+		parent := &recordingElement{id: "owner"}
+		child := &textIntentElement{mode: TextInputText, owner: parent.id}
+		child.id = "child"
+		Expect(router.Register(parent)).To(Succeed())
+		Expect(router.Register(child)).To(Succeed())
+		Expect(router.Focus(child.id)).To(Succeed())
+		Expect(router.TextInput().Owner).To(Equal(parent.id))
+		Expect(router.Route(Event{Type: EventTextEditing, Target: parent.id, Text: "変"})).To(BeFalse())
+		Expect(router.Route(Event{Type: EventTextEditing, Text: "変"})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventTextInput, Text: "変換"})).To(BeTrue())
+		Expect(parent.events).To(BeEmpty())
+		Expect(child.events).To(Equal([]Event{
+			{Type: EventTextEditing, Target: child.id, Text: "変"},
+			{Type: EventTextInput, Target: child.id, Text: "変換"},
+		}))
 	})
 
 	Context("IME preedit", func() {
