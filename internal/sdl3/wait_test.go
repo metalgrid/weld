@@ -48,6 +48,16 @@ var _ = Describe("SDL event waiting", func() {
 		expectTimedEvent(p, 0, EventResult{}, false)
 	}))
 
+	It("rounds a positive submillisecond timeout up instead of polling", withIdleEventPlatform(func(p *Platform) {
+		start := time.Now()
+		result, ok, err := p.WaitEventTimeout(time.Nanosecond)
+		elapsed := time.Since(start)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		Expect(result).To(BeZero())
+		Expect(elapsed).To(BeNumerically(">=", time.Millisecond))
+	}))
+
 	It("rejects invalid timeouts and event waits on a closed Platform", withIdleEventPlatform(func(p *Platform) {
 		for _, timeout := range []time.Duration{-time.Nanosecond, math.MaxInt32*time.Millisecond + time.Nanosecond} {
 			result, ok, err := p.WaitEventTimeout(timeout)
@@ -62,7 +72,7 @@ var _ = Describe("SDL event waiting", func() {
 		Expect(err).To(MatchError(ContainSubstring("Platform is closed")))
 	}))
 
-	It("distinguishes native queue errors from timeout", func() {
+	It("rejects waits when the native event subsystem was never initialized", func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		// Simulate failure below the Platform's liveness check without tearing
@@ -72,7 +82,7 @@ var _ = Describe("SDL event waiting", func() {
 		Expect(err).To(MatchError(ContainSubstring("sdl3: wait for event:")))
 		_, ok, err := p.WaitEventTimeout(time.Millisecond)
 		Expect(ok).To(BeFalse())
-		Expect(err).To(MatchError(ContainSubstring("sdl3: wait for event with timeout:")))
+		Expect(err).To(MatchError(ContainSubstring("video subsystem is not initialized")))
 	})
 
 	It("processes focus, IME cancellation, and input in queue order across wait and poll", withIdleEventPlatform(func(p *Platform) {

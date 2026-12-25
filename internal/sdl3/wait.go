@@ -35,14 +35,14 @@ func (p *Platform) WaitEventTimeout(timeout time.Duration) (EventResult, bool, e
 	if timeout < 0 || timeout > math.MaxInt32*time.Millisecond {
 		return EventResult{}, false, fmt.Errorf("sdl3: event timeout out of range: %s", timeout)
 	}
+	// Video initialization also initializes events. Check liveness separately:
+	// SDL reports a timeout with false, even when its error string is nonempty.
+	if sdl.GetCurrentVideoDriver() == "" {
+		return EventResult{}, false, errors.New("sdl3: wait for event with timeout: video subsystem is not initialized")
+	}
 	ms := (timeout + time.Millisecond - 1) / time.Millisecond
 	var raw sdl.Event
-	// SDL's thread-local error is sticky, including after a normal timeout.
-	sdl.ClearError()
 	if !sdl.WaitEventTimeout(&raw, int32(ms)) {
-		if message := sdl.GetError(); message != "" {
-			return EventResult{}, false, fmt.Errorf("sdl3: wait for event with timeout: %s", message)
-		}
 		return EventResult{}, false, nil
 	}
 	return p.processEvent(&raw), true, nil
