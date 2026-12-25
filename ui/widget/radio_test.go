@@ -22,16 +22,19 @@ var _ = ginkgo.Describe("RadioGroup", func() {
 		group.Paint(context)
 		Expect(context.Commands()).NotTo(BeEmpty())
 
-		handled, err := router.Route(ui.Event{Type: ui.EventPointerDown, Target: group.ID()})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(handled).To(BeTrue())
-		handled, err = router.Route(ui.Event{
-			Type:    ui.EventPointerUp,
-			Target:  group.ID(),
-			Pointer: ui.Point{X: 10, Y: 10},
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(handled).To(BeTrue())
+		origin := group.style.contentOrigin()
+		point := func(index int) ui.Point {
+			row := group.rowRects[index]
+			return ui.Point{X: origin.X + row.X + row.Width/2, Y: origin.Y + row.Y + row.Height/2}
+		}
+		down := ui.Event{Type: ui.EventPointerDown, Target: group.ID(), Pointer: point(0)}
+		Expect(router.Route(down)).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: group.ID(), Pointer: point(1)})).To(BeFalse())
+		Expect(selected).To(BeEmpty())
+		Expect(state.Selected()).To(BeEmpty())
+
+		Expect(router.Route(down)).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: group.ID(), Pointer: point(0)})).To(BeTrue())
 		Expect(selected).To(Equal(ui.ID("one")))
 		Expect(state.Selected()).To(Equal(ui.ID("one")))
 	})

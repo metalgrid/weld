@@ -110,6 +110,39 @@ var _ = ginkgo.Describe("Tabs", func() {
 		Expect(tabs.tabBarHeight).To(Equal(float32(44)))
 	})
 
+	ginkgo.It("does not select a header when the press belonged to panel content", func() {
+		clicks := 0
+		button := NewButton("button", "Save", DefaultStyle(), func() { clicks++ })
+		state := NewTabState()
+		state.Select("one")
+		tabs := NewTabs("tabs", []TabItem{
+			{ID: "one", Label: "One", Content: button},
+			{ID: "two", Label: "Two"},
+		}, state, DefaultStyle(), nil)
+		_, err := tabs.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 200}})
+		Expect(err).NotTo(HaveOccurred())
+		var router ui.Router
+		Expect(router.Register(tabs)).To(Succeed())
+		Expect(router.Register(button)).To(Succeed())
+		origin := tabs.style.contentOrigin()
+		pointer := func(rect ui.Rect) ui.Point {
+			return ui.Point{X: origin.X + rect.X + rect.Width/2, Y: origin.Y + rect.Y + rect.Height/2}
+		}
+		panelPoint := pointer(tabs.contentRect)
+		headerPoint := pointer(tabs.tabRects[1])
+
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: panelPoint})).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: headerPoint})).To(BeFalse())
+		Expect(state.Selected()).To(Equal(ui.ID("one")))
+		Expect(clicks).To(BeZero())
+
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: panelPoint})).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: panelPoint})).To(BeTrue())
+		Expect(clicks).To(Equal(1))
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: headerPoint})).To(BeTrue())
+		Expect(state.Selected()).To(Equal(ui.ID("two")))
+	})
+
 	ginkgo.It("routes header and content pointers using their painted boundaries", func() {
 		content := NewLabel(ui.ID("content"), "panel", DefaultStyle())
 		state := NewTabState()
