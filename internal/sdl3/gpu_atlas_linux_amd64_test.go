@@ -128,6 +128,12 @@ func (r *gpuAtlasTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	}
 	defer renderer.close()
 
+	var invalid gpuAtlasFont
+	defer invalid.close()
+	if err := invalid.open([]byte{0}, 16); err == nil || invalid.stream != nil || invalid.font != nil {
+		return fmt.Errorf("failed font open did not release its stream")
+	}
+
 	first := []gpuAtlasRun{
 		{text: "Weld Agj", origin: image.Pt(9, 3), tint: color.NRGBA{R: 30, G: 195, B: 255, A: 255}},
 		{text: string(icons.IconSearch), font: gpuAtlasIcons, origin: image.Pt(96, 38), tint: color.NRGBA{R: 248, G: 142, B: 23, A: 159}},
@@ -157,7 +163,7 @@ func (r *gpuAtlasTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		}
 		want := image.NewRGBA(bounds)
 		for j, run := range runs {
-			visible, clipped, err := referenceGPUAtlasRun(want, renderer.fonts[run.font].font, run)
+			visible, clipped, err := referenceGPUAtlasRun(want, renderer.fontFor(gpuAtlasProofFont(run.font)), run)
 			if err != nil {
 				return fmt.Errorf("frame %d run %d: %w", i, j, err)
 			}
@@ -191,7 +197,7 @@ func (r *gpuAtlasTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 }
 
 func (r *gpuAtlasRenderer) measureFixture(run gpuAtlasRun) (string, error) {
-	font := r.fonts[run.font].font
+	font := r.fontFor(gpuAtlasProofFont(run.font))
 	count := uint64(len(run.text))
 	text := ttf.CreateText(r.engine, font, run.text, count)
 	if text == nil {

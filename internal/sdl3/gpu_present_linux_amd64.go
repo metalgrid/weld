@@ -16,6 +16,11 @@ type gpuPresentAPI struct {
 	acquire func(*sdl.GPUCommandBuffer, *sdl.Window, **sdl.GPUTexture, *uint32, *uint32) bool
 	blit    func(*sdl.GPUCommandBuffer, *sdl.GPUBlitInfo)
 	idle    func(*sdl.GPUDevice) bool
+
+	mainThread   func() bool
+	flags        func(*sdl.Window) sdl.WindowFlags
+	logicalSize  func(*sdl.Window, *int32, *int32) bool
+	drawableSize func(*sdl.Window, *int32, *int32) bool
 }
 
 // gpuPresenter borrows the Wayland window and Vulkan device and owns the
@@ -42,6 +47,8 @@ func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sou
 		claim: sdl.ClaimWindowForGPUDevice, release: sdl.ReleaseWindowFromGPUDevice,
 		format: sdl.GetGPUSwapchainTextureFormat, acquire: sdl.WaitAndAcquireGPUSwapchainTexture,
 		blit: abi.blit, idle: abi.waitIdle,
+		mainThread: sdl.IsMainThread, flags: sdl.GetWindowFlags,
+		logicalSize: sdl.GetWindowSize, drawableSize: sdl.GetWindowSizeInPixels,
 	}}
 	api := abi.frameAPI()
 	if err := p.claimWindow(window, api.lastError); err != nil {
@@ -77,8 +84,8 @@ func (p *gpuPresenter) close() {
 	}
 }
 
-// gpuPresentation describes a successful submission; a zero value means SDL
-// had no swapchain texture. Source is optional and is never compositor output.
+// gpuPresentation describes a successful presentation. A zero value without
+// error is a skipped frame. Source is optional and is never compositor output.
 type gpuPresentation struct {
 	width, height uint32
 	format        sdl.GPUTextureFormat
@@ -96,7 +103,100 @@ func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpu
 	if err != nil {
 		return gpuPresentation{}, err
 	}
-	result, err := p.presentValidated(draws, screenshot)
+	return p.presentPrepared(draws, screenshot, false)
+}
+
+// presentResponsive interprets commands in current logical window coordinates
+// and paints a drawable-sized source. Use it instead of present on a responsive
+// instance. The caller pumps events and can try again after a skipped frame.
+func (p *gpuPresenter) presentResponsive(commands []ui.PaintCommand, screenshot bool) (gpuPresentation, error) {
+	if p.paint == nil {
+		return gpuPresentation{}, errors.New("sdl3 gpu: presenter is closed")
+	}
+	scale, err := p.windowScale()
+	if err != nil || scale.physical == (image.Point{}) {
+		return gpuPresentation{}, err
+	}
+	draws, err := prepareGPUPaint(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale)
+	if err != nil {
+		return gpuPresentation{}, err
+	}
+	if err := p.resizeTarget(scale.physical); err != nil {
+		return gpuPresentation{}, err
+	}
+	return p.presentPrepared(draws, screenshot, true)
+}
+
+// measureLogicalText uses the current drawable scale, not the last target's
+// size. It returns unrounded logical dimensions for the same rasterized size
+// as responsive paint, without preparing or submitting a frame.
+func (p *gpuPresenter) measureLogicalText(text, fontPath string, fontSize float32) (ui.Size, error) {
+	if p.paint == nil {
+		return ui.Size{}, errors.New("sdl3 gpu: presenter is closed")
+	}
+	scale, err := p.windowScale()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if scale.physical == (image.Point{}) {
+		return ui.Size{}, errors.New("sdl3 gpu: cannot measure text without a drawable viewport")
+	}
+	pixels, err := scale.fontPixels(fontSize)
+	if err != nil {
+		return ui.Size{}, fmt.Errorf("sdl3 gpu: %w", err)
+	}
+	size, err := p.paint.measureText(text, fontPath, pixels)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	return scale.toLogicalSize(size), nil
+}
+
+func (p *gpuPresenter) windowScale() (gpuPaintScale, error) {
+	if !p.api.mainThread() {
+		return gpuPaintScale{}, errors.New("sdl3 gpu: responsive presentation requires the SDL main thread")
+	}
+	if p.api.flags(p.window)&sdl.WindowMinimized != 0 {
+		return gpuPaintScale{}, nil
+	}
+	var w, h, dw, dh int32
+	lastError := p.paint.frame.api.lastError
+	if !p.api.logicalSize(p.window, &w, &h) {
+		return gpuPaintScale{}, gpuFailure("query logical window size", lastError())
+	}
+	if !p.api.drawableSize(p.window, &dw, &dh) {
+		return gpuPaintScale{}, gpuFailure("query window pixel size", lastError())
+	}
+	if w < 0 || h < 0 || dw < 0 || dh < 0 {
+		return gpuPaintScale{}, fmt.Errorf("sdl3 gpu: negative window dimensions: logical %dx%d, drawable %dx%d", w, h, dw, dh)
+	}
+	if w == 0 || h == 0 || dw == 0 || dh == 0 {
+		return gpuPaintScale{}, nil
+	}
+	if int64(float32(w)) != int64(w) || int64(float32(h)) != int64(h) {
+		return gpuPaintScale{}, fmt.Errorf("sdl3 gpu: logical window dimensions %dx%d cannot be represented exactly", w, h)
+	}
+	return newGPUPaintScale(ui.Size{Width: float32(w), Height: float32(h)}, image.Pt(int(dw), int(dh)))
+}
+
+func (p *gpuPresenter) resizeTarget(size image.Point) error {
+	old := p.paint.frame
+	if size.X == int(old.width) && size.Y == int(old.height) {
+		return nil
+	}
+	frame, err := old.api.newTarget(old.device, size.X, size.Y, sdl.GPUTextureUsageColorTarget|sdl.GPUTextureUsageSampler)
+	if err != nil {
+		return err
+	}
+	// Presentation waits for the previous frame before returning. Replace
+	// only the framebuffer and its lazy transfer, not the paint resources.
+	p.paint.frame = frame
+	old.close()
+	return nil
+}
+
+func (p *gpuPresenter) presentPrepared(draws []gpuPaintDraw, screenshot, nativeSize bool) (gpuPresentation, error) {
+	result, err := p.presentValidated(draws, screenshot, nativeSize)
 	if err != nil {
 		// No more writes or atlas reuse after a native failure. The caller
 		// must tear down the device rather than try a new presenter.
@@ -106,7 +206,7 @@ func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpu
 	return result, nil
 }
 
-func (p *gpuPresenter) presentValidated(draws []gpuPaintDraw, screenshot bool) (result gpuPresentation, err error) {
+func (p *gpuPresenter) presentValidated(draws []gpuPaintDraw, screenshot, nativeSize bool) (result gpuPresentation, err error) {
 	frame := p.paint.frame
 	if screenshot {
 		if err := frame.ensureTransfer(); err != nil {
@@ -115,7 +215,7 @@ func (p *gpuPresenter) presentValidated(draws []gpuPaintDraw, screenshot bool) (
 	}
 	err = p.paint.withPaint(draws, sdl.FColor{A: 1}, func(record func(*sdl.GPUCommandBuffer) error) error {
 		var submitErr error
-		result, submitErr = p.submitFrame(frame, func(cmd *sdl.GPUCommandBuffer) error {
+		result, submitErr = p.submitFrame(frame, nativeSize, func(cmd *sdl.GPUCommandBuffer) error {
 			if err := record(cmd); err != nil {
 				return err
 			}
@@ -132,7 +232,7 @@ func (p *gpuPresenter) presentValidated(draws []gpuPaintDraw, screenshot bool) (
 	return result, err
 }
 
-func (p *gpuPresenter) submitFrame(frame *gpuFrame, record func(*sdl.GPUCommandBuffer) error) (_ gpuPresentation, err error) {
+func (p *gpuPresenter) submitFrame(frame *gpuFrame, nativeSize bool, record func(*sdl.GPUCommandBuffer) error) (_ gpuPresentation, err error) {
 	api := frame.api
 	cmd := api.acquire(p.device)
 	if cmd == nil {
@@ -165,7 +265,10 @@ func (p *gpuPresenter) submitFrame(frame *gpuFrame, record func(*sdl.GPUCommandB
 	if acquireErr == nil && (result.width == 0 || result.height == 0 || result.format == sdl.GPUTextureFormatInvalid) {
 		acquireErr = fmt.Errorf("sdl3 gpu: unusable acquired swapchain: %dx%d, format %d", result.width, result.height, result.format)
 	}
+	stale := nativeSize && (result.width != frame.width || result.height != frame.height)
 	if acquireErr == nil {
+		// Fully initialize the acquired texture even if the drawable resized
+		// after preparation. In that case the scaled opaque frame is a fallback.
 		p.api.blit(cmd, new(sdl.GPUBlitInfo{
 			Source:      sdl.GPUBlitRegion{Texture: frame.target, W: frame.width, H: frame.height},
 			Destination: sdl.GPUBlitRegion{Texture: texture, W: result.width, H: result.height},
@@ -177,6 +280,11 @@ func (p *gpuPresenter) submitFrame(frame *gpuFrame, record func(*sdl.GPUCommandB
 	cmd = nil                // Submission consumes the command buffer even on failure.
 	if err := p.waitForPaint(api, fence); err != nil || acquireErr != nil {
 		return gpuPresentation{}, errors.Join(acquireErr, err)
+	}
+	if stale {
+		// The fallback is not a native-size frame; retry with a fresh query
+		// rather than returning success or exposing the source screenshot.
+		return gpuPresentation{}, nil
 	}
 	return result, nil
 }

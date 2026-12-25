@@ -9,6 +9,108 @@ import (
 )
 
 var _ = ginkgo.Describe("Input boxes", func() {
+	ginkgo.DescribeTable("backspaces one extended grapheme without rewriting the remaining bytes", func(cluster string) {
+		state := NewTextState()
+		state.SetText("e\u0301" + cluster)
+		state.Backspace()
+		Expect(state.Text()).To(Equal("e\u0301"))
+		state.Backspace()
+		Expect(state.Text()).To(BeEmpty())
+		state.Backspace()
+		Expect(state.Text()).To(BeEmpty())
+	},
+		ginkgo.Entry("combining accent", "a\u0301"),
+		ginkgo.Entry("Indic conjunct", "क्ष"),
+		ginkgo.Entry("regional-indicator flag", "🇨🇦"),
+		ginkgo.Entry("emoji ZWJ sequence", "👩🏽‍💻"),
+		ginkgo.Entry("CRLF", "\r\n"),
+	)
+
+	ginkgo.It("resegments the full value when committed input completes a grapheme", func() {
+		state := NewTextState()
+		state.SetText("🇨🇦🇫")
+		var changes []string
+		input := NewInputBox("field", state, DefaultStyle(), func(text string) {
+			changes = append(changes, text)
+		})
+		var router ui.Router
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(input.ID())).To(Succeed())
+
+		Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: "🇷"})).To(BeTrue())
+		Expect(state.Text()).To(Equal("🇨🇦🇫🇷"))
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(state.Text()).To(Equal("🇨🇦"))
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(changes).To(Equal([]string{"🇨🇦🇫🇷", "🇨🇦", ""}))
+	})
+
+	ginkgo.It("makes progress through malformed UTF-8 while preserving intact graphemes", func() {
+		state := NewTextState()
+		state.SetText("a\u0301\xff\xf0\x9fक्ष\ufffd\u0301")
+		password := NewPasswordBox("private", state, DefaultStyle(), nil)
+		Expect(password.displayText()).To(Equal("••••••"))
+		for _, remaining := range []string{"a\u0301\xff\xf0\x9fक्ष", "a\u0301\xff\xf0\x9f", "a\u0301\xff\xf0", "a\u0301\xff", "a\u0301", ""} {
+			state.Backspace()
+			Expect(state.Text()).To(Equal(remaining))
+		}
+	})
+
+	ginkgo.It("leaves a nil state untouched and rejects layout without backing state", func() {
+		var state *TextState
+		state.Backspace()
+		Expect(state.Text()).To(BeEmpty())
+		password := NewPasswordBox("private", state, DefaultStyle(), nil)
+		password.SetPlaceholder("Hint")
+		Expect(password.displayText()).To(BeEmpty())
+		_, err := password.Layout(nil, ui.Constraints{})
+		Expect(err).To(MatchError("widget: text state is required"))
+	})
+
+	ginkgo.It("measures and paints only the password mask, or the placeholder when empty", func() {
+		state := NewTextState()
+		secret := "a\u0301क्ष🇨🇦👩🏽‍💻"
+		password := NewPasswordBox("private", state, DefaultStyle(), nil)
+		password.SetPlaceholder("Hint")
+		var measured []string
+		context := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			measured = append(measured, text)
+			return ui.Size{}, nil
+		}}
+		for _, trial := range []struct{ value, display string }{{secret, "••••"}, {"", "Hint"}} {
+			state.SetText(trial.value)
+			_, err := password.Layout(context, ui.Constraints{})
+			Expect(err).NotTo(HaveOccurred())
+			paint := ui.NewPaintContext(ui.Point{})
+			password.Paint(paint)
+			var painted []string
+			for _, command := range paint.Commands() {
+				if command.Type == ui.PaintText {
+					painted = append(painted, command.Text)
+				}
+			}
+			Expect(painted).To(Equal([]string{trial.display}))
+			Expect(state.Text()).To(Equal(trial.value))
+		}
+		Expect(measured).To(Equal([]string{"••••", "Hint"}))
+	})
+
+	ginkgo.It("backspaces a complete query grapheme when only the dropdown is registered", func() {
+		state := NewDropdownState()
+		dropdown := NewDropdown("search", []string{"Alpha", "Beta"}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: "Alp\u0301"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("Alp\u0301"))
+		Expect(dropdown.filtered).To(BeEmpty())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("Al"))
+		Expect(dropdown.filtered).To(Equal([]int{0}))
+	})
+
 	ginkgo.It("requests the appropriate native mode only with backing state", func() {
 		var router ui.Router
 		text := NewInputBox("field", NewTextState(), DefaultStyle(), nil)

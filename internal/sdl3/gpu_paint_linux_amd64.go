@@ -6,19 +6,24 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
-	"github.com/metalgrid/weld/internal/icons"
+	"github.com/jupiterrider/purego-sdl3/ttf"
 	"github.com/metalgrid/weld/ui"
 )
 
-// gpuPaintRenderer is a private 1× offscreen proof. It borrows the Vulkan
-// device and adapter and must be used serially on their owning thread.
+const gpuPaintMaxTextCommands = 256
+
+// gpuPaintRenderer draws in physical pixels. It borrows the Vulkan device
+// and adapter and must be used serially on their owning thread.
 type gpuPaintRenderer struct {
-	abi   *gpuABI
-	frame *gpuFrame
-	rect  *sdl.GPUGraphicsPipeline
-	atlas *gpuAtlasResources
+	abi      *gpuABI
+	frame    *gpuFrame
+	rect     *sdl.GPUGraphicsPipeline
+	atlas    *gpuAtlasResources
+	painting bool
 }
 
 func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuPaintRenderer, error) {
@@ -65,12 +70,16 @@ type gpuPaintDraw struct {
 	index      int
 	rect       gpuRectDraw
 	run        gpuAtlasRun
+	font       gpuFontKey
 	first, end int
 }
 
 func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, error) {
 	if r.frame == nil {
 		return nil, errors.New("sdl3 gpu: offscreen paint renderer is closed")
+	}
+	if r.painting {
+		return nil, errors.New("sdl3 gpu: paint is already in use")
 	}
 	draws, err := r.prepare(commands)
 	if err != nil {
@@ -85,6 +94,11 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 			}
 			return r.abi.recordDownload(cmd, r.frame)
 		})
+		// A failed submission or fence wait can leave GPU work outstanding.
+		// Try to drain before withPaint destroys the texts and their glyph slots.
+		if renderErr != nil && !r.abi.waitIdle(r.frame.device) {
+			renderErr = errors.Join(renderErr, gpuFailure("drain GPU after offscreen paint failure", sdl.GetError()))
+		}
 		return renderErr
 	})
 	if err != nil {
@@ -95,15 +109,52 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 	return pixels, err
 }
 
-// prepare checks the entire paint list before creating native texts or
-// acquiring a command buffer, including commands hidden by clipping.
+type gpuPaintFonts struct {
+	keys [gpuFontCapacity]gpuFontKey
+	used int
+}
+
+func (f *gpuPaintFonts) add(key gpuFontKey) bool {
+	if slices.Contains(f.keys[:f.used], key) {
+		return true
+	}
+	if f.used == len(f.keys) {
+		return false
+	}
+	f.keys[f.used] = key
+	f.used++
+	return true
+}
+
 func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, error) {
-	draws := make([]gpuPaintDraw, 0, len(commands))
-	width, height := r.frame.width, r.frame.height
+	return prepareGPUPaint(commands, r.frame.width, r.frame.height, nil)
+}
+
+// prepareGPUPaint preflights every command, including hidden ones. The extent
+// is the intended physical target; that target need not exist yet. A nil
+// scale means 1× input, with the original paint validation rules.
+func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) ([]gpuPaintDraw, error) {
+	if scale != nil {
+		var err error
+		commands, err = scale.commands(commands)
+		if err != nil {
+			return nil, err
+		}
+	}
+	draws := make([]gpuPaintDraw, 0, min(len(commands), gpuPaintMaxTextCommands))
+	var fonts gpuPaintFonts
 	runs := 0
 	for i, command := range commands {
 		if command.Type != ui.PaintText {
-			draw, err := prepareGPURect(i, command, width, height)
+			var draw gpuRectDraw
+			var err error
+			if scale == nil {
+				draw, err = prepareGPURect(i, command, width, height)
+			} else {
+				// Conversion already validated the logical radius. The
+				// scaled radius can legitimately exceed 64 pixels.
+				draw, err = preparePhysicalGPURect(i, command, width, height)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -113,66 +164,113 @@ func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, 
 			continue
 		}
 		runs++
-		if runs > gpuAtlasMaxRuns {
-			return nil, fmt.Errorf("sdl3 gpu: command %d exceeds atlas run limit", i)
+		if runs > gpuPaintMaxTextCommands {
+			return nil, fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint text command limit (%d)", i, gpuPaintMaxTextCommands)
 		}
-		run, err := prepareGPUText(i, command, width, height)
+		draw, err := prepareGPUText(i, command, width, height)
 		if err != nil {
 			return nil, err
 		}
-		if run.text != "" {
-			draws = append(draws, gpuPaintDraw{index: i, run: run})
+		if draw.run.text != "" {
+			if !fonts.add(draw.font) {
+				return nil, fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", i, gpuFontCapacity)
+			}
+			draws = append(draws, draw)
 		}
 	}
 	return draws, nil
 }
 
-func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (gpuAtlasRun, error) {
-	var run gpuAtlasRun
-	switch (fontKey{path: command.FontPath, size: command.FontSize}) {
-	case fontKey{path: "", size: gpuAtlasRegularSize}:
-		run.font = gpuAtlasRegular
-	case fontKey{path: icons.FontIdentifier, size: gpuAtlasIconSize}:
-		run.font = gpuAtlasIcons
-	default:
-		return gpuAtlasRun{}, fmt.Errorf("sdl3 gpu: command %d has unsupported font/size %q at %g pt", index, command.FontPath, command.FontSize)
+func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (gpuPaintDraw, error) {
+	key, err := newGPUFontKey(command.FontPath, command.FontSize)
+	if err != nil {
+		return gpuPaintDraw{}, fmt.Errorf("sdl3 gpu: command %d: %w", index, err)
 	}
 
 	// Text uses Rect.X/Y as its origin, not Rect as an ink scissor.
 	x, y := float64(command.Rect.X), float64(command.Rect.Y)
 	if !(x >= math.MinInt32 && x <= math.MaxInt32 && x == math.Trunc(x) &&
 		y >= math.MinInt32 && y <= math.MaxInt32 && y == math.Trunc(y)) {
-		return gpuAtlasRun{}, fmt.Errorf("sdl3 gpu: command %d requires an integer pixel text origin in int32 range", index)
+		return gpuPaintDraw{}, fmt.Errorf("sdl3 gpu: command %d requires an integer pixel text origin in int32 range", index)
+	}
+	if !validGPUText(command.Text) {
+		return gpuPaintDraw{}, fmt.Errorf("sdl3 gpu: command %d has invalid single-line UTF-8 text", index)
 	}
 	c := command.Color
-	run.text, run.origin, run.tint = command.Text, image.Pt(int(x), int(y)), color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}
-	if !run.valid() {
-		return gpuAtlasRun{}, fmt.Errorf("sdl3 gpu: command %d has invalid single-line UTF-8 text", index)
-	}
+	run := gpuAtlasRun{text: command.Text, origin: image.Pt(int(x), int(y)), tint: color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}}
 	if clip := command.RenderClip(); clip != nil {
 		bounds := newGPURectBounds(*clip)
 		if !bounds.finite() {
-			return gpuAtlasRun{}, fmt.Errorf("sdl3 gpu: command %d has non-finite clip bounds", index)
+			return gpuPaintDraw{}, fmt.Errorf("sdl3 gpu: command %d has non-finite clip bounds", index)
 		}
 		scissor := bounds.scissor(width, height)
 		if scissor.W <= 0 || scissor.H <= 0 {
-			return gpuAtlasRun{}, nil
+			return gpuPaintDraw{}, nil
 		}
 		run.clip = new(image.Rect(int(scissor.X), int(scissor.Y), int(scissor.X+scissor.W), int(scissor.Y+scissor.H)))
 	}
-	return run, nil
+	if run.tint.A == 0 || strings.TrimSpace(run.text) == "" {
+		return gpuPaintDraw{}, nil
+	}
+	return gpuPaintDraw{index: index, run: run, font: key}, nil
+}
+
+// measureText measures a bounded, single-line run in physical pixels using
+// the same face and effective size as paint, without creating an atlas text.
+func (r *gpuPaintRenderer) measureText(text, fontPath string, fontSize float32) (ui.Size, error) {
+	if r.atlas == nil {
+		return ui.Size{}, errors.New("sdl3 gpu: paint renderer is closed")
+	}
+	if r.painting {
+		return ui.Size{}, errors.New("sdl3 gpu: cannot measure while paint is in use")
+	}
+	key, err := newGPUFontKey(fontPath, fontSize)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if !validGPUText(text) {
+		return ui.Size{}, errors.New("sdl3 gpu: invalid single-line UTF-8 text")
+	}
+	if err := r.atlas.loadFonts([]gpuFontKey{key}); err != nil {
+		return ui.Size{}, err
+	}
+	var width, height int32
+	if !ttf.GetStringSize(r.atlas.fontFor(key), text, uint64(len(text)), &width, &height) {
+		return ui.Size{}, gpuFailure("measure GPU paint text", sdl.GetError())
+	}
+	return ui.Size{Width: float32(width), Height: float32(height)}, nil
 }
 
 // withPaint keeps text and its atlas slots alive while run records and
 // consumes the command buffer. Run must wait for submitted work before returning.
 func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run func(record func(*sdl.GPUCommandBuffer) error) error) error {
+	if r.painting {
+		return errors.New("sdl3 gpu: paint is already in use")
+	}
+	r.painting = true
+	defer func() { r.painting = false }()
+
+	var fonts gpuPaintFonts
+	for _, d := range draws {
+		if d.run.text != "" && !fonts.add(d.font) {
+			return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", d.index, gpuFontCapacity)
+		}
+	}
+	if fonts.used != 0 {
+		if err := r.atlas.loadFonts(fonts.keys[:fonts.used]); err != nil {
+			return err
+		}
+		if err := r.atlas.ensureEngine(); err != nil {
+			return err
+		}
+	}
 	var geometry gpuAtlasGeometry
 	defer geometry.close()
 	for i := range draws {
 		d := &draws[i]
 		if d.run.text != "" {
 			d.first = len(geometry.draws)
-			if err := r.atlas.prepareRun(&geometry, d.run, r.frame.width, r.frame.height); err != nil {
+			if err := r.atlas.prepareRun(&geometry, r.atlas.fontFor(d.font), d.run, r.frame.width, r.frame.height); err != nil {
 				return fmt.Errorf("sdl3 gpu: command %d: %w", d.index, err)
 			}
 			d.end = len(geometry.draws)
@@ -194,6 +292,9 @@ func (r *gpuPaintRenderer) recordDraws(cmd *sdl.GPUCommandBuffer, pass *sdl.GPUR
 	for i := range draws {
 		d := &draws[i]
 		if d.run.text != "" {
+			if d.first == d.end {
+				continue
+			}
 			if pipeline != r.atlas.pipeline {
 				r.atlas.bind(pass)
 				pipeline = r.atlas.pipeline

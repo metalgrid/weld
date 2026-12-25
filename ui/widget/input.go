@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -40,13 +41,41 @@ func (s *TextState) Append(text string) {
 	}
 }
 
-// Backspace removes the last rune.
+// Backspace removes the last extended grapheme cluster.
 func (s *TextState) Backspace() {
 	if s == nil || s.text == "" {
 		return
 	}
-	_, size := utf8.DecodeLastRuneInString(s.text)
-	s.text = s.text[:len(s.text)-size]
+	_, lastStart := s.graphemeStats()
+	s.text = s.text[:lastStart]
+}
+
+// graphemeStats counts clusters and locates the last one in the original text.
+// Segment only valid UTF-8 runs; each malformed byte is a standalone unit so
+// backspace makes progress without rewriting or discarding neighboring text.
+func (s *TextState) graphemeStats() (count, lastStart int) {
+	scan := func(start, end int) {
+		iter := graphemes.FromString(s.text[start:end])
+		for iter.Next() {
+			count++
+			lastStart = start + iter.Start()
+		}
+	}
+
+	start := 0
+	for i, r := range s.text {
+		if r != utf8.RuneError {
+			continue
+		}
+		if _, size := utf8.DecodeRuneInString(s.text[i:]); size == 1 {
+			scan(start, i)
+			count++
+			lastStart = i
+			start = i + 1
+		}
+	}
+	scan(start, len(s.text))
+	return count, lastStart
 }
 
 type textBox struct {
@@ -113,7 +142,8 @@ func (b *textBox) displayText() string {
 		return b.placeholder
 	}
 	if b.mask {
-		return strings.Repeat("•", utf8.RuneCountInString(b.state.Text()))
+		count, _ := b.state.graphemeStats()
+		return strings.Repeat("•", count)
 	}
 	return b.state.Text()
 }
