@@ -188,6 +188,34 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(state.Open()).To(BeFalse())
 	})
 
+	ginkgo.It("ignores preedit in both the open dropdown and its focused search field", func() {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		state.SetSearchText("Al")
+		state.Select(1)
+		calls := 0
+		dropdown := NewDropdown(ui.ID("search"), []string{"Alpha", "Beta", "Alpine"}, state, DefaultStyle(), func(int) { calls++ }, true)
+		router := ui.Router{}
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(dropdown.input)).To(Succeed())
+		_, err := dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, id := range []ui.ID{dropdown.ID(), dropdown.input.ID()} {
+			Expect(router.Focus(id)).To(Succeed())
+			Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "pha", EditStart: 3})).To(BeFalse())
+			Expect(state.SearchText()).To(Equal("Al"))
+			Expect(dropdown.filtered).To(Equal([]int{0, 2}))
+			Expect(state.Selected()).To(Equal(1))
+			Expect(state.Open()).To(BeTrue())
+			Expect(calls).To(BeZero())
+		}
+
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "pha"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("Alpha"))
+		Expect(dropdown.filtered).To(Equal([]int{0}))
+	})
+
 	ginkgo.It("applies dropdown styles before layout", func() {
 		dropdown := NewDropdown(ui.ID("styled"), []string{"One"}, NewDropdownState(), DefaultStyle(), nil)
 		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 300}}

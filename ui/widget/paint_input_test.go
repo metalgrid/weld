@@ -36,6 +36,28 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(countPaintCommands(paintCommandsForWidget(checkbox), ui.PaintRoundedRect)).To(Equal(1))
 	})
 
+	ginkgo.It("paints only the committed password mask after preedit", func() {
+		state := NewTextState()
+		state.SetText("secret")
+		calls := 0
+		password := NewPasswordBox(ui.ID("password"), state, DefaultStyle(), func(string) { calls++ })
+		router := ui.Router{}
+		Expect(router.Register(password)).To(Succeed())
+		Expect(router.Focus(password.ID())).To(Succeed())
+
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "変換", EditStart: 1})).To(BeFalse())
+		Expect(state.Text()).To(Equal("secret"))
+		Expect(calls).To(BeZero())
+
+		var painted []string
+		for _, command := range paintCommandsForWidget(password) {
+			if command.Type == ui.PaintText {
+				painted = append(painted, command.Text)
+			}
+		}
+		Expect(painted).To(Equal([]string{"••••••"}))
+	})
+
 	ginkgo.It("gives nine-slice backgrounds precedence over gradients", func() {
 		style := DefaultStyle()
 		style.Background = &ui.NineTile{Path: "panel.png"}

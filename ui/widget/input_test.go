@@ -9,6 +9,27 @@ import (
 )
 
 var _ = ginkgo.Describe("Input boxes", func() {
+	ginkgo.It("ignores preedit without editing committed text or notifying listeners", func() {
+		state := NewTextState()
+		state.SetText("abc")
+		var changes []string
+		input := NewInputBox(ui.ID("input"), state, DefaultStyle(), func(text string) {
+			changes = append(changes, text)
+		})
+		router := ui.Router{}
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(input.ID())).To(Succeed())
+
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "変", EditStart: 1})).To(BeFalse())
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1})).To(BeFalse())
+		Expect(state.Text()).To(Equal("abc"))
+		Expect(changes).To(BeEmpty())
+
+		Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: "変"})).To(BeTrue())
+		Expect(state.Text()).To(Equal("abc変"))
+		Expect(changes).To(Equal([]string{"abc変"}))
+	})
+
 	ginkgo.It("accepts text, backspace, and password masking", func() {
 		state := NewTextState()
 		var changed string
