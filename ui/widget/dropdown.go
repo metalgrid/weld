@@ -150,6 +150,11 @@ func (i *dropdownInput) Layout(context *ui.LayoutContext, constraints ui.Constra
 	return i.layout(context, constraints, i.currentPreedit(), i.dropdown.searchFocused())
 }
 
+// LayoutResolved uses the dropdown's shared focus and composition state.
+func (i *dropdownInput) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return i.layoutWithStyle(context, constraints, i.currentPreedit(), i.dropdown.searchFocused(), &style)
+}
+
 func (i *dropdownInput) Paint(context *ui.PaintContext) {
 	var owner ui.ID
 	if i.dropdown.searchFocused() {
@@ -310,15 +315,34 @@ func (d *Dropdown) selectOption(index int) {
 // Layout requires dropdown state and caches only the header, search field,
 // and menu rows that fit the current constraints.
 func (d *Dropdown) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return d.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the dropdown with a complete style for this call.
+// It bypasses legacy declarations for both the dropdown and its search field,
+// without changing their defaults. The margin applies only to the dropdown.
+func (d *Dropdown) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return d.layout(context, constraints, &style)
+}
+
+func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if d.state == nil {
 		return ui.Size{}, errors.New("widget: dropdown state is required")
 	}
 	d.clearInactivePreedit()
-	if err := d.resolveStyle(context, d, &d.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := d.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := d.resolveStyle(context, d, &d.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := d.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		d.style = style
 	}
 
 	d.textSizes = make([]ui.Size, len(d.options))
@@ -412,7 +436,16 @@ func (d *Dropdown) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 			Min: ui.Size{Width: d.inputRect.Width, Height: d.inputRect.Height},
 			Max: ui.Size{Width: d.inputRect.Width, Height: d.inputRect.Height},
 		}
-		if _, err := d.input.Layout(d.childContext(context), inputConstraints); err != nil {
+		inputContext := d.childContext(context)
+		var err error
+		if resolved == nil {
+			_, err = d.input.Layout(inputContext, inputConstraints)
+		} else {
+			inputStyle := d.style
+			inputStyle.Margin = ui.Edges{}
+			_, err = d.input.LayoutResolved(inputContext, inputConstraints, inputStyle)
+		}
+		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout dropdown search %q: %w", d.id, err)
 		}
 	}
