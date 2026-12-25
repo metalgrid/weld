@@ -251,7 +251,9 @@ func (p *gpuPresenter) submitFrame(frame *gpuFrame, nativeSize bool, record func
 		acquireErr = fmt.Errorf("sdl3 gpu: unusable acquired swapchain: %dx%d, format %d", result.width, result.height, result.format)
 	}
 	stale := nativeSize && (result.width != frame.width || result.height != frame.height)
-	if acquireErr == nil && !stale {
+	if acquireErr == nil {
+		// Fully initialize the acquired texture even if the drawable resized
+		// after preparation. In that case the scaled opaque frame is a fallback.
 		p.api.blit(cmd, new(sdl.GPUBlitInfo{
 			Source:      sdl.GPUBlitRegion{Texture: frame.target, W: frame.width, H: frame.height},
 			Destination: sdl.GPUBlitRegion{Texture: texture, W: result.width, H: result.height},
@@ -265,8 +267,8 @@ func (p *gpuPresenter) submitFrame(frame *gpuFrame, nativeSize bool, record func
 		return gpuPresentation{}, errors.Join(acquireErr, err)
 	}
 	if stale {
-		// SDL owns the acquired texture, so we had to submit even though
-		// this frame cannot be blitted or returned as a native-size result.
+		// The fallback is not a native-size frame; retry with a fresh query
+		// rather than returning success or exposing the source screenshot.
 		return gpuPresentation{}, nil
 	}
 	return result, nil

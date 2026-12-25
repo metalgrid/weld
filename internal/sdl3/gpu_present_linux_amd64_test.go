@@ -124,8 +124,8 @@ var _ = Describe("GPU presentation ownership", func() {
 		Entry("submission consumes the buffer even when it fails", "submit", "submit presentation", []string{"command", "paint", "swap", "format", "blit", "submit", "idle"}),
 		Entry("a failed fence wait drains without retrying the submission", "wait", "wait for presentation fence", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "idle", "release fence"}),
 		Entry("a failed drain is reported and the fence is released", "idle", "drain GPU", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "idle", "release fence"}),
-		Entry("a native-size mismatch is submitted and waited without blitting or reporting success", "stale", "", []string{"command", "paint", "swap", "format", "submit", "wait", "release fence"}),
-		Entry("a native failure still surfaces during a native-size mismatch", "stale wait", "wait for presentation fence", []string{"command", "paint", "swap", "format", "submit", "wait", "idle", "release fence"}),
+		Entry("a native-size mismatch blits the prepared frame before submitting and returns no result", "stale", "", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "release fence"}),
+		Entry("a fence failure still surfaces after blitting the fallback", "stale wait", "wait for presentation fence", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "idle", "release fence"}),
 		Entry("success uses the acquired dimensions and actual format", "", "", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "release fence"}),
 	)
 
@@ -430,7 +430,40 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 	if !bytes.Equal(initial, r.nativeInitial.source.Pix) {
 		return errors.New("sdl3 gpu: resize modified the earlier native-size snapshot")
 	}
-	return checkNativeSource(window, r.nativeResized, commands[0].Color)
+	if err := checkNativeSource(window, r.nativeResized, commands[0].Color); err != nil {
+		return err
+	}
+	return checkNativeResizeFallback(p, r.nativeResized)
+}
+
+func checkNativeResizeFallback(p *gpuPresenter, native gpuPresentation) error {
+	query, blit := p.api.drawableSize, p.api.blit
+	defer func() { p.api.drawableSize, p.api.blit = query, blit }()
+	// Force the size observation to lag the real swapchain. The blit and
+	// submission below still use the real texture and its acquired extent.
+	p.api.drawableSize = func(_ *sdl.Window, w, h *int32) bool {
+		*w, *h = 1, 1
+		return true
+	}
+	blits := 0
+	var info sdl.GPUBlitInfo
+	p.api.blit = func(cmd *sdl.GPUCommandBuffer, params *sdl.GPUBlitInfo) {
+		blits++
+		info = *params
+		blit(cmd, params)
+	}
+	got, err := p.presentResponsive(nil, true)
+	if err != nil {
+		return err
+	}
+	if got != (gpuPresentation{}) {
+		return errors.New("sdl3 gpu: responsive fallback reported success or a screenshot")
+	}
+	if blits != 1 || info.Source.W != 1 || info.Source.H != 1 || info.Destination.W != native.width || info.Destination.H != native.height {
+		return fmt.Errorf("sdl3 gpu: fallback did not fill the acquired drawable: %d blits, %dx%d to %dx%d",
+			blits, info.Source.W, info.Source.H, info.Destination.W, info.Destination.H)
+	}
+	return nil
 }
 
 func checkNativeSource(window *sdl.Window, frame gpuPresentation, ink ui.Color) error {
