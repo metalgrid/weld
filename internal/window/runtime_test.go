@@ -27,7 +27,7 @@ var _ = Describe("Window runtime adapter", func() {
 		background := ui.Color{R: 12, G: 34, B: 56, A: 255}
 		var handle *Handle
 		built, called := false, false
-		Expect(runWindow(p, background, func(h *Handle) (ui.Element, error) {
+		Expect(runWindow(p, background, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
 			handle = h
 			Expect(h.Post(func() error {
 				Expect(built).To(BeTrue())
@@ -49,7 +49,7 @@ var _ = Describe("Window runtime adapter", func() {
 	It("stops the mailbox and detaches the handle when discovery rejects the tree", func() {
 		p := &fakePlatform{}
 		var handle *Handle
-		Expect(runWindow(p, ui.Color{A: 255}, func(h *Handle) (ui.Element, error) {
+		Expect(runWindow(p, ui.Color{A: 255}, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
 			handle = h
 			Expect(h.Post(func() error { Fail("callback escaped failed discovery"); return nil })).To(Succeed())
 			return ui.NewColumn("root", &testElement{id: "duplicate"}, &testElement{id: "duplicate"}), nil
@@ -63,7 +63,7 @@ var _ = Describe("Window runtime adapter", func() {
 		waitErr := errors.New("test wait failure")
 		p := &fakePlatform{size: testViewport, waitErr: waitErr}
 		var handle *Handle
-		Expect(runWindow(p, ui.Color{A: 255}, func(h *Handle) (ui.Element, error) {
+		Expect(runWindow(p, ui.Color{A: 255}, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
 			handle = h
 			return &testElement{id: "root"}, nil
 		})).To(MatchError(waitErr))
@@ -71,7 +71,7 @@ var _ = Describe("Window runtime adapter", func() {
 
 		const failure = "test application panic"
 		Expect(func() {
-			_ = runWindow(p, ui.Color{A: 255}, func(h *Handle) (ui.Element, error) {
+			_ = runWindow(p, ui.Color{A: 255}, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
 				handle = h
 				Expect(h.Post(func() error { panic(failure) })).To(Succeed())
 				return &testElement{id: "root"}, nil

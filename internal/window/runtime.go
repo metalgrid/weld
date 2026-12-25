@@ -10,6 +10,7 @@ import (
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -51,14 +52,17 @@ func Run(title string, width, height int32, backend string, background ui.Color,
 	if reason != nil {
 		fmt.Fprintf(os.Stderr, "weld: auto backend fell back to %s: %v\n", selected, reason)
 	}
-	return runWindow(native, background, func(h *Handle) (ui.Element, error) {
+	return runWindow(native, background, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
 		return build(h, selected, reason)
 	})
 }
 
-func runWindow(p platform, background ui.Color, build func(*Handle) (ui.Element, error)) error {
+func runWindow(p platform, background ui.Color, accessibility accessibilityOptions, build func(*Handle) (ui.Element, error)) error {
 	core := newWindowCore(p)
 	core.background = background
+	if accessibility.name != "" {
+		core.a11y = &windowAccessibility{options: accessibility, handoff: semantics.NewActionHandoff(p.Wake)}
+	}
 	h := &Handle{}
 	h.core.Store(core)
 	defer func() {
@@ -67,6 +71,9 @@ func runWindow(p platform, background ui.Color, build func(*Handle) (ui.Element,
 		// before the caller destroys SDL. A producer racing with detachment
 		// either sees nil or finds a stopped mailbox.
 		core.mailbox.Stop()
+		if core.a11y != nil && !core.ran {
+			core.a11y.stopActions()
+		}
 		h.core.Store(nil)
 	}()
 
