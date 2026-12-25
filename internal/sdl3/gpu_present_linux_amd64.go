@@ -103,15 +103,19 @@ func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpu
 	if err != nil {
 		return gpuPresentation{}, err
 	}
-	return p.presentPrepared(draws, screenshot, false)
+	return p.presentPrepared(sdl.FColor{A: 1}, draws, screenshot, false)
 }
 
 // presentResponsive interprets commands in current logical window coordinates
 // and paints a drawable-sized source. Use it instead of present on a responsive
-// instance. The caller pumps events and can try again after a skipped frame.
-func (p *gpuPresenter) presentResponsive(commands []ui.PaintCommand, screenshot bool) (gpuPresentation, error) {
+// instance. The clear color must be opaque. The caller pumps events and can
+// try again after a skipped frame.
+func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintCommand, screenshot bool) (gpuPresentation, error) {
 	if p.paint == nil {
 		return gpuPresentation{}, errors.New("sdl3 gpu: presenter is closed")
+	}
+	if clear.A != 255 {
+		return gpuPresentation{}, errors.New("sdl3 gpu: clear color must be opaque")
 	}
 	scale, err := p.windowScale()
 	if err != nil || scale.physical == (image.Point{}) {
@@ -124,7 +128,7 @@ func (p *gpuPresenter) presentResponsive(commands []ui.PaintCommand, screenshot 
 	if err := p.resizeTarget(scale.physical); err != nil {
 		return gpuPresentation{}, err
 	}
-	return p.presentPrepared(draws, screenshot, true)
+	return p.presentPrepared(sdlColor(clear), draws, screenshot, true)
 }
 
 // measureLogicalText uses the current drawable scale, not the last target's
@@ -195,8 +199,8 @@ func (p *gpuPresenter) resizeTarget(size image.Point) error {
 	return nil
 }
 
-func (p *gpuPresenter) presentPrepared(draws []gpuPaintDraw, screenshot, nativeSize bool) (gpuPresentation, error) {
-	result, err := p.presentValidated(draws, screenshot, nativeSize)
+func (p *gpuPresenter) presentPrepared(clear sdl.FColor, draws []gpuPaintDraw, screenshot, nativeSize bool) (gpuPresentation, error) {
+	result, err := p.presentValidated(clear, draws, screenshot, nativeSize)
 	if err != nil {
 		// No more writes or atlas reuse after a native failure. The caller
 		// must tear down the device rather than try a new presenter.
@@ -206,14 +210,14 @@ func (p *gpuPresenter) presentPrepared(draws []gpuPaintDraw, screenshot, nativeS
 	return result, nil
 }
 
-func (p *gpuPresenter) presentValidated(draws []gpuPaintDraw, screenshot, nativeSize bool) (result gpuPresentation, err error) {
+func (p *gpuPresenter) presentValidated(clear sdl.FColor, draws []gpuPaintDraw, screenshot, nativeSize bool) (result gpuPresentation, err error) {
 	frame := p.paint.frame
 	if screenshot {
 		if err := frame.ensureTransfer(); err != nil {
 			return result, err
 		}
 	}
-	err = p.paint.withPaint(draws, sdl.FColor{A: 1}, func(record func(*sdl.GPUCommandBuffer) error) error {
+	err = p.paint.withPaint(draws, clear, func(record func(*sdl.GPUCommandBuffer) error) error {
 		var submitErr error
 		result, submitErr = p.submitFrame(frame, nativeSize, func(cmd *sdl.GPUCommandBuffer) error {
 			if err := record(cmd); err != nil {
