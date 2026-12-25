@@ -103,6 +103,38 @@ var _ = Describe("Retained Tab navigation", func() {
 		Expect(text.Text()).To(BeEmpty())
 	})
 
+	It("does not traverse or dispatch suppressed native keyboard events", func() {
+		var received []ui.EventType
+		first := &customTabStop{testElement: &testElement{id: "first"}, acceptTab: true}
+		first.event = func(_ *ui.EventContext, event ui.Event) bool {
+			received = append(received, event.Type)
+			return true
+		}
+		second := widget.NewButton("second", "Second", style, nil)
+		w, err := newWindow(p, ui.NewColumn("root", first, second))
+		Expect(err).NotTo(HaveOccurred())
+		pressTab(w, false, first.ID())
+		w.dirty, w.layoutDirty = false, false
+
+		for _, result := range []sdl3.EventResult{
+			{Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, SuppressKeyboard: true},
+			{Event: ui.Event{Type: ui.EventKeyDown, Key: "LeftTab"}, Shift: true, SuppressKeyboard: true},
+			{Event: ui.Event{Type: ui.EventKeyDown, Key: "Enter"}, SuppressKeyboard: true},
+			{Event: ui.Event{Type: ui.EventKeyUp, Key: "Tab"}, SuppressKeyboard: true},
+		} {
+			Expect(w.routeNative(result)).To(Succeed())
+			Expect(w.router.Focused()).To(Equal(first.ID()))
+		}
+		Expect(received).To(BeEmpty())
+		Expect(w.dirty || w.layoutDirty).To(BeFalse())
+
+		for _, kind := range []ui.EventType{ui.EventKeyDown, ui.EventKeyUp} {
+			Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: kind, Key: "Enter"}})).To(Succeed())
+		}
+		Expect(received).To(Equal([]ui.EventType{ui.EventKeyDown, ui.EventKeyUp}))
+		pressTab(w, false, second.ID())
+	})
+
 	It("consumes Tab without changing focus or dirtiness when no control opts in", func() {
 		plain := &testElement{id: "plain", event: func(_ *ui.EventContext, _ ui.Event) bool {
 			Fail("native Tab must not be dispatched as an ordinary key")

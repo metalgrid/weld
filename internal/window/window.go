@@ -176,6 +176,9 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if result.Redraw {
 		w.dirty = true
 	}
+	if result.SuppressKeyboard {
+		return nil
+	}
 
 	event := result.Event
 	if event.Type == ui.EventKeyDown && (event.Key == "Tab" || event.Key == "LeftTab") {
