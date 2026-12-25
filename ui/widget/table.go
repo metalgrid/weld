@@ -86,7 +86,6 @@ func (t *DataTable) LayoutResolved(context *ui.LayoutContext, constraints ui.Con
 }
 
 func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
-	t.headerColors, t.cellColors = partColors{}, partColors{}
 	if err := t.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}

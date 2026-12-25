@@ -7,6 +7,11 @@ import (
 )
 
 var _ = ginkgo.Describe("File themes on DataTable parts", func() {
+	ginkgo.It("keeps the last committed header and cell colors when either layout mode fails", func() {
+		table := NewDataTable("grid", []string{"Name"}, [][]string{{"Alpha"}}, DefaultStyle())
+		expectPartColorLayoutCommit(table, func() []partColors { return []partColors{table.headerColors, table.cellColors} })
+	})
+
 	ginkgo.It("styles headers and present cells independently without changing geometry or text clips", func() {
 		table := NewDataTable("grid", []string{"Name", "Status"}, [][]string{{"Alpha", ""}, {"Beta"}}, DefaultStyle())
 		paths := newFileThemePaths(`
