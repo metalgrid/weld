@@ -61,8 +61,8 @@ type Document struct {
 	Tokens []Token
 }
 
-// Diagnostic describes the first rejected lexeme. EOF is a zero-width span
-// unless the lexer returned an unfinished lexeme such as a string or comment.
+// Diagnostic describes the first error detected by Lex. Its span may be empty,
+// for example when a closing delimiter is missing at EOF.
 type Diagnostic struct {
 	Span    Span
 	Message string
@@ -74,8 +74,8 @@ func (d *Diagnostic) Error() string {
 
 // Lex tokenizes source without normalization, returning no document on error.
 // It rejects malformed lexical input, unbalanced delimiters, at-rules, HTML
-// comment markers, and opaque URL tokens. Weld's selector and value validation
-// must still run before these tokens can be used to apply styles.
+// comment markers, opaque URL tokens, and hex escapes terminated by CRLF.
+// Weld's selector and value validation must still run before applying styles.
 func Lex(source string) (Document, error) {
 	if len(source) > MaxSourceBytes {
 		return Document{}, &Diagnostic{Span{MaxSourceBytes, len(source)}, "source byte limit exceeded"}
@@ -111,6 +111,11 @@ func Lex(source string) (Document, error) {
 		}
 		if end <= start || end > len(source) || string(raw) != source[start:end] {
 			return Document{}, &Diagnostic{Span{start, start}, "lexer did not preserve source bytes"}
+		}
+		if tt != lexer.CommentToken {
+			if escape, ok := crlfHexEscape(source, span); ok {
+				return Document{}, &Diagnostic{escape, "CRLF after a hex escape is not supported"}
+			}
 		}
 		text := source[start:end]
 		kind := tokenKind(tt)
@@ -161,6 +166,40 @@ func Lex(source string) (Document, error) {
 		doc.Tokens = append(doc.Tokens, Token{kind, span})
 		start = end
 	}
+}
+
+// The pinned lexer consumes only CR as hex escape whitespace. The LF then
+// ends a bad string token or begins a whitespace token after a name.
+func crlfHexEscape(source string, span Span) (Span, bool) {
+	cr := span.End - 1
+	if source[cr] == '\n' {
+		cr--
+	}
+	if cr < span.Start || cr+1 >= len(source) || source[cr:cr+2] != "\r\n" {
+		return Span{}, false
+	}
+
+	digits := cr
+	for digits > span.Start && cr-digits < 6 {
+		c := source[digits-1]
+		if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F' || c >= 'a' && c <= 'f') {
+			break
+		}
+		digits--
+	}
+	if digits == cr {
+		return Span{}, false
+	}
+
+	// Only the last backslash in an odd-length run can start an escape.
+	slashes := digits
+	for slashes > span.Start && source[slashes-1] == '\\' {
+		slashes--
+	}
+	if (digits-slashes)%2 == 0 {
+		return Span{}, false
+	}
+	return Span{digits - 1, cr + 2}, true
 }
 
 func closedString(text string) bool {

@@ -7,6 +7,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/tdewolff/parse/v2"
+	lexer "github.com/tdewolff/parse/v2/css"
 
 	"github.com/metalgrid/weld/internal/css"
 )
@@ -49,6 +51,48 @@ var _ = Describe("Lex", func() {
 		Expect(start).To(Equal(len(source)))
 	})
 
+	It("reproduces how the upstream lexer splits a hex escape terminated by CRLF", func() {
+		stringLexer := lexer.NewLexer(parse.NewInputString("\"\\41\r\nB\""))
+		kind, raw := stringLexer.Next()
+		Expect(kind).To(Equal(lexer.BadStringToken))
+		Expect(string(raw)).To(Equal("\"\\41\r\n"))
+
+		identLexer := lexer.NewLexer(parse.NewInputString("\\41\r\nB"))
+		kind, raw = identLexer.Next()
+		Expect(kind).To(Equal(lexer.IdentToken))
+		Expect(string(raw)).To(Equal("\\41\r"))
+		kind, raw = identLexer.Next()
+		Expect(kind).To(Equal(lexer.WhitespaceToken))
+		Expect(string(raw)).To(Equal("\n"))
+		kind, raw = identLexer.Next()
+		Expect(kind).To(Equal(lexer.IdentToken))
+		Expect(string(raw)).To(Equal("B"))
+	})
+
+	DescribeTable("preserves source when CRLF does not terminate a hex escape",
+		func(source string, tokens []css.Token) {
+			doc, err := css.Lex(source)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(doc).To(Equal(css.Document{Source: source, Tokens: tokens}))
+		},
+		Entry("hex-like text inside a comment", "/* \\41\r\nB */", []css.Token{
+			{Kind: css.Comment, Span: css.Span{End: 12}},
+		}),
+		Entry("an escaped backslash before hex-like text", "\\\\41\r\nB", []css.Token{
+			{Kind: css.Ident, Span: css.Span{End: 4}},
+			{Kind: css.Whitespace, Span: css.Span{Start: 4, End: 6}},
+			{Kind: css.Ident, Span: css.Span{Start: 6, End: 7}},
+		}),
+		Entry("seven hex digits before CRLF", "\\0000041\r\nB", []css.Token{
+			{Kind: css.Ident, Span: css.Span{End: 8}},
+			{Kind: css.Whitespace, Span: css.Span{Start: 8, End: 10}},
+			{Kind: css.Ident, Span: css.Span{Start: 10, End: 11}},
+		}),
+		Entry("a hex escape terminated by LF alone", "\\41\nB", []css.Token{
+			{Kind: css.Ident, Span: css.Span{End: 5}},
+		}),
+	)
+
 	DescribeTable("accepts a complete string ending at EOF", func(source string) {
 		doc, err := css.Lex(source)
 		Expect(err).NotTo(HaveOccurred())
@@ -74,6 +118,12 @@ var _ = Describe("Lex", func() {
 		Entry("escaped final quote", `"a\"`, "unterminated string", 0, 4),
 		Entry("trailing backslash in a string", `"a\`, "unterminated string", 0, 3),
 		Entry("raw newline", "é \"a\n\"", "unescaped newline", 3, 6),
+		Entry("raw CRLF after an escaped backslash", "\"\\\\41\r\nB\"", "unescaped newline", 0, 6),
+		Entry("CRLF terminating a hex escape in a string", "é \"\\41\r\nB\"", "CRLF after a hex escape", 4, 9),
+		Entry("CRLF terminating a hex escape in an identifier", "é.\\41\r\nB", "CRLF after a hex escape", 3, 8),
+		Entry("CRLF terminating a six-digit hex escape after an escaped backslash", "#\\\\\\000041\r\nB", "CRLF after a hex escape", 3, 12),
+		Entry("CRLF terminating a hex escape in a dimension unit", "3\\41\r\nB", "CRLF after a hex escape", 1, 6),
+		Entry("CRLF terminating a hex escape in a custom property name", "--\\41\r\nB", "CRLF after a hex escape", 2, 7),
 		Entry("unterminated comment with overlapping opener and closer", `/*/`, "unterminated comment", 0, 3),
 		Entry("unclosed rule", `a {`, "unexpected EOF; expected '}'", 3, 3),
 		Entry("unclosed function", `var(--name`, "unexpected EOF; expected ')'", 10, 10),
