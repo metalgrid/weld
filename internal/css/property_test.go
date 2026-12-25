@@ -37,6 +37,16 @@ var _ = Describe("Compile property", func() {
 		Expect(gap[0]).To(Equal(assignment{"gap", lengthValue{px: 0.5}}))
 	})
 
+	It("recognizes property names before their values can be expanded", func() {
+		slot, syntax, _ := lookupProperty("TeXt-CoLoR")
+		Expect(slot).To(Equal(propertySlot("color")))
+		Expect(syntax).To(Equal(colorSyntax))
+		_, _, sides := lookupProperty("padding")
+		Expect(sides).To(Equal([4]propertySlot{"padding-top", "padding-right", "padding-bottom", "padding-left"}))
+		slot, _, _ = lookupProperty("unsupported")
+		Expect(slot).To(BeEmpty())
+	})
+
 	It("does not keep the declaration name backed by the stylesheet", func() {
 		source := "button { width: 1px; /*" + strings.Repeat("x", 4096) + "*/ }"
 		sheet, err := Parse("theme.css", source)
