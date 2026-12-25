@@ -127,7 +127,7 @@ var _ = ginkgo.Describe("Input boxes", func() {
 		Expect(router.TextInput()).To(BeZero())
 	})
 
-	ginkgo.It("ignores preedit without editing committed text or notifying listeners", func() {
+	ginkgo.It("replaces, cancels and commits preedit without editing committed text twice", func() {
 		state := NewTextState()
 		state.SetText("abc")
 		var changes []string
@@ -138,15 +138,62 @@ var _ = ginkgo.Describe("Input boxes", func() {
 		Expect(router.Register(input)).To(Succeed())
 		Expect(router.Focus(input.ID())).To(Succeed())
 
-		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "変", EditStart: 1})).To(BeFalse())
-		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1})).To(BeFalse())
+		edit := func(text string) {
+			Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: text, EditStart: -1, EditLength: -1})).To(BeTrue())
+		}
+		edit("変")
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abc変"}))
+		edit("へん")
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abcへん"}))
+		edit("")
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abc"}))
+		edit("変")
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Escape"})).To(BeTrue())
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abc"}))
+		edit("へん")
 		Expect(state.Text()).To(Equal("abc"))
 		Expect(changes).To(BeEmpty())
 
 		Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: "変"})).To(BeTrue())
+		edit("") // Some IMEs also send a cancellation after committing.
 		Expect(state.Text()).To(Equal("abc変"))
 		Expect(changes).To(Equal([]string{"abc変"}))
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abc変"}))
 	})
+
+	ginkgo.DescribeTable("drops cached preedit when focus or eligibility is lost", func(loseFocus func(*ui.Router, *InputBox, *InputBox)) {
+		var router ui.Router
+		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		other := NewInputBox("other", NewTextState(), DefaultStyle(), nil)
+		input.SetPlaceholder("Hint")
+		for _, field := range []*InputBox{input, other} {
+			Expect(router.Register(field)).To(Succeed())
+		}
+		Expect(router.Focus(input.ID())).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "変換"})).To(BeTrue())
+		Expect(router.Focus(input.ID())).To(Succeed()) // Clicking the same input is not a blur.
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"変換"}))
+
+		loseFocus(&router, input, other)
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Target: input.ID(), Text: "stale"})).To(BeFalse())
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint) // The previous layout must not leak the preedit.
+		Expect(paintedText(paint.Commands())).To(Equal([]string{"Hint"}))
+		Expect(router.SetDisabled(input.ID(), false)).To(Succeed())
+		Expect(router.Focus(input.ID())).To(Succeed())
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"Hint"}))
+	},
+		ginkgo.Entry("blur", func(router *ui.Router, _, _ *InputBox) { router.Blur() }),
+		ginkgo.Entry("focus transfer", func(router *ui.Router, _, other *InputBox) {
+			Expect(router.Focus(other.ID())).To(Succeed())
+		}),
+		ginkgo.Entry("router disable", func(router *ui.Router, input, _ *InputBox) {
+			Expect(router.SetDisabled(input.ID(), true)).To(Succeed())
+		}),
+		ginkgo.Entry("metadata disable", func(_ *ui.Router, input, _ *InputBox) {
+			input.SetStateMetadata(ui.StateMetadata{Focus: true, Disabled: true})
+		}),
+	)
 
 	ginkgo.It("accepts text, backspace, and password masking", func() {
 		state := NewTextState()

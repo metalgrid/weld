@@ -78,6 +78,33 @@ func (s *TextState) graphemeStats() (count, lastStart int) {
 	return count, lastStart
 }
 
+// preedit retains SDL character offsets, including unknown values, until the
+// next edit, commit, or cancellation. It is never part of TextState.
+type preedit struct {
+	text          string
+	start, length int32
+}
+
+// byteOffset converts a known code-point offset to a UTF-8 boundary. Offsets
+// beyond the preedit end are clipped; unknown offsets are not converted.
+func (p preedit) byteOffset(characters int64) int {
+	for offset := range p.text {
+		if characters == 0 {
+			return offset
+		}
+		characters--
+	}
+	return len(p.text)
+}
+
+type preeditDisplay struct {
+	edit      preedit
+	text      string
+	size      ui.Size
+	underline ui.Rect
+	selection ui.Rect
+}
+
 type textBox struct {
 	styleMetadata
 	id          ui.ID
@@ -90,6 +117,8 @@ type textBox struct {
 	width       float32
 	height      float32
 	textSize    ui.Size
+	preedit     preedit
+	composition preeditDisplay
 }
 
 // InputBox is an editable element backed by external text state. A nil state
@@ -129,6 +158,26 @@ func (b *textBox) TextInputIntent(*ui.EventContext) ui.TextInputIntent {
 	return ui.TextInputIntent{Owner: b.id, Mode: mode}
 }
 
+// SetStateMetadata clears composition when this editor loses focus or is disabled.
+func (b *textBox) SetStateMetadata(state ui.StateMetadata) {
+	b.styleMetadata.SetStateMetadata(state)
+	if !state.Focus || state.Disabled {
+		b.clearPreedit()
+	}
+}
+
+func (b *textBox) clearPreedit() {
+	b.preedit = preedit{}
+	b.composition = preeditDisplay{}
+}
+
+func (b *textBox) updatePreedit(event ui.Event) {
+	b.clearPreedit()
+	if event.Text != "" {
+		b.preedit = preedit{text: event.Text, start: event.EditStart, length: event.EditLength}
+	}
+}
+
 // SetPlaceholder changes the placeholder shown for an empty value.
 func (b *textBox) SetPlaceholder(placeholder string) {
 	b.placeholder = placeholder
@@ -151,6 +200,11 @@ func (b *textBox) displayText() string {
 // Layout requires text state and returns style or measurement errors before
 // caching the displayed text and dimensions.
 func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return b.layout(context, constraints, b.preedit)
+}
+
+func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, edit preedit) (ui.Size, error) {
+	b.composition = preeditDisplay{}
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
@@ -170,6 +224,13 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 		return ui.Size{}, err
 	}
 	b.textSize = textSize
+	if edit.text != "" && !b.mask {
+		composition, err := b.measurePreedit(context, edit)
+		if err != nil {
+			return ui.Size{}, err
+		}
+		b.composition = composition
+	}
 	contentConstraints := b.style.contentConstraints(constraints)
 	contentSize := ui.Size{
 		Width:  max(120, textSize.Width+2*b.style.Padding),
@@ -182,9 +243,56 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 	return size, nil
 }
 
+// measurePreedit shapes the combined display as one run and estimates selection
+// bounds using prefix widths. It does not change the field's committed layout.
+func (b *textBox) measurePreedit(context *ui.LayoutContext, edit preedit) (preeditDisplay, error) {
+	committed := b.state.Text()
+	display := preeditDisplay{edit: edit, text: committed + edit.text}
+	size, err := context.MeasureText(display.text, b.style.FontPath, b.style.FontSize)
+	if err != nil {
+		return preeditDisplay{}, err
+	}
+	display.size = size
+	var startX float32
+	if committed != "" {
+		startX = min(b.textSize.Width, size.Width)
+	}
+	display.underline = ui.Rect{X: startX, Y: max(0, size.Height-1), Width: size.Width - startX, Height: 1}
+	if edit.start >= 0 && edit.length > 0 {
+		start := edit.byteOffset(int64(edit.start))
+		end := edit.byteOffset(int64(edit.start) + int64(edit.length))
+		if end > start {
+			widthAt := func(offset int) (float32, error) {
+				switch offset {
+				case 0:
+					return startX, nil
+				case len(edit.text):
+					return size.Width, nil
+				}
+				prefix, err := context.MeasureText(display.text[:len(committed)+offset], b.style.FontPath, b.style.FontSize)
+				return min(prefix.Width, size.Width), err
+			}
+			left, err := widthAt(start)
+			if err != nil {
+				return preeditDisplay{}, err
+			}
+			right, err := widthAt(end)
+			if err != nil {
+				return preeditDisplay{}, err
+			}
+			display.selection = ui.Rect{X: left, Width: max(0, right-left), Height: size.Height}
+		}
+	}
+	return display, nil
+}
+
 // Paint emits the border, background, and display text inside the content clip.
 // The display text is captured during layout so painting does not edit state.
 func (b *textBox) Paint(context *ui.PaintContext) {
+	b.paint(context, b.preedit)
+}
+
+func (b *textBox) paint(context *ui.PaintContext, edit preedit) {
 	contentContext := context.Child(b.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: b.width, Height: b.height})
 	b.style.paintRect(contentContext, ui.Rect{Width: b.width, Height: b.height}, b.style.SelectionColor)
@@ -195,14 +303,26 @@ func (b *textBox) Paint(context *ui.PaintContext) {
 		Height: max(0, b.height-2),
 	}, b.style.BackgroundColor)
 	textContext := contentContext.Child(ui.Point{X: b.style.Padding, Y: b.style.Padding})
+	display, size := b.display, b.textSize
+	// Do not paint a cached composition after it has changed or been cancelled.
+	composing := !b.mask && edit.text != "" && b.composition.edit == edit
+	if composing {
+		display, size = b.composition.text, b.composition.size
+		if selection := b.composition.selection; selection.Width > 0 {
+			textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: selection, Color: b.style.SelectionColor})
+		}
+	}
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
-		Rect:     ui.Rect{Width: b.textSize.Width, Height: b.textSize.Height},
+		Rect:     ui.Rect{Width: size.Width, Height: size.Height},
 		Color:    b.style.TextColor,
-		Text:     b.display,
+		Text:     display,
 		FontPath: b.style.FontPath,
 		FontSize: b.style.FontSize,
 	})
+	if underline := b.composition.underline; composing && underline.Width > 0 {
+		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: underline, Color: b.style.TextColor})
+	}
 	contentContext.Append(textContext.Commands())
 	context.Append(contentContext.Commands())
 }
@@ -213,8 +333,8 @@ func (b *textBox) notify() {
 	}
 }
 
-// HandleEvent filters unsupported keys and control runes, and notifies only
-// when the editable text changes.
+// HandleEvent keeps preedit separate from the editing keys and text commits
+// that can change the value and notify its listener.
 func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != b.id || b.state == nil {
 		return false
@@ -222,7 +342,17 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerDown:
 		return context.Focus(b.id) == nil
+	case ui.EventTextEditing:
+		if b.mask || !b.StateMetadata().Focus || context.IsDisabled(b) {
+			return false
+		}
+		b.updatePreedit(event)
+		return true
 	case ui.EventKeyDown:
+		if event.Key == "Escape" && b.preedit.text != "" {
+			b.clearPreedit()
+			return true
+		}
 		if event.Key != "Backspace" {
 			return false
 		}
@@ -233,6 +363,7 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		}
 		return true
 	case ui.EventTextInput:
+		b.clearPreedit()
 		before := b.state.Text()
 		for _, r := range event.Text {
 			if r >= 32 && r != 127 {
