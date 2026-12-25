@@ -5,6 +5,7 @@ package presentation
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 	"sync"
@@ -70,16 +71,28 @@ type SubjectSpec struct {
 	// a rule. Only NewSparseSubjectsWithValidator accepts these capabilities.
 	OptionalParts []string
 
-	// OmitDecorations registers only the host and the explicit Parts for each state.
+	// OmitDecorations disables the default dense registration of built-in parts.
 	OmitDecorations bool
+
+	// OptionalDecorations lets CSS target top, highlight, shadow, glow, fill,
+	// and mark. Only sparse registration accepts this flag, and it still
+	// requires OmitDecorations. Untargeted built-ins remain unregistered.
+	OptionalDecorations bool
+
+	// activeDecorations is populated only when expanding a sparse catalog for dense fallback.
+	activeDecorations partMask
 }
 
-func (s SubjectSpec) builtinParts() []string {
+type partMask uint8
+
+func (s SubjectSpec) builtinMask() partMask {
 	if s.OmitDecorations {
-		return partNames[:1]
+		return 1<<Host | s.activeDecorations
 	}
-	return partNames[:]
+	return 1<<partCount - 1
 }
+
+func (m partMask) count() int { return bits.OnesCount8(uint8(m)) }
 
 const (
 	maxKeyBytes         = 4096
@@ -94,7 +107,7 @@ type lookupKey struct {
 
 type target struct {
 	first    int            // CSS index of the host; its parts immediately follow.
-	builtins Part           // Number of consecutive built-in indices, including the host.
+	builtins partMask       // Registered built-ins at the start of the row in Part order.
 	parts    map[string]int // Additional named part offsets, shared across states.
 }
 
@@ -147,11 +160,14 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 	}
 	count := 1 // The root is shared by every host.
 	for _, spec := range specs {
+		if spec.OptionalDecorations {
+			return nil, errors.New("presentation: optional decorations require sparse registration")
+		}
 		if len(spec.OptionalParts) != 0 {
 			return nil, errors.New("presentation: optional parts require sparse registration")
 		}
 		remaining := css.MaxSubjects - count
-		builtins := len(spec.builtinParts())
+		builtins := spec.builtinMask().count()
 		if len(spec.Parts) > remaining-builtins {
 			return nil, subjectLimitError()
 		}
@@ -211,11 +227,17 @@ func (c *catalog) register(subjects []css.Subject, spec SubjectSpec) ([]css.Subj
 	}
 	typ, id := strings.Clone(spec.Type), strings.Clone(spec.ID)
 	var extra map[string]int
-	builtins := spec.builtinParts()
-	parts := builtins
+	var names [partCount]string
+	builtins := spec.builtinMask()
+	parts := names[:0]
+	for part, name := range partNames {
+		if builtins&(1<<part) != 0 {
+			parts = append(parts, name)
+		}
+	}
 	if len(spec.Parts) != 0 {
 		extra = make(map[string]int, len(spec.Parts))
-		parts = slices.Clone(parts)
+		parts = slices.Grow(parts, len(spec.Parts))
 		for _, part := range spec.Parts {
 			if part == "" {
 				return nil, fmt.Errorf("presentation: empty part for key %q", name)
@@ -241,7 +263,7 @@ func (c *catalog) register(subjects []css.Subject, spec SubjectSpec) ([]css.Subj
 			return nil, fmt.Errorf("presentation: duplicate state %d for key %q", state, name)
 		}
 		c.indices[k] = len(c.hosts)
-		c.hosts = append(c.hosts, target{first: len(subjects), builtins: Part(len(builtins)), parts: extra})
+		c.hosts = append(c.hosts, target{first: len(subjects), builtins: builtins, parts: extra})
 		for _, part := range parts {
 			subjects = append(subjects, css.Subject{
 				Type: typ, ID: id, Classes: classes, Part: part,
@@ -262,10 +284,14 @@ func (s SubjectSpec) checkNameSizes() error {
 		return errSubjectNameSize
 	}
 	longestPart := 0
-	for _, names := range [][]string{s.builtinParts(), s.Parts} {
-		for _, name := range names {
+	builtins := s.builtinMask()
+	for part, name := range partNames {
+		if builtins&(1<<part) != 0 {
 			longestPart = max(longestPart, len(name))
 		}
+	}
+	for _, name := range s.Parts {
+		longestPart = max(longestPart, len(name))
 	}
 	remaining := maxSubjectNameBytes - longestPart
 	for _, names := range [][]string{{s.Type, s.ID}, s.Classes} {
@@ -404,10 +430,12 @@ func (p *palettes) style(theme css.Theme, index int) css.Style {
 }
 
 func (p *palettes) builtinStyle(theme css.Theme, target target, part Part) (css.Style, bool) {
-	if part >= target.builtins {
+	bit := partMask(1) << part
+	if target.builtins&bit == 0 {
 		return css.Style{}, false
 	}
-	return p.style(theme, target.first+int(part)), true
+	offset := (target.builtins & (bit - 1)).count()
+	return p.style(theme, target.first+offset), true
 }
 
 type publication struct {
@@ -512,10 +540,18 @@ func (b Binding) Surface() surface.Style {
 	if b.data == nil {
 		return surface.Style{}
 	}
-	if b.data.palettes.plan != nil {
-		return surface.NewStyle(b.Slots(Host).style, surface.Parts{})
+	p := b.data.palettes
+	if p.plan != nil {
+		var parts surface.Parts
+		if p.sparse.hasDecorations(b.host) {
+			parts = surface.Parts{
+				Top: b.Slots(Top).style, Highlight: b.Slots(Highlight).style,
+				Shadow: b.Slots(Shadow).style, Glow: b.Slots(Glow).style,
+			}
+		}
+		return surface.NewStyle(b.Slots(Host).style, parts)
 	}
-	return b.data.palettes.paint[b.data.active][b.host].surface
+	return p.paint[b.data.active][b.host].surface
 }
 
 func (b Binding) Fill() surface.Fill {
@@ -523,7 +559,7 @@ func (b Binding) Fill() surface.Fill {
 		return surface.Fill{}
 	}
 	if b.data.palettes.plan != nil {
-		return surface.NewFill(css.Style{}) // Built-in parts are omitted.
+		return surface.NewFill(b.Slots(Fill).style)
 	}
 	return b.data.palettes.paint[b.data.active][b.host].fill
 }
@@ -536,10 +572,10 @@ func (b Binding) Slots(part Part) Slots {
 	}
 	p := b.data.palettes
 	if p.plan != nil {
-		if part != Host {
+		if part >= partCount || (part != Host && !p.sparse.hasDecorations(b.host)) {
 			return Slots{}
 		}
-		slots, _ := b.sparseSlots("")
+		slots, _ := b.sparseSlots(partNames[part])
 		return slots
 	}
 	style, _ := p.builtinStyle(b.data.active, p.catalog.hosts[b.host], part)

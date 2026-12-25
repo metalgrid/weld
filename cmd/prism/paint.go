@@ -2,11 +2,11 @@ package main
 
 import (
 	"math"
-	"strings"
 
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
+	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -142,24 +142,13 @@ func (p *painter) label(r ui.Rect, text, font string, size float32, c ui.Color, 
 	if !valid(r) || c.A == 0 || text == "" {
 		return
 	}
-	m := p.measure(text, font, size)
-	if m.Width > r.Width && font == "" {
-		// Fit complete UTF-8 characters and keep the remaining width available
-		// to adjacent controls, regardless of the edited font size.
-		prefix := []rune(text)
-		lo, hi := 0, len(prefix)
-		for lo < hi {
-			mid := (lo + hi + 1) / 2
-			if p.measure(string(prefix[:mid])+"…", font, size).Width <= r.Width {
-				lo = mid
-			} else {
-				hi = mid - 1
-			}
-		}
-		text = strings.TrimRight(string(prefix[:lo]), " ") + "…"
-		m = p.measure(text, font, size)
-	}
-	if m.Width <= 0 || m.Width > r.Width {
+	measure := textfit.Measurer(func(text, font string, size float32) (ui.Size, error) {
+		// Prism records the first error on the frame and uses zero metrics
+		// for failed measurements, including probes during truncation.
+		return p.measure(text, font, size), nil
+	})
+	text, m, _ := measure.Fit(text, font, size, r.Width)
+	if text == "" {
 		return
 	}
 	x := r.X
