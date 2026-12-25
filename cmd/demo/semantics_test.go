@@ -46,6 +46,7 @@ type semanticFixture struct {
 	demo         demo
 	password     *widget.TextState
 	activations  int
+	offUIThread  bool
 	viewport     ui.Size
 	bounds       [3]ui.Rect
 	focusedPaint chan struct{}
@@ -56,13 +57,17 @@ type semanticFixture struct {
 		ui.Element
 		ui.StateMetadataProvider
 	}
-	published atomic.Pointer[semantics.Snapshot]
+	published       atomic.Pointer[semantics.Snapshot]
+	publishSnapshot func(semantics.Snapshot)
 }
 
 func newSemanticFixture() *semanticFixture {
 	f := &semanticFixture{password: widget.NewTextState(), focusedPaint: make(chan struct{})}
 	f.password.SetText(semanticSecret)
-	activate := func() { f.activations++ }
+	activate := func() {
+		f.activations++
+		f.offUIThread = f.offUIThread || !sdl.IsMainThread()
+	}
 	style := widget.DefaultStyle()
 	f.elements[0] = widget.NewButton(semanticButtonID, "Apply", style, activate)
 	f.elements[1] = widget.NewButton(semanticDisabledID, "Unavailable", style, activate)
@@ -88,6 +93,8 @@ func (f *semanticFixture) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Si
 }
 
 func (f *semanticFixture) Paint(ctx *ui.PaintContext) {
+	passwordFocused := f.demo.router.Focused() == semanticPasswordID
+	mask := strings.Repeat("•", len(semanticSecret))
 	for i, element := range f.elements {
 		bounds := f.bounds[i]
 		child := ctx.Child(ui.Point{X: bounds.X, Y: bounds.Y})
@@ -95,13 +102,13 @@ func (f *semanticFixture) Paint(ctx *ui.PaintContext) {
 		element.Paint(child)
 		for _, command := range child.Commands() {
 			f.paintLeaked = f.paintLeaked || strings.Contains(command.Text, semanticSecret)
-			if element.ID() == semanticPasswordID && command.Type == ui.PaintText && command.Text != "" && strings.Trim(command.Text, "•") == "" {
+			if passwordFocused && element.ID() == semanticPasswordID && command.Type == ui.PaintText && command.Text == mask {
 				f.paintedMask = true
 			}
 		}
 		ctx.Append(child.Commands())
 	}
-	if !f.paintedFocus && f.demo.router.Focused() == semanticPasswordID {
+	if !f.paintedFocus && passwordFocused {
 		f.paintedFocus = true
 		close(f.focusedPaint)
 	}
@@ -133,6 +140,9 @@ func (f *semanticFixture) publish() error {
 	snapshot, err := f.snapshot()
 	if err == nil {
 		f.published.Store(&snapshot)
+		if f.publishSnapshot != nil {
+			f.publishSnapshot(snapshot)
+		}
 	}
 	return err
 }
@@ -190,6 +200,7 @@ func (f *semanticFixture) run(ctx context.Context, drive func(context.Context, f
 			if !f.dispatch(id, action) {
 				return false
 			}
+			// Publish the live focus change before Drain acknowledges the request.
 			publishErr = f.publish()
 			return publishErr == nil
 		})
@@ -292,6 +303,7 @@ var _ = Describe("Demo semantic action handoff", func() {
 		Expect(err != nil && strings.Contains(err.Error(), semanticSecret)).To(BeFalse(), "private value reached an error")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fixture.activations).To(Equal(1))
+		Expect(fixture.offUIThread).To(BeFalse(), "button activated off the SDL UI thread")
 		Expect(fixture.demo.router.TextInput()).To(Equal(ui.TextInputIntent{Owner: semanticPasswordID, Mode: ui.TextInputPassword}))
 		Expect(fixture.password.Text() == semanticSecret).To(BeTrue(), "password value changed")
 		Expect(fixture.paintedMask).To(BeTrue(), "password masking did not reach paint commands")
