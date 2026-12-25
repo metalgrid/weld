@@ -1,9 +1,9 @@
 # Layout and sizing
 
-This document separates the behavior measured in `ui` from the proposed CSS
-sizing contract. The baseline specs are executable observations, not a promise
-that every observation is desirable. No production sizing behavior changes in
-this baseline.
+This document separates the original layout baseline from the private styled
+placement path. The baseline specs are executable observations of the legacy
+path, not a promise that every observation is desirable. Public constructors
+continue to use that path.
 
 ## Coordinates and measurement
 
@@ -12,12 +12,11 @@ places elements; `Paint` records paint commands with translated logical
 coordinates and clip rectangles. `HandleEvent` uses the recorded child
 rectangles and translates pointer coordinates into child-local coordinates.
 
-The current `ui` package has no DPI value or physical-pixel conversion. The SDL
-adapter explicitly converts clip coordinates to integer SDL rectangles; other
-paint paths pass floating-point rectangles or vertices to SDL without a Weld
-rounding policy. The demo supplies window size directly as logical constraints.
-Consequently, logical layout, paint, and input agree in the headless `ui` tests,
-but display scale and physical-pixel rounding are not yet implemented contracts.
+`ui.Coordinates` maps between a logical viewport and a physical pixel output.
+Intersect clips in logical coordinates before using `PixelClip` to round outward
+for rendering. Convert physical pointer positions back with `ToLogical` before
+hit testing. Pixel coverage after rounding does not enlarge the logical hit
+region.
 
 ## Measured baseline
 
@@ -106,7 +105,49 @@ for fractional sizes and origins and must be reapplied after display-scale
 changes. Hit testing must convert the incoming physical pointer coordinate back
 to the same logical coordinate space used by layout.
 
-The immediate acceptance target is agreement between final layout geometry,
-clip geometry, paint geometry, and hit geometry in logical units. Physical-pixel
-rounding and DPI changes remain follow-up validation rather than assumptions in
-this baseline.
+## Private styled placement
+
+The package-private `newStyledContainer` opts a row, column, or stack into
+placement with sizing records from `sizingFromStyle`. It neither parses CSS nor
+resolves legacy sheets. `NewRow`, `NewColumn`, `NewStack`, `Grid`, `Element`, and
+`Constraints` are unchanged. No production widget is opted in here.
+
+- A leaf must implement `IntrinsicSize(*ui.LayoutContext) (ui.Size, error)`.
+  Return finite, nonnegative, unconstrained **content** size, without padding,
+  border, or margin, and do not mutate layout, paint, or event state. The
+  context carries the text measurer, but not a legacy stylesheet. There is no
+  fallback to `Layout` for children that do not implement this method.
+- Natural row and column size sums child outer sizes and gaps on the main
+  axis and takes the largest outer size on the cross axis. A stack takes the
+  largest child outer size independently in each axis, without gaps. The
+  container applies CSS sizing and its own insets, then applies the parent's
+  hard bounds to its outer size, including margin.
+- Rows and columns use one flex line in child order. A stack sizes each child
+  independently at its bounded natural size: `justify-content` aligns it
+  horizontally (as a singleton), `align-items` aligns it vertically, and
+  `stretch` affects only auto/unset heights. Stack gaps and flex factors are
+  ignored. Omitted alignment and overflow start at the start edge.
+- Final leaf `Layout` runs once even for an empty allocation, with equal
+  minimum and maximum constraints on the allocated content size. A returned
+  size cannot change that allocation. A nested styled container supplies its
+  own sizing record and reuses its pass's intrinsic measurements for final
+  placement; it receives content space with its insets already accounted for.
+  This measures each leaf once per pass without a persistent measurement cache.
+- Placement rectangles are published only after all final layouts succeed.
+  An error leaves the styled tree with no paint or event routes from that
+  attempt or a prior one. This does not roll back widget state changed by a
+  final `Layout` that already ran.
+- Children paint and receive pointer hits only within their allocated content
+  intersected with the container's content. Nested placement inherits ancestor
+  clipping through traversal. Hit edges are half-open; empty intersections
+  neither paint nor hit. Pointer events delivered through a styled container
+  use container-local logical coordinates and are translated to the child's
+  content origin. Stacks pick the last painted eligible child, with no
+  fallthrough on an unhandled hit. A caller that sends directly to a descendant
+  instead of routing through the tree bypasses ancestor hit testing.
+- As a prototype limit, an outward shadow that would expand past the hard
+  clip is omitted: legacy shadow commands expand their clip at render time.
+  Placement does not paint box decorations itself. There is no wrapping,
+  width-dependent intrinsic measurement, CSS baseline alignment, or styled
+  Grid. Use distinct element instances in the tree and perform layout, paint,
+  and input on the usual UI thread.
