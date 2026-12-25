@@ -1,0 +1,284 @@
+package sdl3
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"golang.org/x/image/font/gofont/goregular"
+)
+
+var _ = Describe("mixed offscreen paint", func() {
+	DescribeTable("rejects unsupported paint before touching native resources", func(change func(*ui.PaintCommand), diagnostic string) {
+		command := ui.PaintCommand{Type: ui.PaintText, Text: "Weld", FontSize: 20, Clip: new(ui.Rect{X: 100, Y: 100, Width: 10, Height: 10})}
+		change(&command)
+		// With neither an atlas nor an acquisition hook, any native work
+		// instead of preflight validation would fail the test.
+		r := gpuPaintRenderer{frame: &gpuFrame{width: 30, height: 20}}
+		pixels, err := r.render([]ui.PaintCommand{
+			{Type: ui.PaintRect, Rect: ui.Rect{Width: 4, Height: 4}},
+			{Type: ui.PaintText, Text: "Valid", FontSize: 20},
+			command,
+		})
+		Expect(pixels).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("command 2")))
+		Expect(err).To(MatchError(ContainSubstring(diagnostic)))
+		Expect(r.frame).NotTo(BeNil())
+	},
+		Entry("nine-tile", func(c *ui.PaintCommand) { c.Type = ui.PaintNineTile }, "unsupported paint type"),
+		Entry("gradient", func(c *ui.PaintCommand) { c.Type = ui.PaintGradient }, "unsupported paint type"),
+		Entry("shadow", func(c *ui.PaintCommand) { c.Type = ui.PaintShadow }, "unsupported paint type"),
+		Entry("invalid rounded radius", func(c *ui.PaintCommand) { c.Type, c.RoundedRect.Radius = ui.PaintRoundedRect, -1 }, "rounded rectangle radius"),
+		Entry("external font", func(c *ui.PaintCommand) { c.FontPath = "external.ttf" }, "unsupported font/size"),
+		Entry("icon font at text size", func(c *ui.PaintCommand) { c.FontPath = icons.FontIdentifier }, "unsupported font/size"),
+		Entry("text font at icon size", func(c *ui.PaintCommand) { c.FontSize = 18 }, "unsupported font/size"),
+		Entry("NaN size", func(c *ui.PaintCommand) { c.FontSize = float32(math.NaN()) }, "unsupported font/size"),
+		Entry("fractional origin", func(c *ui.PaintCommand) { c.Rect.X = -0.5 }, "integer pixel text origin"),
+		Entry("overflowing origin", func(c *ui.PaintCommand) { c.Rect.Y = 1 << 31 }, "integer pixel text origin"),
+		Entry("invalid UTF-8", func(c *ui.PaintCommand) { c.Text = "\xff" }, "invalid single-line UTF-8 text"),
+		Entry("multiline text", func(c *ui.PaintCommand) { c.Text = "Weld\nUI" }, "invalid single-line UTF-8 text"),
+		Entry("oversized text", func(c *ui.PaintCommand) { c.Text = strings.Repeat("a", gpuAtlasMaxUTF8+1) }, "invalid single-line UTF-8 text"),
+		Entry("non-finite clip", func(c *ui.PaintCommand) { c.Clip.Width = float32(math.Inf(1)) }, "non-finite clip bounds"),
+	)
+
+	It("limits text runs even when all are empty", func() {
+		r := gpuPaintRenderer{frame: &gpuFrame{width: 30, height: 20}}
+		commands := slices.Repeat([]ui.PaintCommand{{Type: ui.PaintText, FontSize: 20}}, gpuAtlasMaxRuns+1)
+		pixels, err := r.render(commands)
+		Expect(pixels).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("exceeds atlas run limit")))
+	})
+})
+
+const (
+	gpuPaintChild = "weld-gpu-paint-child"
+	gpuPaintPass  = "WELD_GPU_PAINT_VALIDATED"
+)
+
+var (
+	gpuPaintEvidence gpuPaintTestResult
+	gpuPaintError    error
+)
+
+type gpuPaintTestResult struct {
+	gpuDeviceInfo
+	frames, width, height, maxDelta, orderPixels int
+}
+
+func TestGPUOffscreenPaint(t *testing.T) {
+	if !superviseGPU(t, gpuPaintChild, gpuPaintPass) {
+		return
+	}
+	r := gpuPaintEvidence
+	major, minor, patch := ttf.Version()
+	t.Logf("SDL %s, SDL_ttf %d.%d.%d video=%q backend=%q physical=%q driver=%q version=%q info=%q",
+		r.version, major, minor, patch, r.video, r.backend, r.device, r.driver, r.driverVersion, r.driverInfo)
+	if gpuPaintError != nil {
+		t.Fatal(gpuPaintError)
+	}
+	t.Logf("%d %dx%d frames, %d pixels matched (max delta %d); %d overlap pixels prove rect–text–rect order",
+		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
+	fmt.Println(gpuPaintPass)
+}
+
+func checkGPUPaintFrames() (gpuPaintTestResult, error) {
+	result := gpuPaintTestResult{width: 128, height: 64}
+	info, err := withHardwareGPU(result.check)
+	result.gpuDeviceInfo = info
+	return result, err
+}
+
+func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
+	initialTTF := ttf.WasInit()
+	renderer, err := newGPUPaintRenderer(abi, device, r.width, r.height)
+	if err != nil {
+		return err
+	}
+	defer renderer.close()
+
+	commands := []ui.PaintCommand{
+		{Type: ui.PaintRect, Rect: ui.Rect{X: 2, Y: 4, Width: 119, Height: 38}, Color: ui.Color{R: 235, G: 31, B: 12, A: 154}},
+		{Type: ui.PaintText, Rect: ui.Rect{X: 9, Y: 8}, Text: "Weld Agj", FontSize: 20, Color: ui.Color{R: 15, G: 240, B: 47, A: 196},
+			Clip: new(ui.Rect{X: 12.75, Y: 10.25, Width: 64.5, Height: 17.25})},
+		{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 19, Y: 11, Width: 105, Height: 38}, RoundedRect: ui.RoundedRect{Radius: 9},
+			Color: ui.Color{R: 37, G: 55, B: 244, A: 171}, Clip: new(ui.Rect{X: 24.5, Y: 14.5, Width: 94, Height: 26.75})},
+		{Type: ui.PaintText, Rect: ui.Rect{X: 91, Y: 25}, Text: string(icons.IconSearch), FontPath: icons.FontIdentifier, FontSize: 18,
+			Color: ui.Color{R: 255, G: 183, B: 44, A: 210}, Clip: new(ui.Rect{X: 94.75, Y: 32.5, Width: 30, Height: 28})},
+		{Type: ui.PaintText, Rect: ui.Rect{X: 113, Y: 43}, Text: string(icons.IconCheck), FontPath: icons.FontIdentifier, FontSize: 18,
+			Color: ui.Color{R: 85, G: 156, B: 220, A: 255}},
+		{Type: ui.PaintText, Text: "Outside clip", FontSize: 20, Color: ui.Color{R: 255, A: 255},
+			Clip: new(ui.Rect{X: 128, Width: 16, Height: 16})},
+	}
+	bounds := image.Rect(0, 0, r.width, r.height)
+	layers, err := referenceGPUPaintLayers(bounds, commands)
+	if err != nil {
+		return err
+	}
+	reversed, reversedLayers := slices.Clone(commands), slices.Clone(layers)
+	slices.Reverse(reversed)
+	slices.Reverse(reversedLayers)
+	var initial *image.RGBA
+	var saved []byte
+	var forward *image.RGBA
+	for i, frame := range []struct {
+		commands []ui.PaintCommand
+		layers   []gpuPaintTestLayer
+	}{{commands, layers}, {reversed, reversedLayers}, {}, {commands, layers}} {
+		got, err := renderer.render(frame.commands)
+		if err != nil {
+			return fmt.Errorf("frame %d: %w", i, err)
+		}
+		if got.Bounds() != bounds || got.Stride != r.width*4 || len(got.Pix) != r.width*r.height*4 {
+			return fmt.Errorf("frame %d: unexpected readback layout: bounds %v, stride %d, bytes %d", i, got.Bounds(), got.Stride, len(got.Pix))
+		}
+		if i == 0 {
+			initial, saved = got, bytes.Clone(got.Pix)
+		} else if !bytes.Equal(initial.Pix, saved) || bytes.Equal(got.Pix, saved) != (i == 3) {
+			return fmt.Errorf("frame %d: changed paint or replay did not preserve independent readbacks", i)
+		}
+		want := referenceGPUPaintComposite(bounds, frame.layers)
+		if i == 0 {
+			forward = want
+		}
+		for y := range r.height {
+			for x := range r.width {
+				gp, wp := got.RGBAAt(x, y), want.RGBAAt(x, y)
+				// Allow one RGBA8 step per contributing blend and one per
+				// contributing atlas layer for sampling. Clear pixels are exact.
+				steps := 0
+				for _, layer := range frame.layers {
+					if layer.coverage.AlphaAt(x, y).A != 0 {
+						steps++
+						if layer.text {
+							steps++
+						}
+					}
+				}
+				delta := gpuPaintPixelDelta(gp, wp)
+				r.maxDelta = max(r.maxDelta, delta)
+				if delta > steps || (gp.A == 0) != (wp.A == 0) {
+					return fmt.Errorf("frame %d pixel (%d,%d) = %v; want %v (delta %d, allowed %d)", i, x, y, gp, wp, delta, steps)
+				}
+				if i == 1 && layers[0].coverage.AlphaAt(x, y).A != 0 && layers[1].coverage.AlphaAt(x, y).A != 0 &&
+					layers[2].coverage.AlphaAt(x, y).A != 0 && gpuPaintPixelDelta(forward.RGBAAt(x, y), wp) > 2*steps {
+					r.orderPixels++
+				}
+			}
+		}
+		r.frames++
+	}
+	if r.orderPixels == 0 {
+		return fmt.Errorf("fixture has no rect–text–rect overlap distinguishable under the pixel tolerance")
+	}
+	renderer.close()
+	renderer.close()
+	if ttf.WasInit() != initialTTF {
+		return fmt.Errorf("sdl3 gpu: paint teardown left SDL_ttf initialization count at %d, want %d", ttf.WasInit(), initialTTF)
+	}
+	if _, err := renderer.render(nil); err == nil {
+		return fmt.Errorf("sdl3 gpu: closed paint renderer accepted a frame")
+	}
+	return nil
+}
+
+type gpuPaintTestLayer struct {
+	coverage *image.Alpha
+	tint     ui.Color
+	text     bool
+}
+
+// The oracle rasterizes each command to a coverage mask, using corner-circle
+// CPU geometry or standalone SDL_ttf surfaces from separately opened fonts.
+// It does not use GPU preparation, atlas geometry, uniforms or scissors.
+func referenceGPUPaintLayers(bounds image.Rectangle, commands []ui.PaintCommand) ([]gpuPaintTestLayer, error) {
+	var regular, icon gpuAtlasFont
+	defer regular.close()
+	defer icon.close()
+	if err := regular.open(goregular.TTF, 20); err != nil {
+		return nil, err
+	}
+	if err := icon.open(icons.FontTTF, 18); err != nil {
+		return nil, err
+	}
+	layers := make([]gpuPaintTestLayer, 0, len(commands))
+	for i, cmd := range commands {
+		mask := image.NewAlpha(bounds)
+		if cmd.Type == ui.PaintText {
+			font := regular.font
+			if cmd.FontPath == icons.FontIdentifier {
+				font = icon.font
+			}
+			unclipped := image.NewRGBA(bounds)
+			_, _, err := referenceGPUAtlasRun(unclipped, font, gpuAtlasRun{text: cmd.Text,
+				origin: image.Pt(int(cmd.Rect.X), int(cmd.Rect.Y)), tint: color.NRGBA{A: 255}})
+			if err != nil {
+				return nil, fmt.Errorf("reference command %d: %w", i, err)
+			}
+			visible, clipped := 0, 0
+			for y := range bounds.Dy() {
+				for x := range bounds.Dx() {
+					a := unclipped.RGBAAt(x, y).A
+					if a == 0 {
+						continue
+					}
+					if clip := cmd.Clip; clip != nil {
+						x, y := float64(x)+0.5-float64(clip.X), float64(y)+0.5-float64(clip.Y)
+						if x < 0 || y < 0 || x >= float64(clip.Width) || y >= float64(clip.Height) {
+							clipped++
+							continue
+						}
+					}
+					visible++
+					mask.SetAlpha(x, y, color.Alpha{A: a})
+				}
+			}
+			hidden := i == len(commands)-1
+			if (visible == 0) != hidden || cmd.Clip != nil && clipped == 0 {
+				return nil, fmt.Errorf("command %d: ineffective fixture (visible=%d clipped=%d)", i, visible, clipped)
+			}
+		} else {
+			opaque := cmd
+			opaque.Color.A = 255
+			for y := range bounds.Dy() {
+				for x := range bounds.Dx() {
+					pixel, _ := referenceGPURectPixel([]ui.PaintCommand{opaque}, x, y)
+					mask.SetAlpha(x, y, color.Alpha{A: pixel[3]})
+				}
+			}
+		}
+		layers = append(layers, gpuPaintTestLayer{mask, cmd.Color, cmd.Type == ui.PaintText})
+	}
+	return layers, nil
+}
+
+func referenceGPUPaintComposite(bounds image.Rectangle, layers []gpuPaintTestLayer) *image.RGBA {
+	pixels := image.NewRGBA(bounds)
+	for _, layer := range layers {
+		for y := range bounds.Dy() {
+			for x := range bounds.Dx() {
+				alpha := float64(layer.coverage.AlphaAt(x, y).A) * float64(layer.tint.A) / (255 * 255)
+				off := pixels.PixOffset(x, y)
+				for c, src := range [...]uint8{layer.tint.R, layer.tint.G, layer.tint.B, 255} {
+					pixels.Pix[off+c] = uint8(math.Round(alpha*float64(src) + (1-alpha)*float64(pixels.Pix[off+c])))
+				}
+			}
+		}
+	}
+	return pixels
+}
+
+func gpuPaintPixelDelta(got, want color.RGBA) int {
+	return int(max(math.Abs(float64(int(got.R)-int(want.R))), math.Abs(float64(int(got.G)-int(want.G))),
+		math.Abs(float64(int(got.B)-int(want.B))), math.Abs(float64(int(got.A)-int(want.A)))))
+}
