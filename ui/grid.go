@@ -56,6 +56,15 @@ func (g *Grid) ID() ID {
 	return g.id
 }
 
+// InputChildren visits the grid's children in cell declaration order.
+func (g *Grid) InputChildren(yield func(Element, bool) bool) {
+	for _, child := range g.children {
+		if !yield(child, true) {
+			return
+		}
+	}
+}
+
 // FitContent sizes grid tracks to their content.
 func (g *Grid) FitContent() *Grid {
 	g.fill = false
