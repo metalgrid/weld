@@ -9,6 +9,15 @@ import (
 )
 
 func TestGPUOffscreen(t *testing.T) {
+	unsupportedGPU(t)
+}
+
+func TestGPUOffscreenRects(t *testing.T) {
+	unsupportedGPU(t)
+}
+
+func unsupportedGPU(t *testing.T) {
+	t.Helper()
 	if os.Getenv("WELD_GPU_TEST") == "" {
 		t.Skip("set WELD_GPU_TEST=1 to require the SDL Vulkan hardware proof")
 	}

@@ -2,7 +2,9 @@ package sdl3
 
 import (
 	"errors"
+	"fmt"
 	"image"
+	"math"
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -16,7 +18,6 @@ type gpuFrameAPI struct {
 	createTransfer  func(*sdl.GPUDevice, *sdl.GPUTransferBufferCreateInfo) *sdl.GPUTransferBuffer
 	releaseTransfer func(*sdl.GPUDevice, *sdl.GPUTransferBuffer)
 	acquire         func(*sdl.GPUDevice) *sdl.GPUCommandBuffer
-	record          func(*sdl.GPUCommandBuffer, *sdl.GPUGraphicsPipeline, *sdl.GPUTexture, *sdl.GPUTransferBuffer) error
 	cancel          func(*sdl.GPUCommandBuffer) bool
 	submit          func(*sdl.GPUCommandBuffer) *sdl.GPUFence
 	wait            func(*sdl.GPUDevice, bool, **sdl.GPUFence, uint32) bool
@@ -30,16 +31,27 @@ func (a *gpuABI) frameAPI() gpuFrameAPI {
 	return gpuFrameAPI{
 		createTexture: sdl.CreateGPUTexture, releaseTexture: sdl.ReleaseGPUTexture,
 		createTransfer: sdl.CreateGPUTransferBuffer, releaseTransfer: sdl.ReleaseGPUTransferBuffer,
-		acquire: sdl.AcquireGPUCommandBuffer, record: a.recordRoundedCommands, cancel: a.cancel,
+		acquire: sdl.AcquireGPUCommandBuffer, cancel: a.cancel,
 		submit: a.submit, wait: a.wait, releaseFence: a.releaseFence,
 		mapTransfer: sdl.MapGPUTransferBuffer, unmapTransfer: sdl.UnmapGPUTransferBuffer,
 		lastError: sdl.GetError,
 	}
 }
 
-func (a *gpuABI) recordRoundedCommands(cmd *sdl.GPUCommandBuffer, pipeline *sdl.GPUGraphicsPipeline, target *sdl.GPUTexture, transfer *sdl.GPUTransferBuffer) error {
+func (a *gpuABI) renderRoundedProbe(device *sdl.GPUDevice, pipeline *sdl.GPUGraphicsPipeline) (*image.RGBA, error) {
+	frame, err := a.frameAPI().newFrame(device, probeWidth, probeHeight)
+	if err != nil {
+		return nil, err
+	}
+	defer frame.close()
+	return frame.render(func(cmd *sdl.GPUCommandBuffer) error {
+		return a.recordRoundedCommands(cmd, pipeline, frame)
+	})
+}
+
+func (a *gpuABI) recordRoundedCommands(cmd *sdl.GPUCommandBuffer, pipeline *sdl.GPUGraphicsPipeline, frame *gpuFrame) error {
 	pass := sdl.BeginGPURenderPass(cmd, []sdl.GPUColorTargetInfo{{
-		Texture:    target,
+		Texture:    frame.target,
 		ClearColor: sdl.FColor{R: 12.0 / 255, G: 20.0 / 255, B: 36.0 / 255, A: 1},
 		LoadOp:     sdl.GPULoadOpClear,
 		StoreOp:    sdl.GPUStoreOpStore,
@@ -51,42 +63,76 @@ func (a *gpuABI) recordRoundedCommands(cmd *sdl.GPUCommandBuffer, pipeline *sdl.
 	sdl.DrawGPUPrimitives(pass, 3, 1, 0, 0)
 	sdl.EndGPURenderPass(pass)
 
+	return a.recordDownload(cmd, frame)
+}
+
+func (a *gpuABI) recordDownload(cmd *sdl.GPUCommandBuffer, frame *gpuFrame) error {
 	copyPass := sdl.BeginGPUCopyPass(cmd)
 	if copyPass == nil {
 		return gpuFailure("begin texture download pass", sdl.GetError())
 	}
 	a.download(copyPass,
-		new(sdl.GPUTextureRegion{Texture: target, W: probeWidth, H: probeHeight, D: 1}),
-		new(sdl.GPUTextureTransferInfo{TransferBuffer: transfer, PixelsPerRow: probeWidth, RowsPerLayer: probeHeight}),
+		new(sdl.GPUTextureRegion{Texture: frame.target, W: frame.width, H: frame.height, D: 1}),
+		new(sdl.GPUTextureTransferInfo{TransferBuffer: frame.transfer, PixelsPerRow: frame.width, RowsPerLayer: frame.height}),
 	)
 	sdl.EndGPUCopyPass(copyPass)
 	return nil
 }
 
-func (api gpuFrameAPI) render(device *sdl.GPUDevice, pipeline *sdl.GPUGraphicsPipeline) (_ *image.RGBA, err error) {
-	target := api.createTexture(device, new(sdl.GPUTextureCreateInfo{
+// gpuFrame owns a fixed-size RGBA8 target and its download buffer. Only
+// successful submissions may be followed by another frame on these buffers.
+type gpuFrame struct {
+	api                 gpuFrameAPI
+	device              *sdl.GPUDevice
+	target              *sdl.GPUTexture
+	transfer            *sdl.GPUTransferBuffer
+	width, height, size uint32
+}
+
+func (api gpuFrameAPI) newFrame(device *sdl.GPUDevice, width, height int) (*gpuFrame, error) {
+	// SDL's transfer size is uint32 and scissor coordinates are int32.
+	if width <= 0 || height <= 0 || width > math.MaxInt32 || height > math.MaxInt32 ||
+		uint64(width)*uint64(height)*4 > math.MaxUint32 {
+		return nil, fmt.Errorf("sdl3 gpu: invalid RGBA8 target dimensions %dx%d", width, height)
+	}
+	frame := &gpuFrame{api: api, device: device, width: uint32(width), height: uint32(height), size: uint32(width * height * 4)}
+	frame.target = api.createTexture(device, new(sdl.GPUTextureCreateInfo{
 		Type:              sdl.GPUTextureType2D,
 		Format:            probeFormat,
 		Usage:             sdl.GPUTextureUsageColorTarget,
-		Width:             probeWidth,
-		Height:            probeHeight,
+		Width:             frame.width,
+		Height:            frame.height,
 		LayerCountOrDepth: 1,
 		NumLevels:         1,
 	}))
-	if target == nil {
+	if frame.target == nil {
 		return nil, gpuFailure("create offscreen RGBA8 target", api.lastError())
 	}
-	defer api.releaseTexture(device, target)
-
-	transfer := api.createTransfer(device, new(sdl.GPUTransferBufferCreateInfo{
+	frame.transfer = api.createTransfer(device, new(sdl.GPUTransferBufferCreateInfo{
 		Usage: sdl.GPUTransferBufferUsageDownload,
-		Size:  probeBytes,
+		Size:  frame.size,
 	}))
-	if transfer == nil {
-		return nil, gpuFailure("create readback transfer buffer", api.lastError())
+	if frame.transfer == nil {
+		err := gpuFailure("create readback transfer buffer", api.lastError())
+		frame.close()
+		return nil, err
 	}
-	defer api.releaseTransfer(device, transfer)
+	return frame, nil
+}
 
+func (f *gpuFrame) close() {
+	if f.transfer != nil {
+		f.api.releaseTransfer(f.device, f.transfer)
+		f.transfer = nil
+	}
+	if f.target != nil {
+		f.api.releaseTexture(f.device, f.target)
+		f.target = nil
+	}
+}
+
+func (f *gpuFrame) render(record func(*sdl.GPUCommandBuffer) error) (_ *image.RGBA, err error) {
+	api, device := f.api, f.device
 	cmd := api.acquire(device)
 	if cmd == nil {
 		return nil, gpuFailure("acquire offscreen command buffer", api.lastError())
@@ -96,7 +142,7 @@ func (api gpuFrameAPI) render(device *sdl.GPUDevice, pipeline *sdl.GPUGraphicsPi
 			err = errors.Join(err, gpuFailure("cancel offscreen command buffer", api.lastError()))
 		}
 	}()
-	if err := api.record(cmd, pipeline, target, transfer); err != nil {
+	if err := record(cmd); err != nil {
 		return nil, err
 	}
 
@@ -112,12 +158,12 @@ func (api gpuFrameAPI) render(device *sdl.GPUDevice, pipeline *sdl.GPUGraphicsPi
 		return nil, gpuFailure("wait for offscreen readback fence", api.lastError())
 	}
 
-	pixels := api.mapTransfer(device, transfer, false)
+	pixels := api.mapTransfer(device, f.transfer, false)
 	if pixels == nil {
 		return nil, gpuFailure("map readback transfer buffer", api.lastError())
 	}
-	defer api.unmapTransfer(device, transfer)
-	frame := image.NewRGBA(image.Rect(0, 0, probeWidth, probeHeight))
-	copy(frame.Pix, unsafe.Slice((*byte)(pixels), probeBytes))
+	defer api.unmapTransfer(device, f.transfer)
+	frame := image.NewRGBA(image.Rect(0, 0, int(f.width), int(f.height)))
+	copy(frame.Pix, unsafe.Slice((*byte)(pixels), f.size))
 	return frame, nil
 }

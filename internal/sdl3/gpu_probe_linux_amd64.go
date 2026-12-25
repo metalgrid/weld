@@ -30,8 +30,7 @@ var probeFragment []byte
 
 var errGPUDeviceLost = errors.New("gpu device lost")
 
-// SDL reports native errors as text. Treat every failed operation as terminal
-// for this one-shot probe, even if a driver doesn't identify device loss.
+// SDL reports native errors as text. Drivers may not identify device loss.
 func gpuFailure(operation, detail string) error {
 	if strings.Contains(detail, "VK_ERROR_DEVICE_LOST") {
 		return fmt.Errorf("sdl3 gpu: %s: %w (%s)", operation, errGPUDeviceLost, detail)
@@ -42,18 +41,22 @@ func gpuFailure(operation, detail string) error {
 	return fmt.Errorf("sdl3 gpu: %s: %s", operation, detail)
 }
 
-type gpuProbeResult struct {
+type gpuDeviceInfo struct {
 	version, video, backend, device, driver, driverVersion, driverInfo string
-	first, second                                                      *image.RGBA
 }
 
-// probeRoundedGPU owns an isolated Vulkan device. Its caller must run on
-// Linux's main thread for SDL video initialization; no window is claimed.
-func probeRoundedGPU() (result gpuProbeResult, err error) {
+type gpuProbeResult struct {
+	gpuDeviceInfo
+	first, second *image.RGBA
+}
+
+// withHardwareGPU owns SDL and an isolated Vulkan device for run. Its caller
+// must be on Linux's main thread; no window is claimed.
+func withHardwareGPU(run func(*gpuABI, *sdl.GPUDevice) error) (result gpuDeviceInfo, err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if syscall.Gettid() != os.Getpid() {
-		return result, errors.New("sdl3 gpu: the offscreen probe must run on the main OS thread")
+		return result, errors.New("sdl3 gpu: offscreen setup must run on the main OS thread")
 	}
 
 	major, minor, patch := sdl.GetVersion()
@@ -99,23 +102,27 @@ func probeRoundedGPU() (result gpuProbeResult, err error) {
 	result.driverVersion = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverVersionString, "")
 	result.driverInfo = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverInfoString, "")
 
-	pipeline, err := newRoundedPipeline(device)
-	if err != nil {
-		return result, err
-	}
-	defer sdl.ReleaseGPUGraphicsPipeline(device, pipeline)
+	return result, run(abi, device)
+}
 
-	frame := abi.frameAPI()
-	first, err := frame.render(device, pipeline)
-	if err != nil {
-		return result, err
-	}
-	second, err := frame.render(device, pipeline)
-	if err != nil {
-		return result, err
-	}
-	result.first, result.second = first, second
-	return result, nil
+func probeRoundedGPU() (gpuProbeResult, error) {
+	var result gpuProbeResult
+	info, err := withHardwareGPU(func(abi *gpuABI, device *sdl.GPUDevice) error {
+		pipeline, err := newOffscreenPipeline(device, "rounded", probeFragment, 0, sdl.GPUColorTargetBlendState{})
+		if err != nil {
+			return err
+		}
+		defer sdl.ReleaseGPUGraphicsPipeline(device, pipeline)
+
+		result.first, err = abi.renderRoundedProbe(device, pipeline)
+		if err != nil {
+			return err
+		}
+		result.second, err = abi.renderRoundedProbe(device, pipeline)
+		return err
+	})
+	result.gpuDeviceInfo = info
+	return result, err
 }
 
 func (a *gpuABI) createHardwareVulkanDevice() (*sdl.GPUDevice, error) {
@@ -136,13 +143,13 @@ func (a *gpuABI) createHardwareVulkanDevice() (*sdl.GPUDevice, error) {
 	return device, nil
 }
 
-func newRoundedPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error) {
-	vertex, err := newProbeShader(device, probeVertex, sdl.GPUShaderStageVertex, "vertex")
+func newOffscreenPipeline(device *sdl.GPUDevice, name string, fragmentCode []byte, fragmentUniforms uint32, blend sdl.GPUColorTargetBlendState) (*sdl.GPUGraphicsPipeline, error) {
+	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", 0)
 	if err != nil {
 		return nil, err
 	}
 	defer sdl.ReleaseGPUShader(device, vertex)
-	fragment, err := newProbeShader(device, probeFragment, sdl.GPUShaderStageFragment, "fragment")
+	fragment, err := newOffscreenShader(device, fragmentCode, sdl.GPUShaderStageFragment, name+" fragment", fragmentUniforms)
 	if err != nil {
 		return nil, err
 	}
@@ -156,17 +163,17 @@ func newRoundedPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error)
 			EnableDepthClip: true,
 		},
 		TargetInfo: sdl.GPUGraphicsPipelineTargetInfo{
-			ColorTargetDescriptions: new(sdl.GPUColorTargetDescription{Format: probeFormat}),
+			ColorTargetDescriptions: new(sdl.GPUColorTargetDescription{Format: probeFormat, BlendState: blend}),
 			NumColorTargets:         1,
 		},
 	}))
 	if pipeline == nil {
-		return nil, gpuFailure("create rounded graphics pipeline", sdl.GetError())
+		return nil, gpuFailure("create "+name+" graphics pipeline", sdl.GetError())
 	}
 	return pipeline, nil
 }
 
-func newProbeShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage, name string) (*sdl.GPUShader, error) {
+func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage, name string, uniforms uint32) (*sdl.GPUShader, error) {
 	if len(code) < 20 || len(code)%4 != 0 {
 		return nil, fmt.Errorf("sdl3 gpu: invalid embedded %s SPIR-V length: %d bytes", name, len(code))
 	}
@@ -176,15 +183,16 @@ func newProbeShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage
 	aligned := (*byte)(unsafe.Pointer(&words[0]))
 	copy(unsafe.Slice(aligned, len(code)), code)
 	info := sdl.GPUShaderCreateInfo{
-		CodeSize: uint64(len(code)),
-		Code:     aligned,
-		Format:   sdl.GPUShaderFormatSPIRV,
-		Stage:    stage,
+		CodeSize:          uint64(len(code)),
+		Code:              aligned,
+		Format:            sdl.GPUShaderFormatSPIRV,
+		Stage:             stage,
+		NumUniformBuffers: uniforms,
 	}
 	info.SetEntryPoint("main")
 	shader := sdl.CreateGPUShader(device, &info)
 	if shader == nil {
-		return nil, gpuFailure("create rounded "+name+" SPIR-V shader", sdl.GetError())
+		return nil, gpuFailure("create "+name+" SPIR-V shader", sdl.GetError())
 	}
 	return shader, nil
 }

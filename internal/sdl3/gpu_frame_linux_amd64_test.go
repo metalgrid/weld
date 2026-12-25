@@ -2,6 +2,7 @@ package sdl3
 
 import (
 	"image/color"
+	"math"
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -38,12 +39,6 @@ var _ = Describe("offscreen GPU readback lifetime", func() {
 					}
 					return new(sdl.GPUCommandBuffer)
 				},
-				record: func(*sdl.GPUCommandBuffer, *sdl.GPUGraphicsPipeline, *sdl.GPUTexture, *sdl.GPUTransferBuffer) error {
-					if !record("record") {
-						return gpuFailure("begin texture download pass", "injected record failure")
-					}
-					return nil
-				},
 				cancel: func(*sdl.GPUCommandBuffer) bool { return record("cancel") },
 				submit: func(*sdl.GPUCommandBuffer) *sdl.GPUFence {
 					if !record("submit") {
@@ -77,7 +72,20 @@ var _ = Describe("offscreen GPU readback lifetime", func() {
 				record("unmap")
 				clear(mapped[:])
 			}
-			frame, err := api.render(new(sdl.GPUDevice), new(sdl.GPUGraphicsPipeline))
+			buf, err := api.newFrame(new(sdl.GPUDevice), probeWidth, probeHeight)
+			if err != nil {
+				Expect(err).To(MatchError(ContainSubstring(diagnostic)))
+				Expect(calls).To(Equal(wantCalls))
+				return
+			}
+			frame, err := buf.render(func(*sdl.GPUCommandBuffer) error {
+				if !record("record") {
+					return gpuFailure("begin texture download pass", "injected record failure")
+				}
+				return nil
+			})
+			buf.close()
+			buf.close()
 			if failAt != "" {
 				Expect(frame).To(BeNil())
 				Expect(err).To(MatchError(ContainSubstring(diagnostic)))
@@ -90,6 +98,7 @@ var _ = Describe("offscreen GPU readback lifetime", func() {
 			}
 			Expect(calls).To(Equal(wantCalls))
 		},
+		Entry("target allocation fails", "texture", "create offscreen RGBA8 target", []string{"texture"}, false),
 		Entry("allocation fails after target creation", "transfer", "create readback transfer buffer",
 			[]string{"texture", "transfer", "release texture"}, false),
 		Entry("acquire fails after both allocations", "command", "acquire offscreen command buffer",
@@ -104,5 +113,15 @@ var _ = Describe("offscreen GPU readback lifetime", func() {
 			[]string{"texture", "transfer", "command", "record", "submit", "wait", "map", "release fence", "release transfer", "release texture"}, false),
 		Entry("mapping succeeds and copies pixels before unmapping", "", "",
 			[]string{"texture", "transfer", "command", "record", "submit", "wait", "map", "unmap", "release fence", "release transfer", "release texture"}, false),
+	)
+
+	DescribeTable("rejects dimensions SDL cannot represent before making native calls", func(w, h int) {
+		_, err := (gpuFrameAPI{}).newFrame(nil, w, h)
+		Expect(err).To(MatchError(ContainSubstring("invalid RGBA8 target dimensions")))
+	},
+		Entry("zero width", 0, 1),
+		Entry("negative height", 1, -1),
+		Entry("scissor overflow", int(math.MaxInt32)+1, 1),
+		Entry("transfer size overflow", 32768, 32768),
 	)
 })
