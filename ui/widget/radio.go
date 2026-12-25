@@ -56,6 +56,9 @@ func (r *Radio) ID() ui.ID {
 	return r.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Radio) TabStop() bool { return true }
+
 func (r *Radio) indicatorSize() float32 {
 	return max(r.style.IndicatorSize, r.textSize.Height)
 }

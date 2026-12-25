@@ -77,6 +77,9 @@ func (l *List) ID() ui.ID {
 	return l.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*List) TabStop() bool { return true }
+
 // SetItems replaces the list items and invalidates cached measurements.
 func (l *List) SetItems(items []string) {
 	l.items = slices.Clone(items)
