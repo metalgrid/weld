@@ -482,14 +482,19 @@ SDL_VIDEODRIVER=wayland WELD_GPU_WORKLOAD_BENCH=1 go test -v ./internal/sdl3 \
   -run '^TestGPUWorkloadBenchmark$' -count=1 -timeout=150s
 ```
 
-Look for `WELD_HARDWARE_SCROLL_BENCH_COMPLETED`. To compare revisions, run the
-same test at the baseline (`b3e2e92`, before retained text) and at `e0b236f`
-(with retained text). The cached SDL `gpu` renderer prepares 1,000 SDL_ttf texts
-and calls offscreen `RenderPresent`; direct `SDL_GPU` paints and submits on the
-same device. Both wait for GPU idle each frame. Each of five alternating-order
-repeats uses 120 warmup and 600 timed frames per path, cycling 20 scroll offsets
-at 1920×1080, 1× RGBA8, with 1,000 labels at 14 px. Separate pre-timing readbacks
-matched pixel-for-pixel at offsets 0, 7 and 19 in both captures.
+Look for `WELD_HARDWARE_SCROLL_BENCH_COMPLETED`. To rerun the comparison, use
+`b3e2e92` for the baseline (before retained text) and `e0b236f` for the
+corresponding merged revision with retained text. The After capture used an
+earlier local merge of retained text and GPU effects, before the canonical font
+identifier fix and text geometry changes. `e0b236f` is the rerun revision, not
+the exact snapshot measured.
+
+The cached SDL `gpu` renderer prepares 1,000 SDL_ttf texts and calls offscreen
+`RenderPresent`; direct `SDL_GPU` paints and submits on the same device. Both
+wait for GPU idle each frame. Each of five alternating-order repeats uses 120
+warmup and 600 timed frames per path, cycling 20 scroll offsets at 1920×1080,
+1× RGBA8, with 1,000 labels at 14 px. Separate pre-timing readbacks matched
+pixel-for-pixel at offsets 0, 7 and 19 in both captures.
 
 Captured on 2026-12-25: SDL 3.4.22, SDL_ttf 3.2.2, Wayland/Vulkan, Intel Iris Xe
 (RPL-P), Mesa 26.3.3, Go 1.27.5 (`nodwarf5`), `GOMAXPROCS=20`. Each cell below is
@@ -527,10 +532,9 @@ editing boundaries; this is not bidi, general-script or multiline layout.
 When geometry is unavailable, the optional layout API can report
 `ui.ErrTextShapeUnsupported` rather than guessing cluster stops. Ordinary
 measure and paint paths stay available within each backend's own limits;
-this is not a backend switch. Editor geometry still uses its existing
-measurement path, not native cluster stops. Tests cover preedit and forwarding
-clipped text-input geometry to SDL, not live IME composition or compositor
-placement of a candidate window.
+this is not a backend switch. Tests cover preedit and forwarding clipped
+text-input geometry to SDL, not live IME composition or compositor placement of
+a candidate window.
 
 ## T07m: gradients and outward shadows
 
