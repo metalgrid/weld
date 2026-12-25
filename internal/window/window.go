@@ -35,10 +35,22 @@ type window struct {
 	root     ui.Element
 	router   ui.Router
 
+	// eligible is an optional read-only predicate, set before run. The caller
+	// supplies effective visibility and ancestor eligibility for registered IDs.
+	// The retained tree still owns pointer hit testing.
+	eligible func(ui.ID) bool
+	targets  map[ui.ID]routeTarget
+
 	ran         bool
 	dirty       bool
 	layoutDirty bool
 	viewport    ui.Size
+	pointerDown bool // An accepted native down still awaiting an up.
+}
+
+type routeTarget struct {
+	element    ui.Element
+	ineligible bool
 }
 
 // newWindow retains the caller's tree. The root owns descendant traversal for
@@ -48,7 +60,10 @@ func newWindow(p platform, root ui.Element, descendants ...ui.Element) (*window,
 	if isNil(p) {
 		return nil, errors.New("window: missing platform")
 	}
-	w := &window{platform: p, root: root, dirty: true, layoutDirty: true}
+	w := &window{
+		platform: p, root: root, dirty: true, layoutDirty: true,
+		targets: make(map[ui.ID]routeTarget, 1+len(descendants)),
+	}
 	if err := w.register(root); err != nil {
 		return nil, fmt.Errorf("window: register root: %w", err)
 	}
@@ -76,7 +91,11 @@ func (w *window) register(element ui.Element) error {
 	if isNil(element) {
 		return errors.New("nil element")
 	}
-	return w.router.Register(element)
+	if err := w.router.Register(element); err != nil {
+		return err
+	}
+	w.targets[element.ID()] = routeTarget{element: element}
+	return nil
 }
 
 // Post schedules a mutation on the window thread. A successful callback
@@ -91,6 +110,7 @@ func (w *window) Post(fn func() error) error {
 			return err
 		}
 		w.invalidate()
+		w.reconcileInput()
 		return nil
 	})
 }
@@ -110,11 +130,12 @@ func (w *window) run() (err error) {
 	w.ran = true
 	defer func() {
 		w.mailbox.Stop()
-		w.router.CancelPointer()
+		w.cancelPointer()
 		w.router.Blur()
 		err = errors.Join(err, w.syncTextInput(), w.syncTextInputArea(nil))
 	}()
 
+	w.reconcileInput()
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
 		Dirty: &w.dirty,
 		Size:  w.frameSize,
@@ -146,8 +167,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		}
 	}
 	if result.FocusLost || result.CancelPointer {
-		w.router.CancelPointer()
-		w.invalidate()
+		w.cancelPointer()
 	}
 	if result.GeometryChanged {
 		w.invalidate()
@@ -156,38 +176,120 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		w.dirty = true
 	}
 
-	event := result.Event
+	if err := w.route(result.Event); err != nil {
+		return err
+	}
+	// SDL can change native focus without a logical input event. In case of
+	// focus loss, route its preedit cancellation before stopping the session.
+	return w.syncTextInput()
+}
+
+func (w *window) route(event ui.Event) error {
+	positional := false
 	switch event.Type {
+	case ui.EventNone:
+		return nil
+	case ui.EventPointerCancel:
+		w.cancelPointer()
+		return nil
 	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
+		positional = true
 		if w.layoutDirty {
 			size, err := w.frameSize()
 			if err != nil {
 				return err
 			}
 			if size == (ui.Size{}) {
-				return w.syncTextInput() // No visible surface to hit-test.
+				return nil // No visible surface to hit-test.
 			}
 			if err := w.layout(size); err != nil {
 				return err
 			}
 		}
+	}
+
+	w.reconcileInput()
+	if positional {
+		viewport := ui.Rect{Width: w.viewport.Width, Height: w.viewport.Height}
+		dragMotion := event.Type == ui.EventPointerMove && w.pointerDown
+		if !viewport.Contains(event.Pointer) && !dragMotion {
+			if event.Type != ui.EventMouseWheel {
+				w.cancelPointer()
+			}
+			return nil
+		}
 		if event.Target == "" {
 			event.Target = w.root.ID()
 		}
 	}
-	if event.Type != ui.EventNone {
-		handled, err := w.router.Route(event)
-		if err != nil {
-			return fmt.Errorf("window: route event: %w", err)
+	if event.Type == ui.EventPointerUp {
+		// The standalone router accepts targeted releases without a press.
+		// A native up must consume a down exactly once instead.
+		if !w.pointerDown {
+			return nil
 		}
-		if event.Type == ui.EventPointerDown && !handled {
+		w.pointerDown = false
+	}
+	if !w.targetEligible(event.Target) {
+		if event.Type == ui.EventPointerDown || event.Type == ui.EventPointerUp {
+			w.cancelPointer()
+		}
+		return nil
+	}
+	handled, err := w.router.Route(event)
+	if err != nil {
+		return fmt.Errorf("window: route event: %w", err)
+	}
+	if event.Type == ui.EventPointerDown {
+		w.pointerDown = handled
+		if !handled {
 			w.router.Blur()
 		}
+	}
+	w.invalidate()
+	return nil
+}
+
+func (w *window) cancelPointer() {
+	w.pointerDown = false
+	w.router.CancelPointer()
+	w.invalidate()
+}
+
+func (w *window) reconcileInput() {
+	lostEligibility := false
+	if w.eligible != nil {
+		for id, target := range w.targets {
+			ineligible := !w.eligible(id)
+			if ineligible != target.ineligible {
+				target.ineligible = ineligible
+				w.targets[id] = target
+				lostEligibility = lostEligibility || ineligible
+			}
+		}
+	}
+	// The router doesn't expose its press path. Cancel conservatively on
+	// eligibility loss, not on ordinary events or a stable hidden panel.
+	if lostEligibility || (w.pointerDown && w.focusIneligible()) {
+		w.cancelPointer()
+	}
+	// Cancellation can run element handlers, so inspect the current focus
+	// after it and before publishing the native text owner.
+	if w.focusIneligible() {
+		w.router.Blur()
 		w.invalidate()
 	}
-	// SDL can change native focus without a logical input event. In case of
-	// focus loss, route its preedit cancellation before stopping the session.
-	return w.syncTextInput()
+}
+
+func (w *window) targetEligible(id ui.ID) bool {
+	_, registered := w.targets[id]
+	return !registered || w.eligible == nil || w.eligible(id)
+}
+
+func (w *window) focusIneligible() bool {
+	id := w.router.Focused()
+	metadata, hasMetadata := w.targets[id].element.(ui.StateMetadataProvider)
+	return !w.targetEligible(id) || (hasMetadata && metadata.StateMetadata().Disabled)
 }
 
 func (w *window) frameSize() (ui.Size, error) {
@@ -196,8 +298,7 @@ func (w *window) frameSize() (ui.Size, error) {
 		return ui.Size{}, fmt.Errorf("window: frame size: %w", err)
 	}
 	if size == (ui.Size{}) {
-		w.router.CancelPointer()
-		w.layoutDirty = true
+		w.cancelPointer()
 	}
 	return size, nil
 }
@@ -238,6 +339,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 }
 
 func (w *window) syncTextInput() error {
+	w.reconcileInput()
 	if err := w.platform.SetTextInput(w.router.TextInput()); err != nil {
 		return fmt.Errorf("window: sync text input: %w", err)
 	}

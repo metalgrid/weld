@@ -32,7 +32,7 @@ type fakePlatform struct {
 	frames, skips, retries, measures, shapes int
 	commands                                 []ui.PaintCommand
 	wakeErr, sizeErr, drawErr                error
-	waitErr, ownerErr, areaErr               error
+	waitErr, ownerErr, areaErr, shapeErr     error
 }
 
 func (p *fakePlatform) PollEventResult() (sdl3.EventResult, bool) {
@@ -89,7 +89,7 @@ func (p *fakePlatform) MeasureText(string, string, float32) (ui.Size, error) {
 
 func (p *fakePlatform) ShapeText(string, string, float32) (ui.TextGeometry, error) {
 	p.shapes++
-	return ui.TextGeometry{}, nil
+	return ui.TextGeometry{}, p.shapeErr
 }
 
 func (p *fakePlatform) DrawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (sdl3.FrameResult, error) {
@@ -423,6 +423,187 @@ var _ = Describe("Retained window", func() {
 		Entry("native owner sync", func(p *fakePlatform, _ *testElement, err error) { p.ownerErr = err }),
 		Entry("native area sync", func(p *fakePlatform, _ *testElement, err error) { p.areaErr = err }),
 	)
+})
+
+type observedEditor struct {
+	*widget.InputBox
+	received []ui.EventType
+}
+
+func (e *observedEditor) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
+	e.received = append(e.received, event.Type)
+	return e.InputBox.HandleEvent(ctx, event)
+}
+
+var _ = Describe("Window input with retained widgets", func() {
+	It("requires a fresh in-bounds press and release for a root Button", func() {
+		p := &fakePlatform{size: testViewport}
+		var clicks int
+		root := widget.NewButton("button", "Button", widget.DefaultStyle(), func() { clicks++ })
+		w, err := newWindow(p, root)
+		Expect(err).NotTo(HaveOccurred())
+		inside := ui.Point{X: 10, Y: 10}
+		outside := ui.Point{X: testViewport.Width, Y: 10}
+		p.send(
+			ui.Event{Type: ui.EventPointerUp, Pointer: inside}, // Unsolicited.
+			ui.Event{Type: ui.EventPointerDown, Pointer: outside},
+			ui.Event{Type: ui.EventPointerUp, Pointer: inside},
+			ui.Event{Type: ui.EventPointerDown, Pointer: inside},
+			ui.Event{Type: ui.EventPointerUp, Pointer: outside},
+			ui.Event{Type: ui.EventPointerUp, Pointer: inside}, // Canceled, even after reentry.
+		)
+		p.idle = []func(){func() {
+			Expect(clicks).To(BeZero())
+			Expect(w.router.Focused()).To(Equal(root.ID()), "an outside release must not blur")
+			Expect(root.StateMetadata().Active).To(BeFalse())
+			p.send(
+				ui.Event{Type: ui.EventPointerDown, Pointer: inside},
+				ui.Event{Type: ui.EventPointerUp, Pointer: inside},
+				ui.Event{Type: ui.EventPointerUp, Pointer: inside}, // Duplicate.
+			)
+		}, func() {
+			Expect(clicks).To(Equal(1))
+			p.send(ui.Event{Type: ui.EventPointerDown, Pointer: outside}, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})
+		}, func() {
+			Expect(clicks).To(Equal(2), "an outside down must not blur existing focus")
+			p.quit()
+		}}
+		Expect(w.run()).To(Succeed())
+	})
+
+	It("keeps an active Slider drag through motion and cancels an outside release without blurring", func() {
+		p := &fakePlatform{size: testViewport}
+		state := widget.NewSliderState()
+		root := widget.NewSlider("slider", state, 0, 100, 1, widget.DefaultStyle(), nil)
+		w, err := newWindow(p, root)
+		Expect(err).NotTo(HaveOccurred())
+		w.eligible = func(ui.ID) bool { return true }
+		p.send(ui.Event{Type: ui.EventPointerDown, Pointer: ui.Point{X: 10, Y: 20}})
+		Expect(w.Post(func() error { return nil })).To(Succeed()) // No eligibility loss.
+		p.send(ui.Event{Type: ui.EventPointerMove, Pointer: ui.Point{X: 125, Y: 20}})
+		p.idle = []func(){func() {
+			Expect(state.Value()).To(BeNumerically("==", 100))
+			Expect(root.StateMetadata().Active).To(BeTrue())
+			p.send(
+				ui.Event{Type: ui.EventPointerUp, Pointer: ui.Point{X: -10, Y: 20}},
+				ui.Event{Type: ui.EventPointerMove, Pointer: ui.Point{X: 10, Y: 20}},
+			)
+		}, func() {
+			Expect(state.Value()).To(BeNumerically("==", 100), "outside up must cancel without moving the thumb")
+			Expect(root.StateMetadata().Active).To(BeFalse())
+			Expect(w.router.Focused()).To(Equal(root.ID()))
+			p.quit()
+		}}
+		Expect(w.run()).To(Succeed())
+	})
+
+	DescribeTable("clears stale editor focus before queued keyboard and IME events",
+		func(disableParent bool) {
+			p := &fakePlatform{size: testViewport, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
+			style := widget.DefaultStyle()
+			text := widget.NewTextState()
+			text.SetText("kept")
+			editor := &observedEditor{InputBox: widget.NewInputBox("editor", text, style, nil)}
+			state := widget.NewTabState()
+			state.Select("edit")
+			tabs := widget.NewTabs("tabs", []widget.TabItem{
+				{ID: "edit", Label: "Edit", Content: editor},
+				{ID: "other", Label: "Other"},
+			}, state, style, nil)
+			w, err := newWindow(p, tabs, editor)
+			Expect(err).NotTo(HaveOccurred())
+			w.eligible = func(id ui.ID) bool {
+				return id != editor.ID() || (state.Selected() == "edit" && !tabs.StateMetadata().Disabled)
+			}
+			Expect(w.Post(func() error { return w.router.Focus(editor.ID()) })).To(Succeed())
+			p.send(ui.Event{Type: ui.EventTextEditing, Text: "old preedit"})
+			p.idle = []func(){func() {
+				Expect(editor.received).To(Equal([]ui.EventType{ui.EventTextEditing}))
+				Expect(p.intent.Owner).To(Equal(editor.ID()))
+				if disableParent {
+					Expect(w.Post(func() error {
+						metadata := tabs.StateMetadata()
+						metadata.Disabled = true
+						tabs.SetStateMetadata(metadata)
+						return nil
+					})).To(Succeed())
+				} else {
+					p.send(ui.Event{Type: ui.EventKeyDown, Target: tabs.ID(), Key: "ArrowRight"})
+				}
+				p.send(
+					ui.Event{Type: ui.EventKeyDown, Key: "Backspace"},
+					ui.Event{Type: ui.EventTextInput, Text: "unwanted commit"},
+					ui.Event{Type: ui.EventTextEditing, Text: "unwanted preedit"},
+					ui.Event{Type: ui.EventTextInput, Target: editor.ID(), Text: "unwanted explicit commit"},
+				)
+			}, func() {
+				if disableParent {
+					Expect(tabs.StateMetadata().Disabled).To(BeTrue())
+				} else {
+					Expect(state.Selected()).To(Equal(ui.ID("other")))
+				}
+				Expect(w.router.Focused()).To(BeEmpty())
+				Expect(editor.StateMetadata().Focus).To(BeFalse())
+				Expect(p.intent).To(BeZero())
+				Expect(p.area).To(BeZero())
+				Expect(editor.received).To(Equal([]ui.EventType{ui.EventTextEditing}))
+				Expect(text.Text()).To(Equal("kept"))
+				p.quit()
+			}}
+			Expect(w.run()).To(Succeed())
+		},
+		Entry("when a routed tab change hides the editor", false),
+		Entry("when a posted mutation disables its ancestor", true),
+	)
+
+	It("continues to gate directly disabled widgets without an eligibility predicate", func() {
+		p := &fakePlatform{size: testViewport, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
+		text := widget.NewTextState()
+		editor := &observedEditor{InputBox: widget.NewInputBox("editor", text, widget.DefaultStyle(), nil)}
+		w, err := newWindow(p, editor)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.Post(func() error { return w.router.Focus(editor.ID()) })).To(Succeed())
+		p.idle = []func(){func() {
+			Expect(p.intent.Owner).To(Equal(editor.ID()))
+			Expect(w.Post(func() error {
+				metadata := editor.StateMetadata()
+				metadata.Disabled = true
+				editor.SetStateMetadata(metadata)
+				return nil
+			})).To(Succeed())
+			p.send(ui.Event{Type: ui.EventTextInput, Target: editor.ID(), Text: "unwanted commit"})
+		}, func() {
+			Expect(p.intent).To(BeZero())
+			Expect(editor.StateMetadata().Disabled).To(BeTrue())
+			Expect(editor.StateMetadata().Focus).To(BeFalse())
+			Expect(editor.received).To(BeEmpty())
+			p.quit()
+		}}
+		Expect(w.run()).To(Succeed())
+	})
+
+	It("does not revive a press when posted work temporarily makes its widget ineligible", func() {
+		p := &fakePlatform{size: testViewport}
+		var clicks int
+		root := widget.NewButton("button", "Button", widget.DefaultStyle(), func() { clicks++ })
+		w, err := newWindow(p, root)
+		Expect(err).NotTo(HaveOccurred())
+		eligible := true
+		w.eligible = func(ui.ID) bool { return eligible }
+		p.send(ui.Event{Type: ui.EventPointerDown})
+		p.idle = []func(){func() {
+			Expect(root.StateMetadata().Active).To(BeTrue())
+			Expect(w.Post(func() error { eligible = false; return nil })).To(Succeed())
+			Expect(w.Post(func() error { eligible = true; return nil })).To(Succeed())
+			p.send(ui.Event{Type: ui.EventPointerUp})
+		}, func() {
+			Expect(clicks).To(BeZero())
+			Expect(root.StateMetadata().Active).To(BeFalse())
+			Expect(root.StateMetadata().Focus).To(BeFalse())
+			p.quit()
+		}}
+		Expect(w.run()).To(Succeed())
+	})
 })
 
 // sdlProof observes real frames and bounds native waits so a wake regression
