@@ -432,7 +432,8 @@ func (d *demo) pumpEvents(first *sdl3.EventResult) (full, quit bool, err error) 
 
 func (d *demo) routeNative(result sdl3.EventResult) error {
 	event := result.Event
-	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !result.FocusLost && !result.Wake {
+	cancelPointer := result.FocusLost || result.CancelPointer
+	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !cancelPointer && !result.Wake {
 		return nil
 	}
 	if result.Wake && d.onWake != nil {
@@ -440,10 +441,10 @@ func (d *demo) routeNative(result sdl3.EventResult) error {
 			return fmt.Errorf("demo: service UI wake: %w", err)
 		}
 	}
-	if result.FocusLost {
+	if cancelPointer {
 		d.router.CancelPointer()
 	}
-	if result.GeometryChanged || result.FocusLost || result.Wake {
+	if result.GeometryChanged || cancelPointer || result.Wake {
 		d.hitLayoutDirty = true
 	}
 	d.dirty = true
@@ -509,6 +510,11 @@ func (d *demo) frameSize() (ui.Size, error) {
 	if err != nil {
 		return ui.Size{}, errors.Join(fmt.Errorf("demo: frame size: %w", err), d.syncTextInputArea(nil))
 	}
+	if size == (ui.Size{}) {
+		// Positional input can observe a missing drawable before any frame does.
+		d.router.CancelPointer()
+		d.viewport, d.hitLayoutDirty = ui.Size{}, true
+	}
 	return size, nil
 }
 
@@ -549,7 +555,6 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
 	if size == (ui.Size{}) {
-		d.viewport, d.hitLayoutDirty = ui.Size{}, true
 		return sdl3.FrameResult{}, nil
 	}
 	if err := d.layout(size); err != nil {

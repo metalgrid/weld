@@ -223,6 +223,100 @@ var _ = Describe("Demo interactive loop", func() {
 		Expect(timedWaits).To(Equal(2))
 	})
 
+	DescribeTable("cancels a button press when it observes a zero drawable", func(drawWhileHidden bool) {
+		clicks := 0
+		button := widget.NewButton("button", "Click", widget.DefaultStyle(), func() { clicks++ })
+		d.content = button
+		Expect(d.router.Register(button)).To(Succeed())
+		down := sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown}}
+		up := sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerUp}}
+		move := sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerMove}}
+		Expect(d.routeNative(down)).To(Succeed())
+		Expect(button.StateMetadata().Active).To(BeTrue())
+
+		visible := p.viewport
+		p.viewport = ui.Size{}
+		Expect(d.routeNative(sdl3.EventResult{GeometryChanged: true})).To(Succeed())
+		if drawWhileHidden {
+			frame, err := d.drawFrame(false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(frame.Presented).To(BeFalse())
+			Expect(button.StateMetadata().Active).To(BeFalse())
+		}
+		Expect(d.routeNative(up)).To(Succeed())
+		Expect(button.StateMetadata().Active).To(BeFalse())
+
+		p.viewport = visible
+		Expect(d.routeNative(sdl3.EventResult{GeometryChanged: true, Redraw: true})).To(Succeed())
+		Expect(d.routeNative(move)).To(Succeed())
+		Expect(d.routeNative(up)).To(Succeed())
+		Expect(clicks).To(BeZero())
+		Expect(d.routeNative(down)).To(Succeed())
+		Expect(d.routeNative(up)).To(Succeed())
+		Expect(clicks).To(Equal(1))
+	},
+		Entry("while preparing a frame", true),
+		Entry("while routing the hidden release before any frame", false),
+	)
+
+	It("preserves editor focus and preedit when hidden without native blur", func() {
+		state := widget.NewTextState()
+		input := widget.NewInputBox("editor", state, widget.DefaultStyle(), nil)
+		d.content = input
+		Expect(d.router.Register(input)).To(Succeed())
+		Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown}})).To(Succeed())
+		Expect(input.StateMetadata().Active).To(BeTrue())
+		Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextEditing, Text: "preedit"}})).To(Succeed())
+		intent := d.router.TextInput()
+		Expect(intent.Owner).To(Equal(input.ID()))
+
+		visible := p.viewport
+		p.viewport = ui.Size{}
+		Expect(d.routeNative(sdl3.EventResult{GeometryChanged: true, CancelPointer: true})).To(Succeed())
+		Expect(input.StateMetadata().Active).To(BeFalse())
+		Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerUp}})).To(Succeed())
+		_, err := d.drawFrame(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.areaCleared).To(BeTrue())
+		Expect(d.router.Focused()).To(Equal(input.ID()))
+		Expect(d.router.TextInput()).To(Equal(intent))
+
+		p.viewport = visible
+		Expect(d.routeNative(sdl3.EventResult{GeometryChanged: true, Redraw: true})).To(Succeed())
+		frame, err := d.drawFrame(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(frame.Presented).To(BeTrue())
+		Expect(d.paintCommands).To(ContainElement(HaveField("Text", "preedit")))
+		Expect(state.Text()).To(BeEmpty())
+		Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Text: "committed"}})).To(Succeed())
+		Expect(state.Text()).To(Equal("committed"))
+	})
+
+	It("cancels a slider drag when hide and restore arrive in the same batch", func() {
+		state := widget.NewSliderState()
+		slider := widget.NewSlider("slider", state, 0, 100, 1, widget.DefaultStyle(), nil)
+		d.content = slider
+		Expect(d.router.Register(slider)).To(Succeed())
+		Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown, Pointer: ui.Point{X: 160, Y: 40}}})).To(Succeed())
+		Expect(slider.StateMetadata().Active).To(BeTrue())
+		pressedValue := state.Value()
+		Expect(pressedValue).To(BeNumerically(">", 0))
+		Expect(pressedValue).To(BeNumerically("<", 100))
+
+		// SDL's live size can already be visible by the time we dequeue hide.
+		p.queue = []sdl3.EventResult{
+			{GeometryChanged: true, CancelPointer: true},
+			{GeometryChanged: true, Redraw: true},
+			{Event: ui.Event{Type: ui.EventPointerMove, Pointer: ui.Point{X: 320, Y: 40}}},
+			{Event: ui.Event{Type: ui.EventPointerUp, Pointer: ui.Point{X: 480, Y: 40}}},
+		}
+		full, quit, err := d.pumpEvents(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(full || quit).To(BeFalse())
+		Expect(slider.StateMetadata().Active).To(BeFalse())
+		Expect(state.Value()).To(Equal(pressedValue))
+	})
+
 	It("suspends a pending retry when the drawable disappears and redraws on restore", func() {
 		visible := p.viewport
 		p.skip = 1
