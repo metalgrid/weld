@@ -77,6 +77,8 @@ func (h *ActionHandoff) Request(ctx context.Context, id ui.ID, action Action) bo
 // snapshot from UI state. Dispatch must check the current live router or
 // action binding before applying the action and return whether it handled it.
 // Both functions run synchronously on the calling thread, outside the lock.
+// If either panics, Drain releases the waiter with false and lets the panic
+// continue on that thread.
 func (h *ActionHandoff) Drain(current func() (Snapshot, error), dispatch func(ui.ID, Action) bool) error {
 	h.mu.Lock()
 	r := h.pending
@@ -85,6 +87,18 @@ func (h *ActionHandoff) Drain(current func() (Snapshot, error), dispatch func(ui
 		return nil
 	}
 	h.mu.Unlock()
+
+	// Keep the result false until dispatch returns. Cleanup also runs on a
+	// panic, without recovering it or touching a replacement request.
+	handled := false
+	defer func() {
+		h.mu.Lock()
+		if h.pending == r {
+			h.pending = nil
+			r.result <- handled
+		}
+		h.mu.Unlock()
+	}()
 
 	snapshot, err := current()
 	node, found := snapshot.Node(r.id)
@@ -95,8 +109,6 @@ func (h *ActionHandoff) Drain(current func() (Snapshot, error), dispatch func(ui
 		return nil // Cancellation or shutdown retired this request.
 	}
 	if !actionContextActive(r.ctx) || err != nil || !found || node.Disabled || !node.Allows(r.action) {
-		h.pending = nil
-		r.result <- false
 		h.mu.Unlock()
 		return err
 	}
@@ -105,11 +117,7 @@ func (h *ActionHandoff) Drain(current func() (Snapshot, error), dispatch func(ui
 	r.started = true
 	h.mu.Unlock()
 
-	handled := dispatch(r.id, r.action)
-	h.mu.Lock()
-	h.pending = nil
-	r.result <- handled
-	h.mu.Unlock()
+	handled = dispatch(r.id, r.action)
 	return nil
 }
 

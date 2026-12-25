@@ -14,6 +14,7 @@ import (
 var _ = ginkgo.Describe("Action handoff", func() {
 	const id ui.ID = "button"
 	const action = semantics.ActionActivate
+	callbackPanic := errors.New("test: action callback panicked")
 	var wakes chan struct{}
 	var handoff *semantics.ActionHandoff
 	var current func() (semantics.Snapshot, error)
@@ -24,7 +25,9 @@ var _ = ginkgo.Describe("Action handoff", func() {
 	ginkgo.BeforeEach(func() {
 		wakes = make(chan struct{}, 2)
 		handoff = semantics.NewActionHandoff(func() error { wakes <- struct{}{}; return nil })
-		ginkgo.DeferCleanup(handoff.Close)
+		ginkgo.DeferCleanup(func(_ ginkgo.SpecContext, h *semantics.ActionHandoff) {
+			h.Close()
+		}, handoff, ginkgo.NodeTimeout(time.Second))
 		current = func() (semantics.Snapshot, error) {
 			return semantics.NewSnapshot([]semantics.Node{{ID: id, Role: semantics.RoleButton, Actions: action}})
 		}
@@ -113,6 +116,64 @@ var _ = ginkgo.Describe("Action handoff", func() {
 		Eventually(result).Should(Receive(BeTrue()))
 		Expect(dispatched).To(Equal(1))
 	})
+
+	ginkgo.It("releases the waiter and frees the slot when dispatch panics", func(ctx ginkgo.SpecContext) {
+		result := request(ctx)
+		Expect(func() {
+			_ = handoff.Drain(current, func(ui.ID, semantics.Action) bool { panic(callbackPanic) })
+		}).To(PanicWith(BeIdenticalTo(callbackPanic)))
+		Eventually(result).Should(Receive(BeFalse()))
+
+		next := request(ctx)
+		Expect(handoff.Drain(current, dispatch)).To(Succeed())
+		Eventually(next).Should(Receive(BeTrue()))
+	}, ginkgo.SpecTimeout(3*time.Second))
+
+	ginkgo.It("releases the waiter and frees the slot when the snapshot callback panics", func(ctx ginkgo.SpecContext) {
+		result := request(ctx)
+		Expect(func() {
+			_ = handoff.Drain(func() (semantics.Snapshot, error) { panic(callbackPanic) }, dispatch)
+		}).To(PanicWith(BeIdenticalTo(callbackPanic)))
+		Eventually(result).Should(Receive(BeFalse()))
+		Expect(dispatched).To(BeZero())
+
+		next := request(ctx)
+		Expect(handoff.Drain(current, dispatch)).To(Succeed())
+		Eventually(next).Should(Receive(BeTrue()))
+	}, ginkgo.SpecTimeout(3*time.Second))
+
+	ginkgo.It("releases a started waiter after dispatch closes the handoff and panics", func(spec ginkgo.SpecContext) {
+		ctx, cancel := context.WithCancel(spec)
+		defer cancel()
+		result := request(ctx)
+		Expect(func() {
+			_ = handoff.Drain(current, func(ui.ID, semantics.Action) bool {
+				handoff.Close()
+				cancel()
+				panic(callbackPanic)
+			})
+		}).To(PanicWith(BeIdenticalTo(callbackPanic)))
+		Eventually(result).Should(Receive(BeFalse()))
+		Expect(handoff.Request(spec, id, action)).To(BeFalse())
+	}, ginkgo.SpecTimeout(3*time.Second))
+
+	ginkgo.It("preserves a replacement queued before the old snapshot callback panics", func(spec ginkgo.SpecContext) {
+		ctx, cancel := context.WithCancel(spec)
+		defer cancel()
+		result := request(ctx)
+		var next <-chan bool
+		Expect(func() {
+			_ = handoff.Drain(func() (semantics.Snapshot, error) {
+				cancel()
+				Eventually(result).Should(Receive(BeFalse()))
+				next = request(spec)
+				panic(callbackPanic)
+			}, dispatch)
+		}).To(PanicWith(BeIdenticalTo(callbackPanic)))
+		Expect(dispatched).To(BeZero())
+		Expect(handoff.Drain(current, dispatch)).To(Succeed())
+		Eventually(next).Should(Receive(BeTrue()))
+	}, ginkgo.SpecTimeout(3*time.Second))
 
 	ginkgo.It("refuses an action disabled in the snapshot read at drain time", func(ctx ginkgo.SpecContext) {
 		result := request(ctx)
