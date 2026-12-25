@@ -28,7 +28,7 @@ var _ = ginkgo.Describe("Checkbox", func() {
 		Expect(changes).To(Equal([]bool{true}))
 	})
 
-	ginkgo.It("uses typed geometry and paint without changing routing or legacy defaults", func() {
+	ginkgo.It("uses typed geometry and paint without changing routing or the file theme", func() {
 		state := NewCheckboxState()
 		var changes []bool
 		checkbox := NewCheckbox("check", "Enabled", state, DefaultStyle(), func(checked bool) {
@@ -42,11 +42,9 @@ var _ = ginkgo.Describe("Checkbox", func() {
 			return ui.Size{Width: 12, Height: 10}, nil
 		}}
 		Expect(checkbox.Layout(context, constraints)).To(Equal(ui.Size{Width: 52, Height: 32}))
-		checkbox.SetInlineStyle("color: invalid")
-		Expect(checkbox.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
-		sheet, err := ui.ParseStyleSheet(`checkbox { padding: invalid; }`)
+		paths := newFileThemePaths("", `checkbox { padding: 10px; }`, "")
+		theme, err := paths.load(checkbox)
 		Expect(err).NotTo(HaveOccurred())
-		context.StyleSheet = sheet
 
 		style := DefaultStyle()
 		style.Padding, style.IndicatorSize, style.ItemGap = 3, 20, 5
@@ -86,11 +84,11 @@ var _ = ginkgo.Describe("Checkbox", func() {
 		Expect(changes).To(Equal([]bool{true, false}))
 		Expect(state.Checked()).To(BeFalse())
 
-		Expect(checkbox.InlineStyle()).To(Equal("color: invalid"))
-		context.StyleSheet = nil
-		checkbox.SetInlineStyle("padding: 10")
+		writeThemeCSS(paths.light, `checkbox { padding: invalid; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("padding")))
 		Expect(checkbox.Layout(context, constraints)).To(Equal(ui.Size{Width: 56, Height: 36}))
-		checkbox.SetInlineStyle("")
+		writeThemeCSS(paths.light, "")
+		Expect(theme.Reload()).To(Succeed())
 		Expect(checkbox.Layout(context, constraints)).To(Equal(ui.Size{Width: 52, Height: 32}))
 	})
 
