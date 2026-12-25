@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/metalgrid/weld/internal/icons"
-	"github.com/metalgrid/weld/ui"
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/ui"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
@@ -106,8 +106,14 @@ func (p *Platform) renderText(command ui.PaintCommand) error {
 	return p.text.render(p.renderer, command)
 }
 
-// MeasureText measures text with the requested font.
+// MeasureText measures text in logical window units with the selected backend.
 func (p *Platform) MeasureText(text, fontPath string, fontSize float32) (ui.Size, error) {
+	if p.gpu != nil {
+		return p.gpu.measureText(text, fontPath, fontSize)
+	}
+	if err := p.requireRenderer("measure text"); err != nil {
+		return ui.Size{}, err
+	}
 	if fontSize <= 0 {
 		return ui.Size{}, errors.New("sdl3: text font size must be positive")
 	}

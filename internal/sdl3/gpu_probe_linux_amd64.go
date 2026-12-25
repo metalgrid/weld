@@ -59,50 +59,79 @@ func withHardwareGPU(run func(*gpuABI, *sdl.GPUDevice) error) (result gpuDeviceI
 		return result, errors.New("sdl3 gpu: offscreen setup must run on the main OS thread")
 	}
 
-	major, minor, patch := sdl.GetVersion()
-	result.version = fmt.Sprintf("%d.%d.%d", major, minor, patch)
-	// Use a runtime that supports the device identity properties and honors
-	// the Vulkan hardware-only device selection property.
-	if major != 3 || minor < 4 {
-		return result, fmt.Errorf("sdl3 gpu: SDL %s is unsupported; require SDL 3.4 or newer in the 3.x series", result.version)
-	}
-	abi, err := openGPUABI()
-	if err != nil {
-		return result, err
-	}
-	defer func() { err = errors.Join(err, abi.close()) }()
-
 	// The probe child owns SDL globally. Even failed initialization
 	// requires final shutdown on the main thread.
 	defer sdl.Quit()
 	if !sdl.Init(sdl.InitVideo) {
 		return result, gpuFailure("initialize SDL video for Vulkan", sdl.GetError())
 	}
-	result.video = sdl.GetCurrentVideoDriver()
-
-	device, err := abi.createHardwareVulkanDevice()
+	gpu, info, err := newHardwareGPU()
 	if err != nil {
-		return result, err
+		return info, err
 	}
-	defer sdl.DestroyGPUDevice(device)
+	defer func() { err = errors.Join(err, gpu.close()) }()
+	return info, run(gpu.abi, gpu.device)
+}
 
-	result.backend = sdl.GetGPUDeviceDriver(device)
-	if result.backend != "vulkan" {
-		return result, fmt.Errorf("sdl3 gpu: requested Vulkan, got backend %q", result.backend)
+// hardwareGPU owns the device and its ABI bindings, but not SDL video.
+type hardwareGPU struct {
+	abi    *gpuABI
+	device *sdl.GPUDevice
+}
+
+// newHardwareGPU requires initialized SDL video on the owning thread.
+func newHardwareGPU() (_ *hardwareGPU, info gpuDeviceInfo, err error) {
+	major, minor, patch := sdl.GetVersion()
+	info.version = fmt.Sprintf("%d.%d.%d", major, minor, patch)
+	info.video = sdl.GetCurrentVideoDriver()
+	// Use a runtime that supports the device identity properties and honors
+	// the Vulkan hardware-only device selection property.
+	if major != 3 || minor < 4 {
+		return nil, info, fmt.Errorf("sdl3 gpu: SDL %s is unsupported; require SDL 3.4 or newer in the 3.x series", info.version)
 	}
-	props := sdl.GetGPUDeviceProperties(device)
+	gpu := new(hardwareGPU)
+	gpu.abi, err = openGPUABI()
+	if err != nil {
+		return nil, info, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, gpu.close())
+		}
+	}()
+	gpu.device, err = gpu.abi.createHardwareVulkanDevice()
+	if err != nil {
+		return nil, info, err
+	}
+	info.backend = sdl.GetGPUDeviceDriver(gpu.device)
+	if info.backend != "vulkan" {
+		return nil, info, fmt.Errorf("sdl3 gpu: requested Vulkan, got backend %q", info.backend)
+	}
+	props := sdl.GetGPUDeviceProperties(gpu.device)
 	if props == 0 {
-		return result, gpuFailure("get Vulkan device properties", sdl.GetError())
+		return nil, info, gpuFailure("get Vulkan device properties", sdl.GetError())
 	}
-	result.device = sdl.GetStringProperty(props, sdl.PropGPUDeviceNameString, "")
-	if result.device == "" {
-		return result, errors.New("sdl3 gpu: SDL did not identify the selected Vulkan physical device")
+	info.device = sdl.GetStringProperty(props, sdl.PropGPUDeviceNameString, "")
+	if info.device == "" {
+		return nil, info, errors.New("sdl3 gpu: SDL did not identify the selected Vulkan physical device")
 	}
-	result.driver = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverNameString, "")
-	result.driverVersion = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverVersionString, "")
-	result.driverInfo = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverInfoString, "")
+	info.driver = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverNameString, "")
+	info.driverVersion = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverVersionString, "")
+	info.driverInfo = sdl.GetStringProperty(props, sdl.PropGPUDeviceDriverInfoString, "")
+	return gpu, info, nil
+}
 
-	return result, run(abi, device)
+func (g *hardwareGPU) close() error {
+	if g.device != nil {
+		sdl.DestroyGPUDevice(g.device)
+		g.device = nil
+	}
+	if g.abi != nil {
+		err := g.abi.close()
+		g.abi = nil
+		return err
+	}
+	return nil
 }
 
 func probeRoundedGPU() (gpuProbeResult, error) {
