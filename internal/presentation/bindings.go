@@ -90,6 +90,7 @@ type Bindings struct {
 	registry *css.Registry
 	catalog  *catalog
 	initial  css.Theme
+	validate func(Frame) error
 	writers  sync.Mutex
 	current  atomic.Pointer[publication]
 }
@@ -113,6 +114,14 @@ func New(specs []ClassSpec, initial css.Theme) (*Bindings, error) {
 // NewSubjects fixes the widget registry without retaining caller-owned storage.
 // The first successful reload makes a frame available.
 func NewSubjects(specs []SubjectSpec, initial css.Theme) (*Bindings, error) {
+	return NewSubjectsWithValidator(specs, initial, nil)
+}
+
+// NewSubjectsWithValidator checks each prepared palette on reload before either
+// can be published. A nil validator skips validation. The validator runs under
+// the writer lock and must not call Reload, ReloadFiles, or SwitchTheme on these
+// bindings. The candidate frame is immutable, including if validation fails.
+func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate func(Frame) error) (*Bindings, error) {
 	if initial != css.ThemeLight && initial != css.ThemeDark {
 		return nil, fmt.Errorf("presentation: invalid theme %d", initial)
 	}
@@ -143,7 +152,7 @@ func NewSubjects(specs []SubjectSpec, initial css.Theme) (*Bindings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("presentation: %w", err)
 	}
-	return &Bindings{registry: registry, catalog: c, initial: initial}, nil
+	return &Bindings{registry: registry, catalog: c, initial: initial, validate: validate}, nil
 }
 
 func subjectLimitError() error {
@@ -285,6 +294,18 @@ func (b *Bindings) reload(load func(*css.Reloader) error) error {
 			}
 		}
 		prepared.paint[theme] = paints
+	}
+	if b.validate != nil {
+		var errs []error
+		for theme, name := range [...]string{"light", "dark"} {
+			candidate := Frame{&publication{prepared, css.Theme(theme), generation}}
+			if err := b.validate(candidate); err != nil {
+				errs = append(errs, fmt.Errorf("presentation: validate %s palette: %w", name, err))
+			}
+		}
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
 	}
 	b.current.Store(&publication{prepared, active, generation})
 	return nil

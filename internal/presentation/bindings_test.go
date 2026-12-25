@@ -1,6 +1,7 @@
 package presentation_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -69,6 +70,42 @@ var _ = Describe("Compiled presentation bindings", func() {
 		Expect(ok).To(BeFalse())
 		_, ok = f.Lookup("changed", 0)
 		Expect(ok).To(BeFalse())
+	})
+
+	It("validates both prepared candidates before publishing, but never on reads or switches", func() {
+		reject := errors.New("unsupported paint")
+		var candidates []presentation.Frame
+		var previous presentation.Frame
+		bindings, err := presentation.NewSubjectsWithValidator([]presentation.SubjectSpec{{Key: "sample", Classes: []string{"sample"}}}, css.ThemeLight, func(frame presentation.Frame) error {
+			published, _ := bindings.Snapshot()
+			Expect(published).To(Equal(previous))
+			candidates = append(candidates, frame)
+			if painted(lookup(frame, "sample", 0))[0] == 0x20 {
+				return reject
+			}
+			return nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		err = bindings.Reload(nil, palette(0x10), palette(0x20))
+		Expect(errors.Is(err, reject)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring("validate dark palette")))
+		_, ok := bindings.Snapshot()
+		Expect(ok).To(BeFalse())
+		Expect(candidates).To(HaveLen(2))
+		Expect(candidates[0].ActiveTheme()).To(Equal(css.ThemeLight))
+		Expect(candidates[1].ActiveTheme()).To(Equal(css.ThemeDark))
+
+		Expect(bindings.Reload(nil, palette(0x30), palette(0x40))).To(Succeed())
+		previous, ok = bindings.Snapshot()
+		Expect(ok).To(BeTrue())
+		Expect(previous.Generation()).To(Equal(uint64(1)))
+		Expect(bindings.SwitchTheme(css.ThemeDark)).To(Succeed())
+		current, _ := bindings.Snapshot()
+		Expect(current.Generation()).To(Equal(uint64(2)))
+		Expect(painted(lookup(current, "sample", 0))).To(Equal([3]uint8{0x40, 0x40, 0x40}))
+		Expect(candidates).To(HaveLen(4))
+		Expect(painted(lookup(candidates[1], "sample", 0))).To(Equal([3]uint8{0x20, 0x20, 0x20}))
 	})
 
 	It("isolates independent registries and their publications", func() {
