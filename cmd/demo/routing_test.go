@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"runtime"
 	"unsafe"
 
@@ -127,13 +128,17 @@ var _ = Describe("Demo routing", func() {
 		d := newRoutingDemo()
 		start := len(d.elements)
 		style := widget.DefaultStyle()
-		d.inputsPanel(style)
+		inputs := d.inputsPanel(style)
 		d.dropdownsPanel(style)
+		d.content = ui.NewRow("test-row", widget.NewLabel("test-spacer", "Left column", style), inputs)
 		var input ui.Element
 		for _, element := range d.elements[start:] {
 			Expect(d.router.Register(element)).To(Succeed())
-			if element.ID() == "input" {
+			switch element.ID() {
+			case "input":
 				input = element
+			case "password":
+				element.(*widget.PasswordBox).SetPlaceholder("Password hint")
 			}
 		}
 		Expect(input).NotTo(BeNil())
@@ -158,6 +163,39 @@ var _ = Describe("Demo routing", func() {
 		Expect(windows).To(HaveLen(1))
 		window := windows[0]
 		active := func(want bool) { Expect(sdl.TextInputActive(window)).To(Equal(want)) }
+		queryArea := func() (sdl.Rect, int32) {
+			var area sdl.Rect
+			var cursor int32
+			Expect(sdl.GetTextInputArea(window, &area, &cursor)).To(BeTrue())
+			return area, cursor
+		}
+		expectGeometry := func(text, run string, byteOffset int) {
+			frame, err := d.drawFrame(false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(frame.Presented).To(BeTrue())
+			var matches []ui.PaintCommand
+			for _, command := range d.paintCommands {
+				if command.Type == ui.PaintText && command.Text == text {
+					matches = append(matches, command)
+				}
+			}
+			Expect(matches).To(HaveLen(1))
+			paint := matches[0]
+			Expect(paint.Clip).NotTo(BeNil())
+			left := int32(math.Floor(float64(paint.Clip.X)))
+			top := int32(math.Floor(float64(paint.Clip.Y)))
+			width := int32(math.Ceil(float64(paint.Clip.X)+float64(paint.Clip.Width))) - left
+			height := int32(math.Ceil(float64(paint.Clip.Y)+float64(paint.Clip.Height))) - top
+			geometry, err := platform.ShapeText(run, paint.FontPath, paint.FontSize)
+			Expect(err).NotTo(HaveOccurred())
+			caret, err := geometry.CaretAt(byteOffset)
+			Expect(err).NotTo(HaveOccurred())
+			area, cursor := queryArea()
+			Expect(area).To(Equal(sdl.Rect{X: left, Y: top, W: width, H: height}))
+			Expect(area.X).To(BeNumerically(">", 0), "field has a nested X offset")
+			Expect(area.Y).To(BeNumerically(">", 0), "field has a nested Y offset")
+			Expect(cursor).To(Equal(min(max(int32(math.Round(float64(paint.Rect.X+caret.X)))-left, 0), width)))
+		}
 		focusWindow := func(typ sdl.EventType) {
 			sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
 			var raw sdl.Event
@@ -199,6 +237,22 @@ var _ = Describe("Demo routing", func() {
 		active(false)
 		route(ui.Event{Type: ui.EventPointerDown, Target: "input"})
 		active(true)
+		expectGeometry("Type here", "", 0)
+		route(ui.Event{Type: ui.EventTextInput, Text: "A"})
+		route(ui.Event{Type: ui.EventTextEditing, Text: "é ", EditStart: 1, EditLength: 0})
+		expectGeometry("Aé ", "Aé ", len("Aé"))
+		route(ui.Event{Type: ui.EventTextEditing, Text: "é ", EditStart: -1, EditLength: -1})
+		expectGeometry("Aé ", "Aé ", len("Aé "))
+		focusWindow(sdl.EventWindowFocusLost)
+		area, cursor := queryArea()
+		Expect(area).To(BeZero())
+		Expect(cursor).To(BeZero())
+		Expect(d.frame()).To(Succeed()) // Logical focus still paints, but cannot republish while unfocused.
+		area, _ = queryArea()
+		Expect(area).To(BeZero())
+		focusWindow(sdl.EventWindowFocusGained)
+		expectGeometry("A", "A", 1)
+		d.inputState.SetText("")
 		route(ui.Event{Type: ui.EventTextInput, Text: "日本"})
 		route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})
 		Expect(d.inputState.Text()).To(Equal("日"))
@@ -223,10 +277,19 @@ var _ = Describe("Demo routing", func() {
 		route(ui.Event{Type: ui.EventPointerDown, Target: "password"})
 		active(true)
 		Expect(d.router.TextInput().Mode).To(Equal(ui.TextInputPassword))
+		expectGeometry("Password hint", "", 0)
 		route(ui.Event{Type: ui.EventTextEditing, Text: "preedit"})
 		Expect(d.passwordState.Text()).To(BeEmpty())
 		route(ui.Event{Type: ui.EventTextInput, Text: "example"})
 		Expect(d.passwordState.Text()).To(Equal("example"))
+		const mask = "•••••••"
+		expectGeometry(mask, mask, len(mask))
+		d.content = widget.NewLabel("no-field", "No editor in frame", style)
+		Expect(d.frame()).To(Succeed())
+		area, cursor = queryArea()
+		Expect(area).To(BeZero())
+		Expect(cursor).To(BeZero())
+		active(true)
 		route(ui.Event{Type: ui.EventPointerDown, Target: "input-label"})
 		active(false)
 
@@ -247,6 +310,7 @@ var _ = Describe("Demo routing", func() {
 		Expect(dropdown).NotTo(BeNil())
 		d.content = dropdown
 		route(ui.Event{Type: ui.EventTextInput, Text: "A"})
+		expectGeometry("A", "A", 1)
 		_, err = dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
 		Expect(err).NotTo(HaveOccurred())
 		paint := ui.NewPaintContext(ui.Point{})
@@ -271,6 +335,11 @@ var _ = Describe("Demo routing", func() {
 		Expect(sdl.HasEvent(sdl.EventTextInput)).To(BeTrue(), "search focus must not discard the editor's queued commit")
 		route(poll())
 		Expect(d.searchableDropdownState.SearchText()).To(Equal("Alp"))
+		expectGeometry("Alp", "Alp", len("Alp"))
+		route(ui.Event{Type: ui.EventTextEditing, Text: "é ", EditStart: 1})
+		expectGeometry("Alpé ", "Alpé ", len("Alpé"))
+		Expect(d.searchableDropdownState.SearchText()).To(Equal("Alp"))
+		route(ui.Event{Type: ui.EventTextEditing})
 		press := func(keycode sdl.Keycode) {
 			var raw sdl.Event
 			key := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))

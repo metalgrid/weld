@@ -342,9 +342,6 @@ func (d *demo) runEventLoop() error {
 		if _, err := d.drawFrame(false); err != nil {
 			return err
 		}
-		if err := d.syncTextInput(); err != nil {
-			return err
-		}
 		if quit, err := d.pumpEvents(); quit || err != nil {
 			return err
 		}
@@ -392,9 +389,6 @@ func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResu
 		if err != nil {
 			return sdl3.FrameResult{}, err
 		}
-		if err := d.syncTextInput(); err != nil {
-			return sdl3.FrameResult{}, err
-		}
 		if frame.Presented {
 			return frame, nil
 		}
@@ -403,7 +397,21 @@ func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResu
 	return sdl3.FrameResult{}, fmt.Errorf("demo: no frame presented within %s", timeout)
 }
 
-func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
+func (d *demo) drawFrame(capture bool) (_ sdl3.FrameResult, frameErr error) {
+	var presented *ui.PaintContext
+	defer func() {
+		// Synchronize the owner before publishing geometry. A skipped or
+		// failed frame must clear the previous native area.
+		if frameErr == nil {
+			if err := d.syncTextInput(); err != nil {
+				frameErr = err
+				presented = nil
+			}
+		}
+		if err := d.platform.SyncTextInputArea(presented); err != nil {
+			frameErr = errors.Join(frameErr, fmt.Errorf("demo: sync text input area: %w", err))
+		}
+	}()
 	if d.themeErr != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
@@ -415,7 +423,7 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 		return sdl3.FrameResult{}, nil
 	}
 	d.viewport = size
-	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText})
+	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText})
 	constraints := ui.Constraints{Min: size, Max: size}
 	if _, err := d.content.Layout(layoutContext, constraints); err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: layout: %w", err)
@@ -425,11 +433,15 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 		clearColor = d.themeState.Theme().Palette.BackgroundColor
 	}
 	paintContext := ui.NewPaintContext(ui.Point{})
+	paintContext.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
 	d.content.Paint(paintContext)
 	d.paintCommands = paintContext.Commands()
 	result, err := d.platform.DrawFrame(clearColor, d.paintCommands, capture)
 	if err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: draw frame: %w", err)
+	}
+	if result.Presented {
+		presented = paintContext
 	}
 	return result, nil
 }
