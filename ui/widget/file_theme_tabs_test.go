@@ -28,6 +28,7 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 			tabs#tabs { margin: 3px; padding: 4px; font-size: 20px; color: #123;
 				background-color: #234; selection-color: #345; }
 			tabs#tabs:focus { color: #456; }
+			tabs#tabs:focus::part(tab) { color: #567; background-color: #abc; }
 			label { color: #fff; }
 		`, "", "")
 		Expect(paths.load(tabs)).Error().NotTo(HaveOccurred())
@@ -46,12 +47,19 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 		Expect(router.Register(tabs)).To(Succeed())
 		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: ui.Point{X: 5, Y: 9}})).To(BeTrue())
 		Expect(tabs.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
-		Expect(hostPaintCommands(tabs)).To(ContainElement(textColor("One", 0x44)))
+		partFill := And(HaveField("Type", ui.PaintRect), HaveField("Color.R", uint8(0xaa)))
+		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("One", 0x55), textColor("Two", 0x55)))
+		Expect(hostPaintCommands(tabs)).To(ContainElements(
+			And(partFill, HaveField("Rect", ui.Rect{X: 3, Y: 7, Width: 28, Height: 28})),
+			And(partFill, HaveField("Rect", ui.Rect{X: 31, Y: 7, Width: 28, Height: 28})),
+		))
 		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: ui.Point{X: 5, Y: 9}})).To(BeTrue())
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "ArrowRight"})).To(BeTrue())
 		Expect(state.Selected()).To(Equal(ui.ID("second")))
 		Expect(selections).To(Equal([]ui.ID{"first", "second"}))
 		Expect(tabs.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring(`layout tab content "second"`)))
+		Expect(hostPaintCommands(tabs)).To(ContainElement(textColor("Two", 0x44)))
+		Expect(hostPaintCommands(tabs)).NotTo(ContainElement(partFill))
 
 		secondTheme := newFileThemePaths(`label { color: #abc; }`, "", "")
 		Expect(secondTheme.load(second)).Error().NotTo(HaveOccurred())
@@ -63,5 +71,8 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 		explicit.TextColor = ui.Color{R: 99, A: 255}
 		Expect(tabs.LayoutResolved(layout, constraints, explicit)).Error().NotTo(HaveOccurred())
 		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 99), textColor("Second panel", 0xaa)))
+		Expect(hostPaintCommands(tabs)).NotTo(ContainElement(partFill))
+		Expect(tabs.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 0x55), partFill))
 	})
 })

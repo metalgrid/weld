@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -48,6 +49,7 @@ type Tabs struct {
 	items        []TabItem
 	state        *TabState
 	style        Style
+	tabColors    partColors
 	onSelect     func(ui.ID)
 	width        float32
 	height       float32
@@ -101,11 +103,15 @@ func (t *Tabs) LayoutResolved(context *ui.LayoutContext, constraints ui.Constrai
 }
 
 func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+	t.tabColors = partColors{}
 	if t.state == nil {
 		return ui.Size{}, errors.New("widget: tab state is required")
 	}
+	var binding presentation.Binding
 	if resolved == nil {
-		if err := t.resolveStyle(context, t, &t.style); err != nil {
+		var err error
+		binding, err = t.resolveStyleWithParts(context, t, &t.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := t.style.validate(); err != nil {
@@ -163,6 +169,7 @@ func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		Width:  max(0, t.width),
 		Height: max(0, t.height-t.tabBarHeight),
 	}
+	t.tabColors = newPartColors(binding, "tab")
 	return size, nil
 }
 
@@ -201,14 +208,12 @@ func (t *Tabs) Paint(context *ui.PaintContext) {
 	for i, item := range t.items {
 		rect := t.tabRects[i]
 		tabContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
-		if i == selected {
-			t.style.paintRect(tabContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style.SelectionColor)
-		}
+		t.tabColors.paintSelectableFill(tabContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style, i == selected)
 		textContext := tabContext.Child(ui.Point{X: t.style.Padding, Y: t.style.Padding})
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: t.tabTextSizes[i].Width, Height: t.tabTextSizes[i].Height},
-			Color:    t.style.TextColor,
+			Color:    t.tabColors.textColor(t.style.TextColor),
 			Text:     item.Label,
 			FontPath: t.style.FontPath,
 			FontSize: t.style.FontSize,
