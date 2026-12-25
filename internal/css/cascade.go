@@ -237,9 +237,9 @@ func (s specificity) wins(previous specificity, found bool) bool {
 }
 
 // declarationRanks tracks which declarations to keep as they arrive in source order.
-type declarationRanks[K comparable] map[K]specificity
+type declarationRanks map[propertySlot]specificity
 
-func (r declarationRanks[K]) accept(key K, candidate specificity) bool {
+func (r declarationRanks) accept(key propertySlot, candidate specificity) bool {
 	previous, found := r[key]
 	if !candidate.wins(previous, found) {
 		return false
@@ -452,7 +452,7 @@ func (c *cascadeCompiler) resolveScope(rules []matchedRule, parent variableScope
 
 func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope) (Style, error) {
 	var style Style
-	var ranks declarationRanks[propertySlot]
+	var ranks declarationRanks
 	for _, rule := range rules {
 		for _, d := range rule.declarations {
 			if d.custom {
@@ -471,7 +471,7 @@ func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope)
 			}
 			if style.values == nil {
 				style.values = make(map[propertySlot]propertyValue)
-				ranks = make(declarationRanks[propertySlot])
+				ranks = make(declarationRanks)
 			}
 			for _, a := range assignments {
 				if ranks.accept(a.slot, rule.rank) {
