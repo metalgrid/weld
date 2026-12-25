@@ -54,7 +54,8 @@ type ClassSpec struct {
 }
 
 // SubjectSpec registers one widget identity. Key identifies it to Frame.Lookup
-// and is not a CSS selector. Keys and CSS identities must both be unique.
+// and is not a CSS selector. Keys must be nonempty and at most 4096 bytes.
+// Keys and CSS identities must both be unique.
 // State zero and the built-in parts are implicit; States lists additional
 // nonzero combinations and Parts adds distinct, nonempty named parts.
 type SubjectSpec struct {
@@ -65,6 +66,8 @@ type SubjectSpec struct {
 	States  []State
 	Parts   []string
 }
+
+const maxKeyBytes = 4096
 
 type lookupKey struct {
 	name  string
@@ -150,6 +153,9 @@ func subjectLimitError() error {
 func (c *catalog) register(subjects []css.Subject, spec SubjectSpec) ([]css.Subject, error) {
 	if spec.Key == "" {
 		return nil, errors.New("presentation: empty key")
+	}
+	if len(spec.Key) > maxKeyBytes {
+		return nil, fmt.Errorf("presentation: key size limit exceeded (%d bytes)", maxKeyBytes)
 	}
 	if _, exists := c.indices[lookupKey{name: spec.Key}]; exists {
 		return nil, fmt.Errorf("presentation: duplicate key %q", spec.Key)
@@ -349,6 +355,9 @@ func (f Frame) Generation() uint64 { return f.data.generation }
 // Lookup returns the exact compiled key and state, without falling back to
 // another state or matching a CSS selector. A miss returns an empty binding and false.
 func (f Frame) Lookup(key string, state State) (Binding, bool) {
+	if len(key) > maxKeyBytes {
+		return Binding{}, false
+	}
 	host, ok := f.data.palettes.catalog.indices[lookupKey{key, state}]
 	if !ok {
 		return Binding{}, false

@@ -257,6 +257,23 @@ var _ = Describe("Widget subject bindings", func() {
 		Entry("combined name size", "class or name size limit", presentation.SubjectSpec{Key: "slider", Type: strings.Repeat("a", 2048), Parts: []string{strings.Repeat("b", 2049)}}),
 	)
 
+	It("accepts a 4096-byte lookup key and rejects a 4097-byte key independently of CSS identity", func() {
+		key := strings.Repeat("é", 2048)
+		spec := presentation.SubjectSpec{Key: key, Type: "slider", ID: "volume"}
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{spec}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload(sources(`slider#volume { width: 16px; }`), nil, nil)).To(Succeed())
+		frame, _ := bindings.Snapshot()
+		Expect(lookup(frame, key, 0).Slots(presentation.Host).Pixels("width", 0)).To(Equal(float32(16)))
+
+		spec.Key += "x"
+		_, ok := frame.Lookup(spec.Key, 0)
+		Expect(ok).To(BeFalse())
+		bindings, err = presentation.NewSubjects([]presentation.SubjectSpec{spec}, css.ThemeLight)
+		Expect(err).To(MatchError("presentation: key size limit exceeded (4096 bytes)"))
+		Expect(bindings).To(BeNil())
+	})
+
 	It("counts the root, hosts and all parts against the registry limit", func() {
 		// One root plus one host, six built-in parts and the additional parts.
 		parts := make([]string, css.MaxSubjects-8)
