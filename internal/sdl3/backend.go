@@ -27,5 +27,6 @@ func (p *Platform) FallbackReason() error { return p.fallback }
 type platformGPU interface {
 	drawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (FrameResult, error)
 	measureText(text, fontPath string, fontSize float32) (ui.Size, error)
+	shapeText(text, fontPath string, fontSize float32) (ui.TextGeometry, error)
 	close() error
 }

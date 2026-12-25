@@ -92,7 +92,7 @@ func checkGPUPlatform() (_ FrameResult, err error) {
 			return FrameResult{}, fmt.Errorf("sdl3 gpu: renderer-only call was not refused: %v", err)
 		}
 	}
-	const text, fontSize = "Weld Agj", 17.625
+	const text, fontSize = "Weld Aéj  ", 17.625
 	commands := []ui.PaintCommand{
 		{Type: ui.PaintRect, Rect: ui.Rect{Width: 8, Height: 8}, Color: ui.Color{R: 194, G: 35, B: 86, A: 255}},
 		{Type: ui.PaintText, Rect: ui.Rect{X: 12, Y: 16}, Text: text, FontSize: fontSize, Color: ui.Color{R: 248, G: 223, B: 81, A: 255}},
@@ -164,6 +164,9 @@ func checkGPUPlatform() (_ FrameResult, err error) {
 	if _, err := p.DrawFrame(platformGPUClear, commands, false); err == nil || !strings.Contains(err.Error(), "backend is closed") {
 		return FrameResult{}, fmt.Errorf("sdl3 gpu: platform silently retried a terminal backend: %v", err)
 	}
+	if _, err := p.ShapeText(text, "", fontSize); err == nil || !strings.Contains(err.Error(), "backend is closed") {
+		return FrameResult{}, fmt.Errorf("sdl3 gpu: platform shaped with a terminal backend: %v", err)
+	}
 	return frame, nil
 }
 
@@ -171,6 +174,17 @@ func checkGPUPlatformText(p *Platform, cmd ui.PaintCommand, sx, sy float64) (ui.
 	got, err := p.MeasureText(cmd.Text, cmd.FontPath, cmd.FontSize)
 	if err != nil {
 		return ui.Size{}, err
+	}
+	layout, err := p.ShapeText(cmd.Text, cmd.FontPath, cmd.FontSize)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if layout.Size != got {
+		return ui.Size{}, fmt.Errorf("sdl3 gpu: shaped size %v differs from measured %v", layout.Size, got)
+	}
+	unsupported := strings.Repeat("a", gpuAtlasMaxUTF8+1)
+	if _, err := p.ShapeText(unsupported, cmd.FontPath, cmd.FontSize); !errors.Is(err, ui.ErrTextShapeUnsupported) {
+		return ui.Size{}, fmt.Errorf("sdl3 gpu: expected unsupported geometry beyond the atlas byte limit, got %v", err)
 	}
 	// Close the independent font before Platform tears down SDL_ttf.
 	var cpu gpuAtlasFont
@@ -185,6 +199,34 @@ func checkGPUPlatformText(p *Platform, cmd ui.PaintCommand, sx, sy float64) (ui.
 	want := ui.Size{Width: float32(float64(w) / sx), Height: float32(float64(h) / sy)}
 	if got != want {
 		return ui.Size{}, fmt.Errorf("sdl3 gpu: platform logical measurement %v; want %v", got, want)
+	}
+	native := ttf.CreateText(nil, cpu.font, cmd.Text, uint64(len(cmd.Text)))
+	if native == nil {
+		return ui.Size{}, gpuFailure("shape independent CPU text", sdl.GetError())
+	}
+	defer ttf.DestroyText(native)
+	if len(layout.Clusters) == 0 {
+		return ui.Size{}, errors.New("sdl3 gpu: expected shaped clusters")
+	}
+	for _, c := range layout.Clusters {
+		var sub ttf.SubString
+		if !ttf.GetTextSubString(native, int32(c.Start), &sub) {
+			return ui.Size{}, gpuFailure("query independent CPU cluster", sdl.GetError())
+		}
+		want := ui.Rect{X: float32(float64(sub.Rect.X) / sx), Y: float32(float64(sub.Rect.Y) / sy),
+			Width: float32(float64(sub.Rect.W) / sx), Height: float32(float64(sub.Rect.H) / sy)}
+		if c.Bounds != want || c.End-c.Start != int(sub.Length) {
+			return ui.Size{}, fmt.Errorf("sdl3 gpu: shaped cluster %v differs from scaled native cluster %v", c, want)
+		}
+	}
+	var end ttf.SubString
+	if !ttf.GetTextSubString(native, int32(len(cmd.Text)), &end) {
+		return ui.Size{}, gpuFailure("query independent CPU endpoint", sdl.GetError())
+	}
+	caret, err := layout.CaretAt(len(cmd.Text))
+	wantEnd := ui.Rect{X: float32(float64(end.Rect.X) / sx), Y: float32(float64(end.Rect.Y) / sy), Height: float32(float64(end.Rect.H) / sy)}
+	if err != nil || caret != wantEnd || layout.HitTest(wantEnd.X) != len(cmd.Text) {
+		return ui.Size{}, fmt.Errorf("sdl3 gpu: logical endpoint %v, %v; want %v", caret, err, wantEnd)
 	}
 	return got, nil
 }
