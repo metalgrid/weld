@@ -1,12 +1,68 @@
 package widget
 
 import (
+	"errors"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = ginkgo.Describe("File themes on RadioGroup", func() {
+	ginkgo.It("paints shared option colors from the exact group state without restyling the radio marks", func() {
+		state := NewRadioGroupState()
+		state.Select("one")
+		group := NewRadioGroup("choices", []RadioOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}},
+			state, DefaultStyle(), nil)
+		paths := newFileThemePaths(`
+			radio-group { color: #123; background-color: #234; selection-color: #345; }
+			radio-group#choices:hover:focus:active:disabled::part(option) {
+				color: #456; background-color: var(--fill); font-size: 80px;
+			}
+			radio-group:checked::part(option), radio::part(option) { color: #fff; }
+		`, `:root { --fill: #567; }`, `:root { --fill: transparent; }`)
+		theme, err := paths.load(group)
+		Expect(err).NotTo(HaveOccurred())
+		constraints := ui.Constraints{Max: ui.Size{Width: 180, Height: 100}}
+		group.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true, Active: true})
+		size, err := group.Layout(nil, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		textWithRed := func(label string, red uint8) OmegaMatcher {
+			return And(HaveField("Text", label), HaveField("Color.R", red))
+		}
+		Expect(hostPaintCommands(group)).To(ContainElements(textWithRed("One", 0x11), textWithRed("Two", 0x11)))
+		group.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true, Active: true, Disabled: true})
+		Expect(group.Layout(nil, constraints)).To(Equal(size))
+		commands := hostPaintCommands(group)
+		Expect(commands).To(ContainElements(textWithRed("One", 0x44), textWithRed("Two", 0x44),
+			textWithRed("●", 0x33), textWithRed("○", 0x11)))
+		fill := ui.Color{R: 0x55, G: 0x66, B: 0x77, A: 255}
+		for _, row := range group.rowRects {
+			Expect(commands).To(ContainElement(And(HaveField("Rect", row), HaveField("Color", fill))))
+		}
+		row := group.rowRects[1]
+		clip := ui.Rect{X: row.X, Y: row.Y, Width: row.Width, Height: 2}
+		paint := ui.NewPaintContext(ui.Point{})
+		paint.SetClip(clip)
+		group.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(HaveField("Color", fill), HaveField("Clip", new(clip)))))
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(hostPaintCommands(group)).To(Equal(commands))
+		broken := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{}, errors.New("radio measurement failed")
+		}}
+		Expect(group.Layout(broken, constraints)).Error().To(MatchError(ContainSubstring("radio measurement failed")))
+		Expect(group.optionColors.fill).To(Equal(fill))
+		Expect(group.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(group)).To(HaveLen(len(commands) - len(group.radios)))
+		Expect(hostPaintCommands(group)).To(ContainElements(textWithRed("Two", 0x44), textWithRed("●", 0x33)))
+		explicit := DefaultStyle()
+		explicit.TextColor = ui.Color{R: 99, A: 255}
+		Expect(group.LayoutResolved(nil, constraints, explicit)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(group)).To(ContainElements(textWithRed("One", 99), textWithRed("Two", 99)))
+		Expect(group.optionColors).To(BeZero())
+	})
+
 	ginkgo.It("styles and clips owned options with the host layout while preserving selection", func() {
 		state := NewRadioGroupState()
 		state.Select("one")
