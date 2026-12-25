@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/metalgrid/weld/internal/semantics"
@@ -160,6 +163,113 @@ var _ = ginkgo.Describe("Snapshot bridge", func() {
 		Expect(windowExtents(ui.Rect{X: -math.MaxFloat32, Y: math.MaxFloat32, Width: 50, Height: math.MaxFloat32})).To(Equal(extents{math.MinInt32, math.MaxInt32, 50, math.MaxInt32}))
 	})
 })
+
+func TestActionHandoffForward(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		started  bool
+		shutdown bool
+	}{
+		{name: "timeout before dispatch"},
+		{name: "shutdown before dispatch", shutdown: true},
+		{name: "timeout after dispatch starts", started: true},
+		{name: "shutdown after dispatch starts", started: true, shutdown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Close uses a real connection object but never contacts a bus.
+				local, peer := net.Pipe()
+				defer peer.Close()
+				conn, err := dbus.NewConn(local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(conn.Context())
+				woke := make(chan struct{}, 1)
+				handoff := semantics.NewActionHandoff(func() error {
+					woke <- struct{}{}
+					return nil
+				})
+				b := &Bridge{ctx: ctx, cancel: cancel, conn: conn, transport: local, dispatch: handoff.Request, cooperative: true}
+				defer b.Close()
+				b.ready.Store(true)
+				snapshot := proofSnapshot(true, false)
+				b.Publish(snapshot)
+				path := b.ref("button").Path
+				result := make(chan bool, 1)
+				go func() { result <- b.forward(path, semantics.ActionActivate) }()
+				synctest.Wait()
+				select {
+				case <-woke:
+				default:
+					t.Fatal("forward did not queue the action")
+				}
+
+				current := func() (semantics.Snapshot, error) { return snapshot, nil }
+				finish := make(chan struct{})
+				release := sync.OnceFunc(func() { close(finish) })
+				defer release()
+				if tc.started {
+					started := make(chan struct{})
+					go func() {
+						if err := handoff.Drain(current, func(ui.ID, semantics.Action) bool {
+							close(started)
+							<-finish
+							return true
+						}); err != nil {
+							t.Error(err)
+						}
+					}()
+					synctest.Wait()
+					select {
+					case <-started:
+					default:
+						t.Fatal("handoff did not start dispatch")
+					}
+				}
+
+				if tc.shutdown {
+					if err := b.Close(); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					// This advances the bubble's clock, not the wall clock.
+					time.Sleep(requestTimeout + time.Millisecond)
+				}
+				synctest.Wait()
+				if tc.started {
+					select {
+					case got := <-result:
+						t.Fatalf("forward returned %t before dispatch finished", got)
+					default:
+					}
+					if !b.busy.Load() || b.forward(path, semantics.ActionActivate) {
+						t.Fatal("forward did not keep the slot busy during dispatch")
+					}
+					release()
+					synctest.Wait()
+				}
+				select {
+				case got := <-result:
+					if got != tc.started {
+						t.Fatalf("forward returned %t, want %t", got, tc.started)
+					}
+				default:
+					t.Fatal("forward did not report the handoff result")
+				}
+				if b.busy.Load() {
+					t.Fatal("forward did not release its slot")
+				}
+				if err := handoff.Drain(current, func(ui.ID, semantics.Action) bool {
+					t.Error("no action should remain to dispatch")
+					return false
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
 
 func TestUnavailableBus(t *testing.T) {
 	t.Setenv("AT_SPI_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "missing"))

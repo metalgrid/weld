@@ -60,12 +60,13 @@ type Bridge struct {
 	indexMu sync.Mutex
 	index   *registryIndexLookup
 
-	ctx       context.Context
-	cancel    context.CancelFunc
-	dispatch  func(context.Context, ui.ID, semantics.Action) bool
-	busy      atomic.Bool
-	closeOnce sync.Once
-	closeErr  error
+	ctx         context.Context
+	cancel      context.CancelFunc
+	dispatch    func(context.Context, ui.ID, semantics.Action) bool
+	cooperative bool
+	busy        atomic.Bool
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 // Open registers an application root. The supplied context bounds startup, not
@@ -78,7 +79,19 @@ type Bridge struct {
 // out requests return false. A new snapshot can arrive after the permission
 // check, so the UI consumer must revalidate at execution time.
 func Open(ctx context.Context, name string, dispatch func(context.Context, ui.ID, semantics.Action) bool) (*Bridge, error) {
-	if name == "" || !utf8.ValidString(name) || strings.ContainsRune(name, 0) {
+	return open(ctx, &Bridge{name: name, dispatch: dispatch})
+}
+
+// OpenWithActionHandoff registers an application root using an
+// ActionHandoff.Request callback. The callback must refuse canceled requests
+// before dispatch and return the actual result once dispatch starts. Unlike
+// Open, the bridge waits for that result even after timeout or shutdown.
+func OpenWithActionHandoff(ctx context.Context, name string, dispatch func(context.Context, ui.ID, semantics.Action) bool) (*Bridge, error) {
+	return open(ctx, &Bridge{name: name, dispatch: dispatch, cooperative: true})
+}
+
+func open(ctx context.Context, b *Bridge) (*Bridge, error) {
+	if b.name == "" || !utf8.ValidString(b.name) || strings.ContainsRune(b.name, 0) {
 		return nil, errors.New("atspi: invalid application name")
 	}
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
@@ -99,7 +112,6 @@ func Open(ctx context.Context, name string, dispatch func(context.Context, ui.ID
 			return nil, fmt.Errorf("atspi: find accessibility bus: %w", err)
 		}
 	}
-	b := &Bridge{name: name, dispatch: dispatch}
 	if err := b.connect(ctx, address); err != nil {
 		return nil, fmt.Errorf("atspi: connect to accessibility bus: %w", err)
 	}
@@ -257,12 +269,21 @@ func (b *Bridge) forward(path dbus.ObjectPath, action semantics.Action) bool {
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, requestTimeout)
 	defer cancel()
-	result := make(chan bool, 1)
-	go func() {
+	dispatch := func() bool {
 		// Load the latest snapshot immediately before forwarding, never the
 		// snapshot used to describe an action in a previous client request.
 		n, ok := b.view(path)
-		accepted := ok && n.permits(action) && ctx.Err() == nil && b.dispatch(ctx, n.node.ID, action)
+		return ok && n.permits(action) && ctx.Err() == nil && b.dispatch(ctx, n.node.ID, action)
+	}
+	if b.cooperative {
+		defer b.busy.Store(false)
+		// Only the handoff knows whether cancellation beat UI dispatch.
+		return dispatch()
+	}
+
+	result := make(chan bool, 1)
+	go func() {
+		accepted := dispatch()
 		b.busy.Store(false)
 		result <- accepted
 	}()
