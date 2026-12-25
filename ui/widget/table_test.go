@@ -69,6 +69,66 @@ var _ = ginkgo.Describe("DataTable", func() {
 		}
 	})
 
+	ginkgo.It("uses resolved dimensions and clipped paint without replacing legacy defaults", func() {
+		defaults := DefaultStyle()
+		defaults.FontSize, defaults.Padding, defaults.IndicatorSize = 10, 1, 4
+		table := NewDataTable("table", []string{"A", "B"}, [][]string{{"row"}}, defaults)
+		constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
+		context := &ui.LayoutContext{Measure: func(_, _ string, size float32) (ui.Size, error) {
+			return ui.Size{Width: 2 * size, Height: size}, nil
+		}}
+		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 44, Height: 28}))
+		sheet, err := ui.ParseStyleSheet(`data-table { padding: invalid; }`)
+		Expect(err).NotTo(HaveOccurred())
+		context.StyleSheet = sheet
+		Expect(table.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+
+		style := defaults
+		style.FontPath, style.Padding = "typed", 2
+		style.Margin = ui.Edges{Left: 4, Right: 1, Top: 3, Bottom: 2}
+		style.Background = &ui.NineTile{Path: "typed.png"}
+		style.TextColor = ui.Color{B: 200, A: 255}
+		clipped := ui.Constraints{Max: ui.Size{Width: 39, Height: 24}}
+		Expect(table.LayoutResolved(context, clipped, style)).To(Equal(clipped.Max))
+		style.Background.Path = "updated.png"
+
+		paint := ui.NewPaintContext(ui.Point{})
+		table.Paint(paint)
+		background := ui.Rect{X: 4, Y: 3, Width: 34, Height: 19}
+		first := ui.Rect{X: 8, Y: 7, Width: 20, Height: 12}
+		second := ui.Rect{X: 32, Y: 7, Width: 4, Height: 12}
+		Expect(paint.Commands()).To(Equal([]ui.PaintCommand{
+			{Type: ui.PaintNineTile, Rect: background, NineTile: &ui.NineTile{Path: "typed.png"}, Clip: &background},
+			{Type: ui.PaintText, Rect: ui.Rect{X: 8, Y: 7, Width: 20, Height: 10}, Text: "A", FontPath: "typed", FontSize: 10, Color: style.TextColor, Clip: &first},
+			{Type: ui.PaintText, Rect: ui.Rect{X: 32, Y: 7, Width: 20, Height: 10}, Text: "B", FontPath: "typed", FontSize: 10, Color: style.TextColor, Clip: &second},
+		}))
+
+		style.FontSize, style.Padding = 15, 3
+		Expect(table.LayoutResolved(context, constraints, style)).To(Equal(ui.Size{Width: 77, Height: 53}))
+		paint = ui.NewPaintContext(ui.Point{})
+		table.Paint(paint)
+		Expect(paint.Commands()).To(HaveLen(4))
+		Expect(paint.Commands()[0].NineTile.Path).To(Equal("updated.png"))
+		Expect(paint.Commands()[3].Text).To(Equal("row"))
+		var router ui.Router
+		Expect(router.Register(table)).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: table.ID()})).To(BeFalse())
+		Expect(router.Focused()).To(BeEmpty())
+
+		Expect(table.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+		context.StyleSheet = nil
+		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 44, Height: 28}))
+	})
+
+	ginkgo.It("keeps constraints and schema validation for resolved layouts", func() {
+		style := DefaultStyle()
+		table := NewDataTable("table", []string{"A"}, [][]string{{"one", "extra"}}, style)
+		Expect(table.LayoutResolved(nil, ui.Constraints{Max: ui.Size{Width: -1}}, style)).Error().To(MatchError(ContainSubstring("maximum width must not be negative")))
+		style.FontSize = float32(math.Inf(1))
+		Expect(table.LayoutResolved(nil, ui.Constraints{}, style)).Error().To(MatchError(ContainSubstring("style dimensions must be finite")))
+		Expect(table.LayoutResolved(nil, ui.Constraints{}, DefaultStyle())).Error().To(MatchError(ContainSubstring("row 0")))
+	})
+
 	ginkgo.It("clips cells and paints exact outer boundaries", func() {
 		style := DefaultStyle()
 		style.Padding = 0
