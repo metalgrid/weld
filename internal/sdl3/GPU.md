@@ -239,19 +239,24 @@ reused native font pointer cannot hit the evicted font's glyph entries.
 width and height in physical pixels without creating an atlas text. It can
 populate or evict cached fonts and is not allowed during paint.
 
-Mixed paint accepts up to 256 text commands per frame, including hidden ones,
-and 16 distinct face/size pairs among drawable text commands. There is no
-separate 16-run limit here: repeated sizes share a key. Each run is limited to
-256 UTF-8 bytes with no NUL or line breaks. Only alpha atlas images are
-supported, with up to 32 sequence nodes per run and 6,144 expanded text vertices
-per frame. Both pipelines respect `RenderClip` and the target at half-open
-pixel centers. Empty or whitespace-only text, transparent text, and empty
-scissors do not draw; other visible runs require atlas geometry. All expanded text vertices are
-staged together and uploaded once per frame with text (SDL_ttf manages its own
-glyph texture uploads). The paint submission clears once to transparent black,
-records every draw in original list order in one render pass, switches pipelines
-in place, and downloads once. Text objects and their glyph slots stay alive
-through the render/readback fence. The result is a fresh Go-owned image of
+Mixed paint accepts up to 1,024 text commands per frame, including hidden ones,
+and 16 distinct face/size pairs among drawable text commands. Each run is limited
+to 256 UTF-8 bytes with no NUL or line breaks. Only alpha atlas images are
+supported, with up to 32 sequence nodes per run and 24,576 expanded text vertices
+per mixed frame. The standalone atlas proof retains its 16-run and 6,144-vertex
+limits. Both pipelines respect `RenderClip` and the target at half-open pixel
+centers. Empty or whitespace-only text, transparent text, empty scissors, and
+runs for which SDL_ttf successfully returns no ink do not draw.
+
+Mixed paint reuses CPU vertex storage and one fixed GPU upload buffer and one
+fixed GPU vertex buffer (768 KiB each). All expanded text vertices are staged
+together in a single upload when there is text geometry; there is no vertex
+upload without it. SDL_ttf manages its own glyph texture uploads. The paint
+submission clears once to transparent black, draws in list order in one render
+pass, and downloads once. Adjacent text draws with contiguous vertex ranges
+coalesce only when their atlas texture and scissor match. A rectangle draw
+always breaks the batch; no textures or scissors are sorted. Text objects and
+their glyph slots stay alive through the render/readback fence. The result is a fresh Go-owned image of
 premultiplied RGBA8 pixels. Validation errors found in preflight do not close
 the renderer. A native preparation or frame failure is terminal: the renderer
 closes and the owner must tear down the device.
@@ -371,3 +376,28 @@ resize (`WELD_GPU_PRESENT_VALIDATED`). All four offscreen hardware proofs also
 passed. This verifies native-size source rendering and SDL submission, not
 compositor output, display scanout, frame pacing, color accuracy, performance,
 or device recovery.
+
+## T07h: 1,000 scrolling labels
+
+`TestGPUOffscreenPaint` also renders the unchanged `newScrollWorkload` paint
+list at 1920×1080, 1×. It compares all 10,368,000 pixels across offsets 0, 7,
+and 19, an unclipped offset-0 control, and a clipped offset-0 replay. The CPU
+reference uses separately opened SDL_ttf fonts and standalone CPU rasters,
+composites them over opaque black, and applies the independently calculated
+intersection `[44, 1833) × [44, 1025)`. Ink coverage, black pixels, and alpha
+must match exactly; ink channels allow up to two RGBA8 steps. The unclipped
+control must match the clipped render byte-for-byte inside the intersection
+and reveal the exact reference count outside it. Replay must match the first
+readback byte-for-byte without modifying it.
+
+On 2026-12-25, SDL 3.4.22 and SDL_ttf 3.2.2 on Wayland/Vulkan (Intel Iris Xe,
+Mesa 26.3.3) matched all workload pixels exactly. The clips removed 9,973,
+10,077, and 10,342 ink pixels at offsets 0, 7, and 19 respectively. Each of the
+five frames recorded one atlas draw and one vertex upload (18,000 vertices,
+576,000 bytes), plus the background draw and one readback. The empty-frame
+fixture recorded no vertex uploads. These are counts of renderer work, not
+SDL_ttf glyph texture uploads or timing measurements. The workload covers one
+face and size, one atlas texture, and an offscreen target; it does not prove
+multipage behavior, workload presentation, HiDPI workload behavior, or
+production performance. Text objects are still created and destroyed each
+frame; they are not cached across scroll offsets.

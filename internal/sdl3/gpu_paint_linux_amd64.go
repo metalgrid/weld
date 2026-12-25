@@ -14,16 +14,26 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-const gpuPaintMaxTextCommands = 256
+const (
+	gpuPaintMaxTextCommands = 1024
+	gpuPaintMaxVertices     = 24576 // Expanded text triangle vertices per frame.
+)
+
+// Counts recorded paint commands, not SDL_ttf's internal glyph uploads.
+type gpuPaintTextStats struct {
+	draws, vertexUploads, uploadedVertices int
+}
 
 // gpuPaintRenderer draws in physical pixels. It borrows the Vulkan device
 // and adapter and must be used serially on their owning thread.
 type gpuPaintRenderer struct {
-	abi      *gpuABI
-	frame    *gpuFrame
-	rect     *sdl.GPUGraphicsPipeline
-	atlas    *gpuAtlasResources
-	painting bool
+	abi       *gpuABI
+	frame     *gpuFrame
+	rect      *sdl.GPUGraphicsPipeline
+	atlas     *gpuAtlasResources
+	geometry  gpuAtlasGeometry
+	textStats gpuPaintTextStats
+	painting  bool
 }
 
 func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuPaintRenderer, error) {
@@ -36,12 +46,13 @@ func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 
 // newGPUPaintRendererForFrame takes ownership of frame even on failure.
 func newGPUPaintRendererForFrame(abi *gpuABI, frame *gpuFrame) (*gpuPaintRenderer, error) {
-	r := &gpuPaintRenderer{abi: abi, frame: frame}
+	r := &gpuPaintRenderer{abi: abi, frame: frame,
+		geometry: gpuAtlasGeometry{maxVertices: gpuPaintMaxVertices, coalesce: true}}
 	device := frame.device
 	var err error
 	r.rect, err = newGPURectPipeline(device)
 	if err == nil {
-		r.atlas, err = newGPUAtlasResources(device)
+		r.atlas, err = newGPUAtlasResources(device, r.geometry.maxVertices)
 	}
 	if err != nil {
 		r.close()
@@ -62,10 +73,11 @@ func (r *gpuPaintRenderer) close() {
 	}
 	r.frame.close()
 	r.frame, r.rect, r.atlas = nil, nil, nil
+	r.geometry = gpuAtlasGeometry{}
 }
 
-// gpuPaintDraw represents one visible command. A nonempty run records its
-// entire contiguous range of atlas draws at this position in the paint list.
+// gpuPaintDraw represents one visible command. Its range starts at the first
+// atlas draw not already represented by a preceding compatible text draw.
 type gpuPaintDraw struct {
 	index      int
 	rect       gpuRectDraw
@@ -264,22 +276,38 @@ func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run
 			return err
 		}
 	}
-	var geometry gpuAtlasGeometry
-	defer geometry.close()
+	r.textStats = gpuPaintTextStats{}
+	geometry := &r.geometry
+	defer geometry.reset()
 	for i := range draws {
 		d := &draws[i]
-		if d.run.text != "" {
-			d.first = len(geometry.draws)
-			if err := r.atlas.prepareRun(&geometry, r.atlas.fontFor(d.font), d.run, r.frame.width, r.frame.height); err != nil {
-				return fmt.Errorf("sdl3 gpu: command %d: %w", d.index, err)
-			}
-			d.end = len(geometry.draws)
+		if d.run.text == "" {
+			// A rectangle is an ordering barrier even if the adjacent text
+			// has the same atlas and clip.
+			geometry.batchStart = len(geometry.draws)
+			continue
 		}
+		d.first = len(geometry.draws)
+		if err := r.atlas.prepareRun(geometry, r.atlas.fontFor(d.font), d.run, r.frame.width, r.frame.height); err != nil {
+			return fmt.Errorf("sdl3 gpu: command %d: %w", d.index, err)
+		}
+		d.end = len(geometry.draws)
 	}
 	if err := r.atlas.stageVertices(geometry.vertices); err != nil {
 		return err
 	}
 	upload := r.atlas.vertexUpload(len(geometry.vertices))
+	if upload != nil {
+		recordUpload := upload
+		upload = func(cmd *sdl.GPUCommandBuffer) error {
+			if err := recordUpload(cmd); err != nil {
+				return err
+			}
+			r.textStats.vertexUploads++
+			r.textStats.uploadedVertices += len(geometry.vertices)
+			return nil
+		}
+	}
 	return run(func(cmd *sdl.GPUCommandBuffer) error {
 		return r.frame.recordPaint(cmd, clear, upload, func(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
 			r.recordDraws(cmd, pass, draws, geometry.draws)
@@ -300,6 +328,7 @@ func (r *gpuPaintRenderer) recordDraws(cmd *sdl.GPUCommandBuffer, pass *sdl.GPUR
 				pipeline = r.atlas.pipeline
 			}
 			r.atlas.recordDraws(pass, atlasDraws[d.first:d.end])
+			r.textStats.draws += d.end - d.first
 		} else {
 			if pipeline != r.rect {
 				sdl.BindGPUGraphicsPipeline(pass, r.rect)
