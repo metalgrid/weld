@@ -130,7 +130,12 @@ func (v objectView) states() []uint32 {
 	if v.node.Checked {
 		mask |= checked
 	}
-	return []uint32{mask, 0}
+	var high uint32
+	if v.node.Role == semantics.RoleCheckbox || v.node.Role == semantics.RoleSwitch {
+		// ATSPI_STATE_CHECKABLE is bit 41, in the second wire word.
+		high = 1 << (41 - 32)
+	}
+	return []uint32{mask, high}
 }
 
 func (v objectView) permits(action semantics.Action) bool {

@@ -12,5 +12,5 @@ exec env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u AT_SPI_BUS
         registry=$!
         trap "kill $registry 2>/dev/null || true; wait $registry 2>/dev/null || true" EXIT
         gdbus wait --session --timeout=5 org.a11y.atspi.Registry
-        WELD_ATSPI_PRIVATE_PROOF=1 go test -count=1 -timeout=20s -v ./internal/atspi -run "^TestPrivateRegistry$"
+        WELD_ATSPI_PRIVATE_PROOF=1 go test -count=1 -timeout=20s -v ./internal/atspi
     '

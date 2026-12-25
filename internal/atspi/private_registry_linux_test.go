@@ -87,8 +87,18 @@ func TestPrivateRegistry(t *testing.T) {
 	client.contains(client.call(bus, check, accessibleInterface+".GetRole"), "uint32 7")
 	client.contains(client.call(bus, toggle, accessibleInterface+".GetRole"), "uint32 130")
 	client.contains(client.call(bus, button, accessibleInterface+".GetRole"), "uint32 43")
-	client.contains(client.call(bus, entry, accessibleInterface+".GetState"), fmt.Sprintf("uint32 %d, 0", 1<<8|1<<11|1<<12|1<<24|1<<25|1<<30))
-	client.contains(client.call(bus, check, accessibleInterface+".GetState"), fmt.Sprintf("uint32 %d, 0", 1<<4|1<<8|1<<24|1<<25|1<<30))
+	checkState := func(path string, low, high uint32) {
+		client.equal(client.call(bus, path, accessibleInterface+".GetState"), fmt.Sprintf("([uint32 %d, %d],)", low, high))
+	}
+	const (
+		visible   = 1<<25 | 1<<30
+		enabled   = 1<<8 | 1<<24
+		checked   = 1 << 4
+		checkable = 1 << (41 - 32)
+	)
+	checkState(entry, visible|enabled|1<<11|1<<12, 0)
+	checkState(check, visible|enabled|checked, checkable)
+	checkState(toggle, visible|enabled, checkable)
 	for _, editor := range []struct{ path, label string }{{password, "Password label"}, {entry, "Entry label"}} {
 		client.contains(get(editor.path, accessibleInterface, "Name"), editor.label)
 		props := client.call(bus, editor.path, propertiesInterface+".GetAll", accessibleInterface)
@@ -130,6 +140,8 @@ func TestPrivateRegistry(t *testing.T) {
 		}
 	}
 	b.Publish(proofSnapshot(true, true))
+	checkState(check, visible|checked, checkable)
+	checkState(toggle, visible, checkable)
 	client.contains(get(button, actionInterface, "NActions"), "<0>")
 	client.contains(client.call(bus, button, componentInterface+".GrabFocus"), "(false,)")
 	client.contains(client.call(bus, button, actionInterface+".DoAction", "0"), "(false,)")
@@ -256,6 +268,13 @@ func (c proofClient) denied(dest, path, method, reason string, args ...string) {
 	out, err := c.run(dest, path, method, args...)
 	if err == nil || !strings.Contains(out, reason) {
 		c.t.Fatalf("%s %s: wanted %s error, got %v: %s", path, method, reason, err, out)
+	}
+}
+
+func (c proofClient) equal(out, want string) {
+	c.t.Helper()
+	if out != want {
+		c.t.Fatalf("got %q, want %q", out, want)
 	}
 }
 

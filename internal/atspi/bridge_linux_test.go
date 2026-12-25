@@ -47,7 +47,7 @@ var _ = ginkgo.Describe("Snapshot bridge", func() {
 		Expect(v.tree.Children(root.ID)).To(Equal([]ui.ID{z.ID, a.ID}))
 		v, ok = b.view(zPath)
 		Expect(ok).To(BeTrue())
-		Expect(v.states()).To(Equal([]uint32{1<<4 | 1<<25 | 1<<30, 0}))
+		Expect(v.states()).To(Equal([]uint32{1<<4 | 1<<25 | 1<<30, 1 << 9}))
 		b.Publish(semantics.Snapshot{})
 		_, ok = b.view(aPath)
 		Expect(ok).To(BeFalse())
@@ -177,6 +177,14 @@ func proofSnapshot(withButton, disabled bool) semantics.Snapshot {
 		{ID: "entry", Parent: "group", Role: semantics.RoleTextField, Label: "Entry label", Actions: semantics.ActionFocus, Focused: true},
 		{ID: "check", Parent: "group", Role: semantics.RoleCheckbox, Label: "Check label", Checked: true, Actions: semantics.ActionActivate},
 		{ID: "switch", Parent: "group", Role: semantics.RoleSwitch, Label: "Switch label", Actions: semantics.ActionActivate},
+	}
+	if disabled {
+		for i := range nodes {
+			switch nodes[i].Role {
+			case semantics.RoleCheckbox, semantics.RoleSwitch:
+				nodes[i].Disabled, nodes[i].Actions = true, 0
+			}
+		}
 	}
 	if withButton {
 		button := semantics.Node{ID: "button", Parent: "group", Role: semantics.RoleButton, Label: "Run label",
