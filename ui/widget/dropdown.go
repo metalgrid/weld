@@ -162,7 +162,7 @@ func (i *dropdownInput) HandleEvent(context *ui.EventContext, event ui.Event) bo
 	if !i.dropdown.canSearch(context) {
 		return false
 	}
-	if event.Type == ui.EventTextInput || event.Type == ui.EventKeyDown && event.Key == "Backspace" {
+	if event.Type == ui.EventTextInput {
 		return i.InputBox.HandleEvent(context, event)
 	}
 	return i.dropdown.HandleEvent(context, event)
@@ -564,6 +564,14 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		}
 		return false
 	}
+	if d.input != nil && d.input.currentPreedit().text != "" {
+		// These keys may edit or accept IME candidates. Do not apply them
+		// to the query or menu as well. Escape still closes the menu.
+		switch event.Key {
+		case "Backspace", "Enter", " ", "Space", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight":
+			return true
+		}
+	}
 	switch event.Key {
 	case "ArrowDown":
 		d.moveActive(1)
@@ -583,8 +591,9 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		return true
 	case "Backspace":
 		if d.canSearch(context) {
+			d.clearInactivePreedit()
 			event.Target = d.input.ID()
-			return d.input.HandleEvent(context, event)
+			return d.input.InputBox.HandleEvent(context, event)
 		}
 	}
 	return false
@@ -616,7 +625,7 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		if !d.state.Open() {
 			return false
 		}
-		if event.Type == ui.EventTextInput || event.Type == ui.EventKeyDown && event.Key == "Backspace" {
+		if event.Type == ui.EventTextInput {
 			return d.input.HandleEvent(context, event)
 		}
 		event.Target = d.id

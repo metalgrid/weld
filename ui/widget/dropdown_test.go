@@ -323,6 +323,61 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(calls).To(BeZero())
 	})
 
+	ginkgo.DescribeTable("keeps search and option keys in the active composition", func(focusSearch bool) {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		state.SetSearchText("Al")
+		var selections []int
+		dropdown := NewDropdown("search", []string{"Alpha", "Alpine", "Beta"}, state, DefaultStyle(), func(index int) {
+			selections = append(selections, index)
+		}, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(dropdown.input)).To(Succeed())
+		focus := dropdown.ID()
+		if focusSearch {
+			focus = dropdown.input.ID()
+		}
+		Expect(router.Focus(focus)).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "ぴ"})).To(BeTrue())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Alぴ"))
+
+		for _, key := range []ui.Key{"Backspace", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter", "Space", " "} {
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: key})).To(BeTrue(), "key %q", key)
+			Expect(state.SearchText()).To(Equal("Al"), "key %q", key)
+			Expect(dropdown.filtered).To(Equal([]int{0, 1}), "key %q", key)
+			Expect(state.activeIndex()).To(Equal(0), "key %q", key)
+			Expect(state.Open()).To(BeTrue(), "key %q", key)
+			Expect(selections).To(BeEmpty(), "key %q", key)
+		}
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Alぴ"))
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "pine"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("Alpine"))
+		Expect(dropdown.filtered).To(Equal([]int{1}))
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(selections).To(Equal([]int{1}))
+	},
+		ginkgo.Entry("with dropdown focus", false),
+		ginkgo.Entry("with nested search focus", true),
+	)
+
+	ginkgo.It("backspaces the query after an external close and reopen without a layout", func() {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		state.SetSearchText("Al")
+		dropdown := NewDropdown("search", []string{"Alpha", "Beta"}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "変"})).To(BeTrue())
+
+		state.SetOpen(false)
+		state.SetOpen(true)
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("A"))
+		Expect(dropdown.filtered).To(Equal([]int{0, 1}))
+	})
+
 	ginkgo.DescribeTable("drops stale search composition when ownership ends", func(endComposition func(*ui.Router, *Dropdown)) {
 		state := NewDropdownState()
 		state.SetOpen(true)
@@ -354,8 +409,10 @@ var _ = ginkgo.Describe("Dropdown", func() {
 			router.Blur()
 			Expect(route(router, ui.Event{Type: ui.EventTextEditing, Target: dropdown.input.ID(), Text: "stale"})).To(BeFalse())
 		}),
-		ginkgo.Entry("Escape closes the menu", func(router *ui.Router, _ *Dropdown) {
+		ginkgo.Entry("Escape closes the menu", func(router *ui.Router, dropdown *Dropdown) {
 			Expect(route(router, ui.Event{Type: ui.EventKeyDown, Key: "Escape"})).To(BeTrue())
+			Expect(dropdown.state.Open()).To(BeFalse())
+			Expect(router.Focused()).To(Equal(dropdown.ID()))
 			Expect(route(router, ui.Event{Type: ui.EventTextEditing, Text: "stale"})).To(BeFalse())
 		}),
 		ginkgo.Entry("external close", func(_ *ui.Router, dropdown *Dropdown) {
