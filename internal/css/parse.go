@@ -103,6 +103,9 @@ func Parse(name, source string) (*Stylesheet, error) {
 		d.cause = err
 		return nil, d
 	}
+	if err := p.rejectUnsupported(); err != nil {
+		return nil, err
+	}
 
 	sheet := &Stylesheet{input: p.input}
 	for p.skipTrivia(); p.pos < p.input.Len(); p.skipTrivia() {
