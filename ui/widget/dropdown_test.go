@@ -188,6 +188,46 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(state.Open()).To(BeFalse())
 	})
 
+	ginkgo.It("requests text for an open search and stops when the field or its parent is disabled", func() {
+		state := NewDropdownState()
+		dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		input := dropdown.SearchInput()
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(router.TextInput()).To(Equal(ui.TextInputIntent{Owner: dropdown.ID(), Mode: ui.TextInputText}))
+
+		_, err := dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
+		Expect(err).NotTo(HaveOccurred())
+		rect := dropdown.inputRect
+		origin := dropdown.style.contentOrigin()
+		pointer := ui.Point{X: origin.X + rect.X + rect.Width/2, Y: origin.Y + rect.Y + rect.Height/2}
+		for _, typ := range []ui.EventType{ui.EventPointerDown, ui.EventPointerUp} {
+			Expect(route(&router, ui.Event{Type: typ, Target: dropdown.ID(), Pointer: pointer})).To(BeTrue())
+			Expect(router.TextInput()).To(Equal(ui.TextInputIntent{Owner: input.ID(), Mode: ui.TextInputText}))
+		}
+
+		Expect(router.SetDisabled(dropdown.ID(), true)).To(Succeed())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "Al"})).To(BeFalse())
+		Expect(state.SearchText()).To(BeEmpty())
+		Expect(router.SetDisabled(dropdown.ID(), false)).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "Al"})).To(BeTrue())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Escape"})).To(BeTrue())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(state.SearchText()).To(Equal("Al"))
+
+		state.SetOpen(true)
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(router.SetDisabled(input.ID(), true)).To(Succeed())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "pha"})).To(BeFalse())
+		Expect(state.SearchText()).To(Equal("Al"))
+	})
+
 	ginkgo.It("ignores preedit in both the open dropdown and its focused search field", func() {
 		state := NewDropdownState()
 		state.SetOpen(true)
