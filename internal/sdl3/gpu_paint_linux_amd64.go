@@ -126,16 +126,35 @@ func (f *gpuPaintFonts) add(key gpuFontKey) bool {
 	return true
 }
 
-// prepare checks the entire paint list before creating native texts or
-// acquiring a command buffer, including commands hidden by clipping.
 func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, error) {
+	return prepareGPUPaint(commands, r.frame.width, r.frame.height, nil)
+}
+
+// prepareGPUPaint preflights every command, including hidden ones. The extent
+// is the intended physical target; that target need not exist yet. A nil
+// scale means 1× input, with the original paint validation rules.
+func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) ([]gpuPaintDraw, error) {
+	if scale != nil {
+		var err error
+		commands, err = scale.commands(commands)
+		if err != nil {
+			return nil, err
+		}
+	}
 	draws := make([]gpuPaintDraw, 0, min(len(commands), gpuPaintMaxTextCommands))
-	width, height := r.frame.width, r.frame.height
 	var fonts gpuPaintFonts
 	runs := 0
 	for i, command := range commands {
 		if command.Type != ui.PaintText {
-			draw, err := prepareGPURect(i, command, width, height)
+			var draw gpuRectDraw
+			var err error
+			if scale == nil {
+				draw, err = prepareGPURect(i, command, width, height)
+			} else {
+				// Conversion already validated the logical radius. The
+				// scaled radius can legitimately exceed 64 pixels.
+				draw, err = preparePhysicalGPURect(i, command, width, height)
+			}
 			if err != nil {
 				return nil, err
 			}

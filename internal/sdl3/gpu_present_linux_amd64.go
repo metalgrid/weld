@@ -117,7 +117,7 @@ func (p *gpuPresenter) presentResponsive(commands []ui.PaintCommand, screenshot 
 	if err != nil || scale.physical == (image.Point{}) {
 		return gpuPresentation{}, err
 	}
-	draws, err := p.prepareResponsive(commands, scale)
+	draws, err := prepareGPUPaint(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale)
 	if err != nil {
 		return gpuPresentation{}, err
 	}
@@ -125,37 +125,6 @@ func (p *gpuPresenter) presentResponsive(commands []ui.PaintCommand, screenshot 
 		return gpuPresentation{}, err
 	}
 	return p.presentPrepared(draws, screenshot, true)
-}
-
-func (p *gpuPresenter) prepareResponsive(commands []ui.PaintCommand, scale gpuPaintScale) ([]gpuPaintDraw, error) {
-	pixels, err := scale.commands(commands)
-	if err != nil {
-		return nil, err
-	}
-	// Conversion already validated logical radii. Use the fixed mixed
-	// prepare path for visibility, geometry and text, then attach the
-	// physical radii to visible draws. Its 64-point check is not a GPU limit.
-	for i := range pixels {
-		if pixels[i].Type == ui.PaintRoundedRect {
-			pixels[i].Type = ui.PaintRect
-		}
-	}
-	// Prepare only reads frame dimensions. Validate against the new extent
-	// before replacing (or even allocating) the target.
-	paint := *p.paint
-	paint.frame = &gpuFrame{width: uint32(scale.physical.X), height: uint32(scale.physical.Y)}
-	draws, err := paint.prepare(pixels)
-	if err != nil {
-		return nil, err
-	}
-	for i := range draws {
-		d := &draws[i]
-		if commands[d.index].Type == ui.PaintRoundedRect {
-			c := pixels[d.index]
-			d.rect.setRadius(c.Rect, c.RoundedRect.Radius)
-		}
-	}
-	return draws, nil
 }
 
 func (p *gpuPresenter) windowScale() (gpuPaintScale, error) {

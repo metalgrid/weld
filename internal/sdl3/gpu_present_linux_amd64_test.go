@@ -167,7 +167,7 @@ var _ = Describe("responsive GPU target", func() {
 		hidden.Clip = new(ui.Rect{})
 		ordinary := rounded
 		ordinary.Type = ui.PaintRect
-		draws, err := p.prepareResponsive([]ui.PaintCommand{hidden, rounded, ordinary}, scale)
+		draws, err := prepareGPUPaint([]ui.PaintCommand{hidden, rounded, ordinary}, 400, 400, &scale)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(draws).To(HaveLen(2))
 		Expect(draws[0].index).To(Equal(1))
@@ -176,11 +176,11 @@ var _ = Describe("responsive GPU target", func() {
 		Expect(rounded.RoundedRect.Radius).To(Equal(float32(64)))
 
 		rounded.Rect.Width = 80
-		draws, err = p.prepareResponsive([]ui.PaintCommand{rounded}, scale)
+		draws, err = prepareGPUPaint([]ui.PaintCommand{rounded}, 400, 400, &scale)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(draws[0].rect.uniform.shape[0]).To(Equal(float32(80)), "only half the box extent limits the radius")
 		hidden.RoundedRect.Radius = 65
-		_, err = p.prepareResponsive([]ui.PaintCommand{hidden}, scale)
+		_, err = prepareGPUPaint([]ui.PaintCommand{hidden}, 400, 400, &scale)
 		Expect(err).To(MatchError(ContainSubstring("radius must be between 0 and 64")))
 		_, err = p.present([]ui.PaintCommand{hidden}, false)
 		Expect(err).To(MatchError(ContainSubstring("radius must be between 0 and 64")))
