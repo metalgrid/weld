@@ -40,6 +40,22 @@ func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 	if err := b.style.validate(); err != nil {
 		return ui.Size{}, err
 	}
+	return b.layout(context, constraints)
+}
+
+// LayoutResolved lays out the button with a complete style for this call.
+// It bypasses stylesheet and inline declarations without changing them or the
+// constructor defaults.
+func (b *Button) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	resolved, err := style.resolvedCopy()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	b.style = resolved
+	return b.layout(context, constraints)
+}
+
+func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	contentConstraints := b.style.contentConstraints(constraints)
 	textSize, err := context.MeasureText(b.text, b.style.FontPath, b.style.FontSize)
 	if err != nil {

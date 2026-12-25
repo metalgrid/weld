@@ -46,6 +46,22 @@ func (l *Label) Layout(context *ui.LayoutContext, constraints ui.Constraints) (u
 	if err := l.style.validate(); err != nil {
 		return ui.Size{}, err
 	}
+	return l.layout(context, constraints)
+}
+
+// LayoutResolved lays out the label with a complete style for this call.
+// It bypasses stylesheet and inline declarations without changing them or the
+// constructor defaults.
+func (l *Label) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	resolved, err := style.resolvedCopy()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	l.style = resolved
+	return l.layout(context, constraints)
+}
+
+func (l *Label) layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	contentConstraints := l.style.contentConstraints(constraints)
 	textSize, err := context.MeasureText(l.text, l.style.FontPath, l.style.FontSize)
 	if err != nil {
