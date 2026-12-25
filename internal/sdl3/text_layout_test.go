@@ -70,10 +70,10 @@ var _ = Describe("Platform text geometry", func() {
 
 	It("keeps a decomposed Go Regular sample in one native shaping cluster", func() {
 		withPlatform(func(p *Platform) {
+			requireHarfBuzz()
 			const value = "e\u0301x"
 			layout, err := p.ShapeText(value, "", 20)
 			Expect(err).NotTo(HaveOccurred())
-			requireHarfBuzz()
 			Expect(p.MeasureText(value, "", 20)).To(Equal(layout.Size))
 			Expect(layout.Clusters).To(HaveLen(2))
 			first := layout.Clusters[0]
@@ -105,10 +105,10 @@ var _ = Describe("Platform text geometry", func() {
 			Skip("optional DejaVu Sans font not installed")
 		}
 		withPlatform(func(p *Platform) {
+			requireHarfBuzz()
 			const value = "ffi"
 			layout, err := p.ShapeText(value, path, 20)
 			Expect(err).NotTo(HaveOccurred())
-			requireHarfBuzz()
 			Expect(p.MeasureText(value, path, 20)).To(Equal(layout.Size))
 			Expect(layout.Clusters).To(HaveLen(1))
 			Expect(layout.Clusters[0].Start).To(BeZero())
@@ -126,7 +126,7 @@ var _ = Describe("Platform text geometry", func() {
 				layout, err := p.ShapeText(value, "", 20)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(p.MeasureText(value, "", 20)).To(Equal(layout.Size))
-				font := p.text.fonts[fontKey{size: 20}]
+				font := p.text.fonts[fontKey{size: 20}].font
 				text := ttf.CreateText(nil, font, value, uint64(len(value)))
 				Expect(text).NotTo(BeNil())
 				defer ttf.DestroyText(text)
@@ -135,6 +135,39 @@ var _ = Describe("Platform text geometry", func() {
 				Expect(layout.CaretAt(len(value))).To(Equal(layoutRect(end.Rect)))
 				Expect(layout.HitTest(layout.EndCaret.X + 10)).To(Equal(len(value)))
 			}
+		})
+	})
+
+	It("matches rendered password mask metrics and the final bullet caret", func() {
+		withPlatform(func(p *Platform) {
+			const value, size = "••••", 20
+			layout, err := p.ShapeText(value, "", size)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.MeasureText(value, "", size)).To(Equal(layout.Size))
+			Expect(layout.Clusters).To(HaveLen(4))
+			for i, cluster := range layout.Clusters {
+				Expect(cluster.Start).To(Equal(i * len("•")))
+				Expect(cluster.End).To(Equal((i + 1) * len("•")))
+			}
+
+			font := p.text.fonts[fontKey{size: size}].font
+			rendered := ttf.CreateText(p.text.engine, font, value, uint64(len(value)))
+			Expect(rendered).NotTo(BeNil())
+			defer ttf.DestroyText(rendered)
+			var w, h int32
+			Expect(ttf.GetTextSize(rendered, &w, &h)).To(BeTrue())
+			Expect(w).To(BeNumerically(">", 0))
+			Expect(layout.Size).To(Equal(ui.Size{Width: float32(w), Height: float32(h)}))
+			var end ttf.SubString
+			Expect(ttf.GetTextSubString(rendered, int32(len(value)), &end)).To(BeTrue())
+			Expect(layout.CaretAt(len(value))).To(Equal(layoutRect(end.Rect)))
+			Expect(layout.HitTest(layout.EndCaret.X)).To(Equal(len(value)))
+
+			frame, err := p.DrawFrame(ui.Color{A: 255}, []ui.PaintCommand{{
+				Type: ui.PaintText, Text: value, FontSize: size, Color: ui.Color{R: 255, A: 255},
+			}}, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(frame.Presented).To(BeTrue())
 		})
 	})
 
@@ -187,10 +220,10 @@ var _ = Describe("Platform text geometry", func() {
 
 	It("rejects a non-LTR cached font direction without changing it", func() {
 		withPlatform(func(p *Platform) {
+			requireHarfBuzz()
 			_, err := p.MeasureText("a", "", 20)
 			Expect(err).NotTo(HaveOccurred())
-			requireHarfBuzz()
-			font := p.text.fonts[fontKey{size: 20}]
+			font := p.text.fonts[fontKey{size: 20}].font
 			Expect(ttf.SetFontDirection(font, ttf.DirectionRtl)).To(BeTrue())
 			Expect(p.ShapeText("a", "", 20)).Error().To(MatchError(ContainSubstring("font direction")))
 			Expect(ttf.GetFontDirection(font)).To(Equal(ttf.DirectionRtl))

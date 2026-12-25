@@ -64,8 +64,9 @@ func validateShapeText(value string) error {
 		return fmt.Errorf("sdl3: text layout requires valid UTF-8: %w", ui.ErrTextShapeUnsupported)
 	}
 	for _, r := range value {
+		// The password widget renders U+2022 as its mask glyph.
 		if !(r >= ' ' && r <= '~' || unicode.IsLetter(r) && unicode.Is(unicode.Latin, r) ||
-			r >= '\u0300' && r <= '\u036f' || unicode.Is(unicode.Co, r)) {
+			r >= '\u0300' && r <= '\u036f' || unicode.Is(unicode.Co, r) || r == '\u2022') {
 			return fmt.Errorf("sdl3: text layout does not support %U in its single-line LTR repertoire: %w", r, ui.ErrTextShapeUnsupported)
 		}
 	}
