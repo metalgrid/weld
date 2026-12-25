@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"image/color"
-	"image/png"
 	"os"
 	"os/exec"
 	"strings"
@@ -119,11 +118,7 @@ func TestGPUOffscreen(t *testing.T) {
 	t.Logf("%dx%d RGBA8: %d fill pixels, %d clear pixels; repeat identical; raw SHA-256 %x",
 		width, height, filled, width*height-filled, sha256.Sum256(r.first.Pix))
 	if path := os.Getenv("WELD_GPU_PNG"); path != "" {
-		var output bytes.Buffer
-		if err := png.Encode(&output, r.first); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, output.Bytes(), 0o644); err != nil {
+		if err := r.writePNG(path); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("wrote validated GPU readback to %s", path)
