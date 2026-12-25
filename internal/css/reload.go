@@ -80,7 +80,7 @@ type Reloader struct {
 }
 
 // NewReloader fixes the registry and the initial theme. No snapshot exists
-// until the first successful Reload.
+// until the first successful reload.
 func NewReloader(registry *Registry, initial Theme) (*Reloader, error) {
 	if registry == nil || len(registry.order) == 0 {
 		return nil, errors.New("css: reload requires a valid registry")
@@ -105,7 +105,11 @@ func (r *Reloader) Snapshot() (Snapshot, bool) {
 func (r *Reloader) Reload(base, light, dark []Source) error {
 	r.writers.Lock()
 	defer r.writers.Unlock()
+	return r.reloadLocked(base, light, dark)
+}
 
+// reloadLocked requires the writer lock.
+func (r *Reloader) reloadLocked(base, light, dark []Source) error {
 	lightStyles, err := Compile(r.registry, base, light)
 	if err != nil {
 		return fmt.Errorf("css: reload light: %w", err)
