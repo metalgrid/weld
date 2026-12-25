@@ -69,15 +69,24 @@ type gpuAtlasDraw struct {
 }
 
 type gpuAtlasGeometry struct {
-	vertices []gpuAtlasVertex
-	draws    []gpuAtlasDraw
-	texts    []*ttf.Text // Keep glyph slots alive through the submission fence.
+	vertices    []gpuAtlasVertex
+	draws       []gpuAtlasDraw
+	texts       []*ttf.Text // Keep glyph slots alive through the submission fence.
+	maxVertices int
+	coalesce    bool
+	batchStart  int
 }
 
-func (g *gpuAtlasGeometry) close() {
+func (g *gpuAtlasGeometry) reset() {
 	for _, text := range g.texts {
 		ttf.DestroyText(text)
 	}
+	clear(g.texts)
+	clear(g.draws)
+	g.texts = g.texts[:0]
+	g.draws = g.draws[:0]
+	g.vertices = g.vertices[:0]
+	g.batchStart = 0
 }
 
 // appendRun reads native arrays only while their TTF_Text is alive and unchanged.
@@ -97,8 +106,11 @@ func (g *gpuAtlasGeometry) appendRun(seq *ttf.GPUAtlasDrawSequence, run gpuAtlas
 			seq.NumIndices%3 != 0 {
 			return errors.New("sdl3 gpu: invalid atlas sequence pointers or counts")
 		}
-		if int(seq.NumIndices) > gpuAtlasMaxVertices-len(g.vertices) {
-			return fmt.Errorf("sdl3 gpu: expanded atlas vertex limit (%d) exceeded", gpuAtlasMaxVertices)
+		if int(seq.NumIndices) > g.maxVertices-len(g.vertices) {
+			return fmt.Errorf("sdl3 gpu: expanded atlas vertex limit (%d) exceeded", g.maxVertices)
+		}
+		if g.vertices == nil {
+			g.vertices = make([]gpuAtlasVertex, 0, g.maxVertices)
 		}
 		xy := unsafe.Slice(seq.XY, seq.NumVertices)
 		uv := unsafe.Slice(seq.UV, seq.NumVertices)
@@ -121,9 +133,20 @@ func (g *gpuAtlasGeometry) appendRun(seq *ttf.GPUAtlasDrawSequence, run gpuAtlas
 				uv:  [2]float32{t.X, t.Y}, tint: tint,
 			})
 		}
-		g.draws = append(g.draws, gpuAtlasDraw{seq.AtlasTexture, scissor, first, uint32(seq.NumIndices)})
+		g.appendDraw(gpuAtlasDraw{seq.AtlasTexture, scissor, first, uint32(seq.NumIndices)})
 	}
 	return nil
+}
+
+func (g *gpuAtlasGeometry) appendDraw(draw gpuAtlasDraw) {
+	if g.coalesce && len(g.draws) > g.batchStart {
+		last := &g.draws[len(g.draws)-1]
+		if last.texture == draw.texture && last.scissor == draw.scissor && last.first+last.count == draw.first {
+			last.count += draw.count
+			return
+		}
+	}
+	g.draws = append(g.draws, draw)
 }
 
 // gpuAtlasRenderer is a synchronous, alpha-only proof, not a paint backend.
@@ -136,13 +159,14 @@ type gpuAtlasRenderer struct {
 
 // gpuAtlasResources owns atlas drawing resources, not the output target.
 type gpuAtlasResources struct {
-	device   *sdl.GPUDevice
-	engine   *ttf.TextEngine
-	fonts    []gpuFontEntry // Least recently used first.
-	pipeline *sdl.GPUGraphicsPipeline
-	sampler  *sdl.GPUSampler
-	vertices *sdl.GPUBuffer
-	upload   *sdl.GPUTransferBuffer
+	device      *sdl.GPUDevice
+	engine      *ttf.TextEngine
+	fonts       []gpuFontEntry // Least recently used first.
+	pipeline    *sdl.GPUGraphicsPipeline
+	sampler     *sdl.GPUSampler
+	vertices    *sdl.GPUBuffer
+	upload      *sdl.GPUTransferBuffer
+	maxVertices int
 }
 
 func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuAtlasRenderer, error) {
@@ -150,7 +174,7 @@ func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 	if err != nil {
 		return nil, err
 	}
-	atlas, err := newGPUAtlasResources(device)
+	atlas, err := newGPUAtlasResources(device, gpuAtlasMaxVertices)
 	if err != nil {
 		frame.close()
 		return nil, err
@@ -171,11 +195,11 @@ func gpuAtlasProofFont(face gpuAtlasFontID) gpuFontKey {
 	return gpuFontKey{face: face, size64: uint16(size * 64)}
 }
 
-func newGPUAtlasResources(device *sdl.GPUDevice) (_ *gpuAtlasResources, err error) {
+func newGPUAtlasResources(device *sdl.GPUDevice, maxVertices int) (_ *gpuAtlasResources, err error) {
 	if !ttf.Init() {
 		return nil, gpuFailure("initialize SDL_ttf for GPU text", sdl.GetError())
 	}
-	r := &gpuAtlasResources{device: device}
+	r := &gpuAtlasResources{device: device, maxVertices: maxVertices}
 	defer func() {
 		if err != nil {
 			r.close()
@@ -196,7 +220,7 @@ func newGPUAtlasResources(device *sdl.GPUDevice) (_ *gpuAtlasResources, err erro
 	if r.sampler == nil {
 		return nil, gpuFailure("create atlas sampler", sdl.GetError())
 	}
-	const capacity = gpuAtlasMaxVertices * gpuAtlasVertexSize
+	capacity := uint32(maxVertices) * gpuAtlasVertexSize
 	r.vertices = sdl.CreateGPUBuffer(device, new(sdl.GPUBufferCreateInfo{Usage: sdl.GPUBufferUsageVertex, Size: capacity}))
 	if r.vertices == nil {
 		return nil, gpuFailure("create atlas vertex buffer", sdl.GetError())
@@ -278,8 +302,8 @@ func (r *gpuAtlasRenderer) render(runs []gpuAtlasRun) (*image.RGBA, error) {
 }
 
 func (r *gpuAtlasRenderer) renderValidated(runs []gpuAtlasRun) (*image.RGBA, error) {
-	var g gpuAtlasGeometry
-	defer g.close()
+	g := gpuAtlasGeometry{maxVertices: r.maxVertices}
+	defer g.reset()
 	for i, run := range runs {
 		if err := r.prepareRun(&g, r.fontFor(gpuAtlasProofFont(run.font)), run, r.frame.width, r.frame.height); err != nil {
 			return nil, fmt.Errorf("atlas run %d: %w", i, err)
@@ -321,6 +345,9 @@ func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, font *ttf.Font, run 
 }
 
 func (r *gpuAtlasResources) stageVertices(vertices []gpuAtlasVertex) error {
+	if len(vertices) > r.maxVertices {
+		return fmt.Errorf("sdl3 gpu: cannot stage %d atlas vertices (limit %d)", len(vertices), r.maxVertices)
+	}
 	if len(vertices) == 0 {
 		return nil
 	}

@@ -39,7 +39,7 @@ var _ = Describe("offscreen atlas geometry", func() {
 			Indices: &indices[0], NumIndices: 3, ImageType: ttf.ImageAlpha}
 		first := second
 		first.AtlasTexture, first.Next = a, &second
-		var g gpuAtlasGeometry
+		g := gpuAtlasGeometry{maxVertices: gpuAtlasMaxVertices}
 		run := gpuAtlasRun{origin: image.Pt(2, 1), tint: color.NRGBA{B: 255, A: 255}}
 		Expect(g.appendRun(&first, run, image.Rect(2, 2, 6, 6), 8, 8)).To(Succeed())
 		scissor := sdl.Rect{X: 2, Y: 2, W: 4, H: 4}
@@ -57,7 +57,7 @@ var _ = Describe("offscreen atlas geometry", func() {
 			Indices: &indices[0], NumIndices: 3, ImageType: ttf.ImageAlpha,
 		}
 		change(&seq)
-		var g gpuAtlasGeometry
+		g := gpuAtlasGeometry{maxVertices: gpuAtlasMaxVertices}
 		Expect(g.appendRun(&seq, gpuAtlasRun{}, image.Rect(0, 0, 1, 1), 1, 1)).To(MatchError(ContainSubstring(diagnostic)))
 	},
 		Entry("color glyph data", func(s *ttf.GPUAtlasDrawSequence) { s.ImageType = ttf.ImageColor }, "unsupported atlas image type"),
