@@ -196,22 +196,37 @@ func (items flexLine) distribute(budget float64, grow bool) {
 			}
 			a.target = proposed
 		}
-		var violation float64
+		var clampedTotal float64
+		var hitMin, hitMax bool
 		for i := range items {
 			a := &items[i]
 			if !a.frozen {
 				proposed := a.target
 				a.target = a.main.clamp(proposed)
 				a.violation = a.target - proposed
-				violation += a.violation
+				hitMin = hitMin || a.violation > 0
+				hitMax = hitMax || a.violation < 0
+				clampedTotal += a.target
 			}
 		}
-		if violation == 0 {
+		if !hitMin && !hitMax {
 			return
 		}
+		freezeMin := hitMin
+		if hitMin && hitMax {
+			// Proposals sum to remaining before rounding. Compare the
+			// clamped total with that budget instead of adding huge signed
+			// corrections that can cancel and hide the true residual.
+			if clampedTotal == remaining {
+				return
+			}
+			freezeMin = clampedTotal > remaining
+		}
+		// The chosen side has at least one violation, so every retry
+		// freezes another item. One-sided violations need no sum test.
 		for i := range items {
 			a := &items[i]
-			if !a.frozen && (violation > 0 && a.violation > 0 || violation < 0 && a.violation < 0) {
+			if !a.frozen && (freezeMin && a.violation > 0 || !freezeMin && a.violation < 0) {
 				a.frozen = true
 			}
 		}

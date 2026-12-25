@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -194,6 +195,36 @@ var _ = Describe("Single-line flex allocation", func() {
 		Expect(placements[1].border).To(Equal(Rect{X: 100}))
 	})
 
+	DescribeTable("uses the clamped total for opposing extreme shrink violations", func(basis, maxWidth string, reverse bool, firstWidth float32) {
+		first := flexItem{style: compileSizing("width: " + basis + "; flex-shrink: 2;")}
+		second := flexItem{style: compileSizing("width: " + basis + "; flex-shrink: 1; max-width: " + maxWidth + ";")}
+		secondWidth := 100 - firstWidth
+		items := []flexItem{first, second}
+		want := []Rect{{Width: firstWidth}, {X: firstWidth, Width: secondWidth}}
+		if reverse {
+			items = []flexItem{second, first}
+			want = []Rect{{Width: secondWidth}, {X: secondWidth, Width: firstWidth}}
+		}
+		placements := flexHorizontal.allocate(compileSizing(""), Size{Width: 100}, items)
+		Expect([]Rect{placements[0].border, placements[1].border}).To(Equal(want))
+	},
+		Entry("freezes the maximum when clamping leaves space", "1e38px", "10px", false, float32(90)),
+		Entry("freezes the maximum in reversed item order", "1e38px", "10px", true, float32(90)),
+		Entry("freezes the maximum when rounded violations cancel exactly", "9.999998666165212e37px", "10px", false, float32(90)),
+		Entry("freezes the maximum after exact cancellation in reversed order", "9.999998666165212e37px", "10px", true, float32(90)),
+		Entry("freezes the minimum when clamping leaves a deficit", "1e38px", "120px", false, float32(0)),
+		Entry("keeps both clamps when they fit exactly", "1e38px", "100px", false, float32(0)),
+	)
+
+	It("keeps an exact zero proposal without redistributing the other target", func() {
+		items := []flexItem{
+			{style: compileSizing("width: 100px; flex-shrink: 2;")},
+			{style: compileSizing("width: 100px; flex-shrink: 1;")},
+		}
+		placements := flexHorizontal.allocate(compileSizing(""), Size{Width: 50}, items)
+		Expect([]Rect{placements[0].border, placements[1].border}).To(Equal([]Rect{{}, {Width: 50}}))
+	})
+
 	It("saturates extreme overflow coordinates without corrupting border dimensions", func() {
 		container := compileSizing("gap: 3.402823466e38px; justify-content: center; align-items: stretch;")
 		item := flexItem{style: compileSizing(`
@@ -208,3 +239,24 @@ var _ = Describe("Single-line flex allocation", func() {
 		}
 	})
 })
+
+func BenchmarkFlexUnequalShrink(b *testing.B) {
+	items := []flexItem{
+		{style: sizingStyle{shrink: 2}, intrinsic: Size{Width: 100}},
+		{style: sizingStyle{shrink: 1}, intrinsic: Size{Width: 100}},
+	}
+	for _, tc := range []struct {
+		name  string
+		width float32
+	}{
+		{name: "Ordinary", width: 125},
+		{name: "ExactZero", width: 50},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				flexHorizontal.allocate(sizingStyle{}, Size{Width: tc.width}, items)
+			}
+		})
+	}
+}
