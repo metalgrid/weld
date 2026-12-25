@@ -81,7 +81,11 @@ func (b *Button) paintCSS(context *ui.PaintContext, borderBox ui.Rect) {
 		context.Append(background.Commands())
 	}
 	if hasLayers {
-		surface.Painter{Context: context}.Surface(borderBox, css.surface)
+		painter := surface.Painter{Context: context}
+		if clip, ok := context.LocalClip(); ok {
+			painter.EffectsClip = &clip
+		}
+		painter.Surface(borderBox, css.surface)
 	}
 	if css.label == "" {
 		return
