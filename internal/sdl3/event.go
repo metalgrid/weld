@@ -44,12 +44,10 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 		if !p.windowFocused || intent.Mode == ui.TextInputNone || raw.Text().WindowID != p.windowID {
 			return ui.Event{}, true
 		}
-	default:
-		return p.translateEvent(&raw), true
 	}
-	event := p.translateEvent(&raw)
-	event.Target = intent.Owner
-	return event, true
+	// The native session owner can span multiple UI focus targets.
+	// Leave targeting to the router, as with other keyboard events.
+	return p.translateEvent(&raw), true
 }
 
 func (p *Platform) translateEvent(raw *sdl.Event) ui.Event {
