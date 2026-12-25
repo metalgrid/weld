@@ -1,6 +1,7 @@
 package atspi
 
 import (
+	"context"
 	"encoding/hex"
 	"maps"
 	"slices"
@@ -232,13 +233,59 @@ func (a accessible) GetChildAtIndex(msg dbus.Message, index int32) (reference, *
 
 func (a accessible) GetIndexInParent(msg dbus.Message) (int32, *dbus.Error) {
 	v, err := a.messageView(msg)
-	if err != nil || v.application {
+	if err != nil {
 		return -1, err
+	}
+	if v.application {
+		return a.registryIndex(), nil
 	}
 	if v.node.Parent == "" {
 		return 0, nil
 	}
 	return int32(slices.Index(v.tree.Children(v.node.Parent), v.node.ID)), nil
+}
+
+type registryIndexLookup struct {
+	done  chan struct{}
+	index int32
+}
+
+// registryIndex uses the live desktop ordering. The registry may remove or
+// reorder other applications without changing this application's Id.
+func (b *Bridge) registryIndex() int32 {
+	ctx, cancel := context.WithTimeout(b.ctx, requestTimeout)
+	defer cancel()
+
+	b.indexMu.Lock()
+	lookup := b.index
+	if lookup == nil {
+		lookup = &registryIndexLookup{done: make(chan struct{}), index: -1}
+		b.index = lookup
+		// Context bounds the reply but not a godbus transport write. Share
+		// the pending lookup until it finishes so a blocked write cannot
+		// hold up callers or accumulate writers.
+		go b.lookupRegistryIndex(ctx, lookup)
+	}
+	b.indexMu.Unlock()
+
+	select {
+	case <-lookup.done:
+		return lookup.index
+	case <-ctx.Done():
+		return -1
+	}
+}
+
+func (b *Bridge) lookupRegistryIndex(ctx context.Context, lookup *registryIndexLookup) {
+	var children []reference
+	registry := b.conn.Object(b.registry.Bus, b.registry.Path)
+	if err := registry.CallWithContext(ctx, accessibleInterface+".GetChildren", 0).Store(&children); err == nil {
+		lookup.index = int32(slices.Index(children, b.self))
+	}
+	b.indexMu.Lock()
+	b.index = nil
+	close(lookup.done)
+	b.indexMu.Unlock()
 }
 
 func (a accessible) GetRole(msg dbus.Message) (uint32, *dbus.Error) {

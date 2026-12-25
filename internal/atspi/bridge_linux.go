@@ -57,6 +57,9 @@ type Bridge struct {
 	id             atomic.Int32
 	snapshot       atomic.Pointer[semantics.Snapshot]
 
+	indexMu sync.Mutex
+	index   *registryIndexLookup
+
 	ctx       context.Context
 	cancel    context.CancelFunc
 	dispatch  func(context.Context, ui.ID, semantics.Action) bool

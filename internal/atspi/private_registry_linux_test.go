@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
@@ -27,12 +28,24 @@ func TestPrivateRegistry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	client := proofClient{ctx: ctx, t: t}
+	root := string(rootPath)
+	owner := client.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.GetNameOwner", registryName)
+	registryBus, ok := strings.CutPrefix(owner, "('")
+	registryBus, ended := strings.CutSuffix(registryBus, "',)")
+	if !ok || !ended || !strings.HasPrefix(registryBus, ":") {
+		t.Fatalf("registry does not have a unique bus name: %s", owner)
+	}
 	registryChildren := func() string {
-		return client.call(registryName, string(rootPath), accessibleInterface+".GetChildren")
+		return client.call(registryBus, root, accessibleInterface+".GetChildren")
 	}
-	if children := registryChildren(); strings.Contains(children, string(rootPath)) {
-		t.Fatalf("expected an empty private registry, got %s", children)
+	const emptyChildren = "(@a(so) [],)"
+	client.equal(registryChildren(), emptyChildren)
+	first, err := Open(ctx, "First application", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = first.Close() })
+	firstBus := first.conn.Names()[0]
 
 	type request struct {
 		id     ui.ID
@@ -49,39 +62,57 @@ func TestPrivateRegistry(t *testing.T) {
 	t.Cleanup(func() { _ = b.Close() })
 	b.Publish(proofSnapshot(true, false))
 
-	references := regexp.MustCompile(`\('(:[0-9.]+)', (?:objectpath )?'(/[^']+)'\)`)
-	app := references.FindStringSubmatch(registryChildren())
-	if len(app) != 3 || app[2] != string(rootPath) {
-		t.Fatalf("no application root in private registry: %v", app)
+	bus := b.conn.Names()[0]
+	if !strings.HasPrefix(bus, ":") || bus == registryBus || bus == firstBus {
+		t.Fatalf("application name %q is not distinct from registry %q and first application %q", bus, registryBus, firstBus)
 	}
-	bus, root := app[1], app[2]
+	ref := func(bus, path string) string { return fmt.Sprintf("('%s', objectpath '%s')", bus, path) }
+	refArray := func(first string, rest ...string) string {
+		items := []string{first}
+		for _, item := range rest {
+			items = append(items, strings.Replace(item, "objectpath ", "", 1))
+		}
+		return "([" + strings.Join(items, ", ") + "],)"
+	}
+	client.equal(registryChildren(), refArray(ref(firstBus, root), ref(bus, root)))
 	get := func(path, iface, name string) string {
 		return client.call(bus, path, propertiesInterface+".Get", iface, name)
 	}
-	children := func(path string) [][]string {
-		return references.FindAllStringSubmatch(client.call(bus, path, accessibleInterface+".GetChildren"), -1)
+	children := func(path string) string {
+		return client.call(bus, path, accessibleInterface+".GetChildren")
 	}
 	client.contains(get(root, accessibleInterface, "Name"), "'Weld isolated proof'")
 	client.contains(client.call(bus, root, accessibleInterface+".GetRole"), "uint32 75")
 	client.contains(get(root, applicationInterface, "ToolkitName"), "'Weld'")
-	client.contains(get(root, accessibleInterface, "Parent"), root)
-	client.contains(get(root, applicationInterface, "Id"), "<0>")
+	client.equal(get(root, accessibleInterface, "Parent"), "(<"+ref(registryBus, root)+">,)")
+	client.equal(get(root, applicationInterface, "Id"), "(<1>,)")
 	client.denied(bus, root, propertiesInterface+".Set", "AccessDenied", applicationInterface, "Id", "<99>")
-	groupRefs := children(root)
-	if len(groupRefs) != 1 || groupRefs[0][1] != bus {
-		t.Fatalf("bad application children: %v", groupRefs)
+	index := func(path string) string { return client.call(bus, path, accessibleInterface+".GetIndexInParent") }
+	client.equal(index(root), "(1,)")
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
 	}
-	group := groupRefs[0][2]
+	client.waitFor(registryChildren, refArray(ref(bus, root)))
+	client.equal(index(root), "(0,)")
+	client.equal(get(root, applicationInterface, "Id"), "(<1>,)")
+
+	node := string(nodeBase) + "/"
+	group := node + "67726f7570"
+	password, entry, check := node+"70617373776f7264", node+"656e747279", node+"636865636b"
+	toggle, button := node+"737769746368", node+"627574746f6e"
+	client.equal(children(root), refArray(ref(bus, group)))
 	client.contains(get(group, accessibleInterface, "ChildCount"), "<5>")
-	client.contains(get(group, accessibleInterface, "Parent"), root)
-	refs := children(group)
-	if len(refs) != 5 {
-		t.Fatalf("bad group children: %v", refs)
+	client.equal(get(group, accessibleInterface, "Parent"), "(<"+ref(bus, root)+">,)")
+	client.equal(children(group), refArray(ref(bus, password), ref(bus, entry), ref(bus, check), ref(bus, toggle), ref(bus, button)))
+	client.equal(client.call(bus, group, accessibleInterface+".GetChildAtIndex", "4"), "("+ref(bus, button)+",)")
+	client.equal(client.call(bus, group, accessibleInterface+".GetChildAtIndex", "5"), "("+ref("", "/org/a11y/atspi/null")+",)")
+	client.equal(index(button), "(4,)")
+	for _, path := range []string{root, group, password, entry, check, toggle, button} {
+		client.equal(client.call(bus, path, accessibleInterface+".GetApplication"), "("+ref(bus, root)+",)")
 	}
-	password, entry, check, toggle, button := refs[0][2], refs[1][2], refs[2][2], refs[3][2], refs[4][2]
-	client.contains(client.call(bus, group, accessibleInterface+".GetChildAtIndex", "4"), button)
-	client.contains(client.call(bus, button, accessibleInterface+".GetIndexInParent"), "(4,)")
-	client.contains(client.call(bus, button, accessibleInterface+".GetApplication"), root)
+	for _, path := range []string{check, toggle, button} {
+		client.equal(get(path, accessibleInterface, "Parent"), "(<"+ref(bus, group)+">,)")
+	}
 	client.contains(client.call(bus, password, accessibleInterface+".GetRole"), "uint32 40")
 	client.contains(client.call(bus, entry, accessibleInterface+".GetRole"), "uint32 79")
 	client.contains(client.call(bus, check, accessibleInterface+".GetRole"), "uint32 7")
@@ -99,19 +130,15 @@ func TestPrivateRegistry(t *testing.T) {
 	checkState(entry, visible|enabled|1<<11|1<<12, 0)
 	checkState(check, visible|enabled|checked, checkable)
 	checkState(toggle, visible|enabled, checkable)
-	for _, editor := range []struct{ path, label string }{{password, "Password label"}, {entry, "Entry label"}} {
-		client.contains(get(editor.path, accessibleInterface, "Name"), editor.label)
+	for _, editor := range []struct{ path, id, label string }{{password, "password", "Password label"}, {entry, "entry", "Entry label"}} {
+		client.equal(get(editor.path, accessibleInterface, "Name"), "(<'"+editor.label+"'>,)")
 		props := client.call(bus, editor.path, propertiesInterface+".GetAll", accessibleInterface)
-		keys := regexp.MustCompile(`'([^']+)': <`).FindAllStringSubmatch(props, -1)
-		allowed := map[string]bool{"version": true, "Name": true, "Description": true, "Parent": true, "ChildCount": true, "Locale": true, "AccessibleId": true, "HelpText": true}
-		if len(keys) != len(allowed) {
-			t.Fatalf("unexpected editor property count: %s", props)
-		}
-		for _, key := range keys {
-			if !allowed[key[1]] {
-				t.Fatalf("unexpected editor property: %s", key[1])
-			}
-		}
+		client.properties(props,
+			"'version': <uint32 1>", "'Name': <'"+editor.label+"'>", "'Description': <''>",
+			"'Parent': <"+ref(bus, group)+">", "'ChildCount': <0>", "'Locale': <''>",
+			"'AccessibleId': <'"+editor.id+"'>", "'HelpText': <''>",
+		)
+		client.properties(client.call(bus, editor.path, propertiesInterface+".GetAll", componentInterface), "'version': <uint32 1>")
 		wire := client.call(bus, editor.path, introspectInterface+".Introspect")
 		for _, unsupported := range []string{"org.a11y.atspi.Text", "org.a11y.atspi.EditableText", "org.a11y.atspi.Value", "Preedit"} {
 			if strings.Contains(wire, unsupported) {
@@ -157,17 +184,56 @@ func TestPrivateRegistry(t *testing.T) {
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for strings.Contains(registryChildren(), bus) {
-		// The registry processes disconnect asynchronously.
-		select {
-		case <-ctx.Done():
-			t.Fatal("registry did not remove the application")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	client.waitFor(registryChildren, emptyChildren)
+	t.Run("unresponsive registry", testPrivateUnresponsiveRegistry)
 	t.Run("startup and disconnect", testPrivateLifecycle)
 	if !t.Failed() {
 		t.Log("AT_SPI_PRIVATE_PROOF_PASS")
+	}
+}
+
+func testPrivateUnresponsiveRegistry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	address := os.Getenv("AT_SPI_BUS_ADDRESS")
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	defer close(release)
+	peer, transport, err := connect(ctx, address, func(conn *dbus.Conn) error {
+		return conn.ExportMethodTable(map[string]any{
+			"GetChildren": func() ([]reference, *dbus.Error) {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-release
+				return []reference{}, nil
+			},
+		}, rootPath, accessibleInterface)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = transport.Close()
+		_ = peer.Close()
+	}()
+
+	b := &Bridge{name: "Registry timeout proof"}
+	if err := b.connect(ctx, address); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	b.self = reference{b.conn.Names()[0], rootPath}
+	b.registry = reference{peer.Names()[0], rootPath}
+	b.ready.Store(true)
+	replyCtx, cancelReply := context.WithTimeout(ctx, 4*requestTimeout)
+	defer cancelReply()
+	client := proofClient{ctx: replyCtx, t: t}
+	client.equal(client.call(b.self.Bus, string(rootPath), accessibleInterface+".GetIndexInParent"), "(-1,)")
+	select {
+	case <-started:
+	default:
+		t.Fatal("index lookup did not reach the registry peer")
 	}
 }
 
@@ -268,6 +334,38 @@ func (c proofClient) denied(dest, path, method, reason string, args ...string) {
 	out, err := c.run(dest, path, method, args...)
 	if err == nil || !strings.Contains(out, reason) {
 		c.t.Fatalf("%s %s: wanted %s error, got %v: %s", path, method, reason, err, out)
+	}
+}
+
+func (c proofClient) waitFor(query func() string, want string) {
+	c.t.Helper()
+	for got := query(); got != want; got = query() {
+		// Registry removal is asynchronous.
+		select {
+		case <-c.ctx.Done():
+			c.equal(got, want)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (c proofClient) properties(out string, want ...string) {
+	c.t.Helper()
+	fields, started := strings.CutPrefix(out, "({")
+	fields, ended := strings.CutSuffix(fields, "},)")
+	if !started || !ended {
+		c.t.Fatalf("not a property dictionary: %s", out)
+	}
+	// The expected scalar/tuple values contain no variant delimiters.
+	// Compare every field including its value, independent of dict order.
+	got := strings.Split(fields, ">, ")
+	for i := range len(got) - 1 {
+		got[i] += ">"
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		c.t.Fatalf("unexpected editor properties: got %q, want %q", got, want)
 	}
 }
 
