@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/metalgrid/weld/internal/icons"
@@ -48,7 +49,13 @@ type demo struct {
 	paintCommands           []ui.PaintCommand
 }
 
+func init() {
+	// SDL needs the startup thread from video initialization through shutdown.
+	runtime.LockOSThread()
+}
+
 func main() {
+	defer runtime.UnlockOSThread()
 	smoke := flag.Bool("smoke-test", false, "run the integration smoke test")
 	themeName := flag.String("theme", "light", "initial theme: light or dark")
 	screenshotPath := flag.String("screenshot", "", "write a PNG screenshot to this path")
@@ -133,10 +140,11 @@ func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width,
 	}
 	if screenshotPath != "" {
 		time.Sleep(2 * time.Second)
-		if err := d.frame(); err != nil {
+		frame, err := d.drawFrame(true)
+		if err != nil {
 			return err
 		}
-		if err := d.platform.Screenshot(screenshotPath); err != nil {
+		if err := frame.WriteScreenshot(screenshotPath); err != nil {
 			return fmt.Errorf("demo: screenshot: %w", err)
 		}
 		return nil
@@ -362,39 +370,39 @@ func (d *demo) runEventLoop(smoke bool) error {
 }
 
 func (d *demo) frame() error {
+	_, err := d.drawFrame(false)
+	return err
+}
+
+func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 	if d.themeErr != nil {
-		return fmt.Errorf("demo: set theme: %w", d.themeErr)
+		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
 	size, err := d.platform.WindowSize()
 	if err != nil {
-		return fmt.Errorf("demo: window size: %w", err)
+		return sdl3.FrameResult{}, fmt.Errorf("demo: window size: %w", err)
 	}
 	if size.Width <= 0 || size.Height <= 0 {
-		return nil
+		return sdl3.FrameResult{}, nil
 	}
 	d.viewport = size
 	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText})
 	constraints := ui.Constraints{Min: size, Max: size}
 	if _, err := d.content.Layout(layoutContext, constraints); err != nil {
-		return fmt.Errorf("demo: layout: %w", err)
+		return sdl3.FrameResult{}, fmt.Errorf("demo: layout: %w", err)
 	}
 	clearColor := ui.Color{R: 24, G: 28, B: 36, A: 255}
 	if d.themeState.Theme() != nil {
 		clearColor = d.themeState.Theme().Palette.BackgroundColor
 	}
-	if err := d.platform.Clear(clearColor.R, clearColor.G, clearColor.B, clearColor.A); err != nil {
-		return fmt.Errorf("demo: clear: %w", err)
-	}
 	paintContext := ui.NewPaintContext(ui.Point{})
 	d.content.Paint(paintContext)
 	d.paintCommands = paintContext.Commands()
-	if err := d.platform.Render(d.paintCommands); err != nil {
-		return fmt.Errorf("demo: render: %w", err)
+	result, err := d.platform.DrawFrame(clearColor, d.paintCommands, capture)
+	if err != nil {
+		return sdl3.FrameResult{}, fmt.Errorf("demo: draw frame: %w", err)
 	}
-	if err := d.platform.Present(); err != nil {
-		return fmt.Errorf("demo: present: %w", err)
-	}
-	return nil
+	return result, nil
 }
 
 func (d *demo) route(event ui.Event) error {

@@ -13,19 +13,27 @@ import (
 
 // Screenshot writes the current renderer contents to a PNG file.
 func (p *Platform) Screenshot(path string) error {
+	img, err := p.captureScreenshot()
+	if err != nil {
+		return err
+	}
+	return FrameResult{Screenshot: img}.WriteScreenshot(path)
+}
+
+func (p *Platform) captureScreenshot() (*image.RGBA, error) {
 	size, err := p.WindowSize()
 	if err != nil {
-		return fmt.Errorf("sdl3: screenshot window size: %w", err)
+		return nil, fmt.Errorf("sdl3: screenshot window size: %w", err)
 	}
 	rect := sdl.Rect{X: 0, Y: 0, W: int32(size.Width), H: int32(size.Height)}
 	surface := sdl.RenderReadPixels(p.renderer, &rect)
 	if surface == nil {
-		return fmt.Errorf("sdl3: read pixels: %w", errors.New(sdl.GetError()))
+		return nil, fmt.Errorf("sdl3: read pixels: %w", errors.New(sdl.GetError()))
 	}
 	defer sdl.DestroySurface(surface)
 	converted := sdl.ConvertSurface(surface, sdl.PixelFormatRGBA32)
 	if converted == nil {
-		return fmt.Errorf("sdl3: convert pixels: %w", errors.New(sdl.GetError()))
+		return nil, fmt.Errorf("sdl3: convert pixels: %w", errors.New(sdl.GetError()))
 	}
 	if converted != surface {
 		defer sdl.DestroySurface(converted)
@@ -39,11 +47,19 @@ func (p *Platform) Screenshot(path string) error {
 		copy(img.Pix[y*img.Stride:y*img.Stride+width*4], pixels[start:start+width*4])
 	}
 
+	return img, nil
+}
+
+// WriteScreenshot encodes the captured pixels as a PNG without calling SDL.
+func (f FrameResult) WriteScreenshot(path string) error {
+	if f.Screenshot == nil {
+		return errors.New("sdl3: no screenshot captured")
+	}
 	file, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("sdl3: create screenshot: %w", err)
 	}
-	if err := png.Encode(file, img); err != nil {
+	if err := png.Encode(file, f.Screenshot); err != nil {
 		_ = file.Close()
 		return fmt.Errorf("sdl3: encode screenshot: %w", err)
 	}
