@@ -174,6 +174,10 @@ var _ = Describe("Prism native routing", func() {
 		click("editor")
 		n.text(p, ui.Event{Type: ui.EventTextInput, Text: " ✓"})
 		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1})
+		box := g.editors["editor"].box
+		const invalidLegacy = "font-size: bogus;"
+		box.SetInlineStyle(invalidLegacy)
+		present()
 		key("F6")
 		present()
 		Expect(n.drawn).To(ContainElement(HaveField("Text", "Focused input ✓候")))
@@ -190,7 +194,14 @@ var _ = Describe("Prism native routing", func() {
 		Expect(g.focus).To(Equal(ui.ID("editor")))
 		Expect(g.checks[1].Checked()).To(BeTrue())
 		Expect(g.slider.Value()).To(Equal(float32(73)))
-		Expect(n.drawn).To(ContainElement(And(HaveField("Text", "Focused input ✓候"), HaveField("FontSize", float32(19)))))
+		Expect(n.drawn).To(ContainElement(And(
+			HaveField("Text", "Focused input ✓候"), HaveField("FontSize", float32(19)),
+			HaveField("Color", ui.Color{R: 255, A: 255}),
+		)))
+		Expect(g.editors["editor"].box).To(BeIdenticalTo(box))
+		Expect(box.InlineStyle()).To(Equal(invalidLegacy))
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
 		Expect(g.editors["editor"].text.Text()).To(Equal("Focused input ✓"))
 
 		n.focused = false

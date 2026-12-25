@@ -28,9 +28,8 @@ type hit struct {
 }
 
 type editor struct {
-	text  *widget.TextState
-	box   *widget.InputBox
-	style widget.Style
+	text *widget.TextState
+	box  *widget.InputBox
 }
 
 type gallery struct {
