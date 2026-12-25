@@ -1,6 +1,9 @@
 package widget
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -67,6 +70,38 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second.filtered).To(Equal([]int{0, 2}))
 	})
+
+	ginkgo.DescribeTable("bounds its independent search measurement without truncating the filter query", func(open bool) {
+		suffix := strings.Repeat("q", 256)
+		query := "x" + suffix
+		state := NewDropdownState()
+		state.SetOpen(open)
+		state.SetSearchText(query)
+		style := DefaultStyle()
+		dropdown := NewDropdown("bounded-search", []string{suffix}, state, style, nil, true)
+		// Use a different font size to isolate the parent's measurement from
+		// the nested InputBox, whose display window is integrated separately.
+		dropdown.input.defaultStyle.FontSize++
+		var measured []string
+		context := &ui.LayoutContext{Measure: func(text, _ string, fontSize float32) (ui.Size, error) {
+			if fontSize == style.FontSize {
+				if len(text) > 256 {
+					return ui.Size{}, fmt.Errorf("text exceeds 256 bytes: %d", len(text))
+				}
+				measured = append(measured, text)
+			}
+			return ui.Size{Width: float32(len(text)), Height: 16}, nil
+		}}
+		_, err := dropdown.Layout(context, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(measured).To(Equal([]string{suffix, suffix})) // Option, then search.
+		Expect(state.SearchText()).To(Equal(query))
+		Expect(dropdown.filtered).To(BeEmpty()) // The visible suffix alone would match.
+		Expect(dropdown.inputRect.Height > 0).To(Equal(open))
+	},
+		ginkgo.Entry("while closed", false),
+		ginkgo.Entry("while open", true),
+	)
 
 	ginkgo.It("handles empty options without selecting or panicking", func() {
 		for _, searchable := range []bool{false, true} {
