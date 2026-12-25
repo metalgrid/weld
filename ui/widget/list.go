@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -42,6 +43,7 @@ type List struct {
 	items          []string
 	state          *ListState
 	style          Style
+	rowColors      partColors
 	onSelect       func(int)
 	width          float32
 	height         float32
@@ -126,8 +128,11 @@ func (l *List) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		return ui.Size{}, errors.New("widget: list state is required")
 	}
 	previousStyle := l.style
+	var binding presentation.Binding
 	if resolved == nil {
-		if err := l.resolveStyle(context, l, &l.style); err != nil {
+		var err error
+		binding, err = l.resolveStyleWithParts(context, l, &l.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := l.style.validate(); err != nil {
@@ -168,6 +173,7 @@ func (l *List) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 			Height: l.rowOffsets[i+1] - l.rowOffsets[i],
 		}
 	}
+	l.rowColors = newPartColors(binding, "row")
 	return l.style.outerSize(viewport).Constrain(constraints), nil
 }
 
@@ -181,14 +187,12 @@ func (l *List) Paint(context *ui.PaintContext) {
 		item := l.items[i]
 		rect := l.rowRects[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
-		if l.state.Selected() == i {
-			l.style.paintRect(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, l.style.SelectionColor)
-		}
+		l.rowColors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, l.style, l.state.Selected() == i)
 		textContext := rowContext.Child(ui.Point{Y: l.style.Padding})
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: l.textSizes[i].Width, Height: l.textSizes[i].Height},
-			Color:    l.style.TextColor,
+			Color:    l.rowColors.textColor(l.style.TextColor),
 			Text:     item,
 			FontPath: l.style.FontPath,
 			FontSize: l.style.FontSize,

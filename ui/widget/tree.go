@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -77,6 +78,7 @@ type Tree struct {
 	root           *TreeNode
 	state          *TreeState
 	style          Style
+	rowColors      partColors
 	onSelect       func(ui.ID)
 	width          float32
 	height         float32
@@ -178,8 +180,11 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		return ui.Size{}, errors.New("widget: tree state is required")
 	}
 	previousStyle := t.style
+	var binding presentation.Binding
 	if resolved == nil {
-		if err := t.resolveStyle(context, t, &t.style); err != nil {
+		var err error
+		binding, err = t.resolveStyleWithParts(context, t, &t.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := t.style.validate(); err != nil {
@@ -235,6 +240,7 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 			Height: t.rowOffsets[i+1] - t.rowOffsets[i],
 		}
 	}
+	t.rowColors = newPartColors(binding, "row")
 	return t.style.outerSize(viewport).Constrain(constraints), nil
 }
 
@@ -248,9 +254,7 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 		row := t.rows[i]
 		rect := t.rowRects[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
-		if t.state.Selected() == row.node.ID {
-			t.style.paintRect(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style.SelectionColor)
-		}
+		t.rowColors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style, t.state.Selected() == row.node.ID)
 		indent := float32(row.depth) * 16
 		if len(row.node.Children) > 0 {
 			disclosureContext := rowContext.Child(ui.Point{Y: t.style.Padding})
@@ -266,7 +270,7 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
-			Color:    t.style.TextColor,
+			Color:    t.rowColors.textColor(t.style.TextColor),
 			Text:     row.node.Label,
 			FontPath: t.style.FontPath,
 			FontSize: t.style.FontSize,

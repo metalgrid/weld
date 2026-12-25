@@ -14,7 +14,7 @@ const MaxSparseHosts = 4096
 const (
 	maxSparseParts      = 64 // Per host.
 	maxSparseTotalParts = 32 << 10
-	maxSparseNameBytes  = 4 << 20  // Across host identities and supported parts.
+	maxSparseNameBytes  = 4 << 20  // Across host identities and charged parts.
 	maxSparseSelectors  = 16 << 10 // Across base and both variants.
 	maxSparseMatchWork  = 32 << 20
 )
@@ -53,12 +53,15 @@ func (s State) apply(subject Subject) Subject {
 
 // SparseHost is a presentation host's identity and capabilities. Subject must
 // not specify a part, root or interaction state. Every subset of Allowed is
-// permitted, including zero. Parts lists the supported nonempty part names.
-// Host indices are positions in the input slice, not deduplicated identities.
+// permitted, including zero. Parts lists the fixed part names. OptionalParts
+// adds names that only consume the subject and aggregate name budgets when a
+// nonempty rule can match the part in some allowed state. All part names must
+// be distinct and nonempty. Host indices are positions in the input slice.
 type SparseHost struct {
-	Subject Subject
-	Allowed State
-	Parts   []string
+	Subject       Subject
+	Allowed       State
+	Parts         []string
+	OptionalParts []string
 }
 
 // SparsePlan holds an immutable lookup and the two compiled palettes. Its
@@ -84,9 +87,10 @@ type sparseFamily struct {
 }
 
 // Lookup returns the registry index for a host (part == "") or its named part.
-// A legal part with no possible CSS match in either palette returns (-1, true):
-// it has no CSS overrides, not an alias for the host. An invalid host index,
-// state or part returns (-1, false). The lookup does not allocate.
+// A fixed part with no possible CSS match in either palette returns (-1, true):
+// it has no CSS overrides, not an alias for the host. An untargeted optional
+// part or an invalid host index, state or part returns (-1, false).
+// The lookup does not allocate.
 func (p *SparsePlan) Lookup(host int, state State, part string) (int, bool) {
 	if host < 0 || host >= len(p.hosts) {
 		return -1, false
@@ -138,7 +142,12 @@ func CompileSparse(hosts []SparseHost, base, light, dark []Source) (*SparsePlan,
 		return nil, sparseLimitError{fmt.Errorf("css: sparse host limit exceeded (%d)", MaxSparseHosts)}
 	}
 	planner := sparsePlanner{remaining: maxSparseMatchWork, slots: 1}
-	if err := planner.readSelectors(base, light, dark); err != nil {
+	if err := visitThemeSelectors(base, light, dark, true, func(sel selector) error {
+		planner.selectors = append(planner.selectors, sel)
+		planner.selectorParts += int64(len(sel.part))
+		planner.selectorClasses += int64(len(sel.classes))
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	plan := &SparsePlan{hosts: make([]sparseBinding, len(hosts))}
@@ -165,6 +174,8 @@ type sparsePlanner struct {
 	selectorClasses int64
 	remaining       int64
 	names, parts    int
+	capabilityBytes int
+	optionalBytes   int
 	slots           int
 	families        []*sparseSeed
 }
@@ -176,7 +187,9 @@ type sparseSeed struct {
 	family   *sparseFamily
 }
 
-func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
+// visitThemeSelectors walks compiled selectors with declarations. Empty rules
+// still validate their selector syntax and count toward the sparse limit.
+func visitThemeSelectors(base, light, dark []Source, sparseLimits bool, visit func(selector) error) error {
 	// Apply the dense source count and text caps before parsing. These are
 	// shared limits, so errors from those checks do not allow a dense retry.
 	// Dense reload compiles base with light first. Use the source's role,
@@ -195,7 +208,7 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 			return fmt.Errorf("css: reload %s: css: cascade source count limit exceeded (%d)", group.palette, MaxSources)
 		}
 		for _, source := range group.sources {
-			if len(source.Name) > maxSubjectNameBytes {
+			if sparseLimits && len(source.Name) > maxSubjectNameBytes {
 				return sparseLimitError{errors.New("css: sparse source name size limit exceeded")}
 			}
 			if limit := min(MaxSourceBytes, maxCascadeSourceBytes-total); len(source.Text) > limit {
@@ -220,7 +233,7 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 			}
 			for _, rule := range sheet.rules {
 				count += len(rule.selectors)
-				if count > maxSparseSelectors {
+				if sparseLimits && count > maxSparseSelectors {
 					return sparseLimitError{source.diagnostic(rule.Span(), "sparse selector count limit exceeded")}
 				}
 				for _, tokens := range rule.selectors {
@@ -228,17 +241,80 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 					if err != nil {
 						return fmt.Errorf("css: reload %s: %w", group.palette, source.locate(err, nil))
 					}
-					// Empty rules have no cascade or validation scope to preserve.
 					if len(rule.declarations) != 0 {
-						p.selectors = append(p.selectors, sel)
-						p.selectorParts += int64(len(sel.part))
-						p.selectorClasses += int64(len(sel.classes))
+						if err := visit(sel); err != nil {
+							return fmt.Errorf("css: reload %s: %w", group.palette, source.diagnostic(tokens.Span(), err.Error()))
+						}
 					}
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// DenseFallbackParts returns just the optional names that must be registered
+// by a dense retry. First check that the fixed registry fits; after this call,
+// check the expanded registry, then compile both palettes from the same bytes.
+// This pass does not enforce the sparse selector count or publish styles.
+func DenseFallbackParts(hosts []SparseHost, base, light, dark []Source) ([][]string, error) {
+	if len(hosts) >= MaxSubjects {
+		return nil, fmt.Errorf("css: dense fallback host limit exceeded (%d)", MaxSubjects-1)
+	}
+	p := sparsePlanner{remaining: maxSparseMatchWork}
+	type candidate struct {
+		index, identityBytes, classBytes int
+		subject                          Subject
+	}
+	byPart := make(map[string][]candidate)
+	for i, host := range hosts {
+		_, classBytes, err := p.validate(host)
+		if err != nil {
+			return nil, fmt.Errorf("css: dense fallback host %d: %w", i, err)
+		}
+		subject := host.Allowed.apply(host.Subject)
+		identityBytes := len(subject.Type) + len(subject.ID) + classBytes
+		for _, part := range host.OptionalParts {
+			subject.Part = part
+			byPart[part] = append(byPart[part], candidate{i, identityBytes, classBytes, subject})
+		}
+	}
+	out := make([][]string, len(hosts))
+	err := visitThemeSelectors(base, light, dark, false, func(sel selector) error {
+		candidates := byPart[sel.part]
+		if len(candidates) == 0 {
+			return nil
+		}
+		pending := candidates[:0]
+		for _, target := range candidates {
+			subject := target.subject
+			// The bucket lookup already matched the name. Reuse the selector's
+			// string so match does not compare the name bytes for each host.
+			subject.Part = sel.part
+			cost := 1 + len(subject.Type) + len(subject.ID) +
+				len(sel.classes)*(1+len(subject.Classes)+target.classBytes)
+			if int64(cost) > p.remaining {
+				return errors.New("css: optional part matching work limit exceeded")
+			}
+			p.remaining -= int64(cost)
+			if !sel.match(subject, nil) {
+				pending = append(pending, target)
+				continue
+			}
+			part := target.subject.Part
+			if err := p.chargeOptionalPart(target.identityBytes, part); err != nil {
+				return fmt.Errorf("host %d: %w", target.index, err)
+			}
+			out[target.index] = append(out[target.index], part)
+		}
+		// Once a part is active, later selectors cannot increase its cost.
+		byPart[sel.part] = pending
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (p *sparsePlanner) bind(plan *SparsePlan, hosts []SparseHost) error {
@@ -306,10 +382,37 @@ func (p *sparsePlanner) bind(plan *SparsePlan, hosts []SparseHost) error {
 			p.families = append(p.families, seed)
 			bySignature[string(membership)] = seed
 		}
-		for part := range legal {
-			legal[part] = seed.parts[part]
+		for part, kind := range legal {
+			offset := seed.parts[part]
+			if kind == optionalPart {
+				if offset == 0 {
+					delete(legal, part)
+					continue
+				}
+				if err := p.chargeOptionalPart(len(identity.Type)+len(identity.ID)+classBytes, part); err != nil {
+					return fmt.Errorf("css: sparse host %d: %w", i, err)
+				}
+			}
+			legal[part] = offset
 		}
 		plan.hosts[i] = sparseBinding{family: seed.family, parts: legal, allowed: host.Allowed}
+	}
+	return p.checkOptionalNameBudget()
+}
+
+const optionalPart = -1 // A legal optional name not yet assigned a family offset.
+
+func (p *sparsePlanner) chargeOptionalPart(identityBytes int, part string) error {
+	if len(part) > maxSubjectNameBytes-identityBytes {
+		return errors.New("part name size limit exceeded")
+	}
+	p.optionalBytes += len(part)
+	return p.checkOptionalNameBudget()
+}
+
+func (p *sparsePlanner) checkOptionalNameBudget() error {
+	if p.optionalBytes > maxSparseNameBytes-p.names {
+		return errors.New("css: aggregate host name size limit exceeded")
 	}
 	return nil
 }
@@ -340,30 +443,46 @@ func (p *sparsePlanner) validate(host SparseHost) (map[string]int, int, error) {
 	if identityBytes > maxSubjectNameBytes {
 		return nil, 0, errors.New("host name size limit exceeded")
 	}
-	if len(host.Parts) > maxSparseParts || len(host.Parts) > maxSparseTotalParts-p.parts {
+	partLimit := min(maxSparseParts, maxSparseTotalParts-p.parts)
+	if len(host.Parts) > partLimit || len(host.OptionalParts) > partLimit-len(host.Parts) {
 		return nil, 0, sparseLimitError{errors.New("supported part count limit exceeded")}
 	}
-	p.parts += len(host.Parts)
+	partCount := len(host.Parts) + len(host.OptionalParts)
+	p.parts += partCount
 	p.names += identityBytes
 	var legal map[string]int
-	if len(host.Parts) != 0 {
-		legal = make(map[string]int, len(host.Parts))
+	if partCount != 0 {
+		legal = make(map[string]int, partCount)
 	}
-	for _, part := range host.Parts {
-		if len(part) > maxSubjectNameBytes-identityBytes {
-			return nil, 0, errors.New("part name size limit exceeded")
+	for kind, parts := range [...][]string{host.Parts, host.OptionalParts} {
+		for _, part := range parts {
+			if kind == 0 {
+				if len(part) > maxSubjectNameBytes-identityBytes {
+					return nil, 0, errors.New("part name size limit exceeded")
+				}
+				p.names += len(part)
+				if p.names > maxSparseNameBytes {
+					return nil, 0, sparseLimitError{errors.New("aggregate host name size limit exceeded")}
+				}
+			} else {
+				// Bound the capability catalog independently of the active names.
+				if len(part) > maxSubjectNameBytes || len(part) > maxSparseNameBytes-p.capabilityBytes {
+					return nil, 0, errors.New("optional part name size limit exceeded")
+				}
+				p.capabilityBytes += len(part)
+			}
+			if part == "" || strings.ContainsRune(part, 0) {
+				return nil, 0, errors.New("invalid part name")
+			}
+			if _, found := legal[part]; found {
+				return nil, 0, errors.New("duplicate supported part")
+			}
+			offset := 0
+			if kind != 0 {
+				offset = optionalPart
+			}
+			legal[strings.Clone(part)] = offset
 		}
-		p.names += len(part)
-		if p.names > maxSparseNameBytes {
-			return nil, 0, sparseLimitError{errors.New("aggregate host name size limit exceeded")}
-		}
-		if part == "" || strings.ContainsRune(part, 0) {
-			return nil, 0, errors.New("invalid part name")
-		}
-		if _, found := legal[part]; found {
-			return nil, 0, errors.New("duplicate supported part")
-		}
-		legal[strings.Clone(part)] = 0
 	}
 	if p.names > maxSparseNameBytes {
 		return nil, 0, sparseLimitError{errors.New("aggregate host name size limit exceeded")}

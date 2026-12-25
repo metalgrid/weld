@@ -143,12 +143,16 @@ func (s Style) shadowForPaint(radius float32) ui.Shadow {
 	return shadow
 }
 
-// paintRect emits the background primitives shared by surfaces and direct
-// rectangle paint paths. Nine-slice images take precedence over gradients.
-func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
+func (s Style) paintRectShadow(context *ui.PaintContext, rect ui.Rect) {
 	if s.Shadow != nil {
 		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: s.shadowForPaint(s.BorderRadius)})
 	}
+}
+
+// paintRect emits the background primitives shared by surfaces and direct
+// rectangle paint paths. Nine-slice images take precedence over gradients.
+func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
+	s.paintRectShadow(context, rect)
 	if s.hasBackgroundImage() {
 		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: new(*s.Background)})
 		return

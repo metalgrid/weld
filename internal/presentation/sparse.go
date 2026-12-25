@@ -25,8 +25,9 @@ type sparseCatalog struct {
 
 // NewSparseSubjectsWithValidator fixes the identities for sparse compilation.
 // Each host must omit decorations and list every nonzero subset of its allowed
-// state flags, in any order. Zero is implicit. Additional named parts are legal
-// even if no selector targets them. Validator and publication guarantees are
+// state flags, in any order. Zero is implicit. Fixed parts count toward the
+// name budget even if no selector targets them. Optional parts count only
+// when a rule can match. Validator and publication guarantees are
 // the same as for NewSubjectsWithValidator; use Frame.HostStates to enumerate
 // the states that need validation for each key.
 func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate func(Frame) error) (*Bindings, error) {
@@ -41,7 +42,7 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 	// use the caller's key, type and ID strings, and are not retained.
 	allowed := make([]State, len(specs))
 	keys := make(map[string]struct{}, len(specs))
-	var nameBytes, totalParts int
+	var nameBytes, optionalBytes, totalParts int
 	for i, spec := range specs {
 		if spec.Key == "" {
 			return nil, errors.New("presentation: empty key")
@@ -61,10 +62,11 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 			return nil, err
 		}
 		allowed[i] = mask
-		if len(spec.Parts) > maxSparseParts || len(spec.Parts) > maxSparseTotalParts-totalParts {
+		partLimit := min(maxSparseParts, maxSparseTotalParts-totalParts)
+		if len(spec.Parts) > partLimit || len(spec.OptionalParts) > partLimit-len(spec.Parts) {
 			return nil, fmt.Errorf("presentation: sparse part count limit exceeded for key %q", spec.Key)
 		}
-		totalParts += len(spec.Parts)
+		totalParts += len(spec.Parts) + len(spec.OptionalParts)
 		if err := spec.checkNameSizes(); err != nil {
 			return nil, err
 		}
@@ -83,6 +85,18 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 				return nil, fmt.Errorf("presentation: duplicate or reserved part %q for key %q", part, spec.Key)
 			}
 			nameBytes += len(part)
+		}
+		for j, part := range spec.OptionalParts {
+			if len(part) > maxSubjectNameBytes || len(part) > maxSparseNameBytes-optionalBytes {
+				return nil, fmt.Errorf("presentation: sparse optional part name size limit exceeded for key %q", spec.Key)
+			}
+			if part == "" || strings.ContainsRune(part, 0) {
+				return nil, fmt.Errorf("presentation: invalid part name for key %q", spec.Key)
+			}
+			if slices.Contains(partNames[:], part) || slices.Contains(spec.Parts, part) || slices.Contains(spec.OptionalParts[:j], part) {
+				return nil, fmt.Errorf("presentation: duplicate or reserved part %q for key %q", part, spec.Key)
+			}
+			optionalBytes += len(part)
 		}
 		if nameBytes > maxSparseNameBytes {
 			return nil, fmt.Errorf("presentation: sparse aggregate host name size limit exceeded (%d bytes)", maxSparseNameBytes)
@@ -109,7 +123,7 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 		c.indices[strings.Clone(spec.Key)] = i
 		c.hosts[i] = css.SparseHost{
 			Subject: css.Subject{Type: strings.Clone(spec.Type), ID: strings.Clone(spec.ID), Classes: cloneNames(spec.Classes)},
-			Allowed: allowed[i].cssState(), Parts: cloneNames(spec.Parts),
+			Allowed: allowed[i].cssState(), Parts: cloneNames(spec.Parts), OptionalParts: cloneNames(spec.OptionalParts),
 		}
 	}
 	return &Bindings{sparse: c, initial: initial, validate: validate}, nil
@@ -174,10 +188,27 @@ func (c *sparseCatalog) prepare(base, light, dark []css.Source) (*palettes, erro
 
 func (c *sparseCatalog) prepareDense(base, light, dark []css.Source) (*palettes, error) {
 	count := 1 // Root.
+	hasOptional := false
 	for _, host := range c.hosts {
 		count += (1 + len(host.Parts)) * (1 << bits.OnesCount8(uint8(host.Allowed)))
 		if count > css.MaxSubjects {
 			return nil, subjectLimitError()
+		}
+		hasOptional = hasOptional || len(host.OptionalParts) != 0
+	}
+
+	var activeParts [][]string
+	if hasOptional {
+		var err error
+		activeParts, err = css.DenseFallbackParts(c.hosts, base, light, dark)
+		if err != nil {
+			return nil, err
+		}
+		for i, parts := range activeParts {
+			count += len(parts) * (1 << bits.OnesCount8(uint8(c.hosts[i].Allowed)))
+			if count > css.MaxSubjects {
+				return nil, subjectLimitError()
+			}
 		}
 	}
 
@@ -191,8 +222,12 @@ func (c *sparseCatalog) prepareDense(base, light, dark []css.Source) (*palettes,
 				states = append(states, state)
 			}
 		}
+		parts := host.Parts
+		if hasOptional && len(activeParts[i]) != 0 {
+			parts = slices.Concat(parts, activeParts[i])
+		}
 		specs[i] = SubjectSpec{Key: key, Type: host.Subject.Type, ID: host.Subject.ID, Classes: host.Subject.Classes,
-			States: states, Parts: host.Parts, OmitDecorations: true}
+			States: states, Parts: parts, OmitDecorations: true}
 	}
 	registry, catalog, err := registerDense(specs, count)
 	if err != nil {

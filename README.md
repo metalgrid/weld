@@ -120,14 +120,19 @@ compiled CSS, but each widget's own defaults still apply and are validated for
 both palettes.
 
 The 4,096-widget limit is a ceiling, not a guarantee. CSS that distinguishes
-many IDs, states, or Switch parts can exhaust the 1,023 compiled entries
-available after reserving one for `:root`. The sparse planner also bounds
-selector count (16,384 across the three files) and matching work. Registration
-allows at most 64 classes per widget, 4 KiB of type, ID, class and part names per
-subject, and 4 MiB of those names across the theme. Each CSS file is limited to
-256 KiB; the CSS compiler also enforces parsing and cascade work limits. When
-only a sparse planning limit is exceeded, a dense retry is possible if all
-host/state/part entries fit the same registry budget.
+many IDs, states, or named parts can exhaust the 1,023 compiled entries
+available after reserving one for `:root`. Collection parts are shared by all
+items in the widget, so the number of rows, cells, or tabs does not affect the
+budget. A collection part counts toward the name and registry budgets only if
+an applicable rule with declarations targets it in either palette. Switch
+parts still count toward the name and dense-registry limits even when unused.
+The sparse planner also bounds selector count (16,384 across the three
+files) and matching work. Registration allows at most 64 classes per widget,
+4 KiB of type, ID, class and part names per subject, and 4 MiB of those names
+across the theme. Each CSS file is limited to 256 KiB; the CSS compiler also
+enforces parsing and cascade work limits. When only a sparse planning limit
+is exceeded, a dense retry is possible if all host/state/part entries fit the
+same registry budget.
 
 All supported widgets use `margin` and uniform effective `padding` (including
 side longhands). The table lists the other CSS fields each control uses; lengths
@@ -149,13 +154,31 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 
 Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
 selectors. Checkbox, Radio, and Switch also support `:checked` in combination
-with these states. There are no row, cell, or tab selectors, child or descendant
-selectors, or automatic reflow. Custom properties can be defined at `:root` and
+with these states. There are no selectors for individual rows, cells, or tabs,
+child or descendant selectors, or automatic reflow. Custom properties can be defined at `:root` and
 used with `var()`. Fields the compiler accepts but the widget does not consume
 have no effect. For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. CSS does not set font
 paths or images; those still come from constructor styles. Layout can still
 fail, for example if text measurement makes a Switch track too tall.
+
+List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
+exposes `::part(header)` for column headings and `::part(cell)` for body cells.
+For example, `list#results:focus::part(row) { color: #123; }` changes the
+text of every visible row when the List has focus. Put interaction states on
+the host, before `::part(...)`. Parts share the host's hover, focus, active,
+and disabled states; there is no per-item state or `:selected` selector.
+
+These parts use only `color` for text and `background-color` for fill. An
+omitted property leaves existing paint unchanged, including selection fills.
+A declared fill applies to selected and unselected items alike and replaces
+any gradient or image on the item fill. `background-color: transparent`
+reveals the host background rather than restoring the usual selection fill.
+It does not remove a shadow already painted for selection. Tree disclosure
+marks and Tabs panel styles are unchanged. Table fills cover existing cells,
+including empty ones, but not missing cells in ragged rows. Part colors are
+captured during ordinary layout and do not change geometry, hit testing, or
+text clipping.
 
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
 ordinary layout. A Dropdown's owned search field uses the dropdown's resolved

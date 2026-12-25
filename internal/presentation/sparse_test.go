@@ -31,6 +31,10 @@ var _ = Describe("Sparse presentation bindings", func() {
 			{func(s *SubjectSpec) { s.Parts = []string{"track", "track"} }, "duplicate"},
 			{func(s *SubjectSpec) { s.Parts = []string{""} }, "invalid part name"},
 			{func(s *SubjectSpec) { s.Parts = make([]string, maxSparseParts+1) }, "part count limit"},
+			{func(s *SubjectSpec) { s.OptionalParts = []string{"fill"} }, "reserved part"},
+			{func(s *SubjectSpec) { s.Parts, s.OptionalParts = []string{"row"}, []string{"row"} }, "duplicate"},
+			{func(s *SubjectSpec) { s.OptionalParts = []string{strings.Repeat("p", maxSubjectNameBytes+1)} }, "optional part name size limit"},
+			{func(s *SubjectSpec) { s.Parts, s.OptionalParts = []string{"fixed"}, make([]string, maxSparseParts) }, "part count limit"},
 			{func(s *SubjectSpec) { s.Classes = make([]string, maxSubjectClasses+1) }, "class or name size limit"},
 			{func(s *SubjectSpec) { s.Classes = []string{"bad\x00class"} }, "invalid class name"},
 			{func(s *SubjectSpec) { s.Parts = []string{strings.Repeat("p", 4096)} }, "class or name size limit"},
@@ -59,6 +63,31 @@ var _ = Describe("Sparse presentation bindings", func() {
 		}
 		_, err = NewSparseSubjectsWithValidator(specs, css.ThemeLight, nil)
 		Expect(err).To(MatchError(ContainSubstring("aggregate host name size limit")))
+	})
+
+	It("registers optional parts only when targeted and owns the capabilities across reloads", func() {
+		specs := []SubjectSpec{{Key: "key", Type: "list", Parts: []string{"fixed"}, OptionalParts: []string{"row"}, OmitDecorations: true}}
+		_, err := NewSubjects(specs, css.ThemeLight)
+		Expect(err).To(MatchError(ContainSubstring("optional parts require sparse registration")))
+		bindings, err := NewSparseSubjectsWithValidator(specs, css.ThemeLight, nil)
+		Expect(err).NotTo(HaveOccurred())
+		specs[0].OptionalParts[0] = "changed"
+		row := `list::part(row) { color: #123; }`
+		for _, prefix := range []string{"", sparseSelectorOverflow()} {
+			Expect(bindings.Reload(sparseSource(prefix), nil, nil)).To(Succeed())
+			frame, _ := bindings.Snapshot()
+			binding, _ := frame.Lookup("key", 0)
+			_, ok := binding.PartSlots("row")
+			Expect(ok).To(BeFalse())
+			_, ok = binding.PartSlots("fixed")
+			Expect(ok).To(BeTrue())
+			Expect(bindings.Reload(sparseSource(prefix+row), nil, nil)).To(Succeed())
+			frame, _ = bindings.Snapshot()
+			binding, _ = frame.Lookup("key", 0)
+			slots, ok := binding.PartSlots("row")
+			Expect(ok).To(BeTrue())
+			Expect(slots.RGBA("color").R).To(Equal(uint8(0x11)))
+		}
 	})
 
 	It("keeps exact sparse capabilities and exposes all registered states for legacy dense bindings", func() {

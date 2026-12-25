@@ -1,0 +1,59 @@
+package widget
+
+import (
+	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/ui"
+)
+
+// partColors retains only paint overrides, including the presence of explicit
+// transparent values. A zero value keeps the widget's normal paint.
+type partColors struct {
+	text, fill       ui.Color
+	hasText, hasFill bool
+}
+
+func newPartColors(binding presentation.Binding, name string) partColors {
+	slots, _ := binding.PartSlots(name)
+	text, hasText := slots.Color("color")
+	fill, hasFill := slots.Color("background-color")
+	return partColors{text: text, fill: fill, hasText: hasText, hasFill: hasFill}
+}
+
+func (m *styleMetadata) resolveStyleWithParts(context *ui.LayoutContext, element ui.Element, target *Style) (presentation.Binding, error) {
+	if m.hostBinding == nil {
+		return presentation.Binding{}, m.resolveStyle(context, element, target)
+	}
+	style, binding, err := m.resolveHostAndParts(element, false)
+	if err != nil {
+		return presentation.Binding{}, err
+	}
+	*target = style
+	return binding, nil
+}
+
+func (p partColors) textColor(fallback ui.Color) ui.Color {
+	if p.hasText {
+		return p.text
+	}
+	return fallback
+}
+
+func (p partColors) paintSelectableFill(context *ui.PaintContext, rect ui.Rect, style Style, selected bool) {
+	if !p.hasFill {
+		if selected {
+			style.paintRect(context, rect, style.SelectionColor)
+		}
+		return
+	}
+	// Keep the existing selected shadow, but do not paint a transparent fill
+	// or fall back to the host image, gradient, or selection color.
+	if !selected {
+		style.Shadow = nil
+	}
+	if p.fill.A == 0 {
+		style.paintRectShadow(context, rect)
+		return
+	}
+	style.Background, style.Gradient = nil, nil
+	style.paintRect(context, rect, p.fill)
+}

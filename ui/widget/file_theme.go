@@ -61,6 +61,9 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	subjects := make([]presentation.SubjectSpec, len(elements))
 	ids := make(map[ui.ID]int, len(elements))
 	switchParts := []string{"track", "thumb"}
+	rowParts := []string{"row"}
+	tabParts := []string{"tab"}
+	tableParts := []string{"header", "cell"}
 	for i, element := range elements {
 		meta, err := fileThemeMetadata(element)
 		if err != nil {
@@ -84,13 +87,20 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		if _, ok := element.(fileThemeChoice); ok {
 			states = fileThemeStates[:]
 		}
-		var parts []string
-		if _, ok := element.(*Switch); ok {
+		var parts, optionalParts []string
+		switch element.(type) {
+		case *Switch:
 			parts = switchParts
+		case *List, *Tree:
+			optionalParts = rowParts
+		case *Tabs:
+			optionalParts = tabParts
+		case *DataTable:
+			optionalParts = tableParts
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
-			States: states, Parts: parts, OmitDecorations: true,
+			States: states, Parts: parts, OptionalParts: optionalParts, OmitDecorations: true,
 		}
 	}
 
