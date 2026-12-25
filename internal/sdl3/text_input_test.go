@@ -32,12 +32,12 @@ var _ = Describe("Native text input", func() {
 			Expect(ok).To(BeTrue())
 			return event
 		}
-		focus := func(typ sdl.EventType, window sdl.WindowID) {
+		focus := func(typ sdl.EventType, window sdl.WindowID) ui.Event {
 			var raw sdl.Event
 			win := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
 			win.Type, win.WindowID = typ, window
 			Expect(sdl.PushEvent(&raw)).To(BeTrue())
-			Expect(poll()).To(Equal(ui.Event{}))
+			return poll()
 		}
 		buffer := []byte("日本\x00")
 		var pin runtime.Pinner
@@ -50,16 +50,33 @@ var _ = Describe("Native text input", func() {
 			Expect(sdl.PushEvent(&raw)).To(BeTrue())
 		}
 
-		focus(sdl.EventWindowFocusGained, p.windowID)
+		Expect(focus(sdl.EventWindowFocusGained, p.windowID)).To(BeZero())
+		Expect(focus(sdl.EventWindowFocusLost, p.windowID)).To(BeZero(), "no active session to cancel")
+		Expect(focus(sdl.EventWindowFocusGained, p.windowID)).To(BeZero())
 		Expect(p.SetTextInput(text)).To(Succeed())
 		Expect(sdl.TextInputActive(p.window)).To(BeTrue())
-		focus(sdl.EventWindowFocusLost, p.windowID+1)
+		Expect(focus(sdl.EventWindowFocusLost, p.windowID+1)).To(BeZero(), "another window cannot cancel this session")
 		Expect(p.SetTextInput(text)).To(Succeed())
 		Expect(sdl.TextInputActive(p.window)).To(BeTrue())
 		pushText(sdl.EventTextEditing, p.windowID+1)
 		Expect(poll()).To(Equal(ui.Event{}))
 		pushText(sdl.EventTextEditing, p.windowID)
 		Expect(poll()).To(Equal(ui.Event{Type: ui.EventTextEditing, Text: "日本"}))
+
+		Expect(focus(sdl.EventWindowFocusLost, p.windowID)).To(Equal(ui.Event{
+			Type: ui.EventTextEditing, EditStart: -1, EditLength: -1,
+		}))
+		Expect(sdl.TextInputActive(p.window)).To(BeTrue(), "the UI gets cancellation before native input is stopped")
+		Expect(focus(sdl.EventWindowFocusLost, p.windowID)).To(BeZero(), "repeated focus loss does not cancel again")
+		pushText(sdl.EventTextEditing, p.windowID)
+		pushText(sdl.EventTextInput, p.windowID)
+		Expect(p.SetTextInput(text)).To(Succeed())
+		Expect(sdl.TextInputActive(p.window)).To(BeFalse())
+		Expect(sdl.HasEvent(sdl.EventTextEditing)).To(BeFalse())
+		Expect(sdl.HasEvent(sdl.EventTextInput)).To(BeFalse())
+		Expect(focus(sdl.EventWindowFocusGained, p.windowID)).To(BeZero())
+		Expect(p.SetTextInput(text)).To(Succeed())
+		Expect(sdl.TextInputActive(p.window)).To(BeTrue())
 
 		pushText(sdl.EventTextEditing, p.windowID)
 		pushText(sdl.EventTextInput, p.windowID)
@@ -77,10 +94,10 @@ var _ = Describe("Native text input", func() {
 		Expect(poll()).To(Equal(ui.Event{}))
 		pushText(sdl.EventTextInput, p.windowID)
 		Expect(poll()).To(Equal(ui.Event{Type: ui.EventTextInput, Text: "日本"}))
-		focus(sdl.EventWindowFocusLost, p.windowID)
+		Expect(focus(sdl.EventWindowFocusLost, p.windowID)).To(BeZero(), "password sessions cannot expose editing events")
 		Expect(p.SetTextInput(password)).To(Succeed())
 		Expect(sdl.TextInputActive(p.window)).To(BeFalse())
-		focus(sdl.EventWindowFocusGained, p.windowID)
+		Expect(focus(sdl.EventWindowFocusGained, p.windowID)).To(BeZero())
 		pushText(sdl.EventTextInput, p.windowID)
 		Expect(p.SetTextInput(password)).To(Succeed())
 		Expect(sdl.TextInputActive(p.window)).To(BeTrue())
