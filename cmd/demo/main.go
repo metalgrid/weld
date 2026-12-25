@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
@@ -26,7 +25,6 @@ const (
 
 type demo struct {
 	platform                *sdl3.Platform
-	window                  *sdl.Window
 	router                  ui.Router
 	tabs                    *widget.Tabs
 	content                 ui.Element
@@ -87,11 +85,6 @@ func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, screenshotPath, 
 	if reason := platform.FallbackReason(); reason != nil {
 		fmt.Fprintf(os.Stderr, "demo: auto backend fell back to %s: %v\n", platform.Backend(), reason)
 	}
-	windows := sdl.GetWindows()
-	if len(windows) != 1 {
-		return fmt.Errorf("demo: expected one SDL window, found %d", len(windows))
-	}
-	d.window = windows[0]
 
 	var initialTheme *widget.Theme
 	switch themeName {
@@ -414,23 +407,12 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 	if d.themeErr != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
-	size, err := d.platform.WindowSize()
+	size, err := d.platform.FrameSize()
 	if err != nil {
-		return sdl3.FrameResult{}, fmt.Errorf("demo: window size: %w", err)
+		return sdl3.FrameResult{}, fmt.Errorf("demo: frame size: %w", err)
 	}
-	// A minimized window can still report a nonzero client size. Check the
-	// drawable before layout because GPU text measurement needs its scale.
-	if sdl.GetWindowFlags(d.window)&(sdl.WindowMinimized|sdl.WindowHidden) != 0 || size.Width <= 0 || size.Height <= 0 {
+	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
-	}
-	if d.platform.Backend() == sdl3.BackendGPU {
-		var width, height int32
-		if !sdl.GetWindowSizeInPixels(d.window, &width, &height) {
-			return sdl3.FrameResult{}, fmt.Errorf("demo: drawable size: %s", sdl.GetError())
-		}
-		if width == 0 || height == 0 {
-			return sdl3.FrameResult{}, nil
-		}
 	}
 	d.viewport = size
 	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText})

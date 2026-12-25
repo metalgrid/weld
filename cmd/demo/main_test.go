@@ -28,26 +28,27 @@ var _ = Describe("demo frame waiting", func() {
 		defer func() { Expect(platform.Close()).To(Succeed()) }()
 		windows := sdl.GetWindows()
 		Expect(windows).To(HaveLen(1))
+		window := windows[0]
 		d := &demo{
 			platform:   platform,
-			window:     windows[0],
 			themeState: widget.NewThemeState(),
 			content:    widget.NewLabel("test", "Capture", widget.DefaultStyle()),
 		}
 
-		Expect(sdl.HideWindow(d.window)).To(BeTrue())
+		Expect(sdl.HideWindow(window)).To(BeTrue())
 		frame, err := d.waitForFrame(true, 2*frameDelay)
 		Expect(err).To(MatchError(ContainSubstring("no frame presented within")))
 		Expect(frame).To(Equal(sdl3.FrameResult{}))
 		Expect(d.viewport).To(Equal(ui.Size{}), "a hidden window must skip layout")
 
-		Expect(sdl.ShowWindow(d.window)).To(BeTrue())
+		Expect(sdl.ShowWindow(window)).To(BeTrue())
 		frame, err = d.waitForFrame(true, frameTimeout)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(frame.Presented).To(BeTrue())
 		Expect(frame.Screenshot).NotTo(BeNil())
+		Expect(d.viewport).To(Equal(ui.Size{Width: 160, Height: 120}))
 
-		Expect(sdl.HideWindow(d.window)).To(BeTrue())
+		Expect(sdl.HideWindow(window)).To(BeTrue())
 		var quit sdl.Event
 		(*sdl.QuitEvent)(unsafe.Pointer(&quit)).Type = sdl.EventQuit
 		Expect(sdl.PushEvent(&quit)).To(BeTrue())
