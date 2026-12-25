@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -151,6 +152,8 @@ func (c *registryClient) verify() error {
 	if c.err == nil && group.bus != app.bus {
 		return errors.New("application returned a child on a different bus name")
 	}
+	// The group can appear before the first presented frame exposes its controls.
+	c.waitChildren(group, true)
 	c.expect(group, properties+".Get", "(<5>,)", accessible, "ChildCount")
 	var nodes [5]objectRef
 	for i, name := range []string{"Apply changes", "Remember account", "Unavailable", "Email address", "Account password"} {
@@ -182,9 +185,10 @@ func (c *registryClient) verify() error {
 		if strings.Contains(wire, iface) {
 			return fmt.Errorf("password introspection exposed %s", iface)
 		}
-		c.deny(password, properties+".GetAll", iface)
+		c.deny(password, properties+".GetAll", []string{iface}, "UnknownInterface")
 	}
-	c.deny(password, "org.a11y.atspi.Text.GetText", "0", "-1")
+	// A direct call to the unexported Text API can fail at interface or method lookup.
+	c.deny(password, "org.a11y.atspi.Text.GetText", []string{"0", "-1"}, "UnknownInterface", "UnknownMethod")
 
 	c.expect(apply, component+".GrabFocus", "(true,)")
 	c.state(apply, interactive|focused, 0)
@@ -245,10 +249,15 @@ func (c *registryClient) call(node objectRef, method string, args ...string) str
 	return out
 }
 
-func (c *registryClient) deny(node objectRef, method string, args ...string) {
+func (c *registryClient) deny(node objectRef, method string, args []string, want ...string) {
 	out, err := c.exec(node, method, args...)
-	if c.err == nil && (err == nil || !strings.Contains(out, "org.freedesktop.DBus.Error.UnknownInterface")) {
-		c.err = fmt.Errorf("%s %s %v: expected UnknownInterface, got %v: %s", node.path, method, args, err, out)
+	if c.err != nil {
+		return
+	}
+	remote, prefix := strings.CutPrefix(out, "Error: GDBus.Error:org.freedesktop.DBus.Error.")
+	name, _, separator := strings.Cut(remote, ":")
+	if err == nil || !prefix || !separator || !slices.Contains(want, name) {
+		c.err = fmt.Errorf("%s %s %v: expected one of %v, got %v: %s", node.path, method, args, want, err, out)
 	}
 }
 
