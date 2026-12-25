@@ -53,7 +53,10 @@ its host, for example `button:focus::part(glow)`.
   `height` for blur (default 4 pixels), `width` for spread (default 0), and
   `margin-top` for Y offset (default 0). Blur and spread are capped at 64
   pixels and offset at 128. These effects do not reserve layout space, unlike
-  the host's `shadow`. Shadow clips expand to include the outward effects.
+  the host's `shadow`. They can extend past the Button's border box. If the
+  Button inherits a paint clip (for example, from a scroll viewport), each
+  decorative shadow or glow is drawn only if its full bounds fit inside that
+  clip. This does not change the host shadow's layout or clip expansion.
 
 Layers are drawn in order: host shadow, part shadow, glow, border, inner fill,
 and highlight. An image from the Go style takes precedence over either
