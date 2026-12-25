@@ -4,6 +4,7 @@ import (
 	"image"
 	"math"
 
+	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -42,6 +43,31 @@ var _ = Describe("GPU paint scaling", func() {
 		Entry("1.5×", float32(1.5), float32(1.5), ui.Rect{X: 1, Y: 3, Width: 6, Height: 5}, ui.Point{X: 2, Y: -2}, float32(19.5)),
 		Entry("2× with half-pixel ties", float32(2), float32(2), ui.Rect{X: 2, Y: 4, Width: 7, Height: 6}, ui.Point{X: 3, Y: -3}, float32(26)),
 		Entry("independent axes", float32(2), float32(1.25), ui.Rect{X: 2, Y: 2, Width: 7, Height: 4}, ui.Point{X: 3, Y: -2}, float32(16.25)),
+	)
+
+	DescribeTable("prepares sized text and rounded geometry at a fractional drawable extent",
+		func(extent image.Point, wantKeys [2]uint16, wantRadius float32, wantLogical ui.Size) {
+			scale, err := newGPUPaintScale(ui.Size{Width: 100, Height: 80}, extent)
+			Expect(err).NotTo(HaveOccurred())
+			ink := ui.Color{A: 255}
+			commands := []ui.PaintCommand{
+				{Type: ui.PaintText, Text: "Ag", FontSize: 17.625, Color: ink},
+				{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 10, Width: 120, Height: 118}, RoundedRect: ui.RoundedRect{Radius: 60}, Color: ink},
+				{Type: ui.PaintText, Text: string(icons.IconSearch), FontPath: icons.FontIdentifier, FontSize: 21.375, Color: ink},
+			}
+			draws, err := prepareGPUPaint(commands, uint32(extent.X), uint32(extent.Y), &scale)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(draws).To(HaveLen(3))
+			Expect(draws[0].font).To(Equal(gpuFontKey{face: gpuAtlasRegular, size64: wantKeys[0]}))
+			Expect(draws[1].rect.uniform.shape[0]).To(Equal(wantRadius))
+			Expect(draws[1].rect.scissor.X + draws[1].rect.scissor.W).To(Equal(int32(extent.X)))
+			Expect(draws[1].rect.scissor.H).To(Equal(int32(extent.Y)))
+			Expect(draws[2].font).To(Equal(gpuFontKey{face: gpuAtlasIcons, size64: wantKeys[1]}))
+			Expect(scale.toLogicalSize(ui.Size{Width: 30, Height: 15})).To(Equal(wantLogical))
+		},
+		Entry("1.25×", image.Pt(125, 100), [2]uint16{1410, 1710}, float32(73.75), ui.Size{Width: 24, Height: 12}),
+		Entry("1.5×", image.Pt(150, 120), [2]uint16{1692, 2052}, float32(88.5), ui.Size{Width: 20, Height: 10}),
+		Entry("1.25× X and 1.5× Y", image.Pt(125, 120), [2]uint16{1692, 2052}, float32(75), ui.Size{Width: 24, Height: 10}),
 	)
 
 	DescribeTable("rejects invalid conversions including commands hidden by clipping",

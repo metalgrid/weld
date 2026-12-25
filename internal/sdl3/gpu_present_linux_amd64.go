@@ -127,6 +127,31 @@ func (p *gpuPresenter) presentResponsive(commands []ui.PaintCommand, screenshot 
 	return p.presentPrepared(draws, screenshot, true)
 }
 
+// measureLogicalText uses the current drawable scale, not the last target's
+// size. It returns unrounded logical dimensions for the same rasterized size
+// as responsive paint, without preparing or submitting a frame.
+func (p *gpuPresenter) measureLogicalText(text, fontPath string, fontSize float32) (ui.Size, error) {
+	if p.paint == nil {
+		return ui.Size{}, errors.New("sdl3 gpu: presenter is closed")
+	}
+	scale, err := p.windowScale()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if scale.physical == (image.Point{}) {
+		return ui.Size{}, errors.New("sdl3 gpu: cannot measure text without a drawable viewport")
+	}
+	pixels, err := scale.fontPixels(fontSize)
+	if err != nil {
+		return ui.Size{}, fmt.Errorf("sdl3 gpu: %w", err)
+	}
+	size, err := p.paint.measureText(text, fontPath, pixels)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	return scale.toLogicalSize(size), nil
+}
+
 func (p *gpuPresenter) windowScale() (gpuPaintScale, error) {
 	if !p.api.mainThread() {
 		return gpuPaintScale{}, errors.New("sdl3 gpu: responsive presentation requires the SDL main thread")

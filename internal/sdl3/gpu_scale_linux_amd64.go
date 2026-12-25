@@ -72,11 +72,11 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 			return errors.New("scaled text origin cannot be represented as an int32 pixel origin")
 		}
 		c.Rect.X, c.Rect.Y = float32(x), float32(y)
-		size := float64(c.FontSize) * float64(s.physical.Y) / float64(s.logical.Height)
-		if !(size > 0 && size <= math.MaxFloat32 && float32(size) > 0) {
-			return errors.New("font size cannot be scaled to a positive finite pixel size")
+		size, err := s.fontPixels(c.FontSize)
+		if err != nil {
+			return err
 		}
-		c.FontSize = float32(size)
+		c.FontSize = size
 	default:
 		return fmt.Errorf("unsupported paint type %d", c.Type)
 	}
@@ -95,4 +95,19 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 		c.Clip = &pixel
 	}
 	return nil
+}
+
+func (s gpuPaintScale) fontPixels(logicalSize float32) (float32, error) {
+	size := float64(logicalSize) * float64(s.physical.Y) / float64(s.logical.Height)
+	if !(size > 0 && size <= math.MaxFloat32 && float32(size) > 0) {
+		return 0, errors.New("font size cannot be scaled to a positive finite pixel size")
+	}
+	return float32(size), nil
+}
+
+func (s gpuPaintScale) toLogicalSize(pixels ui.Size) ui.Size {
+	return ui.Size{
+		Width:  float32(float64(pixels.Width) * float64(s.logical.Width) / float64(s.physical.X)),
+		Height: float32(float64(pixels.Height) * float64(s.logical.Height) / float64(s.physical.Y)),
+	}
 }
