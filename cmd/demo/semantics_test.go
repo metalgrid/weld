@@ -73,7 +73,6 @@ func newSemanticFixture() *semanticFixture {
 	f.elements[1] = widget.NewButton(semanticDisabledID, "Unavailable", style, activate)
 	f.elements[2] = widget.NewPasswordBox(semanticPasswordID, f.password, style, nil)
 	f.demo.content = f
-	f.demo.themeState = widget.NewThemeState()
 	return f
 }
 
