@@ -25,13 +25,14 @@ func (p *Platform) normalizeKey(name string) ui.Key {
 // EventResult describes one dequeued event without exposing native event types.
 // A zero result means the event had no effect, not that the queue was empty.
 type EventResult struct {
-	Event           ui.Event
-	Redraw          bool
-	GeometryChanged bool // Recheck the logical viewport and drawable dimensions.
-	FocusLost       bool // Native keyboard focus was lost, even if no IME session was active.
-	CancelPointer   bool // The window became hidden or minimized, even if already restored.
-	Wake            bool
-	Shift           bool // A Tab or Left Tab keydown with either Shift modifier.
+	Event            ui.Event
+	Redraw           bool
+	GeometryChanged  bool // Recheck the logical viewport and drawable dimensions.
+	FocusLost        bool // Native keyboard focus was lost, even if no IME session was active.
+	CancelPointer    bool // The window became hidden or minimized, even if already restored.
+	Wake             bool
+	Shift            bool // A Tab or Left Tab keydown with either Shift modifier.
+	SuppressKeyboard bool // A native key event from another window or while unfocused.
 }
 
 // PollEvent returns the next UI event, if a native event was pending. A native
@@ -93,9 +94,11 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
 	result := EventResult{Event: p.translateEvent(raw)}
-	if raw.Type() == sdl.EventKeyDown {
+	if typ == sdl.EventKeyDown || typ == sdl.EventKeyUp {
 		key := raw.Key()
-		result.Shift = key.Mod&sdl.KeymodShift != 0 && (key.Key == sdl.KeycodeTab || key.Key == sdl.KeycodeLeftTab)
+		result.SuppressKeyboard = key.WindowID != p.windowID || !p.windowFocused
+		result.Shift = typ == sdl.EventKeyDown && key.Mod&sdl.KeymodShift != 0 &&
+			(key.Key == sdl.KeycodeTab || key.Key == sdl.KeycodeLeftTab)
 	}
 	return result
 }

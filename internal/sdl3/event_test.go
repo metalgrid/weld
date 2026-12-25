@@ -101,18 +101,55 @@ var _ = Describe("SDL window events", func() {
 })
 
 var _ = Describe("Keyboard events", func() {
-	DescribeTable("reports Shift metadata without changing translated keys",
-		func(typ sdl.EventType, key sdl.Keycode, mod sdl.Keymod, want EventResult) {
-			platform, err := NewPlatform("keyboard test", 320, 240)
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(platform.Close)
+	pushKey := func(platform *Platform, typ sdl.EventType, windowID sdl.WindowID, key sdl.Keycode, mod sdl.Keymod) {
+		var raw sdl.Event
+		native := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
+		native.Type, native.WindowID, native.Key, native.Mod = typ, windowID, key, mod
+		Expect(sdl.PushEvent(&raw)).To(BeTrue())
+	}
+	pushWindow := func(platform *Platform, typ sdl.EventType) {
+		var raw sdl.Event
+		native := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
+		native.Type, native.WindowID = typ, platform.windowID
+		Expect(sdl.PushEvent(&raw)).To(BeTrue())
+	}
+	pollResult := func(platform *Platform) EventResult {
+		// SDL's polling sentinel can precede a newly pushed event.
+		for range 2 {
+			result, ok := platform.PollEventResult()
+			if ok {
+				return result
+			}
+		}
+		Fail("expected a pushed SDL event")
+		return EventResult{}
+	}
+	pollLegacy := func(platform *Platform) ui.Event {
+		for range 2 {
+			event, ok := platform.PollEvent()
+			if ok {
+				return event
+			}
+		}
+		Fail("expected a pushed SDL event")
+		return ui.Event{}
+	}
+	withKeyboardPlatform := func(run func(*Platform)) func() {
+		return withIdleEventPlatform(func(platform *Platform) {
+			// SDL's dummy driver does not reliably assign keyboard focus.
+			platform.windowFocused = true
+			run(platform)
+		})
+	}
 
-			var raw sdl.Event
-			native := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
-			native.Type, native.WindowID, native.Key, native.Mod = typ, platform.windowID, key, mod
-			Expect(platform.processEvent(&raw)).To(Equal(want))
+	DescribeTable("keeps own focused keys unsuppressed without changing Event or Shift metadata",
+		func(typ sdl.EventType, key sdl.Keycode, mod sdl.Keymod, want EventResult) {
+			withKeyboardPlatform(func(platform *Platform) {
+				pushKey(platform, typ, platform.windowID, key, mod)
+				Expect(pollResult(platform)).To(Equal(want))
+			})()
 		},
-		Entry("shifted Tab", sdl.EventKeyDown, sdl.KeycodeTab, sdl.KeymodLShift, EventResult{
+		Entry("left-shifted Tab", sdl.EventKeyDown, sdl.KeycodeTab, sdl.KeymodLShift, EventResult{
 			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true,
 		}),
 		Entry("right-shifted Left Tab", sdl.EventKeyDown, sdl.KeycodeLeftTab, sdl.KeymodRShift, EventResult{
@@ -132,26 +169,46 @@ var _ = Describe("Keyboard events", func() {
 		}),
 	)
 
-	It("keeps PollEvent's legacy ui.Event-only result", func() {
-		platform, err := NewPlatform("legacy keyboard test", 320, 240)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(platform.Close)
-		for {
-			_, ok := platform.PollEvent()
-			if !ok {
-				break
-			}
-		}
+	It("marks foreign native keydown and keyup events as suppressed without changing them", withKeyboardPlatform(func(platform *Platform) {
+		pushKey(platform, sdl.EventKeyDown, platform.windowID+1, sdl.KeycodeTab, sdl.KeymodRShift)
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true, SuppressKeyboard: true,
+		}))
+		pushKey(platform, sdl.EventKeyUp, platform.windowID+1, sdl.KeycodeLeftTab, sdl.KeymodLShift)
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyUp, Key: "LeftTab"}, SuppressKeyboard: true,
+		}))
+	}))
 
-		var raw sdl.Event
-		native := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
-		native.Type, native.WindowID, native.Key, native.Mod = sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift
-		Expect(sdl.PushEvent(&raw)).To(BeTrue())
+	It("suppresses keys after focus loss and resumes them after focus regain", withKeyboardPlatform(func(platform *Platform) {
+		pushWindow(platform, sdl.EventWindowFocusLost)
+		Expect(pollResult(platform)).To(Equal(EventResult{Redraw: true, FocusLost: true}))
+		pushKey(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift)
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true, SuppressKeyboard: true,
+		}))
+		pushKey(platform, sdl.EventKeyUp, platform.windowID, sdl.KeycodeTab, sdl.Keymod(0))
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyUp, Key: "Tab"}, SuppressKeyboard: true,
+		}))
 
-		event, ok := platform.PollEvent()
-		Expect(ok).To(BeTrue())
-		Expect(event).To(Equal(ui.Event{Type: ui.EventKeyDown, Key: "Tab"}))
-	})
+		pushWindow(platform, sdl.EventWindowFocusGained)
+		Expect(pollResult(platform)).To(Equal(EventResult{Redraw: true}))
+		pushKey(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeLeftTab, sdl.KeymodRShift)
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "LeftTab"}, Shift: true,
+		}))
+	}))
+
+	It("keeps PollEvent's legacy ui.Event-only result for suppressed keys", withKeyboardPlatform(func(platform *Platform) {
+		platform.windowFocused = false
+		pushKey(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift)
+		Expect(pollLegacy(platform)).To(Equal(ui.Event{Type: ui.EventKeyDown, Key: "Tab"}))
+
+		platform.windowFocused = true
+		pushKey(platform, sdl.EventKeyUp, platform.windowID+1, sdl.KeycodeLeftTab, sdl.KeymodRShift)
+		Expect(pollLegacy(platform)).To(Equal(ui.Event{Type: ui.EventKeyUp, Key: "LeftTab"}))
+	}))
 })
 
 var _ = Describe("Mouse wheel events", func() {
