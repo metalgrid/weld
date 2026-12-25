@@ -24,6 +24,47 @@ var _ = ginkgo.Describe("Button", func() {
 		Expect(clicks).To(Equal(1))
 	})
 
+	ginkgo.It("activates on Enter routed to the focused button", func() {
+		clicks := 0
+		button := NewButton("button", "Save", DefaultStyle(), func() { clicks++ })
+		var router ui.Router
+		Expect(router.Register(button)).To(Succeed())
+		Expect(router.Focus(button.ID())).To(Succeed())
+
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(clicks).To(Equal(1))
+		Expect(router.Focused()).To(Equal(button.ID()))
+		Expect(button.StateMetadata()).To(Equal(ui.StateMetadata{Focus: true}))
+	})
+
+	ginkgo.DescribeTable("refuses keyboard input that does not activate the button",
+		func(event ui.Event, disabled bool) {
+			clicks := 0
+			button := NewButton("button", "Save", DefaultStyle(), func() { clicks++ })
+			other := NewLabel("other", "Other", DefaultStyle())
+			var router ui.Router
+			Expect(router.Register(button)).To(Succeed())
+			Expect(router.Register(other)).To(Succeed())
+			Expect(router.Focus(button.ID())).To(Succeed())
+			Expect(router.SetDisabled(button.ID(), disabled)).To(Succeed())
+
+			Expect(router.Route(event)).To(BeFalse())
+			Expect(clicks).To(BeZero())
+		},
+		ginkgo.Entry("wrong key", ui.Event{Type: ui.EventKeyDown, Key: "Escape"}, false),
+		ginkgo.Entry("key release", ui.Event{Type: ui.EventKeyUp, Key: "Enter"}, false),
+		ginkgo.Entry("another target", ui.Event{Type: ui.EventKeyDown, Key: "Enter", Target: "other"}, false),
+		ginkgo.Entry("disabled target", ui.Event{Type: ui.EventKeyDown, Key: "Enter", Target: "button"}, true),
+	)
+
+	ginkgo.It("consumes Enter without a callback", func() {
+		button := NewButton("button", "Save", DefaultStyle(), nil)
+		var router ui.Router
+		Expect(router.Register(button)).To(Succeed())
+		Expect(router.Focus(button.ID())).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+	})
+
 	ginkgo.DescribeTable("drops a late release but accepts a fresh nested gesture",
 		func(newControl func(func()) ui.Element) {
 			activations := 0

@@ -1,0 +1,131 @@
+package semantics
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// ActionHandoff hands at most one action to a UI event loop. It does not own
+// a goroutine, a snapshot, or any live UI state.
+type ActionHandoff struct {
+	mu      sync.Mutex
+	wake    func() error
+	pending *actionRequest
+	closed  bool
+}
+
+type actionRequest struct {
+	ctx     context.Context
+	id      ui.ID
+	action  Action
+	started bool // Protected by ActionHandoff.mu.
+	result  chan bool
+}
+
+// NewActionHandoff takes a thread-safe wake function such as Platform.Wake.
+// Wake must return promptly and must not call Drain or reenter the handoff.
+func NewActionHandoff(wake func() error) *ActionHandoff {
+	return &ActionHandoff{wake: wake}
+}
+
+// Request is the callback for callers outside the UI thread. It returns false
+// if the request cannot be queued, is canceled before dispatch, or is refused
+// by the UI. Once dispatch starts, it returns the actual result even if the
+// caller cancels: a synchronous widget callback cannot be rolled back.
+func (h *ActionHandoff) Request(ctx context.Context, id ui.ID, action Action) bool {
+	if len(id) == 0 || len(id) > MaxIDBytes || (action != ActionFocus && action != ActionActivate) {
+		return false
+	}
+	h.mu.Lock()
+	if h.closed || h.pending != nil || h.wake == nil || !actionContextActive(ctx) {
+		h.mu.Unlock()
+		return false
+	}
+	r := &actionRequest{ctx: ctx, id: ui.ID(strings.Clone(string(id))), action: action, result: make(chan bool, 1)}
+	h.pending = r
+	// Do not let an earlier or coalesced wake dispatch this request until
+	// we know that its own wake succeeded.
+	if h.wake() != nil {
+		h.pending = nil
+		h.mu.Unlock()
+		return false
+	}
+	h.mu.Unlock()
+
+	select {
+	case handled := <-r.result:
+		return handled
+	case <-ctx.Done():
+		h.mu.Lock()
+		if h.pending == r && !r.started {
+			h.pending = nil
+		}
+		started := r.started
+		h.mu.Unlock()
+		if started {
+			return <-r.result
+		}
+		return false
+	}
+}
+
+// Drain services a wake on the UI thread. Current must produce a fresh
+// snapshot from UI state. Dispatch must check the current live router or
+// action binding before applying the action and return whether it handled it.
+// Both functions run synchronously on the calling thread, outside the lock.
+func (h *ActionHandoff) Drain(current func() (Snapshot, error), dispatch func(ui.ID, Action) bool) error {
+	h.mu.Lock()
+	r := h.pending
+	if r == nil || r.started {
+		h.mu.Unlock()
+		return nil
+	}
+	h.mu.Unlock()
+
+	snapshot, err := current()
+	node, found := snapshot.Node(r.id)
+
+	h.mu.Lock()
+	if h.pending != r {
+		h.mu.Unlock()
+		return nil // Cancellation or shutdown retired this request.
+	}
+	if !actionContextActive(r.ctx) || err != nil || !found || node.Disabled || !node.Allows(r.action) {
+		h.pending = nil
+		r.result <- false
+		h.mu.Unlock()
+		return err
+	}
+	// This is the dispatch boundary: cancellation can no longer abandon
+	// the result, and the slot stays busy until the callback returns.
+	r.started = true
+	h.mu.Unlock()
+
+	handled := dispatch(r.id, r.action)
+	h.mu.Lock()
+	h.pending = nil
+	r.result <- handled
+	h.mu.Unlock()
+	return nil
+}
+
+// Close refuses new work and releases a caller waiting on an undispatched
+// request. It does not interrupt an action that has started dispatching.
+func (h *ActionHandoff) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	if r := h.pending; r != nil && !r.started {
+		h.pending = nil
+		r.result <- false
+	}
+}
+
+func actionContextActive(ctx context.Context) bool {
+	deadline, hasDeadline := ctx.Deadline()
+	return ctx.Err() == nil && (!hasDeadline || time.Now().Before(deadline))
+}

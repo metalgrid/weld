@@ -6,7 +6,7 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// Button is an element that invokes its callback after pointer-up activation.
+// Button invokes its callback on pointer-up or Enter activation.
 // A nil callback still consumes activation events.
 type Button struct {
 	styleMetadata
@@ -79,8 +79,8 @@ func (b *Button) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
-// HandleEvent focuses on pointer down and invokes the callback on pointer up
-// for the button's own target. Other targets and event types are ignored.
+// HandleEvent focuses on pointer down and activates on pointer up or Enter
+// key down for the button's own target. The router filters disabled targets.
 func (b *Button) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != b.id {
 		return false
@@ -88,12 +88,16 @@ func (b *Button) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerDown:
 		return context.Focus(b.id) == nil
-	case ui.EventPointerUp:
-		if b.onClick != nil {
-			b.onClick()
+	case ui.EventKeyDown:
+		if event.Key != "Enter" {
+			return false
 		}
-		return true
+	case ui.EventPointerUp:
 	default:
 		return false
 	}
+	if b.onClick != nil {
+		b.onClick()
+	}
+	return true
 }
