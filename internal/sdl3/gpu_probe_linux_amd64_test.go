@@ -9,12 +9,13 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	gpuProbeChild = "WELD_GPU_TEST_CHILD"
+	gpuProbeChild = "weld-gpu-probe-child"
 	gpuProbePass  = "WELD_GPU_READBACK_VALIDATED"
 )
 
@@ -26,10 +27,25 @@ var (
 func TestMain(m *testing.M) {
 	// Run SDL video setup and teardown on the child's main thread, not
 	// the testing goroutine. The parent enforces a deadline on native calls.
-	if os.Getenv("WELD_GPU_TEST") == "1" && os.Getenv(gpuProbeChild) == "1" {
+	if os.Getenv("WELD_GPU_TEST") == "1" && os.Args[0] == gpuProbeChild {
 		offscreenResult, offscreenError = probeRoundedGPU()
 	}
 	os.Exit(m.Run())
+}
+
+func TestGPUOffscreenInheritedChildEnvironment(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestGPUOffscreen$")
+	cmd.Env = append(os.Environ(), "WELD_GPU_TEST=1", "WELD_GPU_TEST_CHILD=1", "SDL_VIDEODRIVER=weld-invalid", "WELD_GPU_PNG=")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "hardware proof failed:") {
+		t.Fatalf("expected the supervising parent to report the child failure, got %v\n%s", err, output)
+	}
 }
 
 func TestGPUOffscreen(t *testing.T) {
@@ -41,7 +57,7 @@ func TestGPUOffscreen(t *testing.T) {
 		t.Fatal("sdl3 gpu: set WELD_GPU_TEST=1 to request the hardware proof")
 	}
 
-	if os.Getenv(gpuProbeChild) != "1" {
+	if os.Args[0] != gpuProbeChild {
 		executable, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
@@ -49,7 +65,9 @@ func TestGPUOffscreen(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestGPUOffscreen$", "-test.v")
-		cmd.Env = append(os.Environ(), gpuProbeChild+"=1")
+		// Only this launch sets the child's argv[0]; inherited environment
+		// variables cannot send the test binary into native setup directly.
+		cmd.Args[0] = gpuProbeChild
 		output, err := cmd.CombinedOutput()
 		if ctx.Err() != nil {
 			t.Fatalf("sdl3 gpu: hardware probe exceeded its 20s deadline: %v\n%s", ctx.Err(), output)
