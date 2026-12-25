@@ -38,6 +38,78 @@ var _ = ginkgo.Describe("Tabs", func() {
 		Expect(state.Selected()).To(Equal(ui.ID("two")))
 	})
 
+	ginkgo.It("styles only the tabs chrome and routes events after wrapping", func() {
+		clicks := 0
+		panel := NewButton("panel", "Panel", DefaultStyle(), func() { clicks++ })
+		state := NewTabState()
+		state.Select("one")
+		var selections []ui.ID
+		tabs := NewTabs("tabs", []TabItem{
+			{ID: "one", Label: "One", Content: panel},
+			{ID: "two", Label: "Two"},
+		}, state, DefaultStyle(), func(id ui.ID) { selections = append(selections, id) })
+		tabs.SetInlineStyle("font-size: bogus;")
+		sheet, err := ui.ParseStyleSheet(`tabs { padding: 2; } button { font-size: 13; color: red; }`)
+		Expect(err).NotTo(HaveOccurred())
+		layout := &ui.LayoutContext{StyleSheet: sheet, Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
+			return ui.Size{Width: 2 * fontSize, Height: fontSize}, nil
+		}}
+		var router ui.Router
+		Expect(router.Register(tabs)).To(Succeed())
+		Expect(router.Register(panel)).To(Succeed())
+		constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 200}}
+		style := DefaultStyle()
+		style.Margin = ui.Edges{Top: 9, Left: 7}
+		style.FontSize, style.Padding = 20, 3
+
+		Expect(tabs.LayoutResolved(layout, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(tabs.tabRects[1].Y).To(Equal(tabs.tabRects[0].Y))
+		style.Padding = 8
+		style.TextColor = ui.Color{B: 220, A: 255}
+		Expect(tabs.LayoutResolved(layout, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(tabs.tabRects[1].Y).To(BeNumerically(">", tabs.tabRects[0].Y))
+		Expect(tabs.contentRect.Y).To(Equal(float32(80)))
+		Expect(state.Selected()).To(Equal(ui.ID("one")))
+
+		paint := ui.NewPaintContext(ui.Point{})
+		tabs.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(
+			HaveField("Text", "One"), HaveField("FontSize", float32(20)), HaveField("Color", style.TextColor),
+		)))
+		Expect(paint.Commands()).To(ContainElement(And(
+			HaveField("Text", "Panel"), HaveField("FontSize", float32(13)), HaveField("Color", ui.Color{R: 255, A: 255}),
+		)))
+
+		click := func(rect ui.Rect) {
+			point := ui.Point{X: style.Margin.Left + rect.X + 1, Y: style.Margin.Top + rect.Y + 1}
+			Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: point})).To(BeTrue())
+			Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: point})).To(BeTrue())
+		}
+		click(tabs.contentRect)
+		Expect(clicks).To(Equal(1))
+		Expect(selections).To(BeEmpty())
+		click(tabs.tabRects[1])
+		Expect(state.Selected()).To(Equal(ui.ID("two")))
+		invalidSheet, err := ui.ParseStyleSheet(`tabs { padding: bogus; }`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tabs.LayoutResolved(&ui.LayoutContext{StyleSheet: invalidSheet}, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "ArrowLeft"})).To(BeTrue())
+		Expect(state.Selected()).To(Equal(ui.ID("one")))
+		Expect(selections).To(Equal([]ui.ID{"two", "one"}))
+
+		panel.SetInlineStyle("font-size: bogus;")
+		Expect(tabs.LayoutResolved(layout, constraints, style)).Error().To(MatchError(And(
+			ContainSubstring(`layout tab content "one"`), ContainSubstring(`invalid inline style for "panel"`),
+		)))
+		panel.SetInlineStyle("")
+		Expect(tabs.LayoutResolved(layout, constraints, Style{})).Error().To(MatchError(ContainSubstring("font size must be positive")))
+		Expect(tabs.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "tabs"`)))
+		tabs.SetInlineStyle("")
+		Expect(tabs.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		Expect(tabs.style.Padding).To(Equal(float32(2)))
+		Expect(tabs.style.FontSize).To(Equal(DefaultStyle().FontSize))
+	})
+
 	ginkgo.It("keeps all wrapped tabs pointer reachable", func() {
 		labels := []string{"Buttons", "Collections", "Inputs", "Typography", "Dropdowns", "Gallery"}
 		items := make([]TabItem, len(labels))

@@ -476,6 +476,100 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(styled.Width).To(BeNumerically(">", initial.Width))
 	})
 
+	ginkgo.It("restores legacy styling for both the dropdown and its owned editor", func() {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), nil, true)
+		dropdown.SetInlineStyle("padding: bogus;")
+		dropdown.input.SetInlineStyle("font-size: bogus;")
+		invalidSheet, err := ui.ParseStyleSheet(`dropdown, input { padding: bogus; }`)
+		Expect(err).NotTo(HaveOccurred())
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 300}}
+		style := DefaultStyle()
+		style.Padding = 5
+		style.FontSize = 21
+
+		Expect(dropdown.LayoutResolved(&ui.LayoutContext{StyleSheet: invalidSheet}, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(dropdown.LayoutResolved(nil, constraints, Style{})).Error().To(MatchError(ContainSubstring("font size must be positive")))
+		Expect(dropdown.Layout(&ui.LayoutContext{StyleSheet: invalidSheet}, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+		Expect(dropdown.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "search"`)))
+		dropdown.SetInlineStyle("")
+		Expect(dropdown.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "search-search"`)))
+
+		dropdown.input.SetInlineStyle("font-size: 11;")
+		Expect(dropdown.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+		Expect(dropdown.style).To(Equal(DefaultStyle()))
+		Expect(dropdown.input.style.FontSize).To(Equal(float32(11)))
+		Expect(dropdown.input.resolved).To(BeFalse())
+	})
+
+	ginkgo.It("keeps the focused search, preedit and menu routing across typed geometry changes", func() {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		state.SetSearchText("Al")
+		state.Select(2)
+		style := DefaultStyle()
+		style.Margin = ui.Edges{Top: 16, Left: 20}
+		var selections []int
+		dropdown := NewDropdown("search", []string{"Alpha", "Alpine", "Beta"}, state, style, func(index int) {
+			selections = append(selections, index)
+		}, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(dropdown.SearchInput())).To(Succeed())
+		layout := &ui.LayoutContext{Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
+			return ui.Size{Width: float32(len([]rune(text))) * fontSize / 2, Height: fontSize}, nil
+		}}
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 300}}
+		first, err := dropdown.Layout(layout, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		inputPoint := ui.Point{X: style.Margin.Left + dropdown.inputRect.X + 1, Y: style.Margin.Top + dropdown.inputRect.Y + 1}
+		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: dropdown.ID(), Pointer: inputPoint})).To(BeTrue())
+		Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: dropdown.ID(), Pointer: inputPoint})).To(BeTrue())
+		Expect(router.Focused()).To(Equal(dropdown.SearchInput().ID()))
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "ArrowDown"})).To(BeTrue())
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "日", EditLength: 1})).To(BeTrue())
+
+		style.Padding, style.ItemGap, style.FontSize = 11, 12, 22
+		style.TextColor = ui.Color{R: 220, A: 255}
+		style.SelectionColor = ui.Color{B: 120, A: 255}
+		second, err := dropdown.LayoutResolved(layout, constraints, style)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second.Height).To(BeNumerically(">", first.Height))
+		Expect(dropdown.headerRect.Height).To(Equal(float32(44)))
+		Expect(dropdown.inputRect.Height).To(Equal(float32(44)))
+		Expect(router.Focused()).To(Equal(dropdown.SearchInput().ID()))
+		Expect(state.Open()).To(BeTrue())
+		Expect(state.Selected()).To(Equal(2))
+		Expect(state.activeIndex()).To(Equal(1))
+		Expect(state.SearchText()).To(Equal("Al"))
+		Expect(dropdown.filtered).To(Equal([]int{0, 1}))
+
+		paint := ui.NewPaintContext(ui.Point{})
+		dropdown.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(
+			HaveField("Text", "Al日"), HaveField("Color", style.TextColor), HaveField("FontSize", style.FontSize),
+		)))
+		area, ok := paint.TextInputArea(dropdown.ID())
+		Expect(ok).To(BeTrue())
+		wantBounds := dropdown.inputRect
+		wantBounds.X += style.Margin.Left
+		wantBounds.Y += style.Margin.Top
+		Expect(area.Bounds).To(Equal(wantBounds))
+
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(state.Open()).To(BeTrue())
+		Expect(selections).To(BeEmpty())
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "pine"})).To(BeTrue())
+		Expect(state.SearchText()).To(Equal("Alpine"))
+		Expect(dropdown.filtered).To(Equal([]int{1}))
+		Expect(dropdown.input.currentPreedit()).To(BeZero())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(selections).To(Equal([]int{1}))
+		Expect(state.Open()).To(BeFalse())
+		Expect(router.Focused()).To(Equal(dropdown.ID()))
+	})
+
 	ginkgo.It("rejects a missing external state", func() {
 		dropdown := NewDropdown(ui.ID("missing"), []string{"One"}, nil, DefaultStyle(), nil)
 		_, err := dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 300, Height: 300}})

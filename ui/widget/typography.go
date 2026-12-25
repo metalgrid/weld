@@ -155,14 +155,32 @@ func (p *picker) selectedIndex() int {
 // Layout requires selection state and measures every option before caching the
 // picker dimensions.
 func (p *picker) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return p.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the typography picker with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (p *picker) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return p.layout(context, constraints, &style)
+}
+
+func (p *picker) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if p.state == nil {
 		return ui.Size{}, errors.New("widget: selection state is required")
 	}
-	if err := p.resolveStyle(context, p, &p.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := p.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := p.resolveStyle(context, p, &p.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := p.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		p.style = style
 	}
 	p.textSizes = make([]ui.Size, len(p.options))
 	var width float32

@@ -62,6 +62,101 @@ var _ = ginkgo.Describe("Tree", func() {
 		Expect(state.Selected()).To(Equal(root.ID))
 	})
 
+	ginkgo.It("routes disclosure and selection through live resolved rows while retaining external state", func() {
+		root := &TreeNode{ID: "root", Label: "Root", Children: []*TreeNode{
+			{ID: "first", Label: "First"},
+			{ID: "second", Label: "Second"},
+			{ID: "third", Label: "Third"},
+		}}
+		defaults := DefaultStyle()
+		defaults.FontSize, defaults.Padding = 10, 1
+		state := NewTreeState()
+		var selections []ui.ID
+		tree := NewTree("tree", root, state, defaults, func(id ui.ID) {
+			selections = append(selections, id)
+		})
+		var router ui.Router
+		Expect(router.Register(tree)).To(Succeed())
+		constraints := ui.Constraints{Max: ui.Size{Width: 120, Height: 45}}
+		calls := 0
+		context := &ui.LayoutContext{Measure: func(_, _ string, size float32) (ui.Size, error) {
+			calls++
+			return ui.Size{Width: 2 * size, Height: size}, nil
+		}}
+		Expect(tree.Layout(context, constraints)).To(Equal(ui.Size{Width: 38, Height: 14}))
+		tree.SetInlineStyle("color: invalid")
+		Expect(tree.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+
+		style := defaults
+		style.FontPath, style.FontSize, style.Padding = "typed", 12, 2
+		style.Margin = ui.Edges{Left: 7, Top: 3}
+		style.SelectionColor = ui.Color{G: 200, A: 255}
+		Expect(tree.LayoutResolved(context, constraints, style)).To(Equal(ui.Size{Width: 51, Height: 23}))
+		Expect(calls).To(Equal(2))
+		paint := ui.NewPaintContext(ui.Point{})
+		tree.Paint(paint)
+		clip := ui.Rect{X: 7, Y: 3, Width: 44, Height: 20}
+		Expect(paint.Commands()).To(Equal([]ui.PaintCommand{
+			{Type: ui.PaintRect, Rect: clip, Color: style.BackgroundColor, Clip: &clip},
+			{Type: ui.PaintRect, Rect: ui.Rect{X: 9, Y: 7, Width: 8, Height: 8}, Color: style.SelectionColor, Clip: &clip},
+			{Type: ui.PaintText, Rect: ui.Rect{X: 25, Y: 7, Width: 24, Height: 12}, Text: "Root", FontPath: "typed", FontSize: 12, Color: style.TextColor, Clip: &clip},
+		}))
+
+		down := ui.Event{Type: ui.EventPointerDown, Target: tree.ID()}
+		up := ui.Event{Type: ui.EventPointerUp, Target: tree.ID(), Pointer: ui.Point{X: 10, Y: 6}}
+		Expect(router.Route(down)).To(BeTrue())
+		Expect(router.Route(up)).To(BeTrue())
+		Expect(router.Focused()).To(Equal(tree.ID()))
+		Expect(state.Expanded(root.ID)).To(BeTrue())
+		Expect(tree.LayoutResolved(context, constraints, style)).To(Equal(ui.Size{Width: 51, Height: 45}))
+		Expect(calls).To(Equal(5))
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "ArrowDown"})).To(BeTrue())
+		Expect(state.Selected()).To(Equal(root.ID))
+		Expect(router.Route(ui.Event{Type: ui.EventMouseWheel, Target: tree.ID(), Wheel: ui.Point{Y: -0.5}})).To(BeTrue())
+		Expect(state.Offset()).To(Equal(float32(12)))
+
+		style.FontSize, style.Padding = 16, 3
+		style.Margin.Left, style.Margin.Top = 12, 6
+		Expect(tree.LayoutResolved(context, constraints, style)).To(Equal(ui.Size{Width: 66, Height: 45}))
+		Expect(calls).To(Equal(9))
+		Expect(state.Offset()).To(Equal(float32(12)))
+		Expect(state.Selected()).To(Equal(root.ID))
+
+		paint = ui.NewPaintContext(ui.Point{})
+		tree.Paint(paint)
+		Expect(paint.Commands()).To(HaveLen(6))
+		scrolledClip := ui.Rect{X: 12, Y: 6, Width: 54, Height: 39}
+		Expect(paint.Commands()[5]).To(Equal(ui.PaintCommand{
+			Type: ui.PaintText, Rect: ui.Rect{X: 31, Y: 44, Width: 32, Height: 16},
+			Text: "Second", FontPath: "typed", FontSize: 16, Color: style.TextColor, Clip: &scrolledClip,
+		}))
+
+		Expect(router.Route(down)).To(BeTrue())
+		Expect(router.Route(up)).To(BeFalse())
+		Expect(state.Expanded(root.ID)).To(BeTrue())
+		up.Pointer = ui.Point{X: 30, Y: 42}
+		Expect(router.Route(down)).To(BeTrue())
+		Expect(router.Route(up)).To(BeTrue())
+		Expect(state.Selected()).To(Equal(ui.ID("second")))
+		Expect(selections).To(Equal([]ui.ID{"root", "second"}))
+
+		Expect(tree.InlineStyle()).To(Equal("color: invalid"))
+		tree.SetInlineStyle("")
+		Expect(tree.Layout(context, constraints)).To(Equal(ui.Size{Width: 38, Height: 45}))
+		Expect(calls).To(Equal(13))
+		Expect(state.Expanded(root.ID)).To(BeTrue())
+		Expect(state.Selected()).To(Equal(ui.ID("second")))
+	})
+
+	ginkgo.It("rejects invalid resolved styles and missing state", func() {
+		style := DefaultStyle()
+		tree := NewTree("tree", nil, NewTreeState(), style, nil)
+		style.FontSize = 0
+		Expect(tree.LayoutResolved(nil, ui.Constraints{}, style)).Error().To(MatchError(ContainSubstring("font size must be positive")))
+		missing := NewTree("missing", nil, nil, DefaultStyle(), nil)
+		Expect(missing.LayoutResolved(nil, ui.Constraints{}, DefaultStyle())).Error().To(MatchError(ContainSubstring("tree state is required")))
+	})
+
 	ginkgo.It("collapses branches and caches measurements", func() {
 		root := &TreeNode{ID: ui.ID("root"), Label: "Root"}
 		for i := range 20 {
