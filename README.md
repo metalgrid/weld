@@ -40,6 +40,11 @@ renderer, then exit. For example:
 SDL_VIDEODRIVER=dummy go run ./cmd/demo -screenshot=/tmp/weld-demo.png
 ```
 
+In the SDL renderer, fully transparent rectangle fills leave what's underneath
+visible, and translucent fills blend with it instead of replacing it. As a
+result, Prism's light and dark screenshots no longer show an opaque black strip
+where transparent fills covered the background. Opaque fills are unchanged.
+
 The demo has six tabs:
 
 - **Buttons**: Button, RadioGroup, and Checkbox controls.

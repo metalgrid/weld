@@ -61,9 +61,31 @@ func (p *Platform) applyClip(clip *ui.Rect) error {
 	return nil
 }
 
-func (p *Platform) renderRect(command ui.PaintCommand) error {
-	if !sdl.SetRenderDrawColor(p.renderer, command.Color.R, command.Color.G, command.Color.B, command.Color.A) {
+func (p *Platform) renderRect(command ui.PaintCommand) (err error) {
+	color := command.Color
+	if color.A == 0 {
+		return nil
+	}
+	if !sdl.SetRenderDrawColor(p.renderer, color.R, color.G, color.B, color.A) {
 		return fmt.Errorf("sdl3: set rectangle color: %w", errors.New(sdl.GetError()))
+	}
+	// Opaque fills keep the direct path. Translucent fills must not inherit
+	// the caller's blend mode, which can overwrite the destination.
+	if color.A < 255 {
+		var previous sdl.BlendMode
+		if !sdl.GetRenderDrawBlendMode(p.renderer, &previous) {
+			return fmt.Errorf("sdl3: get rectangle blend mode: %w", errors.New(sdl.GetError()))
+		}
+		if previous != sdl.BlendModeBlend {
+			defer func() {
+				if !sdl.SetRenderDrawBlendMode(p.renderer, previous) {
+					err = errors.Join(err, fmt.Errorf("sdl3: restore rectangle blend mode: %w", errors.New(sdl.GetError())))
+				}
+			}()
+			if !sdl.SetRenderDrawBlendMode(p.renderer, sdl.BlendModeBlend) {
+				return fmt.Errorf("sdl3: set rectangle blend mode: %w", errors.New(sdl.GetError()))
+			}
+		}
 	}
 	rect := sdl.FRect{
 		X: command.Rect.X,
