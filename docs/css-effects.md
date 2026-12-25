@@ -1,8 +1,7 @@
 # Effects in widget file themes
 
 [`widget.LoadFileTheme`](../README.md#file-themes) accepts these declarations on
-widget hosts. The effects are visible only where the widget paints them; they
-do not configure the Prism gallery's private surface parts.
+widget hosts. The effects are visible only where the widget paints them.
 
 ```css
 :root { --ink: #1c2b4a20; }
@@ -38,5 +37,28 @@ precedence over gradients where the widget paints a background image.
 
 The compiler expands `var()` before it checks effect values. A bad declaration
 in either palette rejects the load or reload, even if the palette is inactive.
-Changes to shadow geometry affect the space reserved around a widget; changing
-only its color or gradient requires repainting but not remeasurement.
+Changes to host shadow geometry affect the space reserved around a widget;
+changing only its color or gradient does not affect that layout space.
+
+## Button surface parts
+
+A file-themed Button can add these optional layers. Put a state selector on
+its host, for example `button:focus::part(glow)`.
+
+- `::part(top)` uses `background-color` as the top stop of a vertical gradient;
+  the resolved host `background-color` is the bottom stop.
+- `::part(highlight)` uses `background-color` for an inner top rim and `height`
+  for its thickness (default 1 pixel).
+- `::part(shadow)` and `::part(glow)` use `background-color` for their color,
+  `height` for blur (default 4 pixels), `width` for spread (default 0), and
+  `margin-top` for Y offset (default 0). Blur and spread are capped at 64
+  pixels and offset at 128. These effects do not reserve layout space, unlike
+  the host's `shadow`. Shadow clips expand to include the outward effects.
+
+Layers are drawn in order: host shadow, part shadow, glow, border, inner fill,
+and highlight. An image from the Go style takes precedence over either
+gradient. Otherwise a declared top stop takes precedence over the host
+`gradient`, and an absent top stop lets the host's usual fill apply. An
+explicit transparent top color still defines a gradient stop; a missing or
+transparent shadow, glow, or highlight color emits no corresponding layer.
+Button does not paint `::part(fill)` or `::part(mark)`.
