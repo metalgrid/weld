@@ -2,6 +2,7 @@ package presentation_test
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -173,6 +174,206 @@ var _ = Describe("Compiled presentation bindings", func() {
 		Expect(color.R).To(Equal(uint8(0x10)))
 		Expect(width).To(Equal(float32(16)))
 		Expect(foundUnknown).To(BeFalse())
+	})
+})
+
+var _ = Describe("Widget subject bindings", func() {
+	It("cascades widget identity and state into the host and its named parts", func() {
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{
+			{Key: "settings/volume", Type: "slider", ID: "volume", Classes: []string{"compact", "accent"}, States: []presentation.State{engaged}, Parts: []string{"track", "thumb"}},
+			{Key: "settings/gain", Type: "slider", ID: "gain", Classes: []string{"compact"}, Parts: []string{"thumb"}},
+		}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload(sources(`
+			:root { --ink: #110000; }
+			#volume { width: 40px; --ink: #220000; }
+			slider.compact.accent { width: 30px; height: 12px; }
+			.compact.accent { height: 10px; }
+			slider { height: 8px; }
+			#volume:hover:focus:active { --ink: #330000; }
+			#volume:hover:focus:active::part(thumb) { width: 14px; }
+			slider::part(thumb) { width: 8px; background-color: var(--ink); }
+			#volume::part(track) { background-color: var(--ink); }
+			#volume, #volume::part(top), #volume::part(mark) { background-color: var(--ink); }
+			#volume::part(fill) { color: var(--ink); background-color: #000000; }
+		`), nil, nil)).To(Succeed())
+		frame, _ := bindings.Snapshot()
+		active := lookup(frame, "settings/volume", engaged)
+		Expect(active.Slots(presentation.Host).Pixels("width", 0)).To(Equal(float32(40)))
+		Expect(active.Slots(presentation.Host).Pixels("height", 0)).To(Equal(float32(12)))
+		thumb, ok := active.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		Expect(thumb.Pixels("width", 0)).To(Equal(float32(14)))
+		Expect(thumb.RGBA("background-color").R).To(Equal(uint8(0x33)))
+		track, ok := active.PartSlots("track")
+		Expect(ok).To(BeTrue())
+		Expect(track.RGBA("background-color").R).To(Equal(uint8(0x33)))
+		mark, ok := active.PartSlots("mark")
+		Expect(ok).To(BeTrue())
+		Expect(mark.RGBA("background-color")).To(Equal(active.Slots(presentation.Mark).RGBA("background-color")))
+		Expect(painted(active)).To(Equal([3]uint8{0x33, 0x33, 0x33}))
+
+		rest := lookup(frame, "settings/volume", 0)
+		thumb, ok = rest.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		Expect(thumb.Pixels("width", 0)).To(Equal(float32(8)))
+		Expect(thumb.RGBA("background-color").R).To(Equal(uint8(0x22)))
+		gain := lookup(frame, "settings/gain", 0)
+		thumb, ok = gain.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		Expect(thumb.RGBA("background-color").R).To(Equal(uint8(0x11)))
+		for _, name := range []string{"track", "Thumb", ""} {
+			_, ok = gain.PartSlots(name)
+			Expect(ok).To(BeFalse(), name)
+		}
+		for _, name := range []string{"volume", "slider", "compact"} {
+			_, ok = frame.Lookup(name, engaged)
+			Expect(ok).To(BeFalse(), name)
+		}
+		_, ok = frame.Lookup("settings/volume", presentation.Hovered)
+		Expect(ok).To(BeFalse())
+	})
+
+	DescribeTable("rejects invalid registration without yielding bindings",
+		func(want string, specs ...presentation.SubjectSpec) {
+			bindings, err := presentation.NewSubjects(specs, css.ThemeLight)
+			Expect(err).To(MatchError(ContainSubstring(want)))
+			Expect(bindings).To(BeNil())
+		},
+		Entry("empty key", "empty key", presentation.SubjectSpec{Type: "slider"}),
+		Entry("duplicate key", "duplicate key", presentation.SubjectSpec{Key: "slider", ID: "one"}, presentation.SubjectSpec{Key: "slider", ID: "two"}),
+		Entry("duplicate CSS identity", "duplicates registry subject", presentation.SubjectSpec{Key: "one", Classes: []string{"b", "a"}}, presentation.SubjectSpec{Key: "two", Classes: []string{"a", "b"}}),
+		Entry("implicit zero state", "duplicate state", presentation.SubjectSpec{Key: "slider", States: []presentation.State{0}}),
+		Entry("duplicate state", "duplicate state", presentation.SubjectSpec{Key: "slider", States: []presentation.State{engaged, engaged}}),
+		Entry("unknown state bit", "invalid state", presentation.SubjectSpec{Key: "slider", States: []presentation.State{128}}),
+		Entry("empty part", "empty part", presentation.SubjectSpec{Key: "slider", Parts: []string{""}}),
+		Entry("reserved part", "duplicate part", presentation.SubjectSpec{Key: "slider", Parts: []string{"fill"}}),
+		Entry("duplicate part", "duplicate part", presentation.SubjectSpec{Key: "slider", Parts: []string{"thumb", "thumb"}}),
+		Entry("too many parts", "subject limit", presentation.SubjectSpec{Key: "slider", Parts: make([]string, css.MaxSubjects)}),
+		Entry("too many states", "subject limit", presentation.SubjectSpec{Key: "slider", States: make([]presentation.State, css.MaxSubjects)}),
+		Entry("too many expanded subjects", "subject limit", presentation.SubjectSpec{Key: "slider", States: make([]presentation.State, 40), Parts: make([]string, 40)}),
+		Entry("too many classes", "class or name size limit", presentation.SubjectSpec{Key: "slider", Classes: make([]string, 65)}),
+		Entry("combined name size", "class or name size limit", presentation.SubjectSpec{Key: "slider", Type: strings.Repeat("a", 2048), Parts: []string{strings.Repeat("b", 2049)}}),
+	)
+
+	It("accepts a 4096-byte lookup key and rejects a 4097-byte key independently of CSS identity", func() {
+		key := strings.Repeat("é", 2048)
+		spec := presentation.SubjectSpec{Key: key, Type: "slider", ID: "volume"}
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{spec}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload(sources(`slider#volume { width: 16px; }`), nil, nil)).To(Succeed())
+		frame, _ := bindings.Snapshot()
+		Expect(lookup(frame, key, 0).Slots(presentation.Host).Pixels("width", 0)).To(Equal(float32(16)))
+
+		spec.Key += "x"
+		_, ok := frame.Lookup(spec.Key, 0)
+		Expect(ok).To(BeFalse())
+		bindings, err = presentation.NewSubjects([]presentation.SubjectSpec{spec}, css.ThemeLight)
+		Expect(err).To(MatchError("presentation: key size limit exceeded (4096 bytes)"))
+		Expect(bindings).To(BeNil())
+	})
+
+	It("counts the root, hosts and all parts against the registry limit", func() {
+		// One root plus one host, six built-in parts and the additional parts.
+		parts := make([]string, css.MaxSubjects-8)
+		for i := range parts {
+			parts[i] = fmt.Sprintf("part-%d", i)
+		}
+		spec := presentation.SubjectSpec{Key: "slider", Type: "slider", Parts: parts}
+		_, err := presentation.NewSubjects([]presentation.SubjectSpec{spec}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = presentation.NewSubjects([]presentation.SubjectSpec{spec, {Key: "other", Type: "other"}}, css.ThemeLight)
+		Expect(err).To(MatchError(ContainSubstring("subject limit")))
+		_, err = presentation.New(make([]presentation.ClassSpec, css.MaxSubjects), css.ThemeLight)
+		Expect(err).To(MatchError(ContainSubstring("subject limit")))
+	})
+
+	It("keeps registered subjects isolated from later edits to caller slices", func() {
+		specs := []presentation.SubjectSpec{{Key: "key", Type: "slider", ID: "volume", Classes: []string{"compact"}, States: []presentation.State{engaged}, Parts: []string{"thumb"}}}
+		bindings, err := presentation.NewSubjects(specs, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		specs[0].Classes[0], specs[0].Parts[0], specs[0].States[0] = "other", "other", presentation.Disabled
+		specs[0] = presentation.SubjectSpec{}
+
+		Expect(bindings.Reload(sources(`slider#volume.compact:hover:focus:active::part(thumb) { width: 16px; }`), nil, nil)).To(Succeed())
+		frame, _ := bindings.Snapshot()
+		binding := lookup(frame, "key", engaged)
+		thumb, ok := binding.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		Expect(thumb.Pixels("width", 0)).To(Equal(float32(16)))
+		_, ok = binding.PartSlots("other")
+		Expect(ok).To(BeFalse())
+		_, ok = frame.Lookup("key", presentation.Disabled)
+		Expect(ok).To(BeFalse())
+	})
+
+	It("publishes complete named parts across concurrent reloads and switches", func() {
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: "slider", Type: "slider", Parts: []string{"thumb"}}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		base := sources(`slider { background-color: var(--ink); } slider::part(thumb) { background-color: var(--ink); }`)
+		light := sources(`:root { --ink: #110000; }`)
+		dark := sources(`:root { --ink: #220000; }`)
+		Expect(bindings.Reload(base, light, dark)).To(Succeed())
+		original, _ := bindings.Snapshot()
+		Expect(bindings.Reload(base, light, sources(`slider::part(thumb) { width: red; }`))).To(MatchError(ContainSubstring("reload dark")))
+		unchanged, _ := bindings.Snapshot()
+		Expect(unchanged == original).To(BeTrue())
+
+		var group sync.WaitGroup
+		start := make(chan struct{})
+		group.Go(func() {
+			defer GinkgoRecover()
+			<-start
+			for range 10 {
+				Expect(bindings.SwitchTheme(css.ThemeDark)).To(Succeed())
+				Expect(bindings.SwitchTheme(css.ThemeLight)).To(Succeed())
+			}
+		})
+		group.Go(func() {
+			defer GinkgoRecover()
+			<-start
+			for range 10 {
+				Expect(bindings.Reload(base, sources(`:root { --ink: #330000; }`), dark)).To(Succeed())
+			}
+		})
+		group.Go(func() {
+			defer GinkgoRecover()
+			<-start
+			for range 200 {
+				frame, _ := bindings.Snapshot()
+				binding := lookup(frame, "slider", 0)
+				part, ok := binding.PartSlots("thumb")
+				Expect(ok).To(BeTrue())
+				red := part.RGBA("background-color").R
+				Expect(red).To(Equal(binding.Slots(presentation.Host).RGBA("background-color").R))
+				if frame.ActiveTheme() == css.ThemeDark {
+					Expect(red).To(Equal(uint8(0x22)))
+				} else {
+					Expect(red).To(BeElementOf(uint8(0x11), uint8(0x33)))
+				}
+			}
+		})
+		close(start)
+		group.Wait()
+		latest, _ := bindings.Snapshot()
+		Expect(latest.Generation()).To(Equal(original.Generation() + 30))
+		Expect(latest.ActiveTheme()).To(Equal(css.ThemeLight))
+		var color ui.Color
+		var found, missed bool
+		Expect(testing.AllocsPerRun(100, func() {
+			frame, _ := bindings.Snapshot()
+			binding, _ := frame.Lookup("slider", 0)
+			var part presentation.Slots
+			part, found = binding.PartSlots("thumb")
+			color = part.RGBA("background-color")
+			_, missed = binding.PartSlots("unknown")
+		})).To(BeZero())
+		Expect(found).To(BeTrue())
+		Expect(missed).To(BeFalse())
+		Expect(color.R).To(Equal(uint8(0x33)))
+		oldThumb, ok := lookup(original, "slider", 0).PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		Expect(oldThumb.RGBA("background-color").R).To(Equal(uint8(0x11)))
 	})
 })
 
