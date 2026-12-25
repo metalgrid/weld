@@ -17,14 +17,15 @@ type RadioOption struct {
 // radio options.
 type RadioGroup struct {
 	styleMetadata
-	id       ui.ID
-	radios   []*Radio
-	state    *RadioGroupState
-	style    Style
-	onSelect func(ui.ID)
-	width    float32
-	height   float32
-	rowRects []ui.Rect
+	id           ui.ID
+	radios       []*Radio
+	state        *RadioGroupState
+	style        Style
+	optionColors partColors
+	onSelect     func(ui.ID)
+	width        float32
+	height       float32
+	rowRects     []ui.Rect
 }
 
 // NewRadioGroup creates a radio group with shared state.
@@ -77,13 +78,16 @@ func (g *RadioGroup) layout(context *ui.LayoutContext, constraints ui.Constraint
 	if g.state == nil {
 		return ui.Size{}, errors.New("widget: radio group state is required")
 	}
+	var optionColors partColors
 	if resolved == nil {
-		if err := g.resolveStyle(context, g, &g.style); err != nil {
+		binding, err := g.resolveStyleWithParts(context, g, &g.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := g.style.validate(); err != nil {
 			return ui.Size{}, err
 		}
+		optionColors = newPartColors(binding, "option")
 	} else {
 		style, err := resolved.resolvedCopy()
 		if err != nil {
@@ -124,6 +128,7 @@ func (g *RadioGroup) layout(context *ui.LayoutContext, constraints ui.Constraint
 	}.Constrain(contentConstraints)
 	g.width = contentSize.Width
 	g.height = contentSize.Height
+	g.optionColors = optionColors
 	return g.style.outerSize(contentSize).Constrain(constraints), nil
 }
 
@@ -136,7 +141,8 @@ func (g *RadioGroup) Paint(context *ui.PaintContext) {
 	for i, radio := range g.radios {
 		rect := g.rowRects[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
-		radio.Paint(rowContext)
+		g.optionColors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, g.style, false)
+		radio.paint(rowContext, g.optionColors.textColor(radio.style.TextColor))
 		contentContext.Append(rowContext.Commands())
 	}
 	context.Append(contentContext.Commands())

@@ -65,6 +65,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	tabParts := []string{"tab"}
 	tableParts := []string{"header", "cell"}
 	dropdownParts := []string{"option", "search"}
+	radioGroupParts := []string{"option"}
 	for i, element := range elements {
 		meta, err := fileThemeMetadata(element)
 		if err != nil {
@@ -103,6 +104,8 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 			if widget.Searchable() {
 				optionalParts = dropdownParts
 			}
+		case *RadioGroup:
+			optionalParts = radioGroupParts
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
