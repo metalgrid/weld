@@ -438,9 +438,10 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		}
 		inputContext := d.childContext(context)
 		var err error
-		if resolved == nil {
+		if resolved == nil && d.hostBinding == nil {
 			_, err = d.input.Layout(inputContext, inputConstraints)
 		} else {
+			// Use the style that sized the search field, not its legacy declarations.
 			inputStyle := d.style
 			inputStyle.Margin = ui.Edges{}
 			_, err = d.input.LayoutResolved(inputContext, inputConstraints, inputStyle)
