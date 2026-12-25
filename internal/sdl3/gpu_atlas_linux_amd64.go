@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"runtime"
 	"strings"
 	"unicode/utf8"
 	"unsafe"
@@ -121,43 +120,6 @@ func (g *gpuAtlasGeometry) appendRun(seq *ttf.GPUAtlasDrawSequence, run gpuAtlas
 		g.draws = append(g.draws, gpuAtlasDraw{seq.AtlasTexture, scissor, first, uint32(seq.NumIndices)})
 	}
 	return nil
-}
-
-type gpuAtlasFont struct {
-	font   *ttf.Font
-	stream *sdl.IOStream
-	pin    runtime.Pinner
-}
-
-func (f *gpuAtlasFont) open(data []byte, size float32) (err error) {
-	defer func() {
-		if err != nil {
-			f.close()
-		}
-	}()
-	// SDL may access these bytes until the stream closes, not just during OpenFontIO.
-	f.pin.Pin(&data[0])
-	f.stream = sdl.IOFromConstMem(data)
-	if f.stream == nil {
-		return gpuFailure("open embedded atlas font stream", sdl.GetError())
-	}
-	f.font = ttf.OpenFontIO(f.stream, false, size)
-	if f.font == nil {
-		return gpuFailure("open embedded atlas font", sdl.GetError())
-	}
-	return nil
-}
-
-func (f *gpuAtlasFont) close() {
-	if f.font != nil {
-		ttf.CloseFont(f.font)
-		f.font = nil
-	}
-	if f.stream != nil {
-		sdl.CloseIO(f.stream) // A read-only memory stream has no writeback.
-		f.stream = nil
-	}
-	f.pin.Unpin()
 }
 
 // gpuAtlasRenderer is a synchronous, alpha-only proof, not a paint backend.
