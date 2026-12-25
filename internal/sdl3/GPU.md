@@ -34,15 +34,16 @@ validate the embedded binaries using [shaders/README.md](shaders/README.md).
 ## Adapter and failure checks
 
 The pinned binding supplies the render API and GPU types. The private dynamic
-adapter adds only six missing calls (create-with-properties, cancel, download,
-submit-with-fence, wait, release fence) from the same SDL shared library.
+adapter fills gaps in that binding from the same SDL shared library:
+create-with-properties, cancel, download, submit-with-fence, fence wait and
+release, blit, and GPU idle wait.
 To check the C signatures and layouts against the installed headers and the Go
 layouts against the same expectations:
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags sdl3) \
   -fsyntax-only internal/sdl3/testdata/gpu/abi.c
-go test ./internal/sdl3 -run '^TestGPUReadbackABI$' -count=1
+go test ./internal/sdl3 -run '^TestGPU(Readback|Blit)ABI$' -count=1
 ```
 
 The regular SDL test suite injects native-stage failures and checks reverse
@@ -263,3 +264,64 @@ order-sensitive triple-overlap pixels. All three standalone hardware proofs
 also passed. This remains a private Linux/amd64, fixed-size 1× correctness proof.
 It does not drive the demo or a window, exercise swapchain behavior, guarantee
 multipage atlases, or establish GPU performance or broader driver compatibility.
+
+## T07f: private Wayland/Vulkan presentation
+
+On Linux/amd64, `newGPUPresenter(abi, device, window, sourceWidth, sourceHeight)`
+claims a resizable Wayland window on its locked SDL main thread. The caller owns
+SDL, the hardware Vulkan device and the window; it pumps window events, uses
+`present(commands, screenshot)` serially, and calls `close()` before destroying
+its window or device. The presenter releases its paint resources and then the
+window claim. The child destroys the window, destroys the device, quits SDL and
+closes the adapter. Nothing routes production rendering or the demo to this path.
+
+The T07d mixed paint list renders into a fixed-size 1× RGBA8 target, cleared to
+opaque black and created for both color-target and sampler usage. After all
+render/copy passes have ended, the presenter acquires the swapchain texture,
+queries the actual format, and blits the source over the entire acquired pixel
+extent with nearest filtering and no flip. It uses SDL's default SDR/vsync
+swapchain and lets SDL manage resizing; the destination may change aspect ratio.
+The window's requested logical dimensions do not control the blit's pixel
+extent. Submission hands the image to SDL for presentation. Each submission is
+fenced, even without a readback, to keep text objects and atlas slots alive until
+the GPU is done using them.
+
+Normal presentation allocates no download buffer and records no download. With
+`screenshot=true`, the presenter lazily allocates a transfer buffer, records a
+source-target download, and returns a fresh Go-owned image only after a
+successful submission and fence wait. The swapchain texture is write-only and
+is never read or released by the caller. A successful nil acquisition skips the
+frame (zero result, no screenshot) and cancels that command buffer. A nonnil
+acquisition must be submitted even when its reported metadata is unusable;
+submission consumes the buffer even on failure. Native frame errors are terminal
+and never return pixels. On a submission or fence failure the presenter attempts
+a GPU idle wait before destroying texts; a failure to drain is reported and only
+terminal teardown remains. Preflight validation failures do not close it. The
+unit tests inject command acquisition, recording, swapchain acquisition,
+cancellation, submission and wait failures and check cleanup order.
+
+Run the presentation test and all four previous proofs, uncached, in a real
+Wayland session with hardware Vulkan:
+
+```sh
+SDL_VIDEODRIVER=wayland WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
+  -run '^(TestGPUOffscreen(Rects|Atlas|Paint)?|TestGPUPresent)$' -count=1 -timeout=40s
+```
+
+The presentation test uses the same guarded main-thread child and 20-second
+parent deadline. It first presents without allocating readback storage, then
+checks an initial and a resized presentation against the current window pixel
+size and verifies that the acquired extent actually changed. It compares both
+128×64 screenshots against independent CPU geometry and standalone SDL_ttf
+rasterization of an asymmetric opaque rectangle/text/rounded-rectangle fixture,
+including a color change after resize and no aliasing of the earlier image.
+Compositors can constrain or deny resize requests: the test requires a changed
+pixel extent, not the exact logical size requested.
+
+On 2026-12-25, SDL 3.4.22 and SDL_ttf 3.2.2 on Wayland/Vulkan (Hyprland, Intel
+Iris Xe, Mesa 26.3.3) submitted **400×250** initially and **1392×1670** after
+resize; both acquired textures were `SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM` (12).
+All 16,384 source pixels matched exactly (`WELD_GPU_PRESENT_VALIDATED`). All
+four previous hardware proofs also passed. This verifies SDL submission for
+presentation and the source pixels, not compositor output, display scanout,
+frame pacing, color accuracy, HiDPI text rerasterization or device recovery.
