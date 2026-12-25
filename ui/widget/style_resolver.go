@@ -18,6 +18,7 @@ import (
 type hostCSSBinding struct {
 	bindings *presentation.Bindings
 	key      string
+	defaults *Style // File themes use the same frozen defaults for layout and validation.
 }
 
 func newHostCSSBinding(bindings *presentation.Bindings, key, typeName string) (*hostCSSBinding, error) {
@@ -56,6 +57,13 @@ func (m *styleMetadata) attachHostCSS(bindings *presentation.Bindings, key strin
 	}
 	m.hostBinding = binding
 	return nil
+}
+
+func (b *hostCSSBinding) defaultStyle(fallback Style) Style {
+	if b.defaults != nil {
+		return *b.defaults
+	}
+	return fallback
 }
 
 func (b *hostCSSBinding) frame() presentation.Frame {
@@ -106,7 +114,7 @@ func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, eleme
 		if err != nil {
 			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 		}
-		style, err := m.defaultStyle.withHostSlots(binding.Slots(presentation.Host))
+		style, err := b.defaultStyle(m.defaultStyle).withHostSlots(binding.Slots(presentation.Host))
 		if err != nil {
 			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 		}
