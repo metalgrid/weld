@@ -49,7 +49,7 @@ var _ = Describe("GPU presentation ownership", func() {
 					Expect(all).To(BeTrue())
 					Expect(*got).To(BeIdenticalTo(fence))
 					Expect(count).To(Equal(uint32(1)))
-					return record("wait") && failAt != "idle"
+					return record("wait") && failAt != "idle" && failAt != "stale wait"
 				},
 				releaseFence: func(_ *sdl.GPUDevice, got *sdl.GPUFence) {
 					Expect(got).To(BeIdenticalTo(fence))
@@ -93,7 +93,8 @@ var _ = Describe("GPU presentation ownership", func() {
 				idle: func(*sdl.GPUDevice) bool { return record("idle") },
 			}}
 			frame := gpuFrame{api: api, target: target, width: 128, height: 64}
-			got, err := p.submitFrame(&frame, func(got *sdl.GPUCommandBuffer) error {
+			nativeSize := failAt == "stale" || failAt == "stale wait"
+			got, err := p.submitFrame(&frame, nativeSize, func(got *sdl.GPUCommandBuffer) error {
 				Expect(got).To(BeIdenticalTo(cmd))
 				if !record("paint") {
 					return errors.New("injected paint recording failure")
@@ -123,6 +124,8 @@ var _ = Describe("GPU presentation ownership", func() {
 		Entry("submission consumes the buffer even when it fails", "submit", "submit presentation", []string{"command", "paint", "swap", "format", "blit", "submit", "idle"}),
 		Entry("a failed fence wait drains without retrying the submission", "wait", "wait for presentation fence", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "idle", "release fence"}),
 		Entry("a failed drain is reported and the fence is released", "idle", "drain GPU", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "idle", "release fence"}),
+		Entry("a native-size mismatch is submitted and waited without blitting or reporting success", "stale", "", []string{"command", "paint", "swap", "format", "submit", "wait", "release fence"}),
+		Entry("a native failure still surfaces during a native-size mismatch", "stale wait", "wait for presentation fence", []string{"command", "paint", "swap", "format", "submit", "wait", "idle", "release fence"}),
 		Entry("success uses the acquired dimensions and actual format", "", "", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "release fence"}),
 	)
 
@@ -154,6 +157,119 @@ var _ = Describe("GPU presentation ownership", func() {
 	})
 })
 
+var _ = Describe("responsive GPU target", func() {
+	It("keeps the previous target and transfer on allocation failure and replaces them on retry", func() {
+		oldTexture, nextTexture := new(sdl.GPUTexture), new(sdl.GPUTexture)
+		oldTransfer := new(sdl.GPUTransferBuffer)
+		device := new(sdl.GPUDevice)
+		var calls []string
+		allow := false
+		api := gpuFrameAPI{
+			createTexture: func(d *sdl.GPUDevice, info *sdl.GPUTextureCreateInfo) *sdl.GPUTexture {
+				Expect(d).To(BeIdenticalTo(device))
+				Expect(info.Width).To(Equal(uint32(32)))
+				Expect(info.Height).To(Equal(uint32(24)))
+				Expect(info.Usage).To(Equal(sdl.GPUTextureUsageColorTarget | sdl.GPUTextureUsageSampler))
+				calls = append(calls, "allocate")
+				if !allow {
+					return nil
+				}
+				return nextTexture
+			},
+			releaseTransfer: func(_ *sdl.GPUDevice, t *sdl.GPUTransferBuffer) {
+				Expect(t).To(BeIdenticalTo(oldTransfer))
+				calls = append(calls, "release transfer")
+			},
+			releaseTexture: func(_ *sdl.GPUDevice, t *sdl.GPUTexture) {
+				Expect(t).To(BeIdenticalTo(oldTexture))
+				calls = append(calls, "release target")
+			},
+			lastError: func() string { return "injected allocation failure" },
+		}
+		old := &gpuFrame{api: api, device: device, target: oldTexture, transfer: oldTransfer, width: 16, height: 12}
+		paint := &gpuPaintRenderer{frame: old, rect: new(sdl.GPUGraphicsPipeline), atlas: new(gpuAtlasResources)}
+		rect, atlas := paint.rect, paint.atlas
+		p := gpuPresenter{paint: paint, api: gpuPresentAPI{
+			mainThread: func() bool { return true },
+			flags:      func(*sdl.Window) sdl.WindowFlags { return 0 },
+			logicalSize: func(_ *sdl.Window, w, h *int32) bool {
+				*w, *h = 16, 12
+				return true
+			},
+			drawableSize: func(_ *sdl.Window, w, h *int32) bool {
+				*w, *h = 32, 24
+				return true
+			},
+		}}
+		_, err := p.presentResponsive([]ui.PaintCommand{{Type: ui.PaintText, FontSize: 0}}, false)
+		Expect(err).To(MatchError(ContainSubstring("font size")))
+		Expect(calls).To(BeEmpty())
+		_, err = p.presentResponsive(nil, true)
+		Expect(err).To(MatchError(ContainSubstring("injected allocation failure")))
+		Expect(p.paint.frame).To(BeIdenticalTo(old))
+		Expect(old.target).To(BeIdenticalTo(oldTexture))
+		Expect(old.transfer).To(BeIdenticalTo(oldTransfer))
+		allow = true
+		Expect(p.resizeTarget(image.Pt(32, 24))).To(Succeed())
+		Expect(p.resizeTarget(image.Pt(32, 24))).To(Succeed())
+		Expect(p.paint.frame.target).To(BeIdenticalTo(nextTexture))
+		Expect(p.paint.frame.transfer).To(BeNil())
+		Expect(p.paint.rect).To(BeIdenticalTo(rect))
+		Expect(p.paint.atlas).To(BeIdenticalTo(atlas))
+		Expect(calls).To(Equal([]string{"allocate", "allocate", "release transfer", "release target"}))
+	})
+
+	DescribeTable("does not start a GPU frame for an unavailable or invalid viewport",
+		func(mode, diagnostic string) {
+			p := gpuPresenter{paint: &gpuPaintRenderer{frame: &gpuFrame{
+				api: gpuFrameAPI{lastError: func() string { return "injected window failure" }},
+			}}, api: gpuPresentAPI{
+				mainThread: func() bool { return mode != "thread" },
+				flags: func(*sdl.Window) sdl.WindowFlags {
+					Expect(mode).NotTo(Equal("thread"))
+					if mode == "minimized" {
+						return sdl.WindowMinimized
+					}
+					return 0
+				},
+				logicalSize: func(_ *sdl.Window, w, h *int32) bool {
+					Expect(mode).NotTo(Equal("minimized"))
+					*w, *h = 16, 12
+					if mode == "zero logical" {
+						*w = 0
+					}
+					return mode != "logical failure"
+				},
+				drawableSize: func(_ *sdl.Window, w, h *int32) bool {
+					Expect(mode).NotTo(Equal("logical failure"))
+					*w, *h = 32, 24
+					switch mode {
+					case "zero drawable":
+						*h = 0
+					case "negative drawable":
+						*h = -1
+					}
+					return mode != "drawable failure"
+				},
+			}}
+			got, err := p.presentResponsive(nil, true)
+			Expect(got).To(Equal(gpuPresentation{}))
+			if diagnostic == "" {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring(diagnostic)))
+			}
+		},
+		Entry("off-thread", "thread", "SDL main thread"),
+		Entry("minimized", "minimized", ""),
+		Entry("zero logical size", "zero logical", ""),
+		Entry("zero drawable size", "zero drawable", ""),
+		Entry("negative drawable dimensions", "negative drawable", "negative window dimensions"),
+		Entry("logical query error", "logical failure", "query logical window size"),
+		Entry("drawable query error", "drawable failure", "query window pixel size"),
+	)
+})
+
 const (
 	gpuPresentChild = "weld-gpu-present-child"
 	gpuPresentPass  = "WELD_GPU_PRESENT_VALIDATED"
@@ -166,8 +282,9 @@ var (
 
 type gpuPresentTestResult struct {
 	gpuDeviceInfo
-	initial, resized gpuPresentation
-	maxDelta         int
+	initial, resized             gpuPresentation
+	nativeInitial, nativeResized gpuPresentation
+	maxDelta                     int
 }
 
 func TestGPUPresent(t *testing.T) {
@@ -180,17 +297,22 @@ func TestGPUPresent(t *testing.T) {
 	r := gpuPresentEvidence
 	t.Logf("SDL %s video=%q backend=%q physical=%q driver=%q version=%q",
 		r.version, r.video, r.backend, r.device, r.driver, r.driverVersion)
-	for _, frame := range []gpuPresentation{r.initial, r.resized} {
+	for _, frame := range []gpuPresentation{r.initial, r.resized, r.nativeInitial, r.nativeResized} {
 		t.Logf("submitted %dx%d acquired pixels, SDL GPU format %d; %v RGBA8 source SHA-256 %x",
 			frame.width, frame.height, frame.format, frame.source.Bounds().Size(), sha256.Sum256(frame.source.Pix))
 	}
-	t.Logf("independent source reference matched (max delta %d); no compositor pixels captured", r.maxDelta)
+	t.Logf("fixed source reference matched (max delta %d), responsive native-size sources matched exactly; no compositor pixels captured", r.maxDelta)
 	fmt.Println(gpuPresentPass)
 }
 
 func checkGPUPresentation() (gpuPresentTestResult, error) {
 	var result gpuPresentTestResult
-	info, err := withHardwareGPU(result.check)
+	info, err := withHardwareGPU(func(abi *gpuABI, device *sdl.GPUDevice) error {
+		if err := result.check(abi, device); err != nil {
+			return err
+		}
+		return result.checkResponsive(abi, device)
+	})
 	result.gpuDeviceInfo = info
 	return result, err
 }
@@ -225,14 +347,14 @@ func (r *gpuPresentTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		{Type: ui.PaintText, Rect: ui.Rect{X: 12, Y: 8}, Text: text.text, FontSize: 20, Color: ui.Color{R: 248, G: 223, B: 81, A: 255}},
 		{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 87, Y: 24, Width: 37, Height: 34}, RoundedRect: ui.RoundedRect{Radius: 8}, Color: ui.Color{R: 22, G: 150, B: 204, A: 255}},
 	}
-	plain, err := presentAtWindowSize(presenter, commands, false, gpuPresentation{})
+	plain, err := presentAtWindowSize(presenter, commands, false, gpuPresentation{}, presenter.present)
 	if err != nil {
 		return err
 	}
 	if plain.source != nil || presenter.paint.frame.transfer != nil {
 		return errors.New("sdl3 gpu: normal presentation allocated source readback")
 	}
-	r.initial, err = presentAtWindowSize(presenter, commands, true, gpuPresentation{})
+	r.initial, err = presentAtWindowSize(presenter, commands, true, gpuPresentation{}, presenter.present)
 	if err != nil {
 		return err
 	}
@@ -245,7 +367,7 @@ func (r *gpuPresentTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		return gpuFailure("resize and sync presentation window", sdl.GetError())
 	}
 	commands[2].Color = ui.Color{R: 26, G: 213, B: 96, A: 255}
-	r.resized, err = presentAtWindowSize(presenter, commands, true, r.initial)
+	r.resized, err = presentAtWindowSize(presenter, commands, true, r.initial, presenter.present)
 	if err != nil {
 		return err
 	}
@@ -258,7 +380,90 @@ func (r *gpuPresentTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	return nil
 }
 
-func presentAtWindowSize(p *gpuPresenter, commands []ui.PaintCommand, screenshot bool, previous gpuPresentation) (gpuPresentation, error) {
+func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevice) error {
+	window := sdl.CreateWindow("Weld SDL responsive GPU presentation proof", 240, 150,
+		sdl.WindowResizable|sdl.WindowVulkan|sdl.WindowHighPixelDensity)
+	if window == nil {
+		return gpuFailure("create responsive presentation window", sdl.GetError())
+	}
+	defer sdl.DestroyWindow(window)
+	p, err := newGPUPresenter(abi, device, window, 1, 1)
+	if err != nil {
+		return err
+	}
+	defer p.close()
+
+	commands := []ui.PaintCommand{{
+		Type: ui.PaintRect, Rect: ui.Rect{X: 2, Y: 4, Width: 30, Height: 20},
+		Color: ui.Color{R: 32, G: 160, B: 192, A: 255},
+		Clip:  new(ui.Rect{X: 3.25, Y: 5.75, Width: 19.25, Height: 12.5}),
+	}}
+	pipeline, atlas := p.paint.rect, p.paint.atlas
+	plain, err := presentAtWindowSize(p, commands, false, gpuPresentation{}, p.presentResponsive)
+	if err != nil {
+		return err
+	}
+	if plain.source != nil || p.paint.frame.transfer != nil {
+		return errors.New("sdl3 gpu: responsive presentation allocated an unrequested readback")
+	}
+	r.nativeInitial, err = presentAtWindowSize(p, commands, true, gpuPresentation{}, p.presentResponsive)
+	if err != nil {
+		return err
+	}
+	if err := checkNativeSource(window, r.nativeInitial, commands[0].Color); err != nil {
+		return err
+	}
+	initial := bytes.Clone(r.nativeInitial.source.Pix)
+	old := p.paint.frame
+
+	if !sdl.SetWindowSize(window, 379, 213) || !sdl.SyncWindow(window) {
+		return gpuFailure("resize and sync responsive window", sdl.GetError())
+	}
+	commands[0].Color = ui.Color{R: 224, G: 96, B: 64, A: 255}
+	r.nativeResized, err = presentAtWindowSize(p, commands, true, r.nativeInitial, p.presentResponsive)
+	if err != nil {
+		return err
+	}
+	if p.paint.frame == old || old.target != nil || old.transfer != nil || p.paint.rect != pipeline || p.paint.atlas != atlas {
+		return errors.New("sdl3 gpu: resize did not replace only the frame resources")
+	}
+	if !bytes.Equal(initial, r.nativeInitial.source.Pix) {
+		return errors.New("sdl3 gpu: resize modified the earlier native-size snapshot")
+	}
+	return checkNativeSource(window, r.nativeResized, commands[0].Color)
+}
+
+func checkNativeSource(window *sdl.Window, frame gpuPresentation, ink ui.Color) error {
+	var w, h int32
+	if !sdl.GetWindowSize(window, &w, &h) || w <= 0 || h <= 0 {
+		return gpuFailure("query logical size for native source reference", sdl.GetError())
+	}
+	width, height := int(frame.width), int(frame.height)
+	if frame.source == nil || frame.source.Bounds() != image.Rect(0, 0, width, height) || frame.source.Stride != width*4 {
+		return errors.New("sdl3 gpu: source screenshot does not match the acquired drawable")
+	}
+	// Independent half-open clip reference for the fixture's quarter-point
+	// edges. The painted rectangle contains this clip with room to spare.
+	lw, lh := int(w)*4, int(h)*4
+	clip := image.Rect(13*width/lw, 23*height/lh, (90*width+lw-1)/lw, (73*height+lh-1)/lh)
+	if clip.Empty() || !clip.In(frame.source.Bounds()) {
+		return fmt.Errorf("sdl3 gpu: native source fixture has unusable reference clip %v", clip)
+	}
+	for y := range height {
+		for x := range width {
+			want := color.RGBA{A: 255}
+			if image.Pt(x, y).In(clip) {
+				want = color.RGBA(ink)
+			}
+			if got := frame.source.RGBAAt(x, y); got != want {
+				return fmt.Errorf("sdl3 gpu: native source pixel (%d,%d) = %v; want %v", x, y, got, want)
+			}
+		}
+	}
+	return nil
+}
+
+func presentAtWindowSize(p *gpuPresenter, commands []ui.PaintCommand, screenshot bool, previous gpuPresentation, present func([]ui.PaintCommand, bool) (gpuPresentation, error)) (gpuPresentation, error) {
 	deadline := time.Now().Add(3 * time.Second)
 	var got gpuPresentation
 	var w, h int32
@@ -269,7 +474,7 @@ func presentAtWindowSize(p *gpuPresenter, commands []ui.PaintCommand, screenshot
 		}
 		if w > 0 && h > 0 && (uint32(w) != previous.width || uint32(h) != previous.height) {
 			var err error
-			got, err = p.present(commands, screenshot)
+			got, err = present(commands, screenshot)
 			if err != nil {
 				return gpuPresentation{}, err
 			}
