@@ -1,8 +1,8 @@
 package sdl3
 
 import (
-	"github.com/metalgrid/weld/ui"
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/ui"
 )
 
 func (p *Platform) normalizeKey(name string) ui.Key {
@@ -28,7 +28,10 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 	if !sdl.PollEvent(&raw) {
 		return ui.Event{}, false
 	}
+	return p.translateEvent(&raw), true
+}
 
+func (p *Platform) translateEvent(raw *sdl.Event) ui.Event {
 	event := ui.Event{Type: ui.EventNone}
 	switch raw.Type() {
 	case sdl.EventQuit, sdl.EventWindowCloseRequested:
@@ -53,6 +56,12 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 		key := raw.Key()
 		event.Type = ui.EventKeyUp
 		event.Key = p.normalizeKey(sdl.GetKeyName(key.Key))
+	case sdl.EventTextEditing:
+		edit := raw.Edit()
+		event.Type = ui.EventTextEditing
+		event.Text = edit.Text() // The binding copies the SDL-owned text.
+		event.EditStart = edit.Start
+		event.EditLength = edit.Length
 	case sdl.EventTextInput:
 		text := raw.Text()
 		event.Type = ui.EventTextInput
@@ -63,5 +72,5 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 		event.Wheel = ui.Point{X: wheel.X, Y: wheel.Y}
 		event.Pointer = ui.Point{X: wheel.MouseX, Y: wheel.MouseY}
 	}
-	return event, true
+	return event
 }
