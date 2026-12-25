@@ -123,7 +123,10 @@ The 4,096-widget limit is a ceiling, not a guarantee. CSS that distinguishes
 many IDs, states, or named parts can exhaust the 1,023 compiled entries
 available after reserving one for `:root`. Collection parts are shared by all
 items in the widget, so the number of rows, cells, or tabs does not affect the
-budget. The sparse planner also bounds selector count (16,384 across the three
+budget. A collection part counts toward the name and registry budgets only if
+an applicable rule with declarations targets it in either palette. Switch
+parts still count toward the name and dense-registry limits even when unused.
+The sparse planner also bounds selector count (16,384 across the three
 files) and matching work. Registration allows at most 64 classes per widget,
 4 KiB of type, ID, class and part names per subject, and 4 MiB of those names
 across the theme. Each CSS file is limited to 256 KiB; the CSS compiler also

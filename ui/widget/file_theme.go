@@ -87,20 +87,20 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		if _, ok := element.(fileThemeChoice); ok {
 			states = fileThemeStates[:]
 		}
-		var parts []string
+		var parts, optionalParts []string
 		switch element.(type) {
 		case *Switch:
 			parts = switchParts
 		case *List, *Tree:
-			parts = rowParts
+			optionalParts = rowParts
 		case *Tabs:
-			parts = tabParts
+			optionalParts = tabParts
 		case *DataTable:
-			parts = tableParts
+			optionalParts = tableParts
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
-			States: states, Parts: parts, OmitDecorations: true,
+			States: states, Parts: parts, OptionalParts: optionalParts, OmitDecorations: true,
 		}
 	}
 
