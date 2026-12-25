@@ -42,7 +42,7 @@ func (p *loopPlatform) WaitEvent() (sdl3.EventResult, error) {
 func (p *loopPlatform) WaitEventTimeout(timeout time.Duration) (sdl3.EventResult, bool, error) {
 	Expect(p.timedWait).NotTo(BeNil(), "unexpected timed wait")
 	Expect(timeout).To(BeNumerically(">", 0))
-	Expect(timeout).To(BeNumerically("<=", frameDelay))
+	Expect(timeout).To(BeNumerically("<=", 16*time.Millisecond))
 	result, ok := p.timedWait(timeout)
 	return result, ok, nil
 }
@@ -135,6 +135,7 @@ var _ = Describe("Demo interactive loop", func() {
 	})
 
 	It("routes the first waited event in order and counts it against the native batch limit", func() {
+		const maxEventBatch = 256
 		var inputsPerFrame []int
 		p.draw = func() { inputsPerFrame = append(inputsPerFrame, len(e.events)) }
 		p.wait = func() sdl3.EventResult {
@@ -310,9 +311,9 @@ var _ = Describe("Demo interactive loop", func() {
 			{Event: ui.Event{Type: ui.EventPointerMove, Pointer: ui.Point{X: 320, Y: 40}}},
 			{Event: ui.Event{Type: ui.EventPointerUp, Pointer: ui.Point{X: 480, Y: 40}}},
 		}
-		full, quit, err := d.pumpEvents(nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(full || quit).To(BeFalse())
+		p.wait = func() sdl3.EventResult { return quit }
+		Expect(d.runEventLoop()).To(Succeed())
+		Expect(p.queue).To(BeEmpty())
 		Expect(slider.StateMetadata().Active).To(BeFalse())
 		Expect(state.Value()).To(Equal(pressedValue))
 	})
