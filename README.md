@@ -123,6 +123,19 @@ bus. Do not put secrets in titles, labels, or IDs. Built-in editors use only
 names explicitly assigned with `SetAccessibleName`; text and password values,
 placeholder text, preedit, and masked display text are not shared.
 
+Custom controls can implement `ui.AccessibilityProvider` to report live metadata
+for a supported role without mutating UI state. Use `ui.InputChildrenProvider` on composites to
+register those controls and report their current visibility, and call
+`PaintContext.ReportAccessibilityBounds` with the control's local rectangle
+while painting it through the current clip. Keep IDs stable, unique, nonempty,
+and at most 256 bytes. Accessible names (including the window title) are at
+most 4096 bytes. IDs and names must be valid UTF-8 without NUL. The tree is
+limited to 4096 nodes including the window. Providers should report only the
+permissions the element supports, expose disabled state through the normal
+UI state metadata, and handle targeted Enter or Space if they advertise
+activation. Custom editors must use an explicit, non-sensitive name, never
+one derived from their contents or ID.
+
 ## Run the experimental demo
 
 ```sh
