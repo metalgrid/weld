@@ -224,6 +224,34 @@ var _ = Describe("Prism gallery", func() {
 	})
 })
 
+func BenchmarkPrismEditor(b *testing.B) {
+	g, err := newGallery(testThemeDir, css.ThemeLight)
+	if err != nil {
+		b.Fatal(err)
+	}
+	v := galleryView{painter: &painter{styledFrame: g.theme.current()}, g: g}
+	bounds := rect(0, 0, 320, 36)
+	v.ctx = ui.NewPaintContext(ui.Point{})
+	v.editor("editor", bounds)
+	if v.err != nil {
+		b.Fatal(v.err)
+	}
+	// Benchmark a warmed, focused widget with a composition already in flight.
+	if !g.editors["editor"].box.HandleEvent(nil, ui.Event{
+		Target: "editor", Type: ui.EventTextEditing, Text: "候", EditStart: 1,
+	}) {
+		b.Fatal("editor rejected preedit")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		v.ctx = ui.NewPaintContext(ui.Point{})
+		v.editor("editor", bounds)
+		if v.err != nil {
+			b.Fatal(v.err)
+		}
+	}
+}
+
 func BenchmarkGalleryFrame(b *testing.B) {
 	g, err := newGallery(testThemeDir, css.ThemeLight)
 	if err != nil {
