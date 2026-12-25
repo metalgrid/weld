@@ -322,6 +322,18 @@ func (c *PaintContext) SetClip(rect Rect) {
 	c.clip = &rect
 }
 
+// LocalClip returns a copy of the effective clip relative to this context's
+// origin. The boolean is false if no clip was set or inherited.
+func (c *PaintContext) LocalClip() (Rect, bool) {
+	if c.clip == nil {
+		return Rect{}, false
+	}
+	clip := *c.clip
+	clip.X -= c.origin.X
+	clip.Y -= c.origin.Y
+	return clip, true
+}
+
 func (c *PaintContext) intersect(a, b Rect) Rect {
 	left := max(a.X, b.X)
 	top := max(a.Y, b.Y)

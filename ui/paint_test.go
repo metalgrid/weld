@@ -22,6 +22,28 @@ var _ = Describe("PaintContext", func() {
 		Expect(*commands[0].Clip).To(Equal(Rect{X: 11, Y: 22, Width: 30, Height: 40}))
 	})
 
+	It("returns the effective clip by value in local coordinates", func() {
+		root := NewPaintContext(Point{X: 10.25, Y: 20.5})
+		unclipped, ok := root.Child(Point{X: 2.5}).LocalClip()
+		Expect(ok).To(BeFalse())
+		Expect(unclipped).To(BeZero())
+		root.SetClip(Rect{X: 1.5, Y: 2.25, Width: 30, Height: 40})
+		viewport := root.Child(Point{X: 4.5, Y: -2})
+		viewport.SetClip(Rect{Y: 3, Width: 40, Height: 30})
+		child := viewport.Child(Point{X: 2.25, Y: 5.5})
+		clip, ok := child.LocalClip()
+		Expect(ok).To(BeTrue())
+		Expect(clip).To(Equal(Rect{X: -2.25, Y: -1.25, Width: 27, Height: 28.75}))
+		clip.X = 100
+		child.Add(PaintCommand{Type: PaintRect})
+		Expect(child.Commands()[0].Clip).To(Equal(new(Rect{X: 14.75, Y: 22.75, Width: 27, Height: 28.75})))
+
+		child.SetClip(Rect{X: 50, Width: 1, Height: 10})
+		empty, ok := child.LocalClip()
+		Expect(ok).To(BeTrue())
+		Expect(empty).To(Equal(Rect{X: 50, Width: 0, Height: 10}))
+	})
+
 	It("rounds only the command origin after applying all parent offsets", func() {
 		context := NewPaintContext(Point{X: 0.25, Y: -2.25})
 		context.SetClip(Rect{Width: 9.5, Height: 7.5})
