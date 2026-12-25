@@ -110,16 +110,23 @@ func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Eleme
 
 // resolveHostStyle projects the current compiled host fields for an attachment.
 func (m *styleMetadata) resolveHostStyle(element ui.Element, checked bool) (Style, error) {
+	style, _, err := m.resolveHostAndParts(element, checked)
+	return style, err
+}
+
+// resolveHostAndParts returns the same state and publication used to resolve
+// the host so callers can project named parts without taking another snapshot.
+func (m *styleMetadata) resolveHostAndParts(element ui.Element, checked bool) (Style, presentation.Binding, error) {
 	b := m.hostBinding
 	binding, err := b.lookup(b.frame(), m.interactionState()|checkedState(checked))
 	if err != nil {
-		return Style{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
+		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 	}
 	style, err := b.defaultStyle(m.defaultStyle).withHostSlots(binding.Slots(presentation.Host))
 	if err != nil {
-		return Style{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
+		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 	}
-	return style, nil
+	return style, binding, nil
 }
 
 func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, element ui.Element, target *Style, checked bool) error {

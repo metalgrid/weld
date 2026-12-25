@@ -84,8 +84,15 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 			states = fileThemeStates[:]
 		}
 		var parts []string
-		if _, ok := element.(*Switch); ok {
+		switch element.(type) {
+		case *Switch:
 			parts = []string{"track", "thumb"}
+		case *List, *Tree:
+			parts = []string{"row"}
+		case *Tabs:
+			parts = []string{"tab"}
+		case *DataTable:
+			parts = []string{"header", "cell"}
 		}
 		specs[i] = compiledHostSpec{
 			subject: presentation.SubjectSpec{
