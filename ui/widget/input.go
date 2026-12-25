@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -203,22 +204,43 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 	return b.layout(context, constraints, b.preedit, b.focused())
 }
 
+// LayoutResolved lays out the text box with a complete style for this call.
+// It bypasses stylesheet and inline declarations without changing them or the
+// constructor defaults. Focus and composition stay on the same text box.
+func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style)
+}
+
 func (b *textBox) focused() bool {
 	state := b.StateMetadata()
 	return state.Focus && !state.Disabled
 }
 
 func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, edit preedit, focused bool) (ui.Size, error) {
+	return b.layoutWithStyle(context, constraints, edit, focused, nil)
+}
+
+func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Constraints, edit preedit, focused bool, resolved *Style) (ui.Size, error) {
 	b.composition = preeditDisplay{}
 	b.caret = ui.Rect{}
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
-	if err := b.resolveStyle(context, b, &b.style); err != nil {
+	style := resolved
+	if style == nil {
+		if err := b.resolveStyle(context, b, &b.style); err != nil {
+			return ui.Size{}, err
+		}
+		style = &b.style
+	}
+	if err := style.validate(); err != nil {
 		return ui.Size{}, err
 	}
-	if err := b.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved != nil {
+		if !style.hasFiniteDimensions() {
+			return ui.Size{}, errors.New("widget: resolved style dimensions must be finite")
+		}
+		b.style = style.clone()
 	}
 	display := b.displayText()
 	if display == "" {
@@ -282,6 +304,14 @@ func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, 
 	b.width = max(0, size.Width-insets.Horizontal())
 	b.height = max(0, size.Height-insets.Vertical())
 	return size, nil
+}
+
+// Typed callers do not get the legacy parser's finite-number checks.
+func (s Style) hasFiniteDimensions() bool {
+	finite := func(n float32) bool { return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0) }
+	edgesFinite := func(e ui.Edges) bool { return finite(e.Top) && finite(e.Right) && finite(e.Bottom) && finite(e.Left) }
+	return finite(s.FontSize) && finite(s.Padding) && finite(s.IndicatorSize) && finite(s.ItemGap) &&
+		edgesFinite(s.Margin) && (s.Background == nil || edgesFinite(s.Background.Slice))
 }
 
 // layoutPreedit places all decorations in the same display window. Without
