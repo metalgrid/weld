@@ -13,6 +13,7 @@ import (
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/internal/icons"
 )
 
 //go:embed shaders/atlas.vert.spv
@@ -30,24 +31,21 @@ const (
 	gpuAtlasMaxVertices = 6144 // After expanding triangle indices, per frame.
 )
 
-type gpuAtlasFontID uint8
-
 const (
-	gpuAtlasRegular gpuAtlasFontID = iota
-	gpuAtlasIcons
-	gpuAtlasFontCount
+	gpuAtlasRegular fontSource = ""
+	gpuAtlasIcons   fontSource = icons.FontIdentifier
 )
 
 type gpuAtlasRun struct {
 	text   string
-	font   gpuAtlasFontID // The standalone proof uses fixed sizes by face.
-	origin image.Point    // Integer pixels, measured from the top left.
+	font   fontSource  // The standalone proof uses fixed sizes by face.
+	origin image.Point // Integer pixels, measured from the top left.
 	clip   *image.Rectangle
 	tint   color.NRGBA
 }
 
 func (r gpuAtlasRun) valid() bool {
-	return r.font < gpuAtlasFontCount && validGPUText(r.text) &&
+	return (r.font == gpuAtlasRegular || r.font == gpuAtlasIcons) && validGPUText(r.text) &&
 		r.origin.X >= math.MinInt32 && r.origin.X <= math.MaxInt32 && r.origin.Y >= math.MinInt32 && r.origin.Y <= math.MaxInt32
 }
 
@@ -187,7 +185,7 @@ func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 	return r, nil
 }
 
-func gpuAtlasProofFont(face gpuAtlasFontID) gpuFontKey {
+func gpuAtlasProofFont(face fontSource) gpuFontKey {
 	size := gpuAtlasRegularSize
 	if face == gpuAtlasIcons {
 		size = gpuAtlasIconSize

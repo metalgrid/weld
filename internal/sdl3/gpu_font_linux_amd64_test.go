@@ -13,11 +13,34 @@ import (
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
+// CPU reference fixtures open their own font handles, outside the atlas cache.
+type gpuAtlasFont = nativeFont
+
 var _ = Describe("GPU paint fonts", func() {
-	It("keys by embedded face and the native 1/64-pixel size", func() {
+	DescribeTable("keeps face identities separate at the same effective size", func(size float32) {
+		regular, err := newGPUFontKey(GoRegularFontIdentifier, size)
+		Expect(err).NotTo(HaveOccurred())
+		legacy, err := newGPUFontKey("", size)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(legacy).To(Equal(regular))
+		mono, err := newGPUFontKey(GoMonoFontIdentifier, size)
+		Expect(err).NotTo(HaveOccurred())
+		icon, err := newGPUFontKey(icons.FontIdentifier, size)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mono.size64).To(Equal(regular.size64))
+		Expect(icon.size64).To(Equal(regular.size64))
+		Expect(map[gpuFontKey]struct{}{regular: {}, mono: {}, icon: {}}).To(HaveLen(3))
+	},
+		Entry("minimum", float32(6)),
+		Entry("fractional", float32(18.5)),
+		Entry("maximum", float32(128)),
+	)
+
+	It("rounds sizes to the native 1/64-pixel size", func() {
 		regular, err := newGPUFontKey("", 18.5)
 		Expect(err).NotTo(HaveOccurred())
 		same, err := newGPUFontKey("", 18.501)
@@ -26,10 +49,6 @@ var _ = Describe("GPU paint fonts", func() {
 		next, err := newGPUFontKey("", 18.5078125)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(next.size64).To(Equal(regular.size64 + 1))
-		icon, err := newGPUFontKey(icons.FontIdentifier, 18.5)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(icon.size64).To(Equal(regular.size64))
-		Expect(icon).NotTo(Equal(regular))
 	})
 
 	It("accepts bounded physical sizes and single-line whitespace before native work", func() {
@@ -61,6 +80,16 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 	if err := r.checkSizedFontFrame(renderer, sized); err != nil {
 		return fmt.Errorf("sized text frame: %w", err)
 	}
+	// Use the same size for all faces so that a cache keyed only by size
+	// cannot pass the independent CPU measurements or pixel comparison.
+	faces := []ui.PaintCommand{
+		{Type: ui.PaintText, Text: "Wiii", FontPath: GoRegularFontIdentifier, FontSize: 17.625, Rect: ui.Rect{X: 2, Y: 2}, Color: white},
+		{Type: ui.PaintText, Text: "Wiii", FontPath: GoMonoFontIdentifier, FontSize: 17.625, Rect: ui.Rect{X: 2, Y: 28}, Color: white},
+		{Type: ui.PaintText, Text: string(icons.IconCheck), FontPath: icons.FontIdentifier, FontSize: 17.625, Rect: ui.Rect{X: 80, Y: 2}, Color: white},
+	}
+	if err := r.checkSizedFontFrame(renderer, faces); err != nil {
+		return fmt.Errorf("same-size faces frame: %w", err)
+	}
 	if err := r.checkSizedFontFrame(renderer, []ui.PaintCommand{{Type: ui.PaintText, Text: "   ", FontSize: 41.5, Color: white}}); err != nil {
 		return fmt.Errorf("whitespace-only frame: %w", err)
 	}
@@ -70,7 +99,7 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 		return err
 	}
 	font := renderer.atlas.fontFor(key)
-	if _, err := renderer.measureText("Ag", "", 17.626); err != nil || font == nil || renderer.atlas.fontFor(key) != font {
+	if _, err := renderer.measureText("Ag", GoRegularFontIdentifier, 17.626); err != nil || font == nil || renderer.atlas.fontFor(key) != font {
 		return fmt.Errorf("nearby measurement did not reuse the effective paint size: %v", err)
 	}
 
@@ -113,6 +142,9 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 	if err := r.checkSizedFontFrame(renderer, sized); err != nil {
 		return fmt.Errorf("sized text after eviction: %w", err)
 	}
+	if err := r.checkSizedFontFrame(renderer, faces); err != nil {
+		return fmt.Errorf("same-size faces after eviction: %w", err)
+	}
 
 	// Submit real paint, but fail its fence wait. The idle drain must happen
 	// inside the text batch; the failed renderer must not be used again.
@@ -147,7 +179,7 @@ func (r *gpuPaintTestResult) checkSizedFontFrame(renderer *gpuPaintRenderer, com
 	}
 	for _, cmd := range commands {
 		if err := r.checkSizedFontRun(renderer, want, cmd); err != nil {
-			return fmt.Errorf("%q at %g px: %w", cmd.Text, cmd.FontSize, err)
+			return fmt.Errorf("%q with face %q at %g px: %w", cmd.Text, cmd.FontPath, cmd.FontSize, err)
 		}
 	}
 	if _, _, err := compareGPUAtlasPixels(got, want); err != nil {
@@ -158,11 +190,18 @@ func (r *gpuPaintTestResult) checkSizedFontFrame(renderer *gpuPaintRenderer, com
 }
 
 func (r *gpuPaintTestResult) checkSizedFontRun(renderer *gpuPaintRenderer, want *image.RGBA, cmd ui.PaintCommand) error {
-	var cpu gpuAtlasFont
+	var cpu nativeFont
 	defer cpu.close()
-	data := goregular.TTF
-	if cmd.FontPath == icons.FontIdentifier {
+	var data []byte
+	switch cmd.FontPath {
+	case "", GoRegularFontIdentifier:
+		data = goregular.TTF
+	case GoMonoFontIdentifier:
+		data = gomono.TTF
+	case icons.FontIdentifier:
 		data = icons.FontTTF
+	default:
+		return fmt.Errorf("no CPU fixture for font %q", cmd.FontPath)
 	}
 	// Use the original fractional request, not the cache's key or font handle.
 	if err := cpu.open(data, cmd.FontSize); err != nil {
