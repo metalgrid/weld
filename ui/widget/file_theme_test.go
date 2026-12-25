@@ -178,6 +178,9 @@ var _ = ginkgo.Describe("File themes", func() {
 	},
 		ginkgo.Entry("Tabs", new(Tabs), "tab state is required"),
 		ginkgo.Entry("Dropdown", new(Dropdown), "dropdown state is required"),
+		ginkgo.Entry("FontPicker", new(FontPicker), "selection state is required"),
+		ginkgo.Entry("FontSizePicker", new(FontSizePicker), "selection state is required"),
+		ginkgo.Entry("RadioGroup", new(RadioGroup), "radio group state is required"),
 	)
 
 	ginkgo.DescribeTable("rejects bad registrations before reading files", func(elements []ui.Element, reason string) {
@@ -189,7 +192,6 @@ var _ = ginkgo.Describe("File themes", func() {
 		ginkgo.Entry("too many elements", make([]ui.Element, 64), "requires 1 to"),
 		ginkgo.Entry("a nil element", []ui.Element{nil}, "nil element"),
 		ginkgo.Entry("a typed nil element", []ui.Element{(*Button)(nil)}, "nil element"),
-		ginkgo.Entry("an unsupported composite", []ui.Element{new(RadioGroup)}, "unsupported element type"),
 		ginkgo.Entry("an owned search field alone", []ui.Element{NewDropdown("search", nil, NewDropdownState(), DefaultStyle(), nil, true).SearchInput()}, "unsupported element type"),
 		ginkgo.Entry("an empty ID", []ui.Element{NewButton("", "Save", DefaultStyle(), nil)}, "element ID must not be empty"),
 		ginkgo.Entry("a duplicate ID", []ui.Element{NewButton("same", "Save", DefaultStyle(), nil), NewLabel("same", "Caption", DefaultStyle())}, "duplicate element ID"),
