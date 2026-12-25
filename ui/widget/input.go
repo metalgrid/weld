@@ -208,6 +208,10 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 // It bypasses stylesheet and inline declarations without changing them or the
 // constructor defaults. Focus and composition stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	// As with legacy declarations, a slice without an image path is not a background.
+	if style.Background != nil && style.Background.Path == "" {
+		style.Background = nil
+	}
 	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style)
 }
 

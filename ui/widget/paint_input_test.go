@@ -81,6 +81,46 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(input.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("dimensions must be finite")))
 	})
 
+	ginkgo.It("ignores a resolved nine-slice background with no path", func() {
+		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		style := DefaultStyle()
+		style.Background = new(ui.NineTile{Slice: ui.Edges{Left: 2}})
+		style.Gradient = new(ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor})
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).NotTo(ContainElement(HaveField("Type", ui.PaintNineTile)))
+		Expect(paint.Commands()).To(ContainElement(HaveField("Type", ui.PaintGradient)))
+	})
+
+	ginkgo.It("retains copies of the resolved nine-slice background, gradient, and shadow", func() {
+		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		style := DefaultStyle()
+		background := ui.NineTile{Path: "field.png", Slice: ui.Edges{Left: 2}}
+		gradient := ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor}
+		shadow := ui.Shadow{Blur: 2}
+		style.Background, style.Gradient, style.Shadow = new(background), new(gradient), new(shadow)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		style.Background.Path = "other.png"
+		style.Shadow.Blur = 10
+		paint := ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).To(ContainElements(
+			And(HaveField("Type", ui.PaintNineTile), HaveField("NineTile", Equal(new(background)))),
+			And(HaveField("Type", ui.PaintShadow), HaveField("Shadow", shadow)),
+		))
+
+		// A nine-slice takes precedence over the gradient; remove it to exercise gradient paint.
+		style.Background = nil
+		Expect(input.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		style.Gradient.Direction = ui.GradientToRight
+		paint = ui.NewPaintContext(ui.Point{})
+		input.Paint(paint)
+		Expect(paint.Commands()).To(ContainElement(And(HaveField("Type", ui.PaintGradient), HaveField("Gradient", gradient))))
+	})
+
 	ginkgo.It("updates typed text and IME geometry on the same focused input without committing preedit", func() {
 		state := NewTextState()
 		state.SetText("x")
