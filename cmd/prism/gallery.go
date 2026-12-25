@@ -25,6 +25,7 @@ type hit struct {
 	rect     ui.Rect
 	content  bool
 	activate func()
+	button   *widget.Button
 }
 
 type editor struct {
@@ -46,6 +47,7 @@ type gallery struct {
 	keyboard     bool
 	levelTrack   ui.Rect
 	editors      map[ui.ID]*editor
+	buttons      [4]actionButton
 	tabs         *widget.TabState
 	checks       [2]*widget.CheckboxState
 	switches     [2]*widget.SwitchState
@@ -75,6 +77,7 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 			"editor": {text: widget.NewTextState()},
 		},
 	}
+	g.initButtons()
 	for i := range g.checks {
 		g.checks[i] = widget.NewCheckboxState()
 		g.switches[i] = widget.NewSwitchState()
@@ -133,24 +136,6 @@ func (g *gallery) selectTab(id ui.ID) {
 		g.tabs.Select(id)
 		g.scroll = 0
 		g.hover = ""
-	}
-}
-
-func (g *gallery) buttonAction(id ui.ID) {
-	switch id {
-	case "primary":
-		g.activations++
-		g.note(fmt.Sprintf("Primary activated · %d", g.activations))
-	case "secondary":
-		g.slider.SetValue(25)
-		g.note("Secondary set level to 25%")
-	case "latched":
-		g.latched = !g.latched
-		if g.latched {
-			g.note("Toggle engaged")
-		} else {
-			g.note("Toggle released")
-		}
 	}
 }
 
@@ -252,8 +237,8 @@ func (g *gallery) event(e ui.Event) bool {
 		h := g.hitAt(e.Pointer)
 		owner := g.press
 		g.hover, g.press = h.id, ""
-		if owner != "" && owner == h.id && h.activate != nil {
-			h.activate()
+		if owner != "" && owner == h.id {
+			h.handleActivation(e)
 		}
 		return owner != ""
 	case ui.EventMouseWheel:
@@ -320,9 +305,8 @@ func (g *gallery) key(e ui.Event) bool {
 	}
 	switch e.Key {
 	case "Enter", "Space":
-		if h, ok := g.find(g.focus); ok && h.activate != nil {
-			h.activate()
-			return true
+		if h, ok := g.find(g.focus); ok {
+			return h.handleActivation(e)
 		}
 	case "ArrowLeft", "ArrowRight", "Home", "End":
 		if g.focus == level {

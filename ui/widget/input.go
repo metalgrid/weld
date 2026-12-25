@@ -3,7 +3,6 @@ package widget
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -210,10 +209,6 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 // constructor defaults. SelectionColor paints only the preedit selection, not
 // the outer well. Focus and composition stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	// As with legacy declarations, a slice without an image path is not a background.
-	if style.Background != nil && style.Background.Path == "" {
-		style.Background = nil
-	}
 	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style)
 }
 
@@ -232,21 +227,19 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
-	style := resolved
-	if style == nil {
+	if resolved == nil {
 		if err := b.resolveStyle(context, b, &b.style); err != nil {
 			return ui.Size{}, err
 		}
-		style = &b.style
-	}
-	if err := style.validate(); err != nil {
-		return ui.Size{}, err
-	}
-	if resolved != nil {
-		if !style.hasFiniteDimensions() {
-			return ui.Size{}, errors.New("widget: resolved style dimensions must be finite")
+		if err := b.style.validate(); err != nil {
+			return ui.Size{}, err
 		}
-		b.style = style.clone()
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		b.style = style
 	}
 	b.resolved = resolved != nil
 	display := b.displayText()
@@ -311,14 +304,6 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	b.width = max(0, size.Width-insets.Horizontal())
 	b.height = max(0, size.Height-insets.Vertical())
 	return size, nil
-}
-
-// Typed callers do not get the legacy parser's finite-number checks.
-func (s Style) hasFiniteDimensions() bool {
-	finite := func(n float32) bool { return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0) }
-	edgesFinite := func(e ui.Edges) bool { return finite(e.Top) && finite(e.Right) && finite(e.Bottom) && finite(e.Left) }
-	return finite(s.FontSize) && finite(s.Padding) && finite(s.IndicatorSize) && finite(s.ItemGap) &&
-		edgesFinite(s.Margin) && (s.Background == nil || edgesFinite(s.Background.Slice))
 }
 
 // layoutPreedit places all decorations in the same display window. Without

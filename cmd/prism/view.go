@@ -125,7 +125,7 @@ func (v *galleryView) height(class string, fallback float32) float32 {
 
 func (v *galleryView) add(id ui.ID, r ui.Rect, action func()) {
 	if valid(r) {
-		v.g.hits = append(v.g.hits, hit{id, r, v.content, action})
+		v.g.hits = append(v.g.hits, hit{id: id, rect: r, content: v.content, activate: action})
 	}
 }
 
@@ -382,16 +382,9 @@ func (v *galleryView) actions(r ui.Rect, gap float32) float32 {
 	}
 	w := max(0, (r.Width-gap*float32(cols-1))/float32(cols))
 	h := v.height("primary", 38)
-	for i, b := range [...]struct {
-		id           ui.ID
-		class, label string
-		state        visualState
-	}{
-		{"primary", "primary", "Primary", 0}, {"secondary", "button", "Secondary", 0},
-		{"disabled-button", "button", "Disabled", disabled}, {"latched", "button", "Toggle", on(v.g.latched)},
-	} {
+	for i, b := range v.g.buttons {
 		x, y := r.X+float32(i%cols)*(w+gap), r.Y+float32(i/cols)*(h+gap)
-		v.button(rect(x, y, w, h), b.id, b.class, b.label, 0, b.state, func() { v.g.buttonAction(b.id) })
+		v.actionButton(rect(x, y, w, h), b)
 	}
 	return r.Y + float32(4/cols)*h + float32(4/cols-1)*gap
 }

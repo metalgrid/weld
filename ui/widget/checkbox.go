@@ -68,14 +68,32 @@ func (c *Checkbox) indicatorSize() float32 {
 // Layout requires non-nil checkbox state and returns style or measurement
 // errors before caching the indicator and label dimensions.
 func (c *Checkbox) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return c.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the checkbox with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (c *Checkbox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return c.layout(context, constraints, &style)
+}
+
+func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if c.state == nil {
 		return ui.Size{}, errors.New("widget: checkbox state is required")
 	}
-	if err := c.resolveStyle(context, c, &c.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := c.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := c.resolveStyle(context, c, &c.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := c.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		c.style = style
 	}
 	contentConstraints := c.style.contentConstraints(constraints)
 	textSize, err := context.MeasureText(c.label, c.style.FontPath, c.style.FontSize)

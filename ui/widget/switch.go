@@ -50,6 +50,7 @@ type Switch struct {
 	height   float32
 	textSize ui.Size
 	compiled *switchCSSBinding
+	resolved bool
 }
 
 // switchCSSIndices identifies one state of a host and its two named parts in
@@ -112,29 +113,50 @@ func (s *Switch) trackSize() ui.Size {
 // Layout requires non-nil switch state and returns style or measurement errors
 // before caching the track and label dimensions.
 func (s *Switch) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return s.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the switch with a complete style, bypassing both CSS
+// paths. Paint uses that style until Layout restores the usual CSS path.
+func (s *Switch) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return s.layout(context, constraints, &style)
+}
+
+func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if s.state == nil {
 		return ui.Size{}, errors.New("widget: switch state is required")
 	}
-	if s.compiled == nil {
-		if err := s.resolveStyle(context, s, &s.style); err != nil {
+	var style Style
+	if resolved != nil {
+		var err error
+		style, err = resolved.resolvedCopy()
+		if err != nil {
 			return ui.Size{}, err
 		}
 	} else {
-		snapshot, indices := s.compiled.snapshot(s.state.Checked())
-		host, _ := snapshot.Style(snapshot.ActiveTheme(), indices.host)
-		s.style = s.defaultStyle.clone()
-		if gap, ok := host.Length("gap"); ok {
-			s.style.ItemGap = gap.PX
+		if s.compiled == nil {
+			if err := s.resolveStyle(context, s, &style); err != nil {
+				return ui.Size{}, err
+			}
+		} else {
+			snapshot, indices := s.compiled.snapshot(s.state.Checked())
+			host, _ := snapshot.Style(snapshot.ActiveTheme(), indices.host)
+			style = s.defaultStyle.clone()
+			if gap, ok := host.Length("gap"); ok {
+				style.ItemGap = gap.PX
+			}
+		}
+		if err := style.validate(); err != nil {
+			return ui.Size{}, err
 		}
 	}
-	if err := s.style.validate(); err != nil {
-		return ui.Size{}, err
-	}
-	contentConstraints := s.style.contentConstraints(constraints)
-	textSize, err := context.MeasureText(s.label, s.style.FontPath, s.style.FontSize)
+	contentConstraints := style.contentConstraints(constraints)
+	textSize, err := context.MeasureText(s.label, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure switch %q: %w", s.id, err)
 	}
+	s.style = style
+	s.resolved = resolved != nil
 	s.textSize = textSize
 	track := s.trackSize()
 	contentSize := ui.Size{
@@ -171,7 +193,7 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		trackColor = s.style.SelectionColor
 	}
 	thumbColor, textColor := s.style.TextColor, s.style.TextColor
-	if s.compiled != nil {
+	if s.compiled != nil && !s.resolved {
 		snapshot, indices := s.compiled.snapshot(checked)
 		theme := snapshot.ActiveTheme()
 		host, _ := snapshot.Style(theme, indices.host)

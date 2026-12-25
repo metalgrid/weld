@@ -4,6 +4,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/metalgrid/weld/ui"
@@ -163,6 +164,29 @@ func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color)
 		return
 	}
 	context.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: rect, Color: color})
+}
+
+// resolvedCopy prepares a complete typed style without changing its source.
+func (s Style) resolvedCopy() (Style, error) {
+	// As with declarations, a slice without an image path is not a background.
+	if s.Background != nil && s.Background.Path == "" {
+		s.Background = nil
+	}
+	if err := s.validate(); err != nil {
+		return Style{}, err
+	}
+	if !s.hasFiniteDimensions() {
+		return Style{}, errors.New("widget: resolved style dimensions must be finite")
+	}
+	return s.clone(), nil
+}
+
+// Typed callers do not get the legacy parser's finite-number checks.
+func (s Style) hasFiniteDimensions() bool {
+	finite := func(n float32) bool { return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0) }
+	edgesFinite := func(e ui.Edges) bool { return finite(e.Top) && finite(e.Right) && finite(e.Bottom) && finite(e.Left) }
+	return finite(s.FontSize) && finite(s.Padding) && finite(s.IndicatorSize) && finite(s.ItemGap) &&
+		edgesFinite(s.Margin) && (s.Background == nil || edgesFinite(s.Background.Slice))
 }
 
 func (s Style) validate() error {

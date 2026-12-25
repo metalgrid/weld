@@ -62,14 +62,32 @@ func (r *Radio) indicatorSize() float32 {
 
 // Layout measures the radio option and applies its margin.
 func (r *Radio) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return r.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the radio with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (r *Radio) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return r.layout(context, constraints, &style)
+}
+
+func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if r.group == nil {
 		return ui.Size{}, errors.New("widget: radio group state is required")
 	}
-	if err := r.resolveStyle(context, r, &r.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := r.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := r.resolveStyle(context, r, &r.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := r.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		r.style = style
 	}
 	contentConstraints := r.style.contentConstraints(constraints)
 	textSize, err := context.MeasureText(r.label, r.style.FontPath, r.style.FontSize)
