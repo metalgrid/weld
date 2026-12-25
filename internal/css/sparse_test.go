@@ -39,6 +39,45 @@ func TestSparseOptionalParts(t *testing.T) {
 	}
 }
 
+func TestSparseRanksMatchingSelectorsAndRepeatedTests(t *testing.T) {
+	host := SparseHost{
+		Subject: Subject{Type: "button", ID: "save", Classes: []string{"primary"}},
+		Allowed: StateHover | StateFocus,
+	}
+	base := []Source{{"specificity.css", `
+		.primary, #save { width: 10px; }
+		button.primary { width: 20px; }
+		.primary, #other { height: 10px; }
+		button.primary { height: 20px; }
+		.primary.primary { margin: 1px 2px; margin-left: 9px; }
+		button.primary { margin: 3px; }
+		:hover:hover:focus { padding: 4px; }
+		button:hover:focus { padding: 5px; }
+		button { gap: 6px; }
+		button { gap: 7px; }
+	`}}
+	plan, err := CompileSparse([]SparseHost{host}, base, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, ok := plan.Lookup(0, StateHover|StateFocus, "")
+	if !ok {
+		t.Fatal("combined interaction state was not registered")
+	}
+	style, ok := plan.Styles(ThemeLight).Style(index)
+	if !ok {
+		t.Fatal("combined interaction state has no style")
+	}
+	for name, px := range map[propertySlot]float32{
+		"width": 10, "height": 20, "margin-top": 1, "margin-right": 2,
+		"margin-left": 9, "padding-top": 4, "gap": 7,
+	} {
+		if got := style.values[name]; got != (lengthValue{px: px}) {
+			t.Errorf("%s = %v, want %gpx", name, got, px)
+		}
+	}
+}
+
 func TestSparseMatchesDense(t *testing.T) {
 	base := []Source{{"base.css", `
 		:root { --ink: #00f; color: #000; }
