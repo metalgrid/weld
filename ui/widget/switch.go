@@ -41,6 +41,8 @@ func (s *SwitchState) Toggle() {
 // A nil callback still allows the state to change.
 type Switch struct {
 	styleMetadata
+	accessibleName *string
+
 	id       ui.ID
 	label    string
 	state    *SwitchState
@@ -197,7 +199,9 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		return
 	}
 	contentContext := context.Child(s.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: s.width, Height: s.height})
+	borderBox := ui.Rect{Width: s.width, Height: s.height}
+	contentContext.ReportAccessibilityBounds(s.id, borderBox)
+	contentContext.SetClip(borderBox)
 	track := s.track
 	trackContext := contentContext.Child(ui.Point{
 		X: s.style.Padding,

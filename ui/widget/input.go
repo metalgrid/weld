@@ -109,6 +109,8 @@ type preeditDisplay struct {
 
 type textBox struct {
 	styleMetadata
+	accessibleName string
+
 	id          ui.ID
 	state       *TextState
 	style       Style
@@ -388,12 +390,14 @@ func (b *textBox) Paint(context *ui.PaintContext) {
 
 func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, colors partColors) {
 	contentContext := context.Child(b.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: b.width, Height: b.height})
+	borderBox := ui.Rect{Width: b.width, Height: b.height}
+	contentContext.ReportAccessibilityBounds(b.id, borderBox)
+	contentContext.SetClip(borderBox)
 	var wellColor ui.Color
 	if !b.resolved {
 		wellColor = b.style.SelectionColor
 	}
-	b.style.paintRect(contentContext, ui.Rect{Width: b.width, Height: b.height}, wellColor)
+	b.style.paintRect(contentContext, borderBox, wellColor)
 	colors.paintFill(contentContext, ui.Rect{
 		X:      1,
 		Y:      1,
@@ -436,7 +440,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 		}
 		// Report the field clipped by its ancestors, not by the text viewport.
 		contentContext.ReportTextInputArea(ui.TextInputArea{
-			Owner: owner, Bounds: ui.Rect{Width: b.width, Height: b.height}, Cursor: left + visibleCaret,
+			Owner: owner, Bounds: borderBox, Cursor: left + visibleCaret,
 		})
 	}
 	contentContext.Append(textContext.Commands())
