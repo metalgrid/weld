@@ -7,6 +7,16 @@ import (
 )
 
 var _ = ginkgo.Describe("Tabs", func() {
+	ginkgo.It("treats a typed nil in a spacing wrapper as a missing element", func() {
+		spaced := ui.NewSpaced((*Tabs)(nil), ui.Edges{}, ui.Edges{})
+		Expect(spaced.ID()).To(BeEmpty())
+		spaced.InputChildren(func(ui.Element, bool) bool {
+			ginkgo.Fail("a missing element must not have input children")
+			return false
+		})
+		_, err := spaced.Layout(nil, ui.Constraints{})
+		Expect(err).To(MatchError(ContainSubstring("nil spaced element")))
+	})
 	ginkgo.It("visits hidden panels in stable order before layout and stops on request", func() {
 		first := NewLabel("first-panel", "First", DefaultStyle())
 		last := NewLabel("last-panel", "Last", DefaultStyle())
