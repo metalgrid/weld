@@ -44,19 +44,12 @@ type selector struct {
 	specificity   specificity
 }
 
-// lookupID is only used for dynamic subjects; static subjects already have an ID.
-func (s selector) match(subject Subject, lookupID func() string) bool {
+func (s selector) match(subject Subject) bool {
 	if s.part != subject.Part || s.typ != "" && s.typ != subject.Type {
 		return false
 	}
-	if s.id != "" {
-		id := subject.ID
-		if lookupID != nil {
-			id = lookupID()
-		}
-		if s.id != id {
-			return false
-		}
+	if s.id != "" && s.id != subject.ID {
+		return false
 	}
 	if s.states&selectorRoot != 0 && !subject.Root ||
 		s.states&selectorHover != 0 && !subject.Hover ||

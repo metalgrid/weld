@@ -297,7 +297,7 @@ func DenseFallbackParts(hosts []SparseHost, base, light, dark []Source) ([][]str
 				return errors.New("css: optional part matching work limit exceeded")
 			}
 			p.remaining -= int64(cost)
-			if !sel.match(subject, nil) {
+			if !sel.match(subject) {
 				pending = append(pending, target)
 				continue
 			}
@@ -350,7 +350,7 @@ func (p *sparsePlanner) bind(plan *SparsePlan, hosts []SparseHost) error {
 			available.Part = sel.part
 			// All supported flags are on: every selector test is positive,
 			// so a match here is feasible for at least one permitted state.
-			if sel.match(available, nil) {
+			if sel.match(available) {
 				membership[j/8] |= 1 << (j % 8)
 				mask |= State(sel.states >> 1) // Drop the root flag; state bits follow it.
 			}

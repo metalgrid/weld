@@ -223,8 +223,8 @@ type ruleRank struct {
 }
 
 // consider uses only matching selectors to rank a rule's selector list.
-func (r *ruleRank) consider(sel selector, subject Subject, lookupID func() string) bool {
-	if !sel.match(subject, lookupID) || r.matched && sel.specificity.compare(r.specificity) <= 0 {
+func (r *ruleRank) consider(sel selector, subject Subject) bool {
+	if !sel.match(subject) || r.matched && sel.specificity.compare(r.specificity) <= 0 {
 		return false
 	}
 	*r = ruleRank{sel.specificity, true}
@@ -322,7 +322,7 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 			if err := c.charge(cost, source, tokens.Span()); err != nil {
 				return err
 			}
-			if ranks[i].consider(sel, target.Subject, nil) {
+			if ranks[i].consider(sel, target.Subject) {
 				matched = true
 			}
 		}

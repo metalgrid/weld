@@ -13,7 +13,7 @@ var _ = ginkgo.Describe("Compiled selectors", func() {
 	ginkgo.DescribeTable("match only the requested target and host properties",
 		func(raw string, subject Subject, match bool) {
 			compiled := mustCompileSelector(raw)
-			Expect(compiled.match(subject, nil)).To(Equal(match))
+			Expect(compiled.match(subject)).To(Equal(match))
 		},
 		ginkgo.Entry("universal widget", "*", Subject{}, true),
 		ginkgo.Entry("universal is not a part wildcard", "*", Subject{Part: "thumb"}, false),
@@ -162,7 +162,7 @@ var _ = ginkgo.Describe("Compiled selectors", func() {
 		compiled := mustCompileSelector("switch#main.toggle.dense:checked:hover::part(thumb)")
 		subject := Subject{Type: "switch", ID: "main", Part: "thumb", Classes: []string{"dense", "other", "toggle"}, Checked: true, Hover: true}
 		Expect(testing.AllocsPerRun(100, func() {
-			if !compiled.match(subject, nil) {
+			if !compiled.match(subject) {
 				panic("part did not match")
 			}
 		})).To(BeZero())
@@ -192,8 +192,8 @@ func FuzzCompileSelector(f *testing.F) {
 				input := rule.Selector(j)
 				compiled, err := compileSelector(input)
 				if err == nil {
-					if compiled.part != "" && compiled.match(Subject{}, nil) ||
-						compiled.part == "" && compiled.match(Subject{Part: "thumb"}, nil) {
+					if compiled.part != "" && compiled.match(Subject{}) ||
+						compiled.part == "" && compiled.match(Subject{Part: "thumb"}) {
 						t.Fatal("selector matched the wrong target kind")
 					}
 					continue
@@ -229,7 +229,7 @@ func BenchmarkSelectorMatch(b *testing.B) {
 			subject := Subject{Type: "switch", ID: "main", Part: "thumb", Classes: tc.classes, Checked: true, Hover: true}
 			b.ReportAllocs()
 			for b.Loop() {
-				if compiled.match(subject, nil) != tc.match {
+				if compiled.match(subject) != tc.match {
 					b.Fatal("unexpected match result")
 				}
 			}
