@@ -48,6 +48,18 @@ CHECK_OFFSET(SDL_GPUTextureTransferInfo, rows_per_layer, 16);
 typedef void (SDLCALL *Blit)(SDL_GPUCommandBuffer *, const SDL_GPUBlitInfo *);
 CHECK_SIGNATURE(SDL_BlitGPUTexture, Blit);
 
+typedef bool (SDLCALL *Idle)(SDL_GPUDevice *);
+typedef bool (SDLCALL *ClaimWindow)(SDL_GPUDevice *, SDL_Window *);
+typedef void (SDLCALL *ReleaseWindow)(SDL_GPUDevice *, SDL_Window *);
+typedef SDL_GPUTextureFormat (SDLCALL *SwapchainFormat)(SDL_GPUDevice *, SDL_Window *);
+typedef bool (SDLCALL *AcquireSwapchain)(SDL_GPUCommandBuffer *, SDL_Window *, SDL_GPUTexture **,
+                                        Uint32 *, Uint32 *);
+CHECK_SIGNATURE(SDL_WaitForGPUIdle, Idle);
+CHECK_SIGNATURE(SDL_ClaimWindowForGPUDevice, ClaimWindow);
+CHECK_SIGNATURE(SDL_ReleaseWindowFromGPUDevice, ReleaseWindow);
+CHECK_SIGNATURE(SDL_GetGPUSwapchainTextureFormat, SwapchainFormat);
+CHECK_SIGNATURE(SDL_WaitAndAcquireGPUSwapchainTexture, AcquireSwapchain);
+
 _Static_assert(sizeof(SDL_GPUBlitRegion) == 32, "blit region size");
 _Static_assert(_Alignof(SDL_GPUBlitRegion) == 8, "blit region alignment");
 CHECK_MEMBER(SDL_GPUBlitRegion, texture, 0, 8);
