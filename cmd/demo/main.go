@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
@@ -22,6 +23,7 @@ const (
 
 type demo struct {
 	platform                *sdl3.Platform
+	window                  *sdl.Window
 	router                  ui.Router
 	tabs                    *widget.Tabs
 	content                 ui.Element
@@ -357,7 +359,13 @@ func (d *demo) frame() error {
 	return err
 }
 
-func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
+func (d *demo) drawFrame(capture bool) (_ sdl3.FrameResult, frameErr error) {
+	var presented *ui.PaintContext
+	defer func() {
+		if err := d.platform.SyncTextInputArea(presented); err != nil {
+			frameErr = errors.Join(frameErr, fmt.Errorf("demo: sync text input area: %w", err))
+		}
+	}()
 	if d.themeErr != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
@@ -368,8 +376,27 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 	if size.Width <= 0 || size.Height <= 0 {
 		return sdl3.FrameResult{}, nil
 	}
+	// The demo owns one SDL window. Check its drawable before layout, since
+	// the GPU text services need a drawable scale even for measurement.
+	if d.window == nil {
+		windows := sdl.GetWindows()
+		if len(windows) != 1 {
+			return sdl3.FrameResult{}, fmt.Errorf("demo: expected one SDL window, got %d", len(windows))
+		}
+		d.window = windows[0]
+	}
+	if sdl.GetWindowFlags(d.window)&sdl.WindowMinimized != 0 {
+		return sdl3.FrameResult{}, nil
+	}
+	var pixelWidth, pixelHeight int32
+	if !sdl.GetWindowSizeInPixels(d.window, &pixelWidth, &pixelHeight) {
+		return sdl3.FrameResult{}, fmt.Errorf("demo: window pixel size: %s", sdl.GetError())
+	}
+	if pixelWidth == 0 || pixelHeight == 0 {
+		return sdl3.FrameResult{}, nil
+	}
 	d.viewport = size
-	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText})
+	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText})
 	constraints := ui.Constraints{Min: size, Max: size}
 	if _, err := d.content.Layout(layoutContext, constraints); err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: layout: %w", err)
@@ -379,11 +406,15 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 		clearColor = d.themeState.Theme().Palette.BackgroundColor
 	}
 	paintContext := ui.NewPaintContext(ui.Point{})
+	paintContext.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
 	d.content.Paint(paintContext)
 	d.paintCommands = paintContext.Commands()
 	result, err := d.platform.DrawFrame(clearColor, d.paintCommands, capture)
 	if err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: draw frame: %w", err)
+	}
+	if result.Presented {
+		presented = paintContext
 	}
 	return result, nil
 }
