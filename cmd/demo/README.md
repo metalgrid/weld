@@ -17,7 +17,7 @@ reload is reported to stderr and keeps the last working palettes. The **Switch
 theme** button on the Dropdowns tab switches both the Gallery and the rest of
 the demo without rereading the files.
 
-Only Gallery's contents use the file theme. Gallery keeps the original text
-colors, control dimensions, and spacing, but uses solid fills: the file-theme
-API does not support the previous gradients or shadows. The shell and other
-tabs retain the legacy theme.
+Only Gallery's contents use the file theme. Its default CSS reproduces the
+legacy colors, gradients, shadows, and control geometry in both palettes. The
+shadow itself reserves its layout space; no extra margins are needed. The
+shell and other tabs retain the generated legacy theme.
