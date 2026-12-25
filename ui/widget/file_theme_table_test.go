@@ -18,6 +18,9 @@ var _ = ginkgo.Describe("File themes on DataTable parts", func() {
 			data-table { padding: 2px; font-size: 10px; indicator-size: 10px; color: #123; }
 			data-table:hover::part(header) { color: #345; background-color: #456; }
 			data-table:hover::part(cell) { color: #678; background-color: #567; }
+			data-table:hover:focus::part(header), data-table:hover:focus::part(cell) {
+				background-color: transparent;
+			}
 		`, "", "")
 		Expect(paths.load(table)).Error().NotTo(HaveOccurred())
 		layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
@@ -54,5 +57,8 @@ var _ = ginkgo.Describe("File themes on DataTable parts", func() {
 			}
 			Expect(after[index]).To(Equal(want))
 		}
+		table.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true})
+		Expect(table.Layout(layout, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(table)).To(Equal([]ui.PaintCommand{after[0], after[2], after[4], after[6], after[9]}))
 	})
 })

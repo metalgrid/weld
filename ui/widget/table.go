@@ -296,7 +296,7 @@ func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, tex
 			break
 		}
 		if columnWidth > 0 && column < len(sizes) && column < len(texts) {
-			if colors.hasFill {
+			if colors.hasFill && colors.fill.A != 0 {
 				context.Add(ui.PaintCommand{
 					Type: ui.PaintRect, Rect: ui.Rect{X: x, Y: y, Width: columnWidth, Height: rowHeight},
 					Color: colors.fill,
