@@ -129,8 +129,26 @@ var _ = Describe("Demo routing", func() {
 		style := widget.DefaultStyle()
 		d.inputsPanel(style)
 		d.dropdownsPanel(style)
+		var input ui.Element
 		for _, element := range d.elements[start:] {
 			Expect(d.router.Register(element)).To(Succeed())
+			if element.ID() == "input" {
+				input = element
+			}
+		}
+		Expect(input).NotTo(BeNil())
+		paintedInput := func() []string {
+			_, err := input.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
+			Expect(err).NotTo(HaveOccurred())
+			paint := ui.NewPaintContext(ui.Point{})
+			input.Paint(paint)
+			var text []string
+			for _, command := range paint.Commands() {
+				if command.Type == ui.PaintText {
+					text = append(text, command.Text)
+				}
+			}
+			return text
 		}
 		platform, err := sdl3.NewPlatform("demo text routing", 640, 480)
 		Expect(err).NotTo(HaveOccurred())
@@ -184,11 +202,20 @@ var _ = Describe("Demo routing", func() {
 		route(ui.Event{Type: ui.EventTextInput, Text: "日本"})
 		route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})
 		Expect(d.inputState.Text()).To(Equal("日"))
+		pushText(sdl.EventTextEditing)
+		route(poll())
+		Expect(paintedInput()).To(Equal([]string{"日lp"}))
 		focusWindow(sdl.EventWindowFocusLost)
 		active(false)
-		Expect(d.router.Focused()).To(Equal(ui.ID("input")))
+		Expect(d.router.Focused()).To(Equal(input.ID()))
+		Expect(paintedInput()).To(Equal([]string{"日"}))
 		focusWindow(sdl.EventWindowFocusGained)
 		active(true)
+		Expect(d.router.Focused()).To(Equal(input.ID()))
+		Expect(paintedInput()).To(Equal([]string{"日"}))
+		pushText(sdl.EventTextInput)
+		route(poll())
+		Expect(d.inputState.Text()).To(Equal("日lp"))
 		Expect(d.router.SetDisabled("input", true)).To(Succeed())
 		route(ui.Event{})
 		active(false)
