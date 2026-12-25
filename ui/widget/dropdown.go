@@ -87,6 +87,8 @@ type Dropdown struct {
 	options        []string
 	state          *DropdownState
 	style          Style
+	optionColors   partColors
+	searchColors   partColors
 	onSelect       func(int)
 	searchable     bool
 	input          *dropdownInput
@@ -160,7 +162,7 @@ func (i *dropdownInput) Paint(context *ui.PaintContext) {
 	if i.dropdown.searchFocused() {
 		owner = i.dropdown.id
 	}
-	i.paint(context, i.currentPreedit(), owner)
+	i.paint(context, i.currentPreedit(), owner, i.dropdown.searchColors)
 }
 
 func (i *dropdownInput) TextInputIntent(context *ui.EventContext) ui.TextInputIntent {
@@ -330,13 +332,17 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		return ui.Size{}, errors.New("widget: dropdown state is required")
 	}
 	d.clearInactivePreedit()
+	var optionColors, searchColors partColors
 	if resolved == nil {
-		if err := d.resolveStyle(context, d, &d.style); err != nil {
+		binding, err := d.resolveStyleWithParts(context, d, &d.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := d.style.validate(); err != nil {
 			return ui.Size{}, err
 		}
+		optionColors = newPartColors(binding, "option")
+		searchColors = newPartColors(binding, "search")
 	} else {
 		style, err := resolved.resolvedCopy()
 		if err != nil {
@@ -421,6 +427,7 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 	d.rowRects = d.rowRects[:0]
 	d.visible = d.visible[:0]
 	if !d.state.Open() {
+		d.optionColors, d.searchColors = optionColors, searchColors
 		return size, nil
 	}
 
@@ -470,6 +477,7 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		d.visible = append(d.visible, index)
 		rowY += rowHeight
 	}
+	d.optionColors, d.searchColors = optionColors, searchColors
 	return size, nil
 }
 
@@ -528,9 +536,7 @@ func (d *Dropdown) paintMenu(contentContext *ui.PaintContext) {
 		index := d.visible[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
 		rowBounds := ui.Rect{Width: rect.Width, Height: rect.Height}
-		if d.state.activeIndex() == index {
-			d.style.paintRect(rowContext, rowBounds, d.style.SelectionColor)
-		}
+		d.optionColors.paintSelectableFill(rowContext, rowBounds, d.style, d.state.activeIndex() == index)
 		// Clip the label after painting the background so its shadow can extend beyond the row.
 		rowContext.SetClip(rowBounds)
 		textSize := d.textSizes[index]
@@ -541,7 +547,7 @@ func (d *Dropdown) paintMenu(contentContext *ui.PaintContext) {
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
-			Color:    d.style.TextColor,
+			Color:    d.optionColors.textColor(d.style.TextColor),
 			Text:     d.options[index],
 			FontPath: d.style.FontPath,
 			FontSize: d.style.FontSize,
