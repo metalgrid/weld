@@ -140,18 +140,22 @@ func (i *dropdownInput) SetStateMetadata(state ui.StateMetadata) {
 }
 
 func (i *dropdownInput) currentPreedit() preedit {
-	if i.preeditRevision != i.dropdown.state.menuRevision || !i.dropdown.ownsPreedit() {
+	if i.preeditRevision != i.dropdown.state.menuRevision || !i.dropdown.searchFocused() {
 		return preedit{}
 	}
 	return i.preedit
 }
 
 func (i *dropdownInput) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return i.layout(context, constraints, i.currentPreedit())
+	return i.layout(context, constraints, i.currentPreedit(), i.dropdown.searchFocused())
 }
 
 func (i *dropdownInput) Paint(context *ui.PaintContext) {
-	i.paint(context, i.currentPreedit())
+	var owner ui.ID
+	if i.dropdown.searchFocused() {
+		owner = i.dropdown.id
+	}
+	i.paint(context, i.currentPreedit(), owner)
 }
 
 func (i *dropdownInput) TextInputIntent(context *ui.EventContext) ui.TextInputIntent {
@@ -205,7 +209,7 @@ func (d *Dropdown) SetStateMetadata(state ui.StateMetadata) {
 	d.clearInactivePreedit()
 }
 
-func (d *Dropdown) ownsPreedit() bool {
+func (d *Dropdown) searchFocused() bool {
 	return d.canSearch(nil) && (d.StateMetadata().Focus || d.input.StateMetadata().Focus)
 }
 

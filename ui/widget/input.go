@@ -2,6 +2,7 @@ package widget
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -103,6 +104,7 @@ type preeditDisplay struct {
 	size      ui.Size
 	underline ui.Rect
 	selection ui.Rect
+	caret     ui.Rect
 }
 
 type textBox struct {
@@ -117,6 +119,7 @@ type textBox struct {
 	width       float32
 	height      float32
 	textSize    ui.Size
+	caret       ui.Rect
 	preedit     preedit
 	composition preeditDisplay
 }
@@ -200,11 +203,17 @@ func (b *textBox) displayText() string {
 // Layout requires text state and returns style or measurement errors before
 // caching the displayed text and dimensions.
 func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return b.layout(context, constraints, b.preedit)
+	return b.layout(context, constraints, b.preedit, b.focused())
 }
 
-func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, edit preedit) (ui.Size, error) {
+func (b *textBox) focused() bool {
+	state := b.StateMetadata()
+	return state.Focus && !state.Disabled
+}
+
+func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, edit preedit, focused bool) (ui.Size, error) {
 	b.composition = preeditDisplay{}
+	b.caret = ui.Rect{}
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
@@ -219,17 +228,50 @@ func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, 
 		display = " "
 	}
 	b.display = display
-	textSize, err := context.MeasureText(display, b.style.FontPath, b.style.FontSize)
-	if err != nil {
-		return ui.Size{}, err
+	empty := b.state.Text() == ""
+	composing := focused && !b.mask && edit.text != ""
+	var geometry ui.TextGeometry
+	var shaped bool
+	run := display
+	if empty {
+		run = ""
 	}
-	b.textSize = textSize
-	if edit.text != "" && !b.mask {
-		composition, err := b.measurePreedit(context, edit)
+	if composing {
+		run = b.state.Text() + edit.text
+	}
+	if focused {
+		var err error
+		geometry, err = context.ShapeText(run, b.style.FontPath, b.style.FontSize)
+		if err != nil && !errors.Is(err, ui.ErrTextShapeUnsupported) {
+			return ui.Size{}, fmt.Errorf("widget: shape text box %q: %w", b.id, err)
+		}
+		shaped = err == nil
+	}
+
+	// Composition does not change the field's committed layout, and a
+	// placeholder (or spacer) is painted but is not part of the editable run.
+	textSize := geometry.Size
+	if !shaped || composing || empty {
+		var err error
+		textSize, err = context.MeasureText(display, b.style.FontPath, b.style.FontSize)
 		if err != nil {
 			return ui.Size{}, err
 		}
-		b.composition = composition
+	}
+	b.textSize = textSize
+	b.caret = ui.Rect{X: textSize.Width, Height: textSize.Height}
+	if shaped && !composing {
+		b.caret = geometry.EndCaret
+	}
+	if empty {
+		b.caret.X = 0
+	}
+	if composing {
+		var err error
+		b.composition, err = b.layoutPreedit(context, edit, run, geometry, shaped)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: layout preedit for %q: %w", b.id, err)
+		}
 	}
 	contentConstraints := b.style.contentConstraints(constraints)
 	contentSize := ui.Size{
@@ -243,44 +285,76 @@ func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, 
 	return size, nil
 }
 
-// measurePreedit shapes the combined display as one run and estimates selection
-// bounds using prefix widths. It does not change the field's committed layout.
-func (b *textBox) measurePreedit(context *ui.LayoutContext, edit preedit) (preeditDisplay, error) {
-	committed := b.state.Text()
-	display := preeditDisplay{edit: edit, text: committed + edit.text}
-	size, err := context.MeasureText(display.text, b.style.FontPath, b.style.FontSize)
+// layoutPreedit places all decorations in one run. Without shaping geometry,
+// it estimates positions using only complete UTF-8 character prefixes.
+func (b *textBox) layoutPreedit(context *ui.LayoutContext, edit preedit, run string, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
+	committed := len(b.state.Text())
+	size := geometry.Size
+	if !shaped {
+		var err error
+		size, err = context.MeasureText(run, b.style.FontPath, b.style.FontSize)
+		if err != nil {
+			return preeditDisplay{}, err
+		}
+	}
+	caretAt := func(offset int, trailing bool) (ui.Rect, error) {
+		if shaped {
+			// Use the leading edge for a caret. Expand a nonempty range to
+			// include every touched cluster, even across the preedit seam.
+			for _, cluster := range geometry.Clusters {
+				if cluster.Start < offset && offset < cluster.End {
+					offset = cluster.Start
+					if trailing {
+						offset = cluster.End
+					}
+					break
+				}
+			}
+			return geometry.CaretAt(offset)
+		}
+		width := size.Width
+		switch offset {
+		case 0:
+			width = 0
+		case committed:
+			width = b.textSize.Width
+		case len(run):
+		default:
+			prefix, err := context.MeasureText(run[:offset], b.style.FontPath, b.style.FontSize)
+			if err != nil {
+				return ui.Rect{}, err
+			}
+			width = prefix.Width
+		}
+		return ui.Rect{X: min(width, size.Width), Height: size.Height}, nil
+	}
+	first, err := caretAt(committed, false)
 	if err != nil {
 		return preeditDisplay{}, err
 	}
-	display.size = size
-	var startX float32
-	if committed != "" {
-		startX = min(b.textSize.Width, size.Width)
+	last, err := caretAt(len(run), true)
+	if err != nil {
+		return preeditDisplay{}, err
 	}
-	display.underline = ui.Rect{X: startX, Y: max(0, size.Height-1), Width: size.Width - startX, Height: 1}
-	if edit.start >= 0 && edit.length > 0 {
-		start := edit.byteOffset(int64(edit.start))
-		end := edit.byteOffset(int64(edit.start) + int64(edit.length))
-		if end > start {
-			widthAt := func(offset int) (float32, error) {
-				switch offset {
-				case 0:
-					return startX, nil
-				case len(edit.text):
-					return size.Width, nil
+	display := preeditDisplay{
+		edit: edit, text: run, size: size, caret: last,
+		underline: ui.Rect{X: first.X, Y: max(0, size.Height-1), Width: max(0, last.X-first.X), Height: 1},
+	}
+	if edit.start >= 0 {
+		start := committed + edit.byteOffset(int64(edit.start))
+		display.caret, err = caretAt(start, false)
+		if err != nil {
+			return preeditDisplay{}, err
+		}
+		if edit.length > 0 {
+			end := committed + edit.byteOffset(int64(edit.start)+int64(edit.length))
+			if end > start {
+				right, err := caretAt(end, true)
+				if err != nil {
+					return preeditDisplay{}, err
 				}
-				prefix, err := context.MeasureText(display.text[:len(committed)+offset], b.style.FontPath, b.style.FontSize)
-				return min(prefix.Width, size.Width), err
+				display.selection = ui.Rect{X: display.caret.X, Width: max(0, right.X-display.caret.X), Height: size.Height}
 			}
-			left, err := widthAt(start)
-			if err != nil {
-				return preeditDisplay{}, err
-			}
-			right, err := widthAt(end)
-			if err != nil {
-				return preeditDisplay{}, err
-			}
-			display.selection = ui.Rect{X: left, Width: max(0, right-left), Height: size.Height}
 		}
 	}
 	return display, nil
@@ -289,10 +363,14 @@ func (b *textBox) measurePreedit(context *ui.LayoutContext, edit preedit) (preed
 // Paint emits the border, background, and display text inside the content clip.
 // The display text is captured during layout so painting does not edit state.
 func (b *textBox) Paint(context *ui.PaintContext) {
-	b.paint(context, b.preedit)
+	var owner ui.ID
+	if b.focused() {
+		owner = b.id
+	}
+	b.paint(context, b.preedit, owner)
 }
 
-func (b *textBox) paint(context *ui.PaintContext, edit preedit) {
+func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
 	contentContext := context.Child(b.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: b.width, Height: b.height})
 	b.style.paintRect(contentContext, ui.Rect{Width: b.width, Height: b.height}, b.style.SelectionColor)
@@ -302,12 +380,13 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit) {
 		Width:  max(0, b.width-2),
 		Height: max(0, b.height-2),
 	}, b.style.BackgroundColor)
-	textContext := contentContext.Child(ui.Point{X: b.style.Padding, Y: b.style.Padding})
-	display, size := b.display, b.textSize
+	padding := b.style.Padding
+	textContext := contentContext.Child(ui.Point{X: padding, Y: padding})
+	display, size, caret := b.display, b.textSize, b.caret
 	// Do not paint a cached composition after it has changed or been cancelled.
 	composing := !b.mask && edit.text != "" && b.composition.edit == edit
 	if composing {
-		display, size = b.composition.text, b.composition.size
+		display, size, caret = b.composition.text, b.composition.size, b.composition.caret
 		if selection := b.composition.selection; selection.Width > 0 {
 			textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: selection, Color: b.style.SelectionColor})
 		}
@@ -322,6 +401,13 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit) {
 	})
 	if underline := b.composition.underline; composing && underline.Width > 0 {
 		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: underline, Color: b.style.TextColor})
+	}
+	if owner != "" {
+		caret.Width = 1
+		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: caret, Color: b.style.TextColor})
+		textContext.ReportTextInputArea(ui.TextInputArea{
+			Owner: owner, Bounds: ui.Rect{X: -padding, Y: -padding, Width: b.width, Height: b.height}, Cursor: caret.X,
+		})
 	}
 	contentContext.Append(textContext.Commands())
 	context.Append(contentContext.Commands())
