@@ -11,10 +11,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-//go:embed prism-light.css
+//go:embed testdata/prism-light.css
 var testPrismLightCSS string
 
-//go:embed prism-dark.css
+//go:embed testdata/prism-dark.css
 var testPrismDarkCSS string
 
 func effectPaintCommands(element ui.Element) []ui.PaintCommand {
