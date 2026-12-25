@@ -178,60 +178,6 @@ func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, eleme
 	return nil
 }
 
-func (s Style) declarations() ui.StyleDeclarations {
-	declarations := make(ui.StyleDeclarations)
-	if s.TextColor != (ui.Color{}) {
-		declarations["text-color"] = formatStyleColor(s.TextColor)
-	}
-	if s.BackgroundColor != (ui.Color{}) {
-		declarations["background-color"] = formatStyleColor(s.BackgroundColor)
-	}
-	if s.SelectionColor != (ui.Color{}) {
-		declarations["selection-color"] = formatStyleColor(s.SelectionColor)
-	}
-	if s.FontPath != "" {
-		declarations["font-path"] = s.FontPath
-	}
-	if s.FontSize != 0 {
-		declarations["font-size"] = formatStyleNumber(s.FontSize)
-	}
-	if s.Padding != 0 {
-		declarations["padding"] = formatStyleNumber(s.Padding)
-	}
-	if s.Margin != (ui.Edges{}) {
-		declarations["margin-top"] = formatStyleNumber(s.Margin.Top)
-		declarations["margin-right"] = formatStyleNumber(s.Margin.Right)
-		declarations["margin-bottom"] = formatStyleNumber(s.Margin.Bottom)
-		declarations["margin-left"] = formatStyleNumber(s.Margin.Left)
-	}
-	if s.IndicatorSize != 0 {
-		declarations["indicator-size"] = formatStyleNumber(s.IndicatorSize)
-	}
-	if s.ItemGap != 0 {
-		declarations["item-gap"] = formatStyleNumber(s.ItemGap)
-	}
-	if s.Background != nil {
-		declarations["background-path"] = s.Background.Path
-		declarations["background-slice-top"] = formatStyleNumber(s.Background.Slice.Top)
-		declarations["background-slice-right"] = formatStyleNumber(s.Background.Slice.Right)
-		declarations["background-slice-bottom"] = formatStyleNumber(s.Background.Slice.Bottom)
-		declarations["background-slice-left"] = formatStyleNumber(s.Background.Slice.Left)
-	}
-	if s.BorderRadius != 0 {
-		declarations["border-radius"] = formatStyleNumber(s.BorderRadius)
-	}
-	if s.Gradient != nil {
-		declarations["gradient"] = formatStyleGradient(*s.Gradient)
-	}
-	if s.Shadow != nil {
-		declarations["shadow"] = formatStyleShadow(*s.Shadow, s.ShadowColor)
-		declarations["shadow-color"] = formatStyleColor(s.ShadowColor)
-	} else if s.ShadowColor != (ui.Color{}) {
-		declarations["shadow-color"] = formatStyleColor(s.ShadowColor)
-	}
-	return declarations
-}
-
 func (s Style) clone() Style {
 	if s.Background != nil {
 		s.Background = new(*s.Background)
@@ -245,9 +191,24 @@ func (s Style) clone() Style {
 	return s
 }
 
-// equal reports whether two styles resolve to the same declarations.
+// equal compares style values, including the contents of optional paint payloads.
 func (s Style) equal(other Style) bool {
-	return maps.Equal(s.declarations(), other.declarations())
+	if !equalStylePayload(s.Background, other.Background) ||
+		!equalStylePayload(s.Gradient, other.Gradient) ||
+		!equalStylePayload(s.Shadow, other.Shadow) {
+		return false
+	}
+	// The payloads match; clear their addresses before comparing the remaining fields.
+	s.Background, s.Gradient, s.Shadow = nil, nil, nil
+	other.Background, other.Gradient, other.Shadow = nil, nil, nil
+	return s == other
+}
+
+func equalStylePayload[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // validateDeclaration checks one declaration against a known-valid style.
@@ -545,14 +506,6 @@ func parseStyleEdges(value string) (ui.Edges, error) {
 	return edges, nil
 }
 
-func formatStyleColor(color ui.Color) string {
-	return fmt.Sprintf("#%02x%02x%02x%02x", color.R, color.G, color.B, color.A)
-}
-
-func formatStyleNumber(number float32) string {
-	return strconv.FormatFloat(float64(number), 'f', -1, 32)
-}
-
 func parseStyleGradient(value string) (ui.Gradient, error) {
 	value = strings.TrimSpace(value)
 	const prefix = "linear-gradient("
@@ -653,29 +606,4 @@ func parseStyleShadow(value string) (ui.Shadow, ui.Color, bool, error) {
 		return ui.Shadow{}, ui.Color{}, false, fmt.Errorf("widget: invalid shadow %q: %w", value, err)
 	}
 	return shadow, color, hasColor, nil
-}
-
-func formatStyleGradient(gradient ui.Gradient) string {
-	direction := fmt.Sprintf("direction-%d", gradient.Direction)
-	switch gradient.Direction {
-	case ui.GradientToBottom:
-		direction = "to bottom"
-	case ui.GradientToRight:
-		direction = "to right"
-	}
-	return fmt.Sprintf("linear-gradient(%s, %s, %s)", direction, formatStyleColor(gradient.From), formatStyleColor(gradient.To))
-}
-
-func formatStyleShadow(shadow ui.Shadow, color ui.Color) string {
-	values := []string{
-		formatStyleNumber(shadow.Offset.X),
-		formatStyleNumber(shadow.Offset.Y),
-		formatStyleNumber(shadow.Blur),
-		formatStyleNumber(shadow.Spread),
-	}
-	if shadow.Radius != 0 {
-		values = append(values, formatStyleNumber(shadow.Radius))
-	}
-	values = append(values, formatStyleColor(color))
-	return strings.Join(values, " ")
 }

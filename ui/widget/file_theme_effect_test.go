@@ -1,8 +1,6 @@
 package widget
 
 import (
-	"fmt"
-
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -11,7 +9,7 @@ import (
 var _ = ginkgo.Describe("File theme effects", func() {
 	constraints := ui.Constraints{Max: ui.Size{Width: 480, Height: 240}}
 
-	ginkgo.It("matches legacy Demo Gallery layout and paint for both generated Prism palettes", func() {
+	ginkgo.It("matches legacy Demo Gallery layout and paint for both built-in Prism palettes", func() {
 		makeGallery := func(toggle *SwitchState) []ui.Element {
 			style := DefaultStyle()
 			slider := NewSliderState()
@@ -24,18 +22,20 @@ var _ = ginkgo.Describe("File theme effects", func() {
 				NewDataTable("gallery-table", []string{"Name", "Status"}, [][]string{{"Alpha", "Active"}, {"Beta", "Idle"}}, style),
 			}
 		}
-		fileCSS := func(theme *Theme) string {
-			// Use the original generated host CSS verbatim. Switch part colors
-			// are authored separately in file themes, as in the Gallery.
-			return theme.source + fmt.Sprintf(`
-				#gallery-switch::part(track) { background-color: %s; }
-				#gallery-switch:checked::part(track) { background-color: %s; }
-				#gallery-switch::part(thumb) { background-color: %s; }
-			`, formatStyleColor(theme.Palette.BackgroundColor), formatStyleColor(theme.Palette.SelectionColor), formatStyleColor(theme.Palette.TextColor))
-		}
+		// File themes declare switch part colors separately from the legacy host CSS.
+		const lightParts = `
+			#gallery-switch::part(track) { background-color: #e0ebfaff; }
+			#gallery-switch:checked::part(track) { background-color: #2d5fd2ff; }
+			#gallery-switch::part(thumb) { background-color: #182030ff; }
+		`
+		const darkParts = `
+			#gallery-switch::part(track) { background-color: #17202eff; }
+			#gallery-switch:checked::part(track) { background-color: #294b7aff; }
+			#gallery-switch::part(thumb) { background-color: #eef2ffff; }
+		`
 		legacyToggle, fileToggle := NewSwitchState(), NewSwitchState()
 		legacy, attached := makeGallery(legacyToggle), makeGallery(fileToggle)
-		paths := newFileThemePaths("", fileCSS(PrismLight), fileCSS(PrismDark))
+		paths := newFileThemePaths("", PrismLight.source+lightParts, PrismDark.source+darkParts)
 		fileTheme, err := paths.load(attached...)
 		Expect(err).NotTo(HaveOccurred())
 
