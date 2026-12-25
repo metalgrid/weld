@@ -23,7 +23,7 @@ var _ = ginkgo.Describe("List and dropdown visual paint paths", func() {
 		Expect(countPaintCommands(paintCommandsForWidget(dropdown), ui.PaintRoundedRect)).To(Equal(2))
 	})
 
-	ginkgo.It("invalidates cached list measurements when inline styles change", func() {
+	ginkgo.It("invalidates cached list measurements when the file palette changes the font size", func() {
 		style := DefaultStyle()
 		style.Padding = 0
 		calls := 0
@@ -40,10 +40,17 @@ var _ = ginkgo.Describe("List and dropdown visual paint paths", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(calls).To(Equal(firstCalls))
 
-		list.SetInlineStyle("font-size: 30")
-		_, err = list.Layout(context, constraints)
+		paths := newFileThemePaths("", "", `list { font-size: 30px; }`)
+		theme, err := paths.load(list)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(calls).To(BeNumerically(">", firstCalls))
+		Expect(list.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(firstCalls))
+
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(list.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(firstCalls + 1))
 		Expect(list.style.FontSize).To(Equal(float32(30)))
+		Expect(list.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(firstCalls + 1))
 	})
 })

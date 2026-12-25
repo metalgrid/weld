@@ -39,7 +39,7 @@ var _ = ginkgo.Describe("List", func() {
 		Expect(selected).To(Equal(1))
 	})
 
-	ginkgo.It("uses resolved geometry for paint and live row selection without replacing legacy defaults", func() {
+	ginkgo.It("uses resolved geometry for paint and live row selection without replacing constructor defaults", func() {
 		defaults := DefaultStyle()
 		defaults.FontSize, defaults.Padding = 10, 1
 		state := NewListState()
@@ -56,8 +56,6 @@ var _ = ginkgo.Describe("List", func() {
 			return ui.Size{Width: 2 * fontSize, Height: fontSize}, nil
 		}}
 		Expect(list.Layout(context, constraints)).To(Equal(ui.Size{Width: 22, Height: 45}))
-		list.SetInlineStyle("padding: invalid")
-		Expect(list.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
 
 		style := defaults
 		style.FontPath, style.FontSize, style.Padding = "typed", 12, 2
@@ -103,8 +101,6 @@ var _ = ginkgo.Describe("List", func() {
 		Expect(state.Selected()).To(Equal(2))
 		Expect(selections).To(Equal([]int{1, 2}))
 
-		Expect(list.InlineStyle()).To(Equal("padding: invalid"))
-		list.SetInlineStyle("")
 		Expect(list.Layout(context, constraints)).To(Equal(ui.Size{Width: 22, Height: 45}))
 		Expect(calls).To(Equal(16))
 		Expect(state.Selected()).To(Equal(2))
