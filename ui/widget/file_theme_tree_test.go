@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"slices"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -20,7 +22,11 @@ var _ = ginkgo.Describe("File themes on Tree rows", func() {
 			{ID: "child", Label: "Child"},
 		}}, state, DefaultStyle(), nil)
 		paths := newFileThemePaths(`
-			tree { gradient: linear-gradient(to bottom, #123, #234); }
+			tree {
+				gradient: linear-gradient(to bottom, #123, #234);
+				border-radius: 4px;
+				shadow: 0 2 3 0 #1234;
+			}
 			tree::part(row) { color: transparent; }
 			tree:focus::part(row) { background-color: transparent; }
 		`, "", "")
@@ -40,15 +46,18 @@ var _ = ginkgo.Describe("File themes on Tree rows", func() {
 		}
 		// With only color set, the host, disclosure and selected row all keep their gradients.
 		Expect(gradients(before)).To(HaveLen(3))
-		tree.SetStateMetadata(ui.StateMetadata{Focus: true})
-		Expect(tree.Layout(nil, constraints)).To(Equal(size))
-		after := hostPaintCommands(tree)
-		Expect(gradients(after)).To(Equal(gradients(before)[:2]))
-		Expect(after).To(ContainElements(
+		selectedRect := gradients(before)[2].Rect
+		Expect(before).To(ContainElement(And(HaveField("Type", ui.PaintShadow), HaveField("Rect", selectedRect))))
+		Expect(before).To(ContainElements(
 			And(HaveField("Type", ui.PaintText), HaveField("Text", "Root"), HaveField("Color", ui.Color{})),
 			And(HaveField("Type", ui.PaintText), HaveField("Text", "Child"), HaveField("Color", ui.Color{})),
-			And(HaveField("Type", ui.PaintRect), HaveField("Rect", gradients(before)[2].Rect), HaveField("Color", ui.Color{})),
 		))
+		want := slices.DeleteFunc(before, func(command ui.PaintCommand) bool {
+			return command.Rect == selectedRect && (command.Type == ui.PaintRoundedRect || command.Type == ui.PaintGradient)
+		})
+		tree.SetStateMetadata(ui.StateMetadata{Focus: true})
+		Expect(tree.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(tree)).To(Equal(want))
 		Expect(state.Selected()).To(Equal(ui.ID("child")))
 	})
 })

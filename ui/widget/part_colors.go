@@ -45,11 +45,15 @@ func (p partColors) paintSelectableFill(context *ui.PaintContext, rect ui.Rect, 
 		}
 		return
 	}
-	// A declared fill replaces the image or gradient, even if transparent.
-	// Keep any shadow that the existing selected surface would have painted.
-	style.Background, style.Gradient = nil, nil
+	// Keep the existing selected shadow, but do not paint a transparent fill
+	// or fall back to the host image, gradient, or selection color.
 	if !selected {
 		style.Shadow = nil
 	}
+	if p.fill.A == 0 {
+		style.paintRectShadow(context, rect)
+		return
+	}
+	style.Background, style.Gradient = nil, nil
 	style.paintRect(context, rect, p.fill)
 }
