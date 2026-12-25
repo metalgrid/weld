@@ -177,12 +177,50 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		w.dirty = true
 	}
 
-	if err := w.route(result.Event); err != nil {
+	event := result.Event
+	if event.Type == ui.EventKeyDown && (event.Key == "Tab" || event.Key == "LeftTab") {
+		if err := w.reconcileInput(); err != nil {
+			return err
+		}
+		// SDL gives ISO Left Tab its own key name on some layouts.
+		if err := w.moveTabFocus(result.Shift || event.Key == "LeftTab"); err != nil {
+			return err
+		}
+	} else if err := w.route(event); err != nil {
 		return err
 	}
 	// SDL can change native focus without a logical input event. In case of
 	// focus loss, route its preedit cancellation before stopping the session.
 	return w.syncTextInput()
+}
+
+func (w *window) moveTabFocus(reverse bool) error {
+	nodes := w.input.nodes
+	focused := w.router.Focused()
+	index, found := w.input.ids[focused]
+	step := 1
+	if reverse {
+		step = -1
+	}
+	if !found && !reverse {
+		// With no focus, forward starts at the first node and reverse wraps to the last.
+		index = -1
+	}
+	for range nodes {
+		index = (index + step + len(nodes)) % len(nodes)
+		node := &nodes[index]
+		if node.tabStop == nil || !w.targetEligible(node.id) || !node.tabStop.TabStop() {
+			continue
+		}
+		if node.id != focused {
+			if err := w.router.Focus(node.id); err != nil {
+				return fmt.Errorf("window: move Tab focus: %w", err)
+			}
+			w.invalidate()
+		}
+		break
+	}
+	return nil
 }
 
 func (w *window) route(event ui.Event) error {
