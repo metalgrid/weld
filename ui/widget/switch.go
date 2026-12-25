@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -48,6 +49,48 @@ type Switch struct {
 	width    float32
 	height   float32
 	textSize ui.Size
+	compiled *switchCSSBinding
+}
+
+// switchCSSIndices identifies one state of a host and its two named parts in
+// the registry used to construct the reloader.
+type switchCSSIndices struct{ host, track, thumb int }
+
+// switchCSSBinding can be shared by switches using the same registered subjects.
+// The caller assigns it before layout and is responsible for matching subject
+// identity and classes. Only the checked state varies at runtime. A bound
+// switch uses constructor defaults and compiled values, not legacy styles.
+type switchCSSBinding struct {
+	reloader           *css.Reloader
+	unchecked, checked switchCSSIndices
+}
+
+func newSwitchCSSBinding(reloader *css.Reloader, unchecked, checked switchCSSIndices) (*switchCSSBinding, error) {
+	if reloader == nil {
+		return nil, errors.New("widget: compiled switch requires a CSS reloader")
+	}
+	snapshot, ok := reloader.Snapshot()
+	if !ok {
+		return nil, errors.New("widget: compiled switch requires a published CSS snapshot")
+	}
+	for _, indices := range [...]switchCSSIndices{unchecked, checked} {
+		for _, index := range [...]int{indices.host, indices.track, indices.thumb} {
+			if index < 0 || index >= snapshot.Len() {
+				return nil, fmt.Errorf("widget: compiled switch CSS index %d out of range", index)
+			}
+		}
+	}
+	return &switchCSSBinding{reloader: reloader, unchecked: unchecked, checked: checked}, nil
+}
+
+// snapshot selects one publication and set of indices for a whole operation.
+func (b *switchCSSBinding) snapshot(checked bool) (css.Snapshot, switchCSSIndices) {
+	// The initial publication and fixed registry were checked at binding time.
+	snapshot, _ := b.reloader.Snapshot()
+	if checked {
+		return snapshot, b.checked
+	}
+	return snapshot, b.unchecked
 }
 
 // NewSwitch retains shared state so reconstructed switches observe the same
@@ -72,8 +115,17 @@ func (s *Switch) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 	if s.state == nil {
 		return ui.Size{}, errors.New("widget: switch state is required")
 	}
-	if err := s.resolveStyle(context, s, &s.style); err != nil {
-		return ui.Size{}, err
+	if s.compiled == nil {
+		if err := s.resolveStyle(context, s, &s.style); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		snapshot, indices := s.compiled.snapshot(s.state.Checked())
+		host, _ := snapshot.Style(snapshot.ActiveTheme(), indices.host)
+		s.style = s.defaultStyle.clone()
+		if gap, ok := host.Length("gap"); ok {
+			s.style.ItemGap = gap.PX
+		}
 	}
 	if err := s.style.validate(); err != nil {
 		return ui.Size{}, err
@@ -103,7 +155,8 @@ func (s *Switch) paintPart(context *ui.PaintContext, rect ui.Rect, color ui.Colo
 }
 
 // Paint emits a rounded track, thumb, and label inside the content clip. The
-// thumb position and track color reflect the external checked state.
+// thumb position and colors reflect the external checked state. Compiled paint
+// values are live; gap and other geometry come from the last layout.
 func (s *Switch) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(s.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: s.width, Height: s.height})
@@ -112,24 +165,42 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		X: s.style.Padding,
 		Y: (s.height - track.Height) / 2,
 	})
-	color := s.style.BackgroundColor
-	if s.state.Checked() {
-		color = s.style.SelectionColor
+	checked := s.state.Checked()
+	trackColor := s.style.BackgroundColor
+	if checked {
+		trackColor = s.style.SelectionColor
 	}
-	s.paintPart(trackContext, ui.Rect{Width: track.Width, Height: track.Height}, color)
+	thumbColor, textColor := s.style.TextColor, s.style.TextColor
+	if s.compiled != nil {
+		snapshot, indices := s.compiled.snapshot(checked)
+		theme := snapshot.ActiveTheme()
+		host, _ := snapshot.Style(theme, indices.host)
+		trackStyle, _ := snapshot.Style(theme, indices.track)
+		thumb, _ := snapshot.Style(theme, indices.thumb)
+		if color, ok := host.Color("color"); ok {
+			textColor = ui.Color(color)
+		}
+		if color, ok := trackStyle.Color("background-color"); ok {
+			trackColor = ui.Color(color)
+		}
+		if color, ok := thumb.Color("background-color"); ok {
+			thumbColor = ui.Color(color)
+		}
+	}
+	s.paintPart(trackContext, ui.Rect{Width: track.Width, Height: track.Height}, trackColor)
 	contentContext.Append(trackContext.Commands())
 
 	thumbContext := contentContext.Child(ui.Point{
 		X: s.style.Padding,
 		Y: (s.height - track.Height) / 2,
 	})
-	if s.state.Checked() {
+	if checked {
 		thumbContext = contentContext.Child(ui.Point{
 			X: s.style.Padding + track.Width - track.Height,
 			Y: (s.height - track.Height) / 2,
 		})
 	}
-	s.paintPart(thumbContext, ui.Rect{Width: track.Height, Height: track.Height}, s.style.TextColor)
+	s.paintPart(thumbContext, ui.Rect{Width: track.Height, Height: track.Height}, thumbColor)
 	contentContext.Append(thumbContext.Commands())
 
 	labelContext := contentContext.Child(ui.Point{
@@ -139,7 +210,7 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 	labelContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
 		Rect:     ui.Rect{Width: s.textSize.Width, Height: s.textSize.Height},
-		Color:    s.style.TextColor,
+		Color:    textColor,
 		Text:     s.label,
 		FontPath: s.style.FontPath,
 		FontSize: s.style.FontSize,
