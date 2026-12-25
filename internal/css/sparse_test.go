@@ -126,6 +126,11 @@ func TestSparsePreservesValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reloader, err := NewReloader(dense, ThemeLight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "themes/controls.css"
 	for _, tc := range []struct{ css, message string }{
 		{`label { color: var(--missing); }`, "no registered validation scope"},
 		{`button:checked::part(icon) { color: var(--missing); }`, "no registered validation scope"},
@@ -137,17 +142,25 @@ func TestSparsePreservesValidation(t *testing.T) {
 		{`label > button {}`, "combinators"},
 		{`button { color: #f00`, "unexpected EOF"},
 	} {
-		t.Run(tc.css, func(t *testing.T) {
-			variant := []Source{{"dark.css", tc.css}}
-			_, denseErr := Compile(dense, nil, variant)
-			plan, err := CompileSparse([]SparseHost{host}, nil, nil, variant)
-			if plan != nil || err == nil || denseErr == nil || !strings.Contains(denseErr.Error(), tc.message) || !strings.HasSuffix(err.Error(), denseErr.Error()) {
-				t.Fatalf("sparse: %v, dense: %v; want matching %q diagnostic", err, denseErr, tc.message)
-			}
-			if errors.Is(err, ErrSparseLimit) {
-				t.Fatalf("validation error classified as sparse limit: %v", err)
-			}
-		})
+		for i, role := range [...]string{"base", "light", "dark"} {
+			t.Run(role+"/"+tc.css, func(t *testing.T) {
+				var sources [3][]Source
+				sources[i] = []Source{{path, "\n  " + tc.css}}
+				denseErr := reloader.Reload(sources[0], sources[1], sources[2])
+				plan, err := CompileSparse([]SparseHost{host}, sources[0], sources[1], sources[2])
+				if plan != nil || err == nil || denseErr == nil || !strings.Contains(denseErr.Error(), tc.message) || err.Error() != denseErr.Error() {
+					t.Fatalf("sparse: %v, dense: %v; want matching %q diagnostic", err, denseErr, tc.message)
+				}
+				got, ok := errors.AsType[*ParseDiagnostic](err)
+				want, denseOK := errors.AsType[*ParseDiagnostic](denseErr)
+				if !ok || !denseOK || got.Name != path || got.Line != 2 || got.Column != want.Column || got.Span != want.Span {
+					t.Fatalf("sparse diagnostic: %+v, dense diagnostic: %+v", got, want)
+				}
+				if errors.Is(err, ErrSparseLimit) {
+					t.Fatalf("validation error classified as sparse limit: %v", err)
+				}
+			})
+		}
 	}
 }
 

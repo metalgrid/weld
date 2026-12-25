@@ -11,10 +11,6 @@ import (
 	"github.com/metalgrid/weld/ui/widget"
 )
 
-// Keep the 50-button control after sparse integration. Once FileTheme can
-// attach 1000 Buttons, run the same fixture at 1000 as a separate benchmark size.
-const fileThemeScaleCount = 50
-
 const (
 	fileThemeScaleBase = `
 		button.scale { background-color: var(--surface); }
@@ -53,9 +49,9 @@ func (f fileThemeScaleFiles) write(tb testing.TB, base, light, dark string) {
 	}
 }
 
-func (f fileThemeScaleFiles) load(tb testing.TB, buttons []ui.Element) *widget.FileTheme {
+func (f fileThemeScaleFiles) load(tb testing.TB, elements []ui.Element) *widget.FileTheme {
 	tb.Helper()
-	theme, err := widget.LoadFileTheme(f.base, f.light, f.dark, buttons...)
+	theme, err := widget.LoadFileTheme(f.base, f.light, f.dark, elements...)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -82,9 +78,14 @@ func newFileThemeScaleLayout() (*ui.LayoutContext, ui.Constraints) {
 	}}, ui.Constraints{Max: ui.Size{Width: 4096, Height: 4096}}
 }
 
-func TestFileThemeScale50(t *testing.T) {
+func TestFileThemeScale50(t *testing.T) { testFileThemeScaleButtons(t, 50) }
+
+func TestFileThemeScale1000(t *testing.T) { testFileThemeScaleButtons(t, 1000) }
+
+func testFileThemeScaleButtons(t *testing.T, count int) {
+	t.Helper()
 	files := newFileThemeScaleFiles(t)
-	buttons := newFileThemeScaleButtons(fileThemeScaleCount)
+	buttons := newFileThemeScaleButtons(count)
 	theme := files.load(t, buttons)
 	context, constraints := newFileThemeScaleLayout()
 	setDark := func(dark bool) {
@@ -142,15 +143,184 @@ func TestFileThemeScale50(t *testing.T) {
 	check("light after rejection", 0xee, editedFonts, 1, 7)
 }
 
-// Each operation loads or reloads one theme, or visits all 50 Buttons once.
+func TestFileThemeScale1000Labels(t *testing.T) {
+	const count = 1000
+	labels := make([]ui.Element, count)
+	for i := range labels {
+		labels[i] = widget.NewLabel(ui.ID(fmt.Sprintf("label-%d", i)), "Label", widget.DefaultStyle())
+	}
+	files := newFileThemeScaleFiles(t)
+	files.write(t, fmt.Sprintf(`
+		label { color: var(--ink); }
+		label#%s { font-size: 24px; }
+	`, labels[count-1].ID()), `:root { --ink: #123; }`, `:root { --ink: #abc; }`)
+	theme := files.load(t, labels)
+	context, constraints := newFileThemeScaleLayout()
+	for _, palette := range []struct {
+		dark bool
+		ink  ui.Color
+	}{
+		{false, ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}},
+		{true, ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 255}},
+	} {
+		if err := theme.SetDark(palette.dark); err != nil {
+			t.Fatal(err)
+		}
+		for i, label := range labels {
+			want := widget.DefaultStyle()
+			want.TextColor = palette.ink
+			if i == count-1 {
+				want.FontSize = 24
+			}
+			if got, err := theme.HostStyle(label); err != nil || got != want {
+				t.Fatalf("dark=%t: HostStyle(%s) = %+v, %v; want %+v", palette.dark, label.ID(), got, err, want)
+			}
+			wantHeight := want.FontSize + 2*want.Padding
+			if got, err := label.Layout(context, constraints); err != nil || got.Height != wantHeight {
+				t.Fatalf("dark=%t: Layout(%s) = %+v, %v; want height %v", palette.dark, label.ID(), got, err, wantHeight)
+			}
+		}
+	}
+}
+
+func TestFileThemeScale100Switches(t *testing.T) {
+	const count = 100
+	defaults := widget.DefaultStyle()
+	defaults.Padding = 4
+	lateDefaults := defaults
+	lateDefaults.Padding = 9
+	controls := make([]ui.Element, count)
+	for i := range controls {
+		style := defaults
+		if i == count-1 {
+			style = lateDefaults
+		}
+		state := widget.NewSwitchState()
+		state.SetChecked(i%2 == 1 || i == count-1)
+		controls[i] = widget.NewSwitch(ui.ID(fmt.Sprintf("switch-%d", i)), "Switch", state, style, nil)
+	}
+
+	base := fmt.Sprintf(`
+		switch#%[1]s:checked::part(track) { background-color: var(--track); }
+		switch#%[1]s:checked::part(thumb) { background-color: #abc; }
+	`, controls[count-1].ID())
+	files := newFileThemeScaleFiles(t)
+	files.write(t, base, `:root { --track: #123; }`, `:root { --track: #456; }`)
+	theme := files.load(t, controls)
+	context, constraints := newFileThemeScaleLayout()
+	check := func(stage string, lateTrack ui.Color) {
+		t.Helper()
+		for i, control := range controls {
+			want := defaults
+			track, thumb := want.BackgroundColor, want.TextColor
+			if i%2 == 1 {
+				track = want.SelectionColor
+			}
+			if i == count-1 {
+				want = lateDefaults
+				track, thumb = lateTrack, ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 255}
+			}
+			if got, err := theme.HostStyle(control); err != nil || got != want {
+				t.Fatalf("%s: HostStyle(%s) = %+v, %v; want %+v", stage, control.ID(), got, err, want)
+			}
+			wantHeight := want.IndicatorSize + 2*want.Padding
+			if got, err := control.Layout(context, constraints); err != nil || got.Height != wantHeight {
+				t.Fatalf("%s: Layout(%s) = %+v, %v; want height %v", stage, control.ID(), got, err, wantHeight)
+			}
+			paint := ui.NewPaintContext(ui.Point{})
+			control.Paint(paint)
+			commands := paint.Commands()
+			if len(commands) != 3 || commands[0].Type != ui.PaintRoundedRect || commands[1].Type != ui.PaintRoundedRect ||
+				commands[0].Color != track || commands[1].Color != thumb {
+				t.Fatalf("%s: Paint(%s) = %+v; want track %v and thumb %v", stage, control.ID(), commands, track, thumb)
+			}
+		}
+	}
+	lightTrack := ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+	darkTrack := ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+	check("initial light", lightTrack)
+	if err := theme.SetDark(true); err != nil {
+		t.Fatal(err)
+	}
+	check("initial dark", darkTrack)
+
+	// Removing the ID rules makes every switch share a CSS representative for
+	// each projected state. Only the last default disagrees with the shared rule.
+	// The invalid light palette and focus state are both inactive.
+	files.write(t, `switch::part(track) { background-color: var(--track); }`, `
+		:root { --track: #aaa; }
+		switch:focus { padding-left: 4px; }
+	`, `:root { --track: #789; }`)
+	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "validate light palette") ||
+		!strings.Contains(err.Error(), "nonuniform effective padding") {
+		t.Fatalf("Reload() = %v; want rejection of nonuniform padding in the inactive light palette", err)
+	}
+	check("dark after rejection", darkTrack)
+	if err := theme.SetDark(false); err != nil {
+		t.Fatal(err)
+	}
+	check("light after rejection", lightTrack)
+}
+
+func TestFileThemeScaleHostLimit(t *testing.T) {
+	labels := make([]ui.Element, 4096)
+	for i := range labels {
+		labels[i] = widget.NewLabel(ui.ID(fmt.Sprintf("label-%d", i)), "Label", widget.DefaultStyle())
+	}
+	files := newFileThemeScaleFiles(t)
+	files.write(t, `label { font-size: 24px; }`, "", "")
+	theme := files.load(t, labels)
+	for _, label := range labels {
+		if got, err := theme.HostStyle(label); err != nil || got.FontSize != 24 {
+			t.Fatalf("HostStyle(%s) = %+v, %v; want font size 24", label.ID(), got, err)
+		}
+	}
+}
+
+func TestFileThemeSparseFallback(t *testing.T) {
+	// 257 rules of 64 selectors exceed the sparse planner's 16,384-selector
+	// budget but stay within the dense compiler's per-rule and source limits.
+	overflow := strings.Repeat(strings.Repeat("x,", 63)+"x{}\n", 257)
+	labels := make([]ui.Element, 64)
+	for i := range labels {
+		labels[i] = widget.NewLabel(ui.ID(fmt.Sprintf("label-%d", i)), "Label", widget.DefaultStyle())
+	}
+	files := newFileThemeScaleFiles(t)
+	files.write(t, `label { font-size: 24px; }`, "", "")
+	theme := files.load(t, labels)
+
+	files.write(t, overflow+`label { font-size: 28px; }`, "", "")
+	// The sparse theme fits, but expanding all 64 hosts for a dense retry does not.
+	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "sparse selector count limit") ||
+		!strings.Contains(err.Error(), "dense fallback: presentation: registry subject limit") {
+		t.Fatalf("Reload() = %v; want sparse selector and dense subject limit errors", err)
+	}
+	late := labels[len(labels)-1]
+	if got, err := theme.HostStyle(late); err != nil || got.FontSize != 24 {
+		t.Fatalf("HostStyle(%s) after rejected reload = %+v, %v; want font size 24", late.ID(), got, err)
+	}
+
+	// The same files can load through the dense fallback for a single host.
+	label := widget.NewLabel("fallback", "Label", widget.DefaultStyle())
+	fallback := files.load(t, []ui.Element{label})
+	if got, err := fallback.HostStyle(label); err != nil || got.FontSize != 28 {
+		t.Fatalf("HostStyle(%s) = %+v, %v; want font size 28 from dense fallback", label.ID(), got, err)
+	}
+}
+
+func BenchmarkFileThemeScale50(b *testing.B) { benchmarkFileThemeScaleButtons(b, 50) }
+
+func BenchmarkFileThemeScale1000(b *testing.B) { benchmarkFileThemeScaleButtons(b, 1000) }
+
+// Each operation loads or reloads one theme, or visits all its buttons once.
 // File creation, widget construction, palette switching, and warm-up are untimed.
-func BenchmarkFileThemeScale50(b *testing.B) {
+func benchmarkFileThemeScaleButtons(b *testing.B, count int) {
 	files := newFileThemeScaleFiles(b)
 	b.Run("LoadFileTheme", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			b.StopTimer()
-			buttons := newFileThemeScaleButtons(fileThemeScaleCount)
+			buttons := newFileThemeScaleButtons(count)
 			b.StartTimer()
 			if _, err := widget.LoadFileTheme(files.base, files.light, files.dark, buttons...); err != nil {
 				b.Fatal(err)
@@ -158,7 +328,7 @@ func BenchmarkFileThemeScale50(b *testing.B) {
 		}
 	})
 	b.Run("ReloadUnchanged", func(b *testing.B) {
-		theme := files.load(b, newFileThemeScaleButtons(fileThemeScaleCount))
+		theme := files.load(b, newFileThemeScaleButtons(count))
 		b.ReportAllocs()
 		for b.Loop() {
 			if err := theme.Reload(); err != nil {
@@ -171,7 +341,7 @@ func BenchmarkFileThemeScale50(b *testing.B) {
 		dark bool
 	}{{"Light", false}, {"Dark", true}} {
 		b.Run("HostStyle/"+palette.name, func(b *testing.B) {
-			buttons := newFileThemeScaleButtons(fileThemeScaleCount)
+			buttons := newFileThemeScaleButtons(count)
 			theme := files.load(b, buttons)
 			if err := theme.SetDark(palette.dark); err != nil {
 				b.Fatal(err)
@@ -190,7 +360,7 @@ func BenchmarkFileThemeScale50(b *testing.B) {
 			}
 		})
 		b.Run("Layout/"+palette.name, func(b *testing.B) {
-			buttons := newFileThemeScaleButtons(fileThemeScaleCount)
+			buttons := newFileThemeScaleButtons(count)
 			theme := files.load(b, buttons)
 			if err := theme.SetDark(palette.dark); err != nil {
 				b.Fatal(err)

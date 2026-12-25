@@ -3,6 +3,8 @@ package widget
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"unsafe"
 
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -162,6 +164,23 @@ var _ = ginkgo.Describe("File themes", func() {
 		Expect(hostPaintCommands(label)).To(ContainElement(HaveField("FontSize", DefaultStyle().FontSize)))
 	})
 
+	ginkgo.It("detaches frozen default paths from caller backing strings", func() {
+		const fontPath, backgroundPath = "font.ttf", "background.png"
+		style := DefaultStyle()
+		style.FontPath = strings.Repeat(fontPath, 1<<16)[:len(fontPath)]
+		style.Background = &ui.NineTile{Path: strings.Repeat(backgroundPath, 1<<16)[:len(backgroundPath)]}
+		button := NewButton("save", "Save", style, nil)
+		paths := newFileThemePaths("", "", "")
+		_, err := paths.load(button)
+		Expect(err).NotTo(HaveOccurred())
+
+		frozen := button.hostBinding.defaults
+		Expect(frozen.FontPath).To(Equal(fontPath))
+		Expect(frozen.Background.Path).To(Equal(backgroundPath))
+		Expect(unsafe.StringData(frozen.FontPath)).NotTo(BeIdenticalTo(unsafe.StringData(style.FontPath)))
+		Expect(unsafe.StringData(frozen.Background.Path)).NotTo(BeIdenticalTo(unsafe.StringData(style.Background.Path)))
+	})
+
 	ginkgo.DescribeTable("refuses theme operations before loading", func(theme *FileTheme) {
 		Expect(theme.Reload()).To(MatchError("widget: file theme is not loaded"))
 		Expect(theme.SetDark(true)).To(MatchError("widget: file theme is not loaded"))
@@ -189,11 +208,12 @@ var _ = ginkgo.Describe("File themes", func() {
 		Expect(err).To(MatchError(ContainSubstring(reason)))
 	},
 		ginkgo.Entry("no elements", nil, "requires 1 to"),
-		ginkgo.Entry("too many elements", make([]ui.Element, 64), "requires 1 to"),
+		ginkgo.Entry("too many elements", make([]ui.Element, 4097), "requires 1 to 4096 elements, got 4097"),
 		ginkgo.Entry("a nil element", []ui.Element{nil}, "nil element"),
 		ginkgo.Entry("a typed nil element", []ui.Element{(*Button)(nil)}, "nil element"),
 		ginkgo.Entry("an owned search field alone", []ui.Element{NewDropdown("search", nil, NewDropdownState(), DefaultStyle(), nil, true).SearchInput()}, "unsupported element type"),
 		ginkgo.Entry("an empty ID", []ui.Element{NewButton("", "Save", DefaultStyle(), nil)}, "element ID must not be empty"),
+		ginkgo.Entry("an oversized ID", []ui.Element{NewButton(ui.ID(strings.Repeat("x", 4097)), "Save", DefaultStyle(), nil)}, "element ID size limit exceeded"),
 		ginkgo.Entry("a duplicate ID", []ui.Element{NewButton("same", "Save", DefaultStyle(), nil), NewLabel("same", "Caption", DefaultStyle())}, "duplicate element ID"),
 	)
 })
