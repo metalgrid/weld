@@ -69,7 +69,7 @@ var _ = Describe("Prism action buttons", func() {
 				continue
 			}
 			Expect(found).To(BeTrue())
-			Expect(h.button).To(BeIdenticalTo(b.Button))
+			Expect(h.target).To(BeIdenticalTo(b.Button))
 		}
 		g.setFocus("latched", true)
 		Expect(key("Enter")).To(BeTrue())
@@ -104,7 +104,7 @@ var _ = Describe("Prism action buttons", func() {
 		Expect(view.err).NotTo(HaveOccurred())
 		Expect(view.ctx.Commands()).To(Equal(legacy.ctx.Commands()))
 		Expect(measurements).To(Equal(1))
-		Expect(g.hits).To(ConsistOf(hit{id: "primary", rect: r, content: true, button: g.buttons[0].Button}))
+		Expect(g.hits).To(ConsistOf(hit{id: "primary", rect: r, content: true, target: g.buttons[0].Button, activationKey: "Enter"}))
 	},
 		Entry("with the full label", float32(120.5), "Primary"),
 		Entry("with an ellipsis in a narrow button", float32(45.75), "Pr…"),
