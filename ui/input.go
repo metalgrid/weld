@@ -109,11 +109,18 @@ func (r *Router) Focus(id ID) error {
 	if r.disabled[id] || isElementDisabled(element) {
 		return fmt.Errorf("ui: cannot focus disabled element %q", id)
 	}
-	r.Blur()
+	previous := r.focused
 	r.focused = id
+	// Make the new focus visible before clearing the old one. A composite
+	// editor can then distinguish an internal handoff from ownership loss.
 	r.updateState(id, func(metadata *StateMetadata) {
 		metadata.Focus = true
 	})
+	if previous != id {
+		r.updateState(previous, func(metadata *StateMetadata) {
+			metadata.Focus = false
+		})
+	}
 	return nil
 }
 
