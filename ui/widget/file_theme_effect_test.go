@@ -108,7 +108,7 @@ var _ = ginkgo.Describe("File theme effects", func() {
 			}
 			writeThemeCSS(paths.light, light)
 			writeThemeCSS(paths.dark, dark)
-			Expect(theme.Reload()).To(MatchError(And(ContainSubstring("reload "+badPalette), ContainSubstring(badProperty))))
+			Expect(theme.Reload()).To(MatchError(And(ContainSubstring(badPalette+".css:"), ContainSubstring(badProperty))))
 			active, inactive := 0, 1
 			if activeDark {
 				active, inactive = 1, 0

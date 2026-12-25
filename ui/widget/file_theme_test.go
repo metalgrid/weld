@@ -3,6 +3,7 @@ package widget
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -189,11 +190,12 @@ var _ = ginkgo.Describe("File themes", func() {
 		Expect(err).To(MatchError(ContainSubstring(reason)))
 	},
 		ginkgo.Entry("no elements", nil, "requires 1 to"),
-		ginkgo.Entry("too many elements", make([]ui.Element, 64), "requires 1 to"),
+		ginkgo.Entry("too many elements", make([]ui.Element, 4097), "requires 1 to 4096 elements, got 4097"),
 		ginkgo.Entry("a nil element", []ui.Element{nil}, "nil element"),
 		ginkgo.Entry("a typed nil element", []ui.Element{(*Button)(nil)}, "nil element"),
 		ginkgo.Entry("an owned search field alone", []ui.Element{NewDropdown("search", nil, NewDropdownState(), DefaultStyle(), nil, true).SearchInput()}, "unsupported element type"),
 		ginkgo.Entry("an empty ID", []ui.Element{NewButton("", "Save", DefaultStyle(), nil)}, "element ID must not be empty"),
+		ginkgo.Entry("an oversized ID", []ui.Element{NewButton(ui.ID(strings.Repeat("x", 4097)), "Save", DefaultStyle(), nil)}, "element ID size limit exceeded"),
 		ginkgo.Entry("a duplicate ID", []ui.Element{NewButton("same", "Save", DefaultStyle(), nil), NewLabel("same", "Caption", DefaultStyle())}, "duplicate element ID"),
 	)
 })
