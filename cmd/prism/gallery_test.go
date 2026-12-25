@@ -1,0 +1,216 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func TestGallery(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Prism gallery")
+}
+
+const testThemeDir = "../../themes/prism"
+
+var _ = Describe("Prism gallery", func() {
+	It("routes live interactions and retains the edited widget state across themes", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.smoke()).To(Succeed())
+	})
+
+	It("keeps both previously published variants when either external sheet is rejected", func() {
+		dir := GinkgoT().TempDir()
+		for _, name := range []string{"base.css", "light.css", "dark.css"} {
+			data, err := os.ReadFile(filepath.Join(testThemeDir, name))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(dir, name), data, 0600)).To(Succeed())
+		}
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		before := g.theme.current()
+		Expect(os.WriteFile(filepath.Join(dir, "light.css"), []byte(`.window { color: #ff0000; }`), 0600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "dark.css"), []byte(`@import url("https://example.invalid/style.css");`), 0600)).To(Succeed())
+		g.reloadTheme()
+		after := g.theme.current()
+		Expect(g.problem).To(BeTrue())
+		Expect(after.snapshot.Generation()).To(Equal(before.snapshot.Generation()))
+		Expect(after.style("window", "", 0).rgba("color")).To(Equal(before.style("window", "", 0).rgba("color")))
+		g.switchTheme()
+		Expect(g.theme.current().snapshot.ActiveTheme()).To(Equal(css.ThemeDark))
+
+		Expect(os.WriteFile(filepath.Join(dir, "dark.css"), []byte(`.window { color: #ffeedd; }`), 0600)).To(Succeed())
+		base, err := os.ReadFile(filepath.Join(dir, "base.css"))
+		Expect(err).NotTo(HaveOccurred())
+		base = append(base, []byte("\n.header { height: 55px; }\n")...)
+		Expect(os.WriteFile(filepath.Join(dir, "base.css"), base, 0600)).To(Succeed())
+		g.reloadTheme()
+		current := g.theme.current()
+		Expect(g.problem).To(BeFalse())
+		Expect(current.snapshot.ActiveTheme()).To(Equal(css.ThemeDark))
+		Expect(current.style("window", "", 0).rgba("color")).To(Equal(ui.Color{R: 255, G: 238, B: 221, A: 255}))
+		Expect(current.style("header", "", 0).px("height", 0)).To(Equal(float32(55)))
+	})
+
+	It("scrolls clipped content into view as keyboard focus advances on a narrow window", func() {
+		g, err := newGallery(testThemeDir, css.ThemeDark)
+		Expect(err).NotTo(HaveOccurred())
+		g.setFocus("", false)
+		size := ui.Size{Width: 350, Height: 430}
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.maxScroll).To(BeNumerically(">", 0))
+		for range len(g.hits) {
+			g.event(ui.Event{Type: ui.EventKeyDown, Key: "Tab"})
+			_, err = g.frame(size, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			if g.focus == "file-3" {
+				h, ok := g.find(g.focus)
+				Expect(ok).To(BeTrue())
+				Expect(h.rect.Y + h.rect.Height).To(BeNumerically("<=", g.body.Y+g.body.Height))
+				return
+			}
+		}
+		Fail("keyboard traversal never reached the final file")
+	})
+
+	It("sorts the sample table without losing the selected file", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		size := ui.Size{Width: 960, Height: 684}
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		g.setFocus("column-2", true)
+		Expect(g.event(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		first, ok := g.find("file-3") // Archive sorts before Dataset, Document and Image.
+		Expect(ok).To(BeTrue())
+		last, ok := g.find("file-1")
+		Expect(ok).To(BeTrue())
+		Expect(first.rect.Y).To(BeNumerically("<", last.rect.Y))
+		Expect(g.selected).To(Equal(1))
+		Expect(g.event(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		first, _ = g.find("file-3")
+		last, _ = g.find("file-1")
+		Expect(first.rect.Y).To(BeNumerically(">", last.rect.Y))
+	})
+
+	It("paints the slider thumb using the slider's interaction state", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "base.css"), []byte(`
+			.thumb { background-color: #111111; }
+			.thumb:hover { background-color: #222222; }
+			.thumb:focus { background-color: #333333; }
+			.thumb:active { background-color: #444444; }
+		`), 0600)).To(Succeed())
+		for _, name := range []string{"light.css", "dark.css"} {
+			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0600)).To(Succeed())
+		}
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		paintedThumb := func(shade uint8) {
+			commands, err := g.frame(ui.Size{Width: 960, Height: 730}, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(commands).To(ContainElement(HaveField("Color", ui.Color{R: shade, G: shade, B: shade, A: 255})))
+		}
+		paintedThumb(0x11)
+		h, ok := g.find(level)
+		Expect(ok).To(BeTrue())
+		pos := ui.Point{X: h.rect.X + h.rect.Width/2, Y: h.rect.Y + h.rect.Height/2}
+		g.event(ui.Event{Type: ui.EventPointerMove, Pointer: pos})
+		paintedThumb(0x22)
+		g.event(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
+		paintedThumb(0x44)
+		g.event(ui.Event{Type: ui.EventPointerCancel})
+		g.setFocus(level, true)
+		paintedThumb(0x33)
+	})
+
+	It("bounds custom font sizes and shares the GPU key budget across both faces", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "base.css"), []byte(`
+			.window, .icon, .input { color: #ffffff; }
+			.icon, .input { font-size: 1px; }
+			.caption { font-size: 4000px; }
+			.input:focus { font-size: 5000px; }
+			.title { font-size: 15px; }
+			.button { font-size: 16px; }
+			.muted { font-size: 17px; }
+			.nav { font-size: 18px; }
+			.tab { font-size: 19px; }
+			.primary { font-size: 20px; }
+			.check { font-size: 21px; }
+			.radio { font-size: 22px; }
+			.switch { font-size: 23px; }
+			.column { font-size: 24px; }
+			.row { font-size: 25px; }
+			.statusbar { font-size: 26px; }
+		`), 0600)).To(Succeed())
+		for _, name := range []string{"light.css", "dark.css"} {
+			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0600)).To(Succeed())
+		}
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		commands, err := g.frame(ui.Size{Width: 1920, Height: 1080}, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(commands).To(ContainElements(
+			And(HaveField("Text", "Text input"), HaveField("FontSize", float32(6))),
+			And(HaveField("Text", "Focused input"), HaveField("FontSize", float32(64))),
+		))
+		primary, ok := g.find("primary")
+		Expect(ok).To(BeTrue())
+		Expect(primary.rect.Y - g.body.Y).To(Equal(float32(12 + 64 + 8 + 4)))
+
+		keys := make(map[fontKey]struct{})
+		for _, command := range commands {
+			if command.Type != ui.PaintText {
+				continue
+			}
+			Expect(command.FontSize).To(BeNumerically(">=", 6))
+			Expect(command.FontSize).To(BeNumerically("<=", 64))
+			keys[fontKey{command.FontPath, command.FontSize}] = struct{}{}
+		}
+		Expect(len(keys)).To(BeNumerically("<=", 16))
+		Expect(commands).To(ContainElement(And(HaveField("Text", "Modified"), Not(HaveField("FontSize", float32(24))))))
+	})
+
+	It("emits layered native paint and reports clipped geometry for the focused input", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		commands, err := g.frame(ui.Size{Width: 960, Height: 730}, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		for _, kind := range []ui.PaintCommandType{ui.PaintText, ui.PaintGradient, ui.PaintShadow, ui.PaintRoundedRect} {
+			Expect(commands).To(ContainElement(HaveField("Type", kind)))
+		}
+		Expect(g.intent().Owner).To(Equal(ui.ID("editor")))
+		area, ok := g.paintContext.TextInputArea("editor")
+		Expect(ok).To(BeTrue())
+		Expect(area.Cursor).To(BeNumerically(">", area.Bounds.X))
+	})
+})
+
+func BenchmarkGalleryFrame(b *testing.B) {
+	g, err := newGallery(testThemeDir, css.ThemeLight)
+	if err != nil {
+		b.Fatal(err)
+	}
+	size := ui.Size{Width: defaultWidth, Height: defaultHeight}
+	if _, err := g.frame(size, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := g.frame(size, nil, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

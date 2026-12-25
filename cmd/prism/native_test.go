@@ -1,0 +1,209 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+// nativePlatform models SDL's focus gating and its separate presented-area
+// state. Switching owners clears the old area, even before the next draw.
+type nativePlatform struct {
+	ui.LayoutContext
+	size     ui.Size
+	focused  bool
+	intent   ui.TextInputIntent
+	area     ui.TextInputArea
+	drawn    []ui.PaintCommand
+	skipDraw bool
+}
+
+func (*nativePlatform) PollEventResult() (sdl3.EventResult, bool) { return sdl3.EventResult{}, false }
+func (*nativePlatform) WaitEvent() (sdl3.EventResult, error)      { panic("unexpected wait") }
+func (*nativePlatform) WaitEventTimeout(time.Duration) (sdl3.EventResult, bool, error) {
+	panic("unexpected timed wait")
+}
+func (n *nativePlatform) FrameSize() (ui.Size, error) { return n.size, nil }
+func (*nativePlatform) Backend() sdl3.Backend         { return sdl3.BackendRenderer }
+func (*nativePlatform) FallbackReason() error         { return nil }
+func (*nativePlatform) Close() error                  { return nil }
+
+func (n *nativePlatform) DrawFrame(_ ui.Color, commands []ui.PaintCommand, _ bool) (sdl3.FrameResult, error) {
+	if n.skipDraw {
+		return sdl3.FrameResult{}, nil
+	}
+	n.drawn = commands
+	return sdl3.FrameResult{Presented: true}, nil
+}
+
+func (n *nativePlatform) SetTextInput(intent ui.TextInputIntent) error {
+	if !n.focused {
+		intent = ui.TextInputIntent{}
+	}
+	if n.intent != intent {
+		n.area = ui.TextInputArea{}
+	}
+	n.intent = intent
+	return nil
+}
+
+func (n *nativePlatform) SyncTextInputArea(frame *ui.PaintContext) error {
+	n.area = ui.TextInputArea{}
+	if n.focused && frame != nil {
+		n.area, _ = frame.TextInputArea(n.intent.Owner)
+	}
+	return nil
+}
+
+func (n *nativePlatform) text(p *prism, event ui.Event) {
+	// SDL ignores text events until a focused native session is active.
+	if n.focused && n.intent.Mode == ui.TextInputText {
+		Expect(p.routeNative(sdl3.EventResult{Event: event})).To(Succeed())
+	}
+}
+
+var _ = Describe("Prism native routing", func() {
+	var p *prism
+	var n *nativePlatform
+	var g *gallery
+	var dir string
+	var size = ui.Size{Width: defaultWidth, Height: defaultHeight}
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+		for _, name := range []string{"base.css", "light.css", "dark.css"} {
+			data, err := os.ReadFile(filepath.Join(testThemeDir, name))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(dir, name), data, 0600)).To(Succeed())
+		}
+		var err error
+		g, err = newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		n = &nativePlatform{size: size, focused: true}
+		p = &prism{platform: n, gallery: g}
+	})
+
+	route := func(event ui.Event) {
+		Expect(p.routeNative(sdl3.EventResult{Event: event})).To(Succeed())
+	}
+	key := func(name ui.Key) { route(ui.Event{Type: ui.EventKeyDown, Key: name}) }
+	present := func() {
+		frame, err := p.drawFrame(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(frame.Presented).To(BeTrue())
+	}
+	point := func(id ui.ID) ui.Point {
+		h, ok := g.find(id)
+		Expect(ok).To(BeTrue())
+		return ui.Point{X: h.rect.X + h.rect.Width/2, Y: h.rect.Y + h.rect.Height/2}
+	}
+	click := func(id ui.ID) {
+		pos := point(id)
+		route(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
+		route(ui.Event{Type: ui.EventPointerUp, Pointer: pos})
+	}
+
+	It("changes native owner before presentation and publishes only the new presented caret", func() {
+		Expect(p.routeNative(sdl3.EventResult{Redraw: true})).To(Succeed())
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		Expect(n.area.Owner).To(BeEmpty())
+		present()
+		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
+		click("sample")
+		Expect(n.intent.Owner).To(Equal(ui.ID("sample")))
+		Expect(n.area.Owner).To(BeEmpty())
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: " ✓"})
+		Expect(g.editors["sample"].text.Text()).To(Equal("Text input ✓"))
+		key("Tab")
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		key("Backspace")
+		Expect(g.editors["editor"].text.Text()).To(Equal("Focused inpu"))
+		n.skipDraw = true
+		frame, err := p.drawFrame(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(frame.Presented).To(BeFalse())
+		Expect(n.area.Owner).To(BeEmpty())
+		n.skipDraw = false
+		present()
+		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
+	})
+
+	It("stops editing when scroll or resize clips the editor or removes its layout", func() {
+		n.size.Height = 430
+		present()
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1})
+		key("PageDown") // SDL_GetKeyName reports PageDown, without a space.
+		Expect(n.intent.Owner).To(BeEmpty())
+		Expect(g.focus).To(Equal(ui.ID("editor")))
+		key("Backspace")
+		// Check the application gate as well as native gating, independently.
+		route(ui.Event{Type: ui.EventTextInput, Text: " stray"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("Focused input"))
+		key("PageUp")
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		present()
+		Expect(n.drawn).NotTo(ContainElement(HaveField("Text", "Focused input候")))
+
+		for _, viewport := range []ui.Size{{Width: 350, Height: 190}, {Width: 350, Height: 110}, {}} {
+			n.size = viewport
+			Expect(p.routeNative(sdl3.EventResult{GeometryChanged: true})).To(Succeed())
+			Expect(n.intent.Owner).To(BeEmpty())
+			key("Backspace")
+			route(ui.Event{Type: ui.EventTextInput, Text: " stray"})
+			Expect(g.editors["editor"].text.Text()).To(Equal("Focused input"))
+		}
+		n.size = size
+		Expect(p.routeNative(sdl3.EventResult{GeometryChanged: true})).To(Succeed())
+		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
+		Expect(n.area.Owner).To(BeEmpty())
+		present()
+		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
+	})
+
+	It("keeps editor and widget state through keyboard restyling but honors native IME cancellation", func() {
+		present()
+		click("level-up")
+		click("check-b")
+		click("editor")
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: " ✓"})
+		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1})
+		key("F6")
+		present()
+		Expect(n.drawn).To(ContainElement(HaveField("Text", "Focused input ✓候")))
+
+		name := filepath.Join(dir, "dark.css")
+		file, err := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0600)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = file.WriteString("\n.input:focus { color: #ff0000; font-size: 19px; }\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(file.Close()).To(Succeed())
+		key("F5")
+		present()
+		Expect(g.problem).To(BeFalse())
+		Expect(g.focus).To(Equal(ui.ID("editor")))
+		Expect(g.checks[1].Checked()).To(BeTrue())
+		Expect(g.slider.Value()).To(Equal(float32(73)))
+		Expect(n.drawn).To(ContainElement(And(HaveField("Text", "Focused input ✓候"), HaveField("FontSize", float32(19)))))
+		Expect(g.editors["editor"].text.Text()).To(Equal("Focused input ✓"))
+
+		n.focused = false
+		n.size = ui.Size{}
+		Expect(p.routeNative(sdl3.EventResult{FocusLost: true, GeometryChanged: true,
+			Event: ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}})).To(Succeed())
+		Expect(n.intent.Owner).To(BeEmpty())
+		n.focused, n.size = true, size
+		Expect(p.routeNative(sdl3.EventResult{Redraw: true, GeometryChanged: true})).To(Succeed())
+		present()
+		Expect(n.drawn).NotTo(ContainElement(HaveField("Text", "Focused input ✓候")))
+		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
+		key("Backspace")
+		Expect(g.editors["editor"].text.Text()).To(Equal("Focused input "))
+	})
+})
