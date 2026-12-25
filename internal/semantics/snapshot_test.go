@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
@@ -116,13 +117,20 @@ var _ = ginkgo.Describe("Snapshot", func() {
 		// Even when the producer's strings share storage with private text, only
 		// the label substring is projected into the accessibility tree.
 		source := strings.Join([]string{label, secret, preedit, masked}, "\n")
-		password := semantics.Node{ID: "password", Parent: "root", Role: semantics.RolePasswordField,
+		rootSource := strings.Join([]string{"root", secret}, "\n")
+		idSource := strings.Join([]string{"password", secret}, "\n")
+		root.ID = ui.ID(rootSource[:len("root")])
+		password := semantics.Node{ID: ui.ID(idSource[:len("password")]), Parent: root.ID, Role: semantics.RolePasswordField,
 			Label: source[:len(label)], Actions: semantics.ActionFocus, Focused: true}
 		snapshot, err := semantics.NewSnapshot([]semantics.Node{root, password})
 		Expect(err).NotTo(HaveOccurred())
 		node, ok := snapshot.Node("password")
 		Expect(ok).To(BeTrue())
 		Expect(node.Label).To(Equal(label))
+		Expect(unsafe.StringData(node.Label) == unsafe.StringData(password.Label)).To(BeFalse(), "label retains producer backing")
+		Expect(unsafe.StringData(string(node.ID)) == unsafe.StringData(string(password.ID))).To(BeFalse(), "ID retains producer backing")
+		Expect(unsafe.StringData(string(node.Parent)) == unsafe.StringData(string(password.Parent))).To(BeFalse(), "parent ID retains producer backing")
+		Expect(unsafe.StringData(string(node.Parent)) == unsafe.StringData(string(snapshot.Root()))).To(BeTrue(), "parent ID does not use the owned root ID")
 		Expect(node.Allows(semantics.ActionFocus)).To(BeTrue())
 		Expect(node.Allows(semantics.ActionActivate)).To(BeFalse())
 		Expect(snapshot.Focused()).To(Equal(password.ID))
@@ -130,6 +138,63 @@ var _ = ginkgo.Describe("Snapshot", func() {
 		Expect(exposed).NotTo(ContainSubstring(secret))
 		Expect(exposed).NotTo(ContainSubstring(preedit))
 		Expect(exposed).NotTo(ContainSubstring(masked))
+	})
+
+	ginkgo.It("does not echo password node strings in validation errors", func() {
+		const sentinel = "PASSWORD_ERROR_SENTINEL"
+		// Use synthetic sensitive strings to verify diagnostics never echo input.
+		password := semantics.Node{ID: sentinel, Parent: "root", Role: semantics.RolePasswordField}
+		for _, tc := range []struct {
+			node    semantics.Node
+			message string
+		}{
+			{semantics.Node{ID: sentinel + "\x00", Parent: "root", Role: semantics.RolePasswordField}, "invalid ID"},
+			{semantics.Node{ID: "password", Parent: "root", Role: semantics.RolePasswordField, Label: sentinel + "\x00"}, "invalid label"},
+			{semantics.Node{ID: "password", Parent: sentinel, Role: semantics.RolePasswordField}, "parent must be an earlier group"},
+		} {
+			_, err := semantics.NewSnapshot([]semantics.Node{root, tc.node})
+			Expect(err).To(MatchError(ContainSubstring(tc.message)))
+			Expect(err.Error()).NotTo(ContainSubstring(sentinel))
+		}
+		root.Disabled = true
+		password.Label = sentinel
+		_, err := semantics.NewSnapshot([]semantics.Node{root, password})
+		Expect(err).To(MatchError(ContainSubstring("enabled child of a disabled group")))
+		Expect(err.Error()).NotTo(ContainSubstring(sentinel))
+	})
+
+	ginkgo.DescribeTable("enforces inherited disablement through nested groups",
+		func(child semantics.Node, nested bool) {
+			root.Disabled = true
+			nodes := []semantics.Node{root}
+			child.Parent = root.ID
+			if nested {
+				group := semantics.Node{ID: "nested", Parent: root.ID, Role: semantics.RoleGroup, Disabled: true}
+				nodes = append(nodes, group)
+				child.Parent = group.ID
+			}
+			snapshot, err := semantics.NewSnapshot(append(nodes, child))
+			Expect(err).To(MatchError(ContainSubstring("enabled child of a disabled group")))
+			Expect(snapshot.Nodes()).To(BeNil())
+		},
+		ginkgo.Entry("actionable child", semantics.Node{ID: "button", Role: semantics.RoleButton, Actions: semantics.ActionActivate}, false),
+		ginkgo.Entry("focused descendant", semantics.Node{ID: "field", Role: semantics.RoleTextField, Actions: semantics.ActionFocus, Focused: true}, true),
+		ginkgo.Entry("inert descendant", semantics.Node{ID: "button", Role: semantics.RoleButton}, true),
+		ginkgo.Entry("enabled nested group", semantics.Node{ID: "inner", Role: semantics.RoleGroup}, true),
+	)
+
+	ginkgo.It("accepts disabled groups and controls beneath a disabled group", func() {
+		root.Disabled = true
+		nodes := []semantics.Node{
+			root,
+			{ID: "nested", Parent: "root", Role: semantics.RoleGroup, Disabled: true},
+			{ID: "button", Parent: "root", Role: semantics.RoleButton, Disabled: true},
+			{ID: "checkbox", Parent: "nested", Role: semantics.RoleCheckbox, Disabled: true, Checked: true},
+		}
+		snapshot, err := semantics.NewSnapshot(nodes)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.Nodes()).To(Equal(nodes))
+		Expect(snapshot.Focused()).To(BeEmpty())
 	})
 
 	ginkgo.DescribeTable("rejects malformed nodes without returning a partial snapshot",

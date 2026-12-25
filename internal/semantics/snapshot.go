@@ -115,8 +115,9 @@ type Snapshot struct {
 
 // NewSnapshot accepts a single nonempty tree in parent-before-child order.
 // Each parent must be an earlier group, so cycles and disconnected nodes are
-// rejected without recursion. Input order determines sibling order. The caller
-// may reuse the input slice after this returns.
+// rejected without recursion. A disabled group must have only disabled children.
+// Input order determines sibling order. The caller may reuse the input slice
+// after this returns.
 func NewSnapshot(nodes []Node) (Snapshot, error) {
 	if len(nodes) == 0 || len(nodes) > MaxNodes {
 		return Snapshot{}, fmt.Errorf("semantics: expected 1 to %d nodes, got %d", MaxNodes, len(nodes))
@@ -149,7 +150,11 @@ func NewSnapshot(nodes []Node) (Snapshot, error) {
 			if !ok || snapshot.nodes[parentIndex].Role != RoleGroup {
 				return Snapshot{}, fmt.Errorf("semantics: node %d: parent must be an earlier group", i)
 			}
-			node.Parent = snapshot.nodes[parentIndex].ID
+			parent := snapshot.nodes[parentIndex]
+			if parent.Disabled && !node.Disabled {
+				return Snapshot{}, fmt.Errorf("semantics: node %d: enabled child of a disabled group", i)
+			}
+			node.Parent = parent.ID
 		}
 		// Do not retain potentially much larger backing strings from the producer.
 		node.ID = ui.ID(strings.Clone(string(node.ID)))
