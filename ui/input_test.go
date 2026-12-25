@@ -71,6 +71,63 @@ var _ = Describe("Router", func() {
 		Expect(element.events[0].Target).To(Equal(element.id))
 	})
 
+	Context("IME preedit", func() {
+		var router Router
+		var focused, other *recordingElement
+		var preedit Event
+
+		BeforeEach(func() {
+			router = Router{}
+			focused = &recordingElement{id: "input"}
+			other = &recordingElement{id: "other"}
+			Expect(router.Register(focused)).To(Succeed())
+			Expect(router.Register(other)).To(Succeed())
+			preedit = Event{Type: EventTextEditing, Text: "変換", EditStart: 1, EditLength: -1}
+		})
+
+		It("delivers preedit and cancellation intact to the focused element", func() {
+			Expect(router.Focus(focused.id)).To(Succeed())
+			Expect(router.Route(preedit)).To(BeTrue())
+			Expect(router.Route(Event{Type: EventTextEditing, EditStart: -1, EditLength: -1})).To(BeTrue())
+
+			preedit.Target = focused.id
+			Expect(focused.events).To(Equal([]Event{
+				preedit,
+				{Type: EventTextEditing, Target: focused.id, EditStart: -1, EditLength: -1},
+			}))
+			Expect(other.events).To(BeEmpty())
+		})
+
+		It("does not deliver preedit without focus or to an unfocused target", func() {
+			Expect(router.Route(preedit)).To(BeFalse())
+			preedit.Target = other.id
+			Expect(router.Route(preedit)).To(BeFalse())
+			Expect(router.Focus(focused.id)).To(Succeed())
+			Expect(router.Route(preedit)).To(BeFalse())
+			Expect(focused.events).To(BeEmpty())
+			Expect(other.events).To(BeEmpty())
+		})
+
+		It("suppresses preedit for a disabled element", func() {
+			Expect(router.Focus(focused.id)).To(Succeed())
+			Expect(router.SetDisabled(focused.id, true)).To(Succeed())
+			Expect(router.Route(preedit)).To(BeFalse())
+			preedit.Target = focused.id
+			Expect(router.Route(preedit)).To(BeFalse())
+			Expect(focused.events).To(BeEmpty())
+		})
+
+		It("also suppresses preedit if the focused element becomes disabled via metadata", func() {
+			element := &interactionElement{id: "metadata"}
+			Expect(router.Register(element)).To(Succeed())
+			Expect(router.Focus(element.id)).To(Succeed())
+			element.metadata.Disabled = true
+
+			Expect(router.Route(preedit)).To(BeFalse())
+			Expect(element.events).To(BeEmpty())
+		})
+	})
+
 	It("rejects an unknown event target", func() {
 		router := Router{}
 		handled, err := router.Route(Event{Type: EventPointerDown, Target: ID("missing")})

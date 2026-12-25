@@ -25,8 +25,10 @@ const (
 	EventQuit
 	// EventMouseWheel marks a mouse-wheel event.
 	EventMouseWheel
-	// EventTextInput marks a text-input event.
+	// EventTextInput carries committed text.
 	EventTextInput
+	// EventTextEditing carries uncommitted IME text. Empty text cancels preedit.
+	EventTextEditing
 )
 
 // Key identifies a logical key.
@@ -40,6 +42,12 @@ type Event struct {
 	Wheel   Point
 	Text    string
 	Key     Key
+
+	// EditStart and EditLength are the selection start and length for
+	// EventTextEditing, in SDL UTF-8 character units (not bytes or graphemes).
+	// Each is -1 when SDL does not provide it.
+	EditStart  int32
+	EditLength int32
 }
 
 // Router registers elements and routes events by stable ID.
@@ -116,6 +124,7 @@ func (r *Router) Focused() ID {
 }
 
 // Route delivers an event to its target or the focused element.
+// Preedit events are only delivered to the focused element.
 func (r *Router) Route(event Event) (bool, error) {
 	target := event.Target
 	if target == "" {
@@ -145,6 +154,9 @@ func (r *Router) trackUnroutedPointerEvent(event Event) {
 
 func (r *Router) handleEvent(element Element, event Event) bool {
 	id := element.ID()
+	if event.Type == EventTextEditing && id != r.focused {
+		return false
+	}
 	switch event.Type {
 	case EventPointerMove:
 		r.setHovered(element)
