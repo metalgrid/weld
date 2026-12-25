@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"reflect"
 )
 
 // EventType identifies a platform-independent input event.
@@ -83,6 +84,7 @@ type Router struct {
 	pointerDown     bool // A down is pending even if no element accepted it.
 	pointerCanceled bool
 	disabled        map[ID]bool
+	inputEligible   func(ID) bool
 }
 
 // pointerPress tracks the press owner and the elements that forwarded the down.
@@ -129,6 +131,9 @@ func (r *Router) Focus(id ID) error {
 	if r.disabled[id] || isElementDisabled(element) {
 		return fmt.Errorf("ui: cannot focus disabled element %q", id)
 	}
+	if r.inputEligible != nil && !r.inputEligible(id) {
+		return fmt.Errorf("ui: cannot focus ineligible element %q", id)
+	}
 	previous := r.focused
 	r.focused = id
 	// Make the new focus visible before clearing the old one. A composite
@@ -160,9 +165,18 @@ func (r *Router) TextInput() TextInputIntent {
 		return TextInputIntent{}
 	}
 	if provider, ok := element.(TextInputProvider); ok {
-		return provider.TextInputIntent(context)
+		intent := provider.TextInputIntent(context)
+		if r.inputEligible == nil || intent.Owner == "" || r.inputEligible(intent.Owner) {
+			return intent
+		}
 	}
 	return TextInputIntent{}
+}
+
+// Disabled reports a registered element's own disabled state, without the
+// host's additional input eligibility rule. An unknown ID is not disabled.
+func (r *Router) Disabled(id ID) bool {
+	return r.disabled[id] || isElementDisabled(r.elements[id])
 }
 
 // SetDisabled changes whether an element suppresses input events.
@@ -195,6 +209,42 @@ func (r *Router) SetDisabled(id ID, disabled bool) error {
 // Focused returns the currently focused element ID.
 func (r *Router) Focused() ID {
 	return r.focused
+}
+
+// ReconcileInput applies the host's additional input eligibility rule without
+// changing element metadata such as Disabled. The predicate must be read-only,
+// accept IDs the host does not manage, and may be nil to remove the rule.
+// The rule remains in effect for focus and dispatch, including nested dispatch.
+// The results report whether reconciliation changed interaction state and
+// whether the last pointer gesture was canceled.
+func (r *Router) ReconcileInput(eligible func(ID) bool) (changed, pointerCanceled bool) {
+	r.inputEligible = eligible
+	press := r.press
+	r.cancelDisabledPress()
+	changed = press != nil && r.press != press
+	context := &EventContext{router: r}
+	if r.hovered != nil && context.IsDisabled(r.hovered) {
+		r.setHovered(nil)
+		changed = true
+	}
+	if r.focused != "" && context.IsDisabled(r.elements[r.focused]) {
+		r.Blur()
+		changed = true
+	}
+	return changed, r.pointerCanceled
+}
+
+func (r *Router) inputSuppressed(element Element, id ID) bool {
+	if r.inputEligible == nil || r.inputEligible(id) {
+		return false
+	}
+	// Composites can dispatch to owned parts without registering them.
+	// An owned part can reuse a registered ID without sharing its eligibility.
+	registered := r.elements[id]
+	if reflect.TypeOf(registered) != reflect.TypeOf(element) {
+		return false
+	}
+	return !reflect.ValueOf(element).Comparable() || !reflect.ValueOf(registered).Comparable() || registered == element
 }
 
 // CancelPointer clears pointer hover and press state without changing logical

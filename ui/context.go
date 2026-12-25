@@ -77,8 +77,11 @@ func (c *EventContext) IsDisabled(element Element) bool {
 	if element == nil {
 		return true
 	}
-	if c != nil && c.router != nil && c.router.disabled[element.ID()] {
-		return true
+	if c != nil && c.router != nil {
+		id := element.ID()
+		if c.router.disabled[id] || c.router.inputSuppressed(element, id) {
+			return true
+		}
 	}
 	return isElementDisabled(element)
 }

@@ -22,6 +22,29 @@ func (e *routingStateElement) StateMetadata() StateMetadata            { return 
 func (e *routingStateElement) SetStateMetadata(metadata StateMetadata) { e.metadata = metadata }
 
 var _ = Describe("Router interaction state", func() {
+	It("keeps an eligible gesture while clearing unrelated stale focus and hover", func() {
+		var router Router
+		button := &routingStateElement{id: "button"}
+		editor := &textIntentElement{mode: TextInputText}
+		editor.id = "editor"
+		Expect(router.Register(button)).To(Succeed())
+		Expect(router.Register(editor)).To(Succeed())
+		Expect(router.Focus(editor.id)).To(Succeed())
+		Expect(router.Route(Event{Type: EventPointerDown, Target: button.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerMove, Target: editor.id})).To(BeTrue())
+
+		changed, canceled := router.ReconcileInput(func(id ID) bool { return id != editor.id })
+		Expect(changed).To(BeTrue())
+		Expect(canceled).To(BeFalse())
+		Expect(router.Focused()).To(BeEmpty())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(editor.metadata.Hover).To(BeFalse())
+		Expect(editor.metadata.Disabled).To(BeFalse())
+		Expect(button.metadata.Active).To(BeTrue())
+		Expect(router.Focus(editor.id)).NotTo(Succeed())
+		Expect(router.Route(Event{Type: EventTextInput, Target: editor.id, Text: "ignored"})).To(BeFalse())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: button.id})).To(BeTrue())
+	})
 	It("tracks hover, focus, and active transitions", func() {
 		router := Router{}
 		first := &routingStateElement{id: ID("first")}
