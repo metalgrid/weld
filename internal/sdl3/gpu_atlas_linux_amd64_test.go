@@ -163,7 +163,7 @@ func (r *gpuAtlasTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		}
 		want := image.NewRGBA(bounds)
 		for j, run := range runs {
-			visible, clipped, err := referenceGPUAtlasRun(want, renderer.fonts[run.font].font, run)
+			visible, clipped, err := referenceGPUAtlasRun(want, renderer.fontFor(gpuAtlasProofFont(run.font)), run)
 			if err != nil {
 				return fmt.Errorf("frame %d run %d: %w", i, j, err)
 			}
@@ -197,7 +197,7 @@ func (r *gpuAtlasTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 }
 
 func (r *gpuAtlasRenderer) measureFixture(run gpuAtlasRun) (string, error) {
-	font := r.fonts[run.font].font
+	font := r.fontFor(gpuAtlasProofFont(run.font))
 	count := uint64(len(run.text))
 	text := ttf.CreateText(r.engine, font, run.text, count)
 	if text == nil {

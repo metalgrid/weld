@@ -13,8 +13,6 @@ import (
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
-	"github.com/metalgrid/weld/internal/icons"
-	"golang.org/x/image/font/gofont/goregular"
 )
 
 //go:embed shaders/atlas.vert.spv
@@ -42,16 +40,19 @@ const (
 
 type gpuAtlasRun struct {
 	text   string
-	font   gpuAtlasFontID
-	origin image.Point // Integer pixels, measured from the top left.
+	font   gpuAtlasFontID // The standalone proof uses fixed sizes by face.
+	origin image.Point    // Integer pixels, measured from the top left.
 	clip   *image.Rectangle
 	tint   color.NRGBA
 }
 
 func (r gpuAtlasRun) valid() bool {
-	return r.font < gpuAtlasFontCount && len(r.text) <= gpuAtlasMaxUTF8 && utf8.ValidString(r.text) &&
-		!strings.ContainsAny(r.text, "\x00\r\n") &&
+	return r.font < gpuAtlasFontCount && validGPUText(r.text) &&
 		r.origin.X >= math.MinInt32 && r.origin.X <= math.MaxInt32 && r.origin.Y >= math.MinInt32 && r.origin.Y <= math.MaxInt32
+}
+
+func validGPUText(text string) bool {
+	return len(text) <= gpuAtlasMaxUTF8 && utf8.ValidString(text) && !strings.ContainsAny(text, "\x00\r\n")
 }
 
 type gpuAtlasVertex struct {
@@ -134,7 +135,7 @@ type gpuAtlasRenderer struct {
 type gpuAtlasResources struct {
 	device   *sdl.GPUDevice
 	engine   *ttf.TextEngine
-	fonts    [gpuAtlasFontCount]gpuAtlasFont
+	fonts    []gpuFontEntry // Least recently used first.
 	pipeline *sdl.GPUGraphicsPipeline
 	sampler  *sdl.GPUSampler
 	vertices *sdl.GPUBuffer
@@ -151,12 +152,25 @@ func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 		frame.close()
 		return nil, err
 	}
-	return &gpuAtlasRenderer{abi: abi, frame: frame, gpuAtlasResources: atlas}, nil
+	r := &gpuAtlasRenderer{abi: abi, frame: frame, gpuAtlasResources: atlas}
+	if err := atlas.loadFonts([]gpuFontKey{gpuAtlasProofFont(gpuAtlasRegular), gpuAtlasProofFont(gpuAtlasIcons)}); err != nil {
+		r.close()
+		return nil, err
+	}
+	return r, nil
+}
+
+func gpuAtlasProofFont(face gpuAtlasFontID) gpuFontKey {
+	size := gpuAtlasRegularSize
+	if face == gpuAtlasIcons {
+		size = gpuAtlasIconSize
+	}
+	return gpuFontKey{face: face, size64: uint16(size * 64)}
 }
 
 func newGPUAtlasResources(device *sdl.GPUDevice) (_ *gpuAtlasResources, err error) {
 	if !ttf.Init() {
-		return nil, gpuFailure("initialize SDL_ttf for atlas proof", sdl.GetError())
+		return nil, gpuFailure("initialize SDL_ttf for GPU text", sdl.GetError())
 	}
 	r := &gpuAtlasResources{device: device}
 	defer func() {
@@ -164,14 +178,7 @@ func newGPUAtlasResources(device *sdl.GPUDevice) (_ *gpuAtlasResources, err erro
 			r.close()
 		}
 	}()
-	r.engine = ttf.CreateGPUTextEngine(device)
-	if r.engine == nil {
-		return nil, gpuFailure("create SDL_ttf GPU text engine", sdl.GetError())
-	}
-	if err := r.fonts[gpuAtlasRegular].open(goregular.TTF, gpuAtlasRegularSize); err != nil {
-		return nil, err
-	}
-	if err := r.fonts[gpuAtlasIcons].open(icons.FontTTF, gpuAtlasIconSize); err != nil {
+	if err := r.ensureEngine(); err != nil {
 		return nil, err
 	}
 	r.pipeline, err = newGPUAtlasPipeline(device)
@@ -221,13 +228,29 @@ func (r *gpuAtlasResources) close() {
 	if r.pipeline != nil {
 		sdl.ReleaseGPUGraphicsPipeline(device, r.pipeline)
 	}
+	r.destroyEngine()
+	for _, entry := range r.fonts {
+		entry.font.close()
+	}
+	r.fonts = nil
+	ttf.Quit()
+}
+
+func (r *gpuAtlasResources) ensureEngine() error {
+	if r.engine == nil {
+		r.engine = ttf.CreateGPUTextEngine(r.device)
+		if r.engine == nil {
+			return gpuFailure("create SDL_ttf GPU text engine", sdl.GetError())
+		}
+	}
+	return nil
+}
+
+func (r *gpuAtlasResources) destroyEngine() {
 	if r.engine != nil {
 		ttf.DestroyGPUTextEngine(r.engine)
+		r.engine = nil
 	}
-	for i := range r.fonts {
-		r.fonts[i].close()
-	}
-	ttf.Quit()
 }
 
 func (r *gpuAtlasRenderer) render(runs []gpuAtlasRun) (*image.RGBA, error) {
@@ -255,7 +278,7 @@ func (r *gpuAtlasRenderer) renderValidated(runs []gpuAtlasRun) (*image.RGBA, err
 	var g gpuAtlasGeometry
 	defer g.close()
 	for i, run := range runs {
-		if err := r.prepareRun(&g, run, r.frame.width, r.frame.height); err != nil {
+		if err := r.prepareRun(&g, r.fontFor(gpuAtlasProofFont(run.font)), run, r.frame.width, r.frame.height); err != nil {
 			return nil, fmt.Errorf("atlas run %d: %w", i, err)
 		}
 	}
@@ -270,15 +293,15 @@ func (r *gpuAtlasRenderer) renderValidated(runs []gpuAtlasRun) (*image.RGBA, err
 	})
 }
 
-func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, run gpuAtlasRun, width, height uint32) error {
+func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, font *ttf.Font, run gpuAtlasRun, width, height uint32) error {
 	clip := image.Rect(0, 0, int(width), int(height))
 	if run.clip != nil {
 		clip = clip.Intersect(*run.clip)
 	}
-	if run.text == "" || clip.Empty() {
+	if strings.TrimSpace(run.text) == "" || clip.Empty() {
 		return nil
 	}
-	text := ttf.CreateText(r.engine, r.fonts[run.font].font, run.text, uint64(len(run.text)))
+	text := ttf.CreateText(r.engine, font, run.text, uint64(len(run.text)))
 	if text == nil {
 		return gpuFailure("create GPU atlas text", sdl.GetError())
 	}
@@ -286,7 +309,10 @@ func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, run gpuAtlasRun, wid
 	sdl.ClearError()
 	seq := ttf.GetGPUTextDrawData(text)
 	if seq == nil {
-		return gpuFailure("get draw data for nonempty GPU atlas text", sdl.GetError())
+		if message := sdl.GetError(); message != "" {
+			return gpuFailure("get GPU atlas text draw data", message)
+		}
+		return nil // SDL_ttf can succeed without generating ink.
 	}
 	return g.appendRun(seq, run, clip, width, height)
 }

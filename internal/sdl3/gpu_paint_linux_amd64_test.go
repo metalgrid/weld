@@ -40,10 +40,12 @@ var _ = Describe("mixed offscreen paint", func() {
 		Entry("gradient", func(c *ui.PaintCommand) { c.Type = ui.PaintGradient }, "unsupported paint type"),
 		Entry("shadow", func(c *ui.PaintCommand) { c.Type = ui.PaintShadow }, "unsupported paint type"),
 		Entry("invalid rounded radius", func(c *ui.PaintCommand) { c.Type, c.RoundedRect.Radius = ui.PaintRoundedRect, -1 }, "rounded rectangle radius"),
-		Entry("external font", func(c *ui.PaintCommand) { c.FontPath = "external.ttf" }, "unsupported font/size"),
-		Entry("icon font at text size", func(c *ui.PaintCommand) { c.FontPath = icons.FontIdentifier }, "unsupported font/size"),
-		Entry("text font at icon size", func(c *ui.PaintCommand) { c.FontSize = 18 }, "unsupported font/size"),
-		Entry("NaN size", func(c *ui.PaintCommand) { c.FontSize = float32(math.NaN()) }, "unsupported font/size"),
+		Entry("external font", func(c *ui.PaintCommand) { c.FontPath = "external.ttf" }, "unsupported font"),
+		Entry("size below minimum", func(c *ui.PaintCommand) { c.FontSize = math.Nextafter32(6, 0) }, "unsupported font size"),
+		Entry("size above maximum", func(c *ui.PaintCommand) { c.FontSize = math.Nextafter32(128, 129) }, "unsupported font size"),
+		Entry("zero size", func(c *ui.PaintCommand) { c.FontSize = 0 }, "unsupported font size"),
+		Entry("NaN size", func(c *ui.PaintCommand) { c.FontSize = float32(math.NaN()) }, "unsupported font size"),
+		Entry("infinite size", func(c *ui.PaintCommand) { c.FontSize = float32(math.Inf(1)) }, "unsupported font size"),
 		Entry("fractional origin", func(c *ui.PaintCommand) { c.Rect.X = -0.5 }, "integer pixel text origin"),
 		Entry("overflowing origin", func(c *ui.PaintCommand) { c.Rect.Y = 1 << 31 }, "integer pixel text origin"),
 		Entry("invalid UTF-8", func(c *ui.PaintCommand) { c.Text = "\xff" }, "invalid single-line UTF-8 text"),
@@ -74,6 +76,7 @@ var (
 type gpuPaintTestResult struct {
 	gpuDeviceInfo
 	frames, width, height, maxDelta, orderPixels int
+	fontFrames, fontMeasurements                 int
 }
 
 func TestGPUOffscreenPaint(t *testing.T) {
@@ -89,6 +92,7 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	}
 	t.Logf("%d %dx%d frames, %d pixels matched (max delta %d); %d overlap pixels prove rect–text–rect order",
 		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
+	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
 	fmt.Println(gpuPaintPass)
 }
 
@@ -181,6 +185,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	if r.orderPixels == 0 {
 		return fmt.Errorf("fixture has no rect–text–rect overlap distinguishable under the pixel tolerance")
 	}
+	if err := r.checkFontSizes(renderer); err != nil {
+		return err
+	}
 	renderer.close()
 	renderer.close()
 	if ttf.WasInit() != initialTTF {
@@ -188,6 +195,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	}
 	if _, err := renderer.render(nil); err == nil {
 		return fmt.Errorf("sdl3 gpu: closed paint renderer accepted a frame")
+	}
+	if _, err := renderer.measureText("Weld", "", 20); err == nil {
+		return fmt.Errorf("sdl3 gpu: closed paint renderer accepted measurement")
 	}
 	return nil
 }
