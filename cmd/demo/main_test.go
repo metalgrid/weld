@@ -1,8 +1,11 @@
 package main
 
 import (
+	"runtime"
 	"testing"
+	"unsafe"
 
+	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -14,6 +17,46 @@ func TestDemo(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Demo Suite")
 }
+
+var _ = Describe("demo frame waiting", func() {
+	It("times out while hidden, captures after showing, and handles a queued quit", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
+		platform, err := sdl3.NewPlatform("demo frame waiting", 160, 120)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(platform.Close()).To(Succeed()) }()
+		windows := sdl.GetWindows()
+		Expect(windows).To(HaveLen(1))
+		window := windows[0]
+		d := &demo{
+			platform:   platform,
+			themeState: widget.NewThemeState(),
+			content:    widget.NewLabel("test", "Capture", widget.DefaultStyle()),
+		}
+
+		Expect(sdl.HideWindow(window)).To(BeTrue())
+		frame, err := d.waitForFrame(true, 2*frameDelay)
+		Expect(err).To(MatchError(ContainSubstring("no frame presented within")))
+		Expect(frame).To(Equal(sdl3.FrameResult{}))
+		Expect(d.viewport).To(Equal(ui.Size{}), "a hidden window must skip layout")
+
+		Expect(sdl.ShowWindow(window)).To(BeTrue())
+		frame, err = d.waitForFrame(true, frameTimeout)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(frame.Presented).To(BeTrue())
+		Expect(frame.Screenshot).NotTo(BeNil())
+		Expect(d.viewport).To(Equal(ui.Size{Width: 160, Height: 120}))
+
+		Expect(sdl.HideWindow(window)).To(BeTrue())
+		var quit sdl.Event
+		(*sdl.QuitEvent)(unsafe.Pointer(&quit)).Type = sdl.EventQuit
+		Expect(sdl.PushEvent(&quit)).To(BeTrue())
+		frame, err = d.waitForFrame(false, frameTimeout)
+		Expect(err).To(MatchError("demo: window closed while waiting for a frame"))
+		Expect(frame).To(Equal(sdl3.FrameResult{}))
+	})
+})
 
 var _ = Describe("demo typography", func() {
 	It("keeps its controls and previews the selected embedded face and size", func() {

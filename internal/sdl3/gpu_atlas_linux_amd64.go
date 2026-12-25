@@ -69,7 +69,8 @@ type gpuAtlasDraw struct {
 type gpuAtlasGeometry struct {
 	vertices    []gpuAtlasVertex
 	draws       []gpuAtlasDraw
-	texts       []*ttf.Text // Keep glyph slots alive through the submission fence.
+	texts       []*ttf.Text // Uncached texts pinned through the submission fence.
+	retained    *gpuRetainedCache
 	maxVertices int
 	coalesce    bool
 	batchStart  int
@@ -85,6 +86,10 @@ func (g *gpuAtlasGeometry) reset() {
 	g.draws = g.draws[:0]
 	g.vertices = g.vertices[:0]
 	g.batchStart = 0
+	if g.retained != nil {
+		g.retained.frame++
+		g.retained = nil
+	}
 }
 
 // appendRun reads native arrays only while their TTF_Text is alive and unchanged.
@@ -160,6 +165,7 @@ type gpuAtlasResources struct {
 	device      *sdl.GPUDevice
 	engine      *ttf.TextEngine
 	fonts       []gpuFontEntry // Least recently used first.
+	retained    gpuRetainedCache
 	pipeline    *sdl.GPUGraphicsPipeline
 	sampler     *sdl.GPUSampler
 	vertices    *sdl.GPUBuffer
@@ -272,6 +278,7 @@ func (r *gpuAtlasResources) ensureEngine() error {
 }
 
 func (r *gpuAtlasResources) destroyEngine() {
+	r.retained.clear()
 	if r.engine != nil {
 		ttf.DestroyGPUTextEngine(r.engine)
 		r.engine = nil
@@ -303,7 +310,7 @@ func (r *gpuAtlasRenderer) renderValidated(runs []gpuAtlasRun) (*image.RGBA, err
 	g := gpuAtlasGeometry{maxVertices: r.maxVertices}
 	defer g.reset()
 	for i, run := range runs {
-		if err := r.prepareRun(&g, r.fontFor(gpuAtlasProofFont(run.font)), run, r.frame.width, r.frame.height); err != nil {
+		if err := r.prepareAtlasRun(&g, r.fontFor(gpuAtlasProofFont(run.font)), run, r.frame.width, r.frame.height, nil); err != nil {
 			return nil, fmt.Errorf("atlas run %d: %w", i, err)
 		}
 	}
@@ -318,7 +325,7 @@ func (r *gpuAtlasRenderer) renderValidated(runs []gpuAtlasRun) (*image.RGBA, err
 	})
 }
 
-func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, font *ttf.Font, run gpuAtlasRun, width, height uint32) error {
+func (r *gpuAtlasResources) prepareAtlasRun(g *gpuAtlasGeometry, font *ttf.Font, run gpuAtlasRun, width, height uint32, cache *gpuRetainedCache) error {
 	clip := image.Rect(0, 0, int(width), int(height))
 	if run.clip != nil {
 		clip = clip.Intersect(*run.clip)
@@ -326,11 +333,28 @@ func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, font *ttf.Font, run 
 	if strings.TrimSpace(run.text) == "" || clip.Empty() {
 		return nil
 	}
+	key := gpuRetainedKey{font: font, text: run.text}
+	if cache != nil {
+		g.retained = cache
+		if entry := cache.get(key); entry != nil {
+			return g.appendRetained(entry, run, clip, width, height)
+		}
+	}
 	text := ttf.CreateText(r.engine, font, run.text, uint64(len(run.text)))
 	if text == nil {
 		return gpuFailure("create GPU atlas text", sdl.GetError())
 	}
 	g.texts = append(g.texts, text)
+	first := len(g.vertices)
+	err := g.appendText(text, run, clip, width, height)
+	if err == nil && cache != nil && cache.add(key, text, len(g.vertices)-first) {
+		g.texts[len(g.texts)-1] = nil
+		g.texts = g.texts[:len(g.texts)-1]
+	}
+	return err
+}
+
+func (g *gpuAtlasGeometry) appendText(text *ttf.Text, run gpuAtlasRun, clip image.Rectangle, width, height uint32) error {
 	sdl.ClearError()
 	seq := ttf.GetGPUTextDrawData(text)
 	if seq == nil {

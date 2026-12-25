@@ -128,6 +128,32 @@ func (p *Platform) WindowSize() (ui.Size, error) {
 	return ui.Size{Width: float32(width), Height: float32(height)}, nil
 }
 
+// FrameSize returns the logical viewport for layout, or a zero size when the
+// window is hidden, minimized, or has no drawable area.
+func (p *Platform) FrameSize() (ui.Size, error) {
+	if p.window == nil {
+		return ui.Size{}, errors.New("sdl3: Platform is closed")
+	}
+	if sdl.GetWindowFlags(p.window)&(sdl.WindowHidden|sdl.WindowMinimized) != 0 {
+		return ui.Size{}, nil
+	}
+	size, err := p.WindowSize()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if size.Width <= 0 || size.Height <= 0 {
+		return ui.Size{}, nil
+	}
+	var width, height int32
+	if !sdl.GetWindowSizeInPixels(p.window, &width, &height) {
+		return ui.Size{}, fmt.Errorf("sdl3: get drawable size: %w", errors.New(sdl.GetError()))
+	}
+	if width <= 0 || height <= 0 {
+		return ui.Size{}, nil
+	}
+	return size, nil
+}
+
 func (p *Platform) requireRenderer(operation string) error {
 	if !p.ownsSDL {
 		return errors.New("sdl3: Platform is closed")

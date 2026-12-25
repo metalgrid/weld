@@ -136,7 +136,7 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 	if _, err := renderer.measureText("Ag", "", 77.5); err != nil {
 		return fmt.Errorf("measurement after failed recording callback: %w", err)
 	}
-	if renderer.atlas.engine != nil || len(renderer.atlas.fonts) != gpuFontCapacity {
+	if renderer.atlas.engine != nil || len(renderer.atlas.fonts) != gpuFontCapacity || len(renderer.atlas.retained.entries) != 0 {
 		return errors.New("measurement eviction did not invalidate the atlas engine")
 	}
 	if err := r.checkSizedFontFrame(renderer, sized); err != nil {
@@ -144,6 +144,9 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 	}
 	if err := r.checkSizedFontFrame(renderer, faces); err != nil {
 		return fmt.Errorf("same-size faces after eviction: %w", err)
+	}
+	if err := r.checkRetainedText(renderer); err != nil {
+		return fmt.Errorf("retained text: %w", err)
 	}
 
 	// Submit real paint, but fail its fence wait. The idle drain must happen
@@ -156,13 +159,14 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 	defer failure.close()
 	failure.frame.api.wait = func(*sdl.GPUDevice, bool, **sdl.GPUFence, uint32) bool { return false }
 	waitIdle := abi.waitIdle
+	cache := &failure.atlas.retained
 	drained := false
 	abi.waitIdle = func(device *sdl.GPUDevice) bool {
-		drained = waitIdle(device) && failure.painting
+		drained = waitIdle(device) && failure.painting && len(cache.entries) != 0
 		return drained
 	}
 	pixels, err := failure.render(sized)
-	if pixels != nil || err == nil || !strings.Contains(err.Error(), "wait for offscreen readback fence") || !drained || failure.atlas != nil {
+	if pixels != nil || err == nil || !strings.Contains(err.Error(), "wait for offscreen readback fence") || !drained || failure.atlas != nil || len(cache.entries) != 0 {
 		return fmt.Errorf("failed fence wait did not drain and close paint: drained=%t, err=%v", drained, err)
 	}
 	return nil
