@@ -31,8 +31,15 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 	intent := p.textInput.current
 	switch raw.Type() {
 	case sdl.EventWindowFocusGained, sdl.EventWindowFocusLost:
-		if raw.Window().WindowID == p.windowID {
-			p.windowFocused = raw.Type() == sdl.EventWindowFocusGained
+		if raw.Window().WindowID != p.windowID {
+			return ui.Event{}, true
+		}
+		wasFocused := p.windowFocused
+		p.windowFocused = raw.Type() == sdl.EventWindowFocusGained
+		if wasFocused && !p.windowFocused && intent.Mode == ui.TextInputText {
+			// Cancel in the logical editor before the caller syncs and stops
+			// native input. The router still knows the actual focus target.
+			return ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}, true
 		}
 		return ui.Event{}, true
 	case sdl.EventTextEditing:
