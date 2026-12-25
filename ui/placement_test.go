@@ -71,7 +71,10 @@ var _ = Describe("Styled container placement", func() {
 		measure := func(string, string, float32) (Size, error) { return Size{Width: 42}, nil }
 		sheet, err := ParseStyleSheet(`button { padding: 9; }`)
 		Expect(err).NotTo(HaveOccurred())
-		ctx := &LayoutContext{Measure: measure, StyleSheet: sheet}
+		shape := func(string, string, float32) (TextGeometry, error) {
+			return TextGeometry{EndCaret: Rect{Height: 17}}, nil
+		}
+		ctx := &LayoutContext{Measure: measure, Shape: shape, StyleSheet: sheet}
 
 		Expect(row.Layout(ctx, bounds)).To(Equal(Size{Width: 58, Height: 28}))
 		Expect(row.Layout(ctx, Constraints{Min: Size{Width: 72, Height: 34}, Max: bounds.Max})).To(Equal(Size{Width: 72, Height: 34}))
@@ -85,6 +88,9 @@ var _ = Describe("Styled container placement", func() {
 		Expect(a.measureContext.StyleSheet).To(BeNil())
 		Expect(a.layoutContext.StyleSheet).To(BeNil())
 		Expect(a.measureContext.MeasureText("", "", 1)).To(Equal(Size{Width: 42}))
+		for _, childContext := range []*LayoutContext{a.measureContext, a.layoutContext} {
+			Expect(childContext.ShapeText("", "", 17)).To(Equal(TextGeometry{EndCaret: Rect{Height: 17}}))
+		}
 
 		paint := NewPaintContext(Point{X: 1, Y: 2})
 		row.Paint(paint)

@@ -135,25 +135,62 @@ func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintComm
 // size. It returns unrounded logical dimensions for the same rasterized size
 // as responsive paint, without preparing or submitting a frame.
 func (p *gpuPresenter) measureLogicalText(text, fontPath string, fontSize float32) (ui.Size, error) {
-	if p.paint == nil {
-		return ui.Size{}, errors.New("sdl3 gpu: presenter is closed")
-	}
-	scale, err := p.windowScale()
+	scale, pixels, err := p.logicalTextScale(fontSize)
 	if err != nil {
 		return ui.Size{}, err
-	}
-	if scale.physical == (image.Point{}) {
-		return ui.Size{}, errors.New("sdl3 gpu: cannot measure text without a drawable viewport")
-	}
-	pixels, err := scale.fontPixels(fontSize)
-	if err != nil {
-		return ui.Size{}, fmt.Errorf("sdl3 gpu: %w", err)
 	}
 	size, err := p.paint.measureText(text, fontPath, pixels)
 	if err != nil {
 		return ui.Size{}, err
 	}
 	return scale.toLogicalSize(size), nil
+}
+
+func (p *gpuPresenter) shapeLogicalText(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
+	scale, pixels, err := p.logicalTextScale(fontSize)
+	if err != nil {
+		return ui.TextGeometry{}, err
+	}
+	if len(text) > gpuAtlasMaxUTF8 {
+		return ui.TextGeometry{}, fmt.Errorf("sdl3 gpu: text layout exceeds %d bytes: %w", gpuAtlasMaxUTF8, ui.ErrTextShapeUnsupported)
+	}
+	font, err := p.paint.textFont(text, fontPath, pixels)
+	if err != nil {
+		return ui.TextGeometry{}, err
+	}
+	layout, err := shapeTextPixels(font, text)
+	if err != nil {
+		return ui.TextGeometry{}, err
+	}
+	layout.Size = scale.toLogicalSize(layout.Size)
+	toLogicalRect := func(rect ui.Rect) ui.Rect {
+		origin := scale.toLogicalSize(ui.Size{Width: rect.X, Height: rect.Y})
+		size := scale.toLogicalSize(ui.Size{Width: rect.Width, Height: rect.Height})
+		return ui.Rect{X: origin.Width, Y: origin.Height, Width: size.Width, Height: size.Height}
+	}
+	for i := range layout.Clusters {
+		layout.Clusters[i].Bounds = toLogicalRect(layout.Clusters[i].Bounds)
+	}
+	layout.EndCaret = toLogicalRect(layout.EndCaret)
+	return layout, nil
+}
+
+func (p *gpuPresenter) logicalTextScale(fontSize float32) (gpuPaintScale, float32, error) {
+	if p.paint == nil {
+		return gpuPaintScale{}, 0, errors.New("sdl3 gpu: presenter is closed")
+	}
+	scale, err := p.windowScale()
+	if err != nil {
+		return gpuPaintScale{}, 0, err
+	}
+	if scale.physical == (image.Point{}) {
+		return gpuPaintScale{}, 0, errors.New("sdl3 gpu: cannot get text metrics without a drawable viewport")
+	}
+	pixels, err := scale.fontPixels(fontSize)
+	if err != nil {
+		return gpuPaintScale{}, 0, fmt.Errorf("sdl3 gpu: %w", err)
+	}
+	return scale, pixels, nil
 }
 
 func (p *gpuPresenter) windowScale() (gpuPaintScale, error) {

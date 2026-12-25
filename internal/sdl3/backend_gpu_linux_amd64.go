@@ -72,6 +72,13 @@ func (b *platformGPUBackend) measureText(text, fontPath string, fontSize float32
 	return b.presenter.measureLogicalText(text, fontPath, fontSize)
 }
 
+func (b *platformGPUBackend) shapeText(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
+	if b.presenter == nil {
+		return ui.TextGeometry{}, errors.New("sdl3 gpu: backend is closed")
+	}
+	return b.presenter.shapeLogicalText(text, fontPath, fontSize)
+}
+
 func (b *platformGPUBackend) close() error {
 	if b.presenter != nil {
 		b.presenter.close()
