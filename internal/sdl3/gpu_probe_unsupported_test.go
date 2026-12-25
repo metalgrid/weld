@@ -24,6 +24,10 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	unsupportedGPU(t)
 }
 
+func TestGPUPresent(t *testing.T) {
+	unsupportedGPU(t)
+}
+
 func unsupportedGPU(t *testing.T) {
 	t.Helper()
 	if os.Getenv("WELD_GPU_TEST") == "" {
