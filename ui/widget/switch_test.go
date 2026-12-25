@@ -225,6 +225,56 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(state.Checked()).To(BeTrue())
 	})
 
+	ginkgo.It("uses typed track, thumb, label and gap until returning to live compiled CSS", func() {
+		base := []css.Source{{Name: "base.css", Text: `
+			switch { color: #123; gap: 5px; }
+			switch::part(track) { background-color: #456; }
+			switch::part(thumb) { background-color: #789; }
+		`}}
+		Expect(reloader.Reload(base, nil, nil)).To(Succeed())
+		var err error
+		control.compiled, err = bindTestSwitchCSS(reloader)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
+		compiled := switchPaintCommands(control)
+
+		typed := style
+		typed.ItemGap = 11
+		typed.BackgroundColor = ui.Color{R: 220, A: 255}
+		typed.SelectionColor = ui.Color{G: 200, A: 255}
+		typed.TextColor = ui.Color{B: 180, A: 255}
+		Expect(control.LayoutResolved(context, constraints, typed)).To(Equal(ui.Size{Width: 76, Height: 36}))
+		commands := switchPaintCommands(control)
+		Expect(commands[0].Color).To(Equal(typed.BackgroundColor))
+		Expect(commands[1].Color).To(Equal(typed.TextColor))
+		Expect(commands[2].Color).To(Equal(typed.TextColor))
+		Expect(commands[2].Rect.X).To(Equal(float32(56)))
+
+		var router ui.Router
+		Expect(router.Register(control)).To(Succeed())
+		down := ui.Event{Type: ui.EventPointerDown, Target: control.ID()}
+		up := ui.Event{Type: ui.EventPointerUp, Target: control.ID()}
+		enter := ui.Event{Type: ui.EventKeyDown, Key: "Enter", Target: control.ID()}
+		Expect(router.Route(down)).To(BeTrue())
+		Expect(router.Route(up)).To(BeTrue())
+		commands = switchPaintCommands(control)
+		Expect(commands[0].Color).To(Equal(typed.SelectionColor))
+		Expect(commands[1].Rect.X).To(Equal(float32(25)))
+		Expect(router.Route(enter)).To(BeTrue())
+		Expect(router.SetDisabled(control.ID(), true)).To(Succeed())
+		Expect(router.Route(down)).To(BeFalse())
+		Expect(router.Route(up)).To(BeFalse())
+		Expect(router.Route(enter)).To(BeFalse())
+		Expect(changes).To(Equal([]bool{true, false}))
+
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
+		Expect(switchPaintCommands(control)).To(Equal(compiled))
+		Expect(measurements).To(Equal(3))
+		control.compiled = nil
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+		Expect(control.LayoutResolved(context, constraints, typed)).To(Equal(ui.Size{Width: 76, Height: 36}))
+	})
+
 	ginkgo.It("repaints after publication, rolls back a failed reload, and switches themes without measuring", func() {
 		base := []css.Source{{Name: "base.css", Text: `switch { gap: 5px; }`}}
 		light := []css.Source{{Name: "light.css", Text: `switch:checked::part(track) { background-color: #123; }`}}
