@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/metalgrid/weld/ui"
 )
@@ -65,6 +66,7 @@ type treeRow struct {
 type treeTextMeasurement struct {
 	label string
 	size  ui.Size
+	used  bool
 }
 
 // Tree is a virtualized element that keeps expansion, selection, and scrolling
@@ -82,7 +84,7 @@ type Tree struct {
 	rows           []treeRow
 	rowRects       []ui.Rect
 	rowOffsets     []float32
-	textCache      map[ui.ID]treeTextMeasurement
+	textCache      map[ui.ID]*treeTextMeasurement
 	visible        []int
 }
 
@@ -96,7 +98,6 @@ func NewTree(id ui.ID, root *TreeNode, state *TreeState, style Style, onSelect f
 		typeName:     "tree",
 		defaultStyle: style,
 		onSelect:     onSelect,
-		textCache:    make(map[ui.ID]treeTextMeasurement),
 	}
 }
 
@@ -106,6 +107,7 @@ func (t *Tree) ID() ui.ID {
 }
 
 func (t *Tree) flatten() {
+	previousLen := len(t.rows)
 	t.rows = t.rows[:0]
 	var visit func(*TreeNode, int)
 	visit = func(node *TreeNode, depth int) {
@@ -120,22 +122,42 @@ func (t *Tree) flatten() {
 		}
 	}
 	visit(t.root, 0)
+	if len(t.rows) < previousLen {
+		clear(t.rows[len(t.rows):previousLen])
+	}
 }
 
 func (t *Tree) measureNode(context *ui.LayoutContext, node *TreeNode) (ui.Size, error) {
-	label := node.Label
-	if cached, ok := t.textCache[node.ID]; ok && cached.label == label {
+	id, label := node.ID, node.Label
+	cached := t.textCache[id]
+	if cached != nil && cached.label == label {
+		cached.used = true
 		return cached.size, nil
 	}
 	size, err := context.MeasureText(label, t.style.FontPath, t.style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure tree %q: %w", t.id, err)
 	}
-	if t.textCache == nil {
-		t.textCache = make(map[ui.ID]treeTextMeasurement)
+	if cached == nil {
+		if t.textCache == nil {
+			t.textCache = make(map[ui.ID]*treeTextMeasurement)
+		}
+		cached = new(treeTextMeasurement)
+		// Own a compact key and never overwrite it with an equal caller string.
+		t.textCache[ui.ID(strings.Clone(string(id)))] = cached
 	}
-	t.textCache[node.ID] = treeTextMeasurement{label: label, size: size}
+	*cached = treeTextMeasurement{label: strings.Clone(label), size: size, used: true}
 	return size, nil
+}
+
+func (t *Tree) pruneTextCache() {
+	for id, cached := range t.textCache {
+		if !cached.used {
+			delete(t.textCache, id)
+			continue
+		}
+		cached.used = false
+	}
 }
 
 // Layout requires tree state and caches measurements and rectangles for rows
@@ -174,6 +196,8 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		clear(t.textCache)
 	}
 	t.flatten()
+	// Keep only measurements used by this pass, even if a row fails to measure.
+	defer t.pruneTextCache()
 	t.rowRects = make([]ui.Rect, len(t.rows))
 	t.rowOffsets = make([]float32, len(t.rows)+1)
 	t.rowOffsets[0] = t.style.Padding
@@ -234,7 +258,10 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 			rowContext.Append(disclosureContext.Commands())
 			indent += 16
 		}
-		textSize := t.textCache[row.node.ID].size
+		var textSize ui.Size
+		if cached := t.textCache[row.node.ID]; cached != nil {
+			textSize = cached.size
+		}
 		textContext := rowContext.Child(ui.Point{X: indent, Y: t.style.Padding})
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
