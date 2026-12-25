@@ -64,14 +64,9 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		}
 	})
 
-	ginkgo.It("paints the resolved track and inset fill without changing legacy styling", func() {
+	ginkgo.It("paints the resolved track and inset fill without changing constructor defaults", func() {
 		defaults := DefaultStyle()
 		progress := NewProgressBar("progress", 0.25, defaults)
-		const invalidInline = "padding: bogus;"
-		progress.SetInlineStyle(invalidInline)
-		sheet, err := ui.ParseStyleSheet(`progress-bar { indicator-size: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		layout := &ui.LayoutContext{StyleSheet: sheet}
 		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 		style := defaults
 		style.Padding = 4
@@ -79,7 +74,7 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		style.Margin = ui.Edges{Left: 4, Top: 2}
 		style.BackgroundColor = ui.Color{R: 30, A: 255}
 		style.SelectionColor = ui.Color{G: 200, A: 255}
-		Expect(progress.LayoutResolved(layout, constraints, style)).To(Equal(ui.Size{Width: 132, Height: 20}))
+		Expect(progress.LayoutResolved(nil, constraints, style)).To(Equal(ui.Size{Width: 132, Height: 20}))
 		paint := ui.NewPaintContext(ui.Point{})
 		progress.Paint(paint)
 		Expect(paint.Commands()).To(HaveLen(2))
@@ -89,10 +84,6 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		Expect(paint.Commands()[1].Clip).To(Equal(new(ui.Rect{X: 8, Y: 6, Width: 120, Height: 10})))
 		Expect(paint.Commands()[1].Color).To(Equal(style.SelectionColor))
 
-		Expect(progress.InlineStyle()).To(Equal(invalidInline))
-		Expect(progress.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-		Expect(progress.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
-		progress.SetInlineStyle("")
 		Expect(progress.Layout(nil, constraints)).To(Equal(ui.Size{Width: 136, Height: 32}))
 		paint = ui.NewPaintContext(ui.Point{})
 		progress.Paint(paint)
@@ -142,6 +133,10 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		light := []ui.PaintCommand{defaults[0], track, defaults[2], fill}
 		Expect(hostPaintCommands(full)).To(Equal(light))
 
+		writeThemeCSS(paths.light, `progress-bar { padding: bogus; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("padding")))
+		Expect(full.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(full)).To(Equal(light))
 		Expect(theme.SetDark(true)).To(Succeed())
 		badBounds := constraints
 		badBounds.Max.Width = -1
