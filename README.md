@@ -124,29 +124,35 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `selection-color` (outer well and IME selection where applicable) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
+| RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`; only `background-color` on `::part(track)` and `::part(thumb)` changes their fills. |
 | Slider (`slider`), ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
 | List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
 | Dropdown (`dropdown`) | `color`, `font-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
+| FontPicker (`font-picker`), FontSizePicker (`font-size-picker`) | `color`, `font-size`, `background-color`, `border-radius`; styling the display does not change option values. |
 
 Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
 selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no row, cell, or tab selectors, child or descendant
 selectors, or automatic reflow. Custom properties can be defined at `:root` and
 used with `var()`. Fields the compiler accepts but the widget does not consume
-have no effect. CSS does not set font paths, images, gradients, or shadows here;
-existing constructor style defaults still apply. Layout can still fail, for
-example if text measurement makes a Switch track too tall.
+have no effect. For widgets that paint these effects, CSS supports
+[gradients and shadows](docs/css-effects.md) on the host. CSS does not set font
+paths or images; those still come from constructor styles. Layout can still
+fail, for example if text measurement makes a Switch track too tall.
 
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
 ordinary layout. A Dropdown's owned search field uses the dropdown's resolved
 style without its margin. The field is not registered separately with the file
 theme and does not match `input` selectors; router registration is unchanged.
+A RadioGroup's owned options use the group's resolved style without its margin.
+They are not separate selector targets and do not match `radio` or `:checked`;
+the selected option still uses the group's `selection-color` for its mark.
 Tabs lays out its selected panel normally: it can use its own legacy
 style declarations or have a file theme attached explicitly.
 `LayoutResolved`, where available, bypasses the file theme for that call.
-Containers, RadioGroup, the font pickers, and custom elements are not
-attachable. For a runnable example using only public packages:
+Other containers and custom elements are not attachable. For a runnable
+example using only public packages:
 
 ```sh
 go test ./ui/widget -run '^ExampleLoadFileTheme$' -v

@@ -572,6 +572,76 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(state.Checked()).To(BeTrue())
 	})
 
+	ginkgo.It("refreshes checked effects without replacing the last laid-out shadow geometry", func() {
+		style.Gradient = &ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor}
+		style.Shadow = &ui.Shadow{Offset: ui.Point{X: -2}, Blur: 3, Spread: 1, Radius: 2}
+		style.ShadowColor = ui.Color{A: 40}
+		control = NewSwitch("switch", "On", state, style, nil)
+		base := []css.Source{{Name: "base.css", Text: `
+			switch:checked {
+				gradient: linear-gradient(to right, #123, #456);
+				shadow: 3 4 5 2 #01020304;
+			}
+		`}}
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
+		Expect(control.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		initial := switchPaintCommands(control)
+		Expect(initial).To(HaveLen(7))
+
+		state.SetChecked(true)
+		checked := switchPaintCommands(control)
+		Expect(checked).To(HaveLen(7))
+		gradient := ui.Gradient{
+			Direction: ui.GradientToRight,
+			From:      ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255},
+			To:        ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255},
+		}
+		for _, i := range []int{0, 3} {
+			Expect(checked[i].Type).To(Equal(ui.PaintShadow))
+			Expect(checked[i].Shadow).To(Equal(*style.Shadow))
+			Expect(checked[i].Color).To(Equal(ui.Color{R: 1, G: 2, B: 3, A: 4}))
+			Expect(checked[i+2].Type).To(Equal(ui.PaintGradient))
+			Expect(checked[i+2].Gradient).To(Equal(gradient))
+		}
+		Expect(checked[0].Rect).To(Equal(initial[0].Rect))
+		Expect(checked[6]).To(Equal(initial[6]))
+		Expect(measurements).To(Equal(1))
+
+		Expect(control.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		laidOut := switchPaintCommands(control)
+		Expect(laidOut[0].Shadow).To(Equal(ui.Shadow{Offset: ui.Point{X: 3, Y: 4}, Blur: 5, Spread: 2, Radius: 10}))
+		Expect(laidOut[0].Rect).NotTo(Equal(initial[0].Rect))
+
+		// Reload clears the gradient immediately, but shadow removal needs layout.
+		base[0].Text = `switch:checked { gradient: none; shadow: none; shadow-color: transparent; padding-left: 0; }`
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		cleared := switchPaintCommands(control)
+		Expect(cleared).To(HaveLen(5))
+		for i, old := range []ui.PaintCommand{laidOut[0], laidOut[3]} {
+			old.Color = ui.Color{}
+			Expect(cleared[i*2]).To(Equal(old))
+		}
+		Expect(cleared[4]).To(Equal(laidOut[6]))
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("nonuniform effective padding")))
+		Expect(switchPaintCommands(control)).To(Equal(cleared))
+
+		// An absent slot uses the constructor default, not the last CSS value.
+		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+		removed := switchPaintCommands(control)
+		Expect(removed).To(HaveLen(7))
+		for _, i := range []int{0, 3} {
+			old := laidOut[i]
+			old.Color = style.ShadowColor
+			Expect(removed[i]).To(Equal(old))
+			Expect(removed[i+2].Gradient).To(Equal(*style.Gradient))
+		}
+		Expect(removed[6]).To(Equal(laidOut[6]))
+		Expect(measurements).To(Equal(2))
+		Expect(control.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(switchPaintCommands(control)[0].Shadow).To(Equal(*style.Shadow))
+	})
+
 	ginkgo.DescribeTable("refuses an incomplete interaction pair and keeps the last laid-out pair for paint",
 		func(registered presentation.State, checked bool, missing string) {
 			bindings, err := newSwitchTestBindings(registered)
@@ -659,24 +729,28 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 	})
 
 	ginkgo.It("paints the host and both named parts from one frame during theme switches", func() {
+		base := []css.Source{{Name: "base.css", Text: `switch { shadow: 0 4 6 1 #123; }`}}
 		light := []css.Source{{Name: "light.css", Text: `
-			switch { color: #123; }
-			switch::part(track) { background-color: #456; }
-			switch::part(thumb) { background-color: #789; }
+			switch:checked { color: #123; shadow-color: #234; gradient: linear-gradient(to bottom, #345, #456); }
+			switch:checked::part(track) { background-color: #456; }
+			switch:checked::part(thumb) { background-color: #789; }
 		`}}
 		dark := []css.Source{{Name: "dark.css", Text: `
-			switch { color: #abc; }
-			switch::part(track) { background-color: #def; }
-			switch::part(thumb) { background-color: #fed; }
+			switch:checked { color: #abc; shadow-color: #bcd; gradient: linear-gradient(to right, #cde, #def); }
+			switch:checked::part(track) { background-color: #def; }
+			switch:checked::part(thumb) { background-color: #fed; }
 		`}}
-		Expect(bindings.Reload(nil, light, dark)).To(Succeed())
+		Expect(bindings.Reload(base, light, dark)).To(Succeed())
 		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		Expect(control.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		state.SetChecked(true)
 		lightCommands := switchPaintCommands(control)
 		Expect(bindings.SwitchTheme(css.ThemeDark)).To(Succeed())
 		darkCommands := switchPaintCommands(control)
-		Expect(lightCommands).To(HaveLen(3))
-		Expect(darkCommands).To(HaveLen(3))
+		Expect(lightCommands).To(HaveLen(7))
+		Expect(darkCommands).To(HaveLen(7))
+		Expect(lightCommands[2].Gradient.Direction).To(Equal(ui.GradientToBottom))
+		Expect(darkCommands[2].Gradient.Direction).To(Equal(ui.GradientToRight))
 		for i := range lightCommands {
 			Expect(darkCommands[i].Color).NotTo(Equal(lightCommands[i].Color))
 		}
