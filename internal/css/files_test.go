@@ -32,6 +32,27 @@ var _ = Describe("CSS file reload", func() {
 		write(dark, `knob { color: #222; }`)
 	})
 
+	It("captures named sources in base, light, dark order even if the files change later", func() {
+		sources, err := ReadThemeFiles(base, light, dark)
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, path := range []string{base, light, dark} {
+			write(path, `knob { color: #fff; }`)
+		}
+		Expect(sources).To(Equal([3]Source{
+			{Name: base, Text: `knob { width: 10px; color: #000; }`},
+			{Name: light, Text: `knob { color: #111; }`},
+			{Name: dark, Text: `knob { color: #222; }`},
+		}))
+	})
+
+	It("returns no partial sources when reading the final file fails", func() {
+		dir := filepath.Dir(dark)
+		sources, err := ReadThemeFiles(base, light, dir)
+		Expect(err).To(MatchError(fmt.Sprintf("css: reload dark file: %q is not a regular file", dir)))
+		Expect(sources).To(Equal([3]Source{}))
+	})
+
 	It("rereads all three files on demand and compiles base before each variant", func() {
 		Expect(reloader.ReloadFiles(base, light, dark)).To(Succeed())
 		first, ok := reloader.Snapshot()

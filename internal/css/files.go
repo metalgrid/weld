@@ -15,6 +15,17 @@ func (r *Reloader) ReloadFiles(base, light, dark string) error {
 	r.writers.Lock()
 	defer r.writers.Unlock()
 
+	sources, err := ReadThemeFiles(base, light, dark)
+	if err != nil {
+		return err
+	}
+	return r.reloadLocked(sources[:1], sources[1:2], sources[2:])
+}
+
+// ReadThemeFiles captures the bytes of three trusted local regular files in
+// base, light, dark order, using the paths as source names. It rejects files
+// larger than MaxSourceBytes and returns a zero array on failure.
+func ReadThemeFiles(base, light, dark string) ([3]Source, error) {
 	var sources [3]Source
 	for i, input := range [...]struct {
 		role string
@@ -26,11 +37,11 @@ func (r *Reloader) ReloadFiles(base, light, dark string) error {
 	} {
 		source, err := input.path.read()
 		if err != nil {
-			return fmt.Errorf("css: reload %s file: %w", input.role, err)
+			return [3]Source{}, fmt.Errorf("css: reload %s file: %w", input.role, err)
 		}
 		sources[i] = source
 	}
-	return r.reloadLocked(sources[:1], sources[1:2], sources[2:])
+	return sources, nil
 }
 
 type stylesheetPath string
