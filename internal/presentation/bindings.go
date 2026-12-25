@@ -5,6 +5,7 @@ package presentation
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 	"sync"
@@ -72,14 +73,21 @@ type SubjectSpec struct {
 
 	// OmitDecorations registers only the host and the explicit Parts for each state.
 	OmitDecorations bool
+
+	// activeDecorations is populated only when expanding a sparse catalog for dense fallback.
+	activeDecorations partMask
 }
 
-func (s SubjectSpec) builtinParts() []string {
+type partMask uint8
+
+func (s SubjectSpec) builtinMask() partMask {
 	if s.OmitDecorations {
-		return partNames[:1]
+		return 1<<Host | s.activeDecorations
 	}
-	return partNames[:]
+	return 1<<partCount - 1
 }
+
+func (m partMask) count() int { return bits.OnesCount8(uint8(m)) }
 
 const (
 	maxKeyBytes         = 4096
@@ -94,7 +102,7 @@ type lookupKey struct {
 
 type target struct {
 	first    int            // CSS index of the host; its parts immediately follow.
-	builtins Part           // Number of consecutive built-in indices, including the host.
+	builtins partMask       // Registered built-ins at the start of the row in Part order.
 	parts    map[string]int // Additional named part offsets, shared across states.
 }
 
@@ -151,7 +159,7 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 			return nil, errors.New("presentation: optional parts require sparse registration")
 		}
 		remaining := css.MaxSubjects - count
-		builtins := len(spec.builtinParts())
+		builtins := spec.builtinMask().count()
 		if len(spec.Parts) > remaining-builtins {
 			return nil, subjectLimitError()
 		}
@@ -211,11 +219,17 @@ func (c *catalog) register(subjects []css.Subject, spec SubjectSpec) ([]css.Subj
 	}
 	typ, id := strings.Clone(spec.Type), strings.Clone(spec.ID)
 	var extra map[string]int
-	builtins := spec.builtinParts()
-	parts := builtins
+	var names [partCount]string
+	builtins := spec.builtinMask()
+	parts := names[:0]
+	for part, name := range partNames {
+		if builtins&(1<<part) != 0 {
+			parts = append(parts, name)
+		}
+	}
 	if len(spec.Parts) != 0 {
 		extra = make(map[string]int, len(spec.Parts))
-		parts = slices.Clone(parts)
+		parts = slices.Grow(parts, len(spec.Parts))
 		for _, part := range spec.Parts {
 			if part == "" {
 				return nil, fmt.Errorf("presentation: empty part for key %q", name)
@@ -241,7 +255,7 @@ func (c *catalog) register(subjects []css.Subject, spec SubjectSpec) ([]css.Subj
 			return nil, fmt.Errorf("presentation: duplicate state %d for key %q", state, name)
 		}
 		c.indices[k] = len(c.hosts)
-		c.hosts = append(c.hosts, target{first: len(subjects), builtins: Part(len(builtins)), parts: extra})
+		c.hosts = append(c.hosts, target{first: len(subjects), builtins: builtins, parts: extra})
 		for _, part := range parts {
 			subjects = append(subjects, css.Subject{
 				Type: typ, ID: id, Classes: classes, Part: part,
@@ -262,10 +276,14 @@ func (s SubjectSpec) checkNameSizes() error {
 		return errSubjectNameSize
 	}
 	longestPart := 0
-	for _, names := range [][]string{s.builtinParts(), s.Parts} {
-		for _, name := range names {
+	builtins := s.builtinMask()
+	for part, name := range partNames {
+		if builtins&(1<<part) != 0 {
 			longestPart = max(longestPart, len(name))
 		}
+	}
+	for _, name := range s.Parts {
+		longestPart = max(longestPart, len(name))
 	}
 	remaining := maxSubjectNameBytes - longestPart
 	for _, names := range [][]string{{s.Type, s.ID}, s.Classes} {
@@ -404,10 +422,12 @@ func (p *palettes) style(theme css.Theme, index int) css.Style {
 }
 
 func (p *palettes) builtinStyle(theme css.Theme, target target, part Part) (css.Style, bool) {
-	if part >= target.builtins {
+	bit := partMask(1) << part
+	if target.builtins&bit == 0 {
 		return css.Style{}, false
 	}
-	return p.style(theme, target.first+int(part)), true
+	offset := (target.builtins & (bit - 1)).count()
+	return p.style(theme, target.first+offset), true
 }
 
 type publication struct {
