@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -164,6 +165,38 @@ func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color)
 		return
 	}
 	context.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: rect, Color: color})
+}
+
+// withHostSlots overlays the compiled host fields that Style can represent.
+// Missing values retain defaults, including missing individual padding sides.
+func (s Style) withHostSlots(slots presentation.Slots) (Style, error) {
+	if color, ok := slots.Color("color"); ok {
+		s.TextColor = color
+	}
+	if color, ok := slots.Color("background-color"); ok {
+		s.BackgroundColor = color
+	}
+	if color, ok := slots.Color("selection-color"); ok {
+		s.SelectionColor = color
+	}
+	s.FontSize = slots.Pixels("font-size", s.FontSize)
+	s.ItemGap = slots.Pixels("gap", s.ItemGap)
+	s.IndicatorSize = slots.Pixels("indicator-size", s.IndicatorSize)
+	s.BorderRadius = slots.Pixels("border-radius", s.BorderRadius)
+	s.Margin = ui.Edges{
+		Top:    slots.Pixels("margin-top", s.Margin.Top),
+		Right:  slots.Pixels("margin-right", s.Margin.Right),
+		Bottom: slots.Pixels("margin-bottom", s.Margin.Bottom),
+		Left:   slots.Pixels("margin-left", s.Margin.Left),
+	}
+	padding := slots.Pixels("padding-top", s.Padding)
+	if padding != slots.Pixels("padding-right", s.Padding) ||
+		padding != slots.Pixels("padding-bottom", s.Padding) ||
+		padding != slots.Pixels("padding-left", s.Padding) {
+		return Style{}, errors.New("widget: nonuniform effective padding is not supported")
+	}
+	s.Padding = padding
+	return s.resolvedCopy()
 }
 
 // resolvedCopy prepares a complete typed style without changing its source.
