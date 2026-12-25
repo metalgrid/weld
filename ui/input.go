@@ -85,6 +85,7 @@ type Router struct {
 	pointerCanceled bool
 	disabled        map[ID]bool
 	inputEligible   func(ID) bool
+	stopped         bool
 }
 
 // pointerPress tracks the press owner and the elements that forwarded the down.
@@ -124,6 +125,9 @@ func (r *Router) Register(element Element) error {
 
 // Focus moves keyboard focus to a registered element.
 func (r *Router) Focus(id ID) error {
+	if r.stopped {
+		return errors.New("ui: input router stopped")
+	}
 	element, exists := r.elements[id]
 	if !exists {
 		return fmt.Errorf("ui: unknown element ID %q", id)
@@ -159,6 +163,9 @@ func (r *Router) Blur() {
 
 // TextInput returns the native text input intent of the focused enabled element.
 func (r *Router) TextInput() TextInputIntent {
+	if r.stopped {
+		return TextInputIntent{}
+	}
 	element := r.elements[r.focused]
 	context := &EventContext{router: r}
 	if context.IsDisabled(element) {
@@ -267,10 +274,26 @@ func (r *Router) CancelPointer() {
 	r.cancelPress(r.press)
 }
 
+// Stop ends input routing and clears pointer and keyboard state. It blocks
+// new dispatch and focus before running cleanup handlers, but those handlers
+// can still forward pointer cancellation through their EventContext.
+func (r *Router) Stop() {
+	if r.stopped {
+		return
+	}
+	r.stopped = true
+	r.pointerDown = false
+	r.CancelPointer()
+	r.Blur()
+}
+
 // Route delivers an event to its target or the focused element. Preedit goes
 // only to the focused element. Pointer cancellation is router-wide. A release
 // following a press can reach only the press owner through its original route.
 func (r *Router) Route(event Event) (bool, error) {
+	if r.stopped {
+		return false, nil
+	}
 	context := &EventContext{router: r}
 	var rejectedRelease bool
 	switch event.Type {
@@ -321,6 +344,9 @@ func (r *Router) Route(event Event) (bool, error) {
 }
 
 func (r *Router) handleEvent(context *EventContext, element Element, event Event) bool {
+	if r.stopped {
+		return false
+	}
 	id := element.ID()
 	if context.IsDisabled(element) {
 		if event.Type == EventPointerMove {

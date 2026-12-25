@@ -22,6 +22,28 @@ func (e *routingStateElement) StateMetadata() StateMetadata            { return 
 func (e *routingStateElement) SetStateMetadata(metadata StateMetadata) { e.metadata = metadata }
 
 var _ = Describe("Router interaction state", func() {
+	It("stops input before notifying the press owner and clears focus and hover", func() {
+		var router Router
+		button := &routingStateElement{id: "button"}
+		Expect(router.Register(button)).To(Succeed())
+		Expect(router.Focus(button.id)).To(Succeed())
+		Expect(router.Route(Event{Type: EventPointerMove, Target: button.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerDown, Target: button.id})).To(BeTrue())
+
+		var cancellations int
+		button.onEvent = func(event Event) {
+			Expect(event.Type).To(Equal(EventPointerCancel))
+			cancellations++
+			Expect(router.Focus(button.id)).NotTo(Succeed())
+			Expect(router.Route(Event{Type: EventPointerMove, Target: button.id})).To(BeFalse())
+		}
+		router.Stop()
+		router.Stop()
+		Expect(cancellations).To(Equal(1))
+		Expect(router.Focused()).To(BeEmpty())
+		Expect(button.metadata).To(BeZero())
+		Expect(router.Route(Event{Type: EventKeyDown, Target: button.id})).To(BeFalse())
+	})
 	It("clears hover through nested spacing wrappers without suppressing an unrelated owned element", func() {
 		var router Router
 		button := &routingStateElement{id: "button"}
