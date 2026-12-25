@@ -31,6 +31,7 @@ type EventResult struct {
 	FocusLost       bool // Native keyboard focus was lost, even if no IME session was active.
 	CancelPointer   bool // The window became hidden or minimized, even if already restored.
 	Wake            bool
+	Shift           bool // A Tab or Left Tab keydown with either Shift modifier.
 }
 
 // PollEvent returns the next UI event, if a native event was pending. A native
@@ -91,7 +92,12 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	}
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
-	return EventResult{Event: p.translateEvent(raw)}
+	result := EventResult{Event: p.translateEvent(raw)}
+	if raw.Type() == sdl.EventKeyDown {
+		key := raw.Key()
+		result.Shift = key.Mod&sdl.KeymodShift != 0 && (key.Key == sdl.KeycodeTab || key.Key == sdl.KeycodeLeftTab)
+	}
+	return result
 }
 
 func (p *Platform) translateEvent(raw *sdl.Event) ui.Event {

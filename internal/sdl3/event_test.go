@@ -100,6 +100,60 @@ var _ = Describe("SDL window events", func() {
 	)
 })
 
+var _ = Describe("Keyboard events", func() {
+	DescribeTable("reports Shift metadata without changing translated keys",
+		func(typ sdl.EventType, key sdl.Keycode, mod sdl.Keymod, want EventResult) {
+			platform, err := NewPlatform("keyboard test", 320, 240)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(platform.Close)
+
+			var raw sdl.Event
+			native := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
+			native.Type, native.WindowID, native.Key, native.Mod = typ, platform.windowID, key, mod
+			Expect(platform.processEvent(&raw)).To(Equal(want))
+		},
+		Entry("shifted Tab", sdl.EventKeyDown, sdl.KeycodeTab, sdl.KeymodLShift, EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true,
+		}),
+		Entry("right-shifted Left Tab", sdl.EventKeyDown, sdl.KeycodeLeftTab, sdl.KeymodRShift, EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "LeftTab"}, Shift: true,
+		}),
+		Entry("Shift with another modifier", sdl.EventKeyDown, sdl.KeycodeTab, sdl.KeymodLShift|sdl.KeymodLCtrl, EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true,
+		}),
+		Entry("unshifted Tab", sdl.EventKeyDown, sdl.KeycodeTab, sdl.Keymod(0), EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"},
+		}),
+		Entry("shifted non-Tab key", sdl.EventKeyDown, sdl.KeycodeA, sdl.KeymodLShift, EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "A"},
+		}),
+		Entry("shifted Tab keyup", sdl.EventKeyUp, sdl.KeycodeTab, sdl.KeymodLShift, EventResult{
+			Event: ui.Event{Type: ui.EventKeyUp, Key: "Tab"},
+		}),
+	)
+
+	It("keeps PollEvent's legacy ui.Event-only result", func() {
+		platform, err := NewPlatform("legacy keyboard test", 320, 240)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(platform.Close)
+		for {
+			_, ok := platform.PollEvent()
+			if !ok {
+				break
+			}
+		}
+
+		var raw sdl.Event
+		native := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
+		native.Type, native.WindowID, native.Key, native.Mod = sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift
+		Expect(sdl.PushEvent(&raw)).To(BeTrue())
+
+		event, ok := platform.PollEvent()
+		Expect(ok).To(BeTrue())
+		Expect(event).To(Equal(ui.Event{Type: ui.EventKeyDown, Key: "Tab"}))
+	})
+})
+
 var _ = Describe("Mouse wheel events", func() {
 	It("translates wheel deltas and pointer coordinates", func() {
 		platform, err := NewPlatform("wheel test", 320, 240)
