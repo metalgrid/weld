@@ -71,13 +71,21 @@ func (r *Radio) LayoutResolved(context *ui.LayoutContext, constraints ui.Constra
 	return r.layout(context, constraints, &style)
 }
 
-func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (r *Radio) checkedForStyle() (bool, error) {
 	if r.group == nil {
-		return ui.Size{}, errors.New("widget: radio group state is required")
+		return false, errors.New("widget: radio group state is required")
+	}
+	// The selected radio matches :checked.
+	return r.group.Selected() == r.id, nil
+}
+
+func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+	checked, err := r.checkedForStyle()
+	if err != nil {
+		return ui.Size{}, err
 	}
 	if resolved == nil {
-		// The selected radio matches :checked, the choice-control selector used by Prism.
-		if err := r.resolveStyleWithChecked(context, r, &r.style, r.group.Selected() == r.id); err != nil {
+		if err := r.resolveStyleWithChecked(context, r, &r.style, checked); err != nil {
 			return ui.Size{}, err
 		}
 		if err := r.style.validate(); err != nil {
