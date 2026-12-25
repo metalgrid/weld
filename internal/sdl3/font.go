@@ -3,22 +3,93 @@ package sdl3
 import (
 	"errors"
 	"fmt"
+	"runtime"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/ui"
+	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
+const (
+	// GoRegularFontIdentifier selects the embedded Go Regular face, also used for an empty font path.
+	GoRegularFontIdentifier = "go-regular"
+	// GoMonoFontIdentifier selects the embedded Go Mono face.
+	GoMonoFontIdentifier = "go-mono"
+)
+
+type fontSource string
+
+func newFontSource(path string) fontSource {
+	if path == GoRegularFontIdentifier {
+		return ""
+	}
+	return fontSource(path)
+}
+
+func (s fontSource) embeddedData() []byte {
+	switch s {
+	case "":
+		return goregular.TTF
+	case GoMonoFontIdentifier:
+		return gomono.TTF
+	case icons.FontIdentifier:
+		return icons.FontTTF
+	default:
+		return nil
+	}
+}
+
+type nativeFont struct {
+	font   *ttf.Font
+	stream *sdl.IOStream
+	pin    runtime.Pinner
+}
+
+func (f *nativeFont) open(data []byte, size float32) (err error) {
+	if len(data) == 0 {
+		return errors.New("sdl3: empty embedded font data")
+	}
+	defer func() {
+		if err != nil {
+			f.close()
+		}
+	}()
+	// SDL may read the font bytes until the stream closes.
+	f.pin.Pin(&data[0])
+	f.stream = sdl.IOFromConstMem(data)
+	if f.stream == nil {
+		return fmt.Errorf("sdl3: open embedded font stream: %w", errors.New(sdl.GetError()))
+	}
+	f.font = ttf.OpenFontIO(f.stream, false, size)
+	if f.font == nil {
+		return fmt.Errorf("sdl3: open embedded font: %w", errors.New(sdl.GetError()))
+	}
+	return nil
+}
+
+func (f *nativeFont) close() {
+	if f.font != nil {
+		ttf.CloseFont(f.font)
+		f.font = nil
+	}
+	if f.stream != nil {
+		sdl.CloseIO(f.stream) // A read-only memory stream has no writeback.
+		f.stream = nil
+	}
+	f.pin.Unpin()
+}
+
 type fontKey struct {
-	path string
-	size float32
+	source fontSource
+	size   float32
 }
 
 type textRenderer struct {
 	engine *ttf.TextEngine
-	fonts  map[fontKey]*ttf.Font
+	fonts  map[fontKey]*nativeFont
 }
 
 func (t *textRenderer) initialize(renderer *sdl.Renderer) error {
@@ -37,28 +108,27 @@ func (t *textRenderer) initialize(renderer *sdl.Renderer) error {
 }
 
 func (t *textRenderer) font(path string, size float32) (*ttf.Font, error) {
-	key := fontKey{path: path, size: size}
-	if font := t.fonts[key]; font != nil {
-		return font, nil
+	key := fontKey{source: newFontSource(path), size: size}
+	if cached := t.fonts[key]; cached != nil {
+		return cached.font, nil
 	}
 
-	var font *ttf.Font
-	switch path {
-	case "":
-		font = ttf.OpenFontIO(sdl.IOFromConstMem(goregular.TTF), true, size)
-	case icons.FontIdentifier:
-		font = ttf.OpenFontIO(sdl.IOFromConstMem(icons.FontTTF), true, size)
-	default:
-		font = ttf.OpenFont(path, size)
-	}
-	if font == nil {
-		return nil, fmt.Errorf("sdl3: open font: %w", errors.New(sdl.GetError()))
+	font := new(nativeFont)
+	if data := key.source.embeddedData(); data != nil {
+		if err := font.open(data, size); err != nil {
+			return nil, fmt.Errorf("sdl3: open font %q: %w", path, err)
+		}
+	} else {
+		font.font = ttf.OpenFont(path, size)
+		if font.font == nil {
+			return nil, fmt.Errorf("sdl3: open font %q: %w", path, errors.New(sdl.GetError()))
+		}
 	}
 	if t.fonts == nil {
-		t.fonts = make(map[fontKey]*ttf.Font)
+		t.fonts = make(map[fontKey]*nativeFont)
 	}
 	t.fonts[key] = font
-	return font, nil
+	return font.font, nil
 }
 
 func (t *textRenderer) render(renderer *sdl.Renderer, command ui.PaintCommand) error {
@@ -90,10 +160,10 @@ func (t *textRenderer) close() {
 	if t.engine == nil {
 		return
 	}
-	for _, font := range t.fonts {
-		ttf.CloseFont(font)
-	}
 	ttf.DestroyRendererTextEngine(t.engine)
+	for _, font := range t.fonts {
+		font.close()
+	}
 	ttf.Quit()
 	t.engine = nil
 	t.fonts = nil

@@ -16,12 +16,13 @@ import (
 )
 
 var _ = Describe("offscreen rectangle preparation", func() {
-	It("matches the shader's three std140 vec4 offsets and block size", func() {
+	It("matches the shader's four std140 vec4 offsets and block size", func() {
 		var uniform gpuRectUniform
 		Expect(unsafe.Offsetof(uniform.bounds)).To(Equal(uintptr(0)))
 		Expect(unsafe.Offsetof(uniform.rgba)).To(Equal(uintptr(16)))
 		Expect(unsafe.Offsetof(uniform.shape)).To(Equal(uintptr(32)))
-		Expect(unsafe.Sizeof(uniform)).To(Equal(uintptr(48)))
+		Expect(unsafe.Offsetof(uniform.stop)).To(Equal(uintptr(48)))
+		Expect(unsafe.Sizeof(uniform)).To(Equal(uintptr(64)))
 	})
 
 	It("preserves list order and original geometry while clipping pixel centers to the target", func() {

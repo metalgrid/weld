@@ -1,13 +1,65 @@
 package sdl3
 
 import (
-	"github.com/metalgrid/weld/internal/icons"
-	"github.com/metalgrid/weld/ui"
+	"os"
+	"path/filepath"
+	"runtime"
+
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/image/font/gofont/gomono"
 )
+
+var _ = Describe("SDL text fonts", func() {
+	It("keeps embedded faces and arbitrary files usable until the renderer closes", func() {
+		initialTTF := ttf.WasInit()
+		platform, err := NewPlatform("text font test", 160, 80)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(platform.Close)
+
+		const size = 16
+		measure := func(text, path string) ui.Size {
+			metrics, err := platform.MeasureText(text, path, size)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(metrics.Width).To(BeNumerically(">", 0))
+			return metrics
+		}
+		regular := measure("WWWW", "")
+		Expect(measure("WWWW", GoRegularFontIdentifier)).To(Equal(regular))
+		Expect(measure("iiii", GoRegularFontIdentifier)).NotTo(Equal(regular))
+		mono := measure("WWWW", GoMonoFontIdentifier)
+		Expect(mono).NotTo(Equal(regular))
+		Expect(measure("iiii", GoMonoFontIdentifier)).To(Equal(mono))
+
+		path := filepath.Join(GinkgoT().TempDir(), "arbitrary.ttf")
+		_, err = platform.MeasureText("WWWW", path, size)
+		Expect(err).To(MatchError(ContainSubstring("sdl3: open font")))
+		Expect(os.WriteFile(path, gomono.TTF, 0o600)).To(Succeed())
+		Expect(measure("WWWW", path)).To(Equal(mono))
+
+		runtime.GC()
+		for i, path := range []string{GoRegularFontIdentifier, GoMonoFontIdentifier, path} {
+			Expect(platform.Render([]ui.PaintCommand{{
+				Type: ui.PaintText, Text: "Weld", FontPath: path, FontSize: size,
+				Rect: ui.Rect{Y: float32(i * 20)}, Color: ui.Color{A: 255, R: 255},
+			}})).To(Succeed())
+		}
+
+		cache := platform.text.fonts
+		Expect(cache).To(HaveLen(3))
+		Expect(platform.Close()).To(Succeed())
+		Expect(platform.Close()).To(Succeed())
+		for _, entry := range cache {
+			Expect(entry.font).To(BeNil())
+			Expect(entry.stream).To(BeNil())
+		}
+		Expect(ttf.WasInit()).To(Equal(initialTTF))
+	})
+})
 
 var _ = Describe("Prism icon font", func() {
 	It("measures and renders every catalog glyph from the embedded bytes", func() {
@@ -15,9 +67,10 @@ var _ = Describe("Prism icon font", func() {
 		DeferCleanup(sdl.Quit)
 		Expect(ttf.Init()).To(BeTrue())
 		DeferCleanup(ttf.Quit)
-		font := ttf.OpenFontIO(sdl.IOFromConstMem(icons.FontTTF), true, 16)
-		Expect(font).NotTo(BeNil())
-		DeferCleanup(func() { ttf.CloseFont(font) })
+		var face nativeFont
+		Expect(face.open(icons.FontTTF, 16)).To(Succeed())
+		DeferCleanup(face.close)
+		font := face.font
 
 		for _, icon := range icons.Catalog {
 			text := string(icon.Rune)

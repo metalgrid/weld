@@ -15,12 +15,13 @@ import (
 //go:embed shaders/paint_rect.frag.spv
 var gpuRectFragment []byte
 
-// gpuRectUniform matches the fragment shader's std140 block: three vec4s
+// gpuRectUniform matches the fragment shader's std140 block: four vec4s
 // with 16-byte spacing. SDL copies these bytes into its uniform buffer.
 type gpuRectUniform struct {
 	bounds gpuRectBounds
 	rgba   [4]float32
 	shape  [4]float32
+	stop   [4]float32
 }
 
 type gpuRectBounds [4]float32
@@ -170,15 +171,20 @@ func preparePhysicalGPURect(index int, command ui.PaintCommand, width, height ui
 		}
 		clipped = bounds.intersect(clipBounds)
 	}
-	c := command.Color
-	draw := gpuRectDraw{scissor: clipped.scissor(width, height), uniform: gpuRectUniform{
-		bounds: bounds,
-		rgba:   [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255},
-	}}
-	if command.Type == ui.PaintRoundedRect {
-		draw.uniform.shape[0] = min(command.RoundedRect.Radius, command.Rect.Width/2, command.Rect.Height/2)
+	u := gpuRectUniform{bounds: bounds, rgba: gpuStraightRGBA(command.Color)}
+	if command.Type == ui.PaintRoundedRect || command.Type == ui.PaintGradient {
+		u.shape[0] = min(command.RoundedRect.Radius, command.Rect.Width/2, command.Rect.Height/2)
 	}
-	return draw, nil
+	if command.Type == ui.PaintGradient {
+		u.rgba, u.stop = gpuStraightRGBA(command.Gradient.From), gpuStraightRGBA(command.Gradient.To)
+		// Mode 0 is solid; 1 and 2 select the Y and X axes, respectively.
+		u.shape[1] = 1 + float32(command.Gradient.Direction)
+	}
+	return gpuRectDraw{scissor: clipped.scissor(width, height), uniform: u}, nil
+}
+
+func gpuStraightRGBA(c ui.Color) [4]float32 {
+	return [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255}
 }
 
 func (d *gpuRectDraw) record(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
