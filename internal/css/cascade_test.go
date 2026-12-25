@@ -130,6 +130,8 @@ var _ = Describe("Compile cascade", func() {
 		},
 		Entry("invalid selector even when its block is empty", `other > knob {}`, "selector combinators"),
 		Entry("invalid unmatched literal", `other { width: 10%; }`, "invalid value"),
+		Entry("invalid expanded indicator size", `:root { --size: auto; } knob { indicator-size: var(--size, 1px); }`, `invalid value for property "indicator-size"`),
+		Entry("indicator size with undefined variable", `knob { indicator-size: var(--missing); }`, "undefined variable"),
 		Entry("unknown unmatched property", `other { font-weight: bold; }`, "unknown property"),
 		Entry("unknown variable-dependent property", `other { font-weight: var(--absent); }`, "unknown property"),
 		Entry("no validation scope even with a fallback", `knob:hover { width: var(--missing, 1px); }`, "no registered validation scope"),

@@ -15,7 +15,9 @@ var _ = Describe("Style accessors", func() {
 		BeforeEach(func() {
 			registry := mustRegistry(Subject{Root: true}, Subject{Type: "label"})
 			styles, err := Compile(registry, []Source{{"label.css", `
+				:root { --indicator: +.5PX; }
 				label {
+					INDICATOR-SIZE: var(--indicator);
 					TEXT-COLOR: #81234500;
 					background-color: #1238;
 					selection-color: transparent;
@@ -54,6 +56,7 @@ var _ = Describe("Style accessors", func() {
 			for slot, want := range map[string]Length{
 				"font-size":      {PX: 13.5},
 				"gap":            {PX: 4},
+				"indicator-size": {PX: 0.5},
 				"padding-top":    {PX: 1},
 				"padding-right":  {PX: 2},
 				"padding-bottom": {PX: 3},
@@ -90,6 +93,7 @@ var _ = Describe("Style accessors", func() {
 			Expect(style.Color("text-color")).To(BeZero())
 			Expect(style.Color("COLOR")).To(BeZero())
 			Expect(style.Length("item-gap")).To(BeZero())
+			Expect(style.Length("INDICATOR-SIZE")).To(BeZero())
 			Expect(style.Length("padding")).To(BeZero())
 		})
 
@@ -104,6 +108,24 @@ var _ = Describe("Style accessors", func() {
 			Expect(style.Factor("align-items")).To(BeZero())
 			Expect(style.Alignment("color")).To(BeZero())
 		})
+	})
+
+	It("reads an explicit zero indicator size without defaulting an absent slot", func() {
+		registry := mustRegistry(Subject{Root: true}, Subject{Type: "switch"})
+		styles, err := Compile(registry, []Source{{"switch.css", `
+			:root { indicator-size: var(--absent, -0px); }
+		`}}, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		root, _ := styles.Style(0)
+		size, present := root.Length("indicator-size")
+		Expect(present).To(BeTrue())
+		Expect(size).To(Equal(Length{}))
+
+		host, _ := styles.Style(1)
+		size, present = host.Length("indicator-size")
+		Expect(present).To(BeFalse())
+		Expect(size).To(Equal(Length{}))
 	})
 
 	It("returns zero and false for every accessor on a zero Style", func() {
