@@ -136,15 +136,33 @@ func (t *Tree) measureNode(context *ui.LayoutContext, node *TreeNode) (ui.Size, 
 // reachable through expanded nodes. Measurement failures are returned to the
 // caller.
 func (t *Tree) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return t.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the tree with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (t *Tree) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return t.layout(context, constraints, &style)
+}
+
+func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if t.state == nil {
 		return ui.Size{}, errors.New("widget: tree state is required")
 	}
 	previousStyle := t.style
-	if err := t.resolveStyle(context, t, &t.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := t.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := t.resolveStyle(context, t, &t.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := t.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		t.style = style
 	}
 	if !previousStyle.equal(t.style) {
 		clear(t.textSizes)
