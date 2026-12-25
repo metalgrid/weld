@@ -20,14 +20,59 @@ type hostCSSBinding struct {
 	key      string
 }
 
-func (b *hostCSSBinding) snapshot(metadata ui.StateMetadata) (presentation.Binding, error) {
-	if b.bindings == nil {
-		return presentation.Binding{}, errors.New("widget: compiled host requires presentation bindings")
+func newHostCSSBinding(bindings *presentation.Bindings, key, typeName string) (*hostCSSBinding, error) {
+	if bindings == nil {
+		return nil, errors.New("widget: compiled host requires presentation bindings")
 	}
-	frame, ok := b.bindings.Snapshot()
+	frame, ok := bindings.Snapshot()
 	if !ok {
-		return presentation.Binding{}, errors.New("widget: compiled host requires a published CSS snapshot")
+		return nil, errors.New("widget: compiled host requires a published CSS snapshot")
 	}
+	host, ok := frame.Lookup(key, 0)
+	if !ok {
+		return nil, fmt.Errorf("widget: compiled host key %.32q is not registered (%d bytes)", key, len(key))
+	}
+	binding := hostCSSBinding{bindings: bindings, key: key}
+	if typeName == "switch" {
+		if _, err := binding.lookup(frame, presentation.Checked); err != nil {
+			return nil, err
+		}
+		// Named parts are shared by all states of a registered subject.
+		for _, part := range [...]string{"track", "thumb"} {
+			if _, ok := host.PartSlots(part); !ok {
+				return nil, fmt.Errorf("widget: compiled switch key %.32q is missing part %q", key, part)
+			}
+		}
+	}
+	binding.key = strings.Clone(key)
+	return &binding, nil
+}
+
+// attachHostCSS replaces the attachment only after validating the new host.
+func (m *styleMetadata) attachHostCSS(bindings *presentation.Bindings, key string) error {
+	binding, err := newHostCSSBinding(bindings, key, m.typeName)
+	if err != nil {
+		return err
+	}
+	m.hostBinding = binding
+	return nil
+}
+
+func (b *hostCSSBinding) frame() presentation.Frame {
+	// The attachment requires a publication, and publications cannot disappear.
+	frame, _ := b.bindings.Snapshot()
+	return frame
+}
+
+func (b *hostCSSBinding) lookup(frame presentation.Frame, state presentation.State) (presentation.Binding, error) {
+	if binding, ok := frame.Lookup(b.key, state); ok {
+		return binding, nil
+	}
+	return presentation.Binding{}, fmt.Errorf("widget: compiled host key %.32q has no registered state %#x", b.key, state)
+}
+
+func (m *styleMetadata) interactionState() presentation.State {
+	metadata := m.state
 	var state presentation.State
 	if metadata.Hover {
 		state |= presentation.Hovered
@@ -41,26 +86,29 @@ func (b *hostCSSBinding) snapshot(metadata ui.StateMetadata) (presentation.Bindi
 	if metadata.Disabled {
 		state |= presentation.Disabled
 	}
-	if binding, ok := frame.Lookup(b.key, state); ok {
-		return binding, nil
+	return state
+}
+
+func checkedState(checked bool) presentation.State {
+	if checked {
+		return presentation.Checked
 	}
-	if state != 0 {
-		if _, ok := frame.Lookup(b.key, 0); ok {
-			return presentation.Binding{}, fmt.Errorf("widget: compiled host key %.32q has no registered state %#x", b.key, state)
-		}
-	}
-	return presentation.Binding{}, fmt.Errorf("widget: compiled host key %.32q is not registered (%d bytes)", b.key, len(b.key))
+	return 0
 }
 
 func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Element, target *Style) error {
-	if m.hostBinding != nil {
-		binding, err := m.hostBinding.snapshot(m.state)
+	return m.resolveStyleWithChecked(context, element, target, false)
+}
+
+func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, element ui.Element, target *Style, checked bool) error {
+	if b := m.hostBinding; b != nil {
+		binding, err := b.lookup(b.frame(), m.interactionState()|checkedState(checked))
 		if err != nil {
-			return fmt.Errorf("widget: resolve style %q: %w", element.ID(), err)
+			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 		}
 		style, err := m.defaultStyle.withHostSlots(binding.Slots(presentation.Host))
 		if err != nil {
-			return fmt.Errorf("widget: resolve style %q: %w", element.ID(), err)
+			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 		}
 		*target = style
 		return nil

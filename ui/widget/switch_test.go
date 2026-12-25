@@ -238,10 +238,10 @@ var _ = ginkgo.Describe("Switch", func() {
 // The lookup key is separate from the CSS selector identity.
 const switchTestKey = "switch-proof"
 
-func newSwitchTestBindings() (*presentation.Bindings, error) {
+func newSwitchTestBindings(states ...presentation.State) (*presentation.Bindings, error) {
 	return presentation.NewSubjects([]presentation.SubjectSpec{{
 		Key: switchTestKey, Type: "switch", ID: "switch", Classes: []string{"notifications"},
-		States: []presentation.State{presentation.Checked},
+		States: append([]presentation.State{presentation.Checked}, states...),
 		Parts:  []string{"thumb", "track"},
 	}}, css.ThemeLight)
 }
@@ -287,14 +287,14 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 	})
 
 	ginkgo.It("rejects nil bindings and bindings without a publication", func() {
-		Expect(newSwitchCSSBinding(nil, switchTestKey)).Error().To(MatchError(ContainSubstring("requires presentation bindings")))
-		Expect(newSwitchCSSBinding(bindings, switchTestKey)).Error().To(MatchError(ContainSubstring("published CSS snapshot")))
+		Expect(control.attachHostCSS(nil, switchTestKey)).To(MatchError(ContainSubstring("requires presentation bindings")))
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(MatchError(ContainSubstring("published CSS snapshot")))
 	})
 
 	ginkgo.It("rejects empty and unregistered keys in a published frame", func() {
 		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
 		for _, key := range []string{"", "switch"} {
-			Expect(newSwitchCSSBinding(bindings, key)).Error().To(MatchError(ContainSubstring("is not registered")))
+			Expect(control.attachHostCSS(bindings, key)).To(MatchError(ContainSubstring("is not registered")))
 		}
 	})
 
@@ -302,8 +302,8 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
 		backing := strings.Repeat("x", 1<<20) + switchTestKey
 		key := backing[len(backing)-len(switchTestKey):]
-		binding, err := newSwitchCSSBinding(bindings, key)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(control.attachHostCSS(bindings, key)).To(Succeed())
+		binding := control.hostBinding
 		Expect(binding.key).To(Equal(switchTestKey))
 		Expect(unsafe.StringData(binding.key) == unsafe.StringData(key)).To(BeFalse(), "the binding still points into the caller's backing string")
 	})
@@ -311,7 +311,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 	ginkgo.It("keeps errors for oversized keys bounded", func() {
 		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
 		key := strings.Repeat("\xff", 1<<20)
-		_, err := newSwitchCSSBinding(bindings, key)
+		err := control.attachHostCSS(bindings, key)
 		Expect(err).To(HaveOccurred())
 		message := err.Error()
 		Expect(len(message)).To(BeNumerically("<", 256))
@@ -326,9 +326,9 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 			}}, css.ThemeLight)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(incomplete.Reload(nil, nil, nil)).To(Succeed())
-			Expect(newSwitchCSSBinding(incomplete, switchTestKey)).Error().To(MatchError(ContainSubstring(failure)))
+			Expect(control.attachHostCSS(incomplete, switchTestKey)).To(MatchError(ContainSubstring(failure)))
 		},
-		ginkgo.Entry("without the exact checked state", []presentation.State{presentation.Checked | presentation.Hovered}, []string{"track", "thumb"}, "missing the checked state"),
+		ginkgo.Entry("without the exact checked state", []presentation.State{presentation.Checked | presentation.Hovered}, []string{"track", "thumb"}, "no registered state 0x8"),
 		ginkgo.Entry("without a track", []presentation.State{presentation.Checked}, []string{"thumb"}, `missing part "track"`),
 		ginkgo.Entry("without a thumb", []presentation.State{presentation.Checked}, []string{"track"}, `missing part "thumb"`),
 	)
@@ -343,9 +343,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 			switch#switch:checked::part(thumb) { background-color: #def8; }
 		`}}
 		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
-		var err error
-		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 86, Height: 44}))
 		clip := ui.Rect{X: 2, Y: 4, Width: 79, Height: 34}
 		want := []ui.PaintCommand{
@@ -367,7 +365,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(measurements).To(Equal(1))
 
 		rebuilt := NewSwitch(control.ID(), "On", state, style, nil)
-		rebuilt.compiled = control.compiled
+		Expect(rebuilt.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		// An explicit zero leaves the measured label height as the track minimum.
 		Expect(rebuilt.Layout(context, constraints)).To(Equal(ui.Size{Width: 49, Height: 28}))
 		clip.Width, clip.Height = 42, 18
@@ -379,6 +377,70 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(state.Checked()).To(BeTrue())
 	})
 
+	ginkgo.It("keeps the previous binding live until the replacement lays out successfully", func() {
+		a, err := newSwitchTestBindings(presentation.Hovered, presentation.Hovered|presentation.Checked)
+		Expect(err).NotTo(HaveOccurred())
+		b, err := newSwitchTestBindings(presentation.Focused, presentation.Focused|presentation.Checked)
+		Expect(err).NotTo(HaveOccurred())
+		base := []css.Source{{Name: "a-base.css", Text: `
+			switch:hover { color: #123; gap: 5px; }
+			switch:hover::part(track) { background-color: #456; }
+			switch:hover::part(thumb) { background-color: #789; }
+			switch:hover:checked::part(track) { background-color: #abc; }
+		`}}
+		dark := []css.Source{{Name: "a-dark.css", Text: `
+			switch:hover { color: #def; gap: 12px; }
+			switch:hover:checked { color: #fed; }
+		`}}
+		Expect(a.Reload(base, nil, dark)).To(Succeed())
+		Expect(b.Reload([]css.Source{{Name: "b.css", Text: `
+			switch:focus { color: #369; gap: 10px; }
+			switch:focus:checked { color: #963; }
+		`}}, nil, nil)).To(Succeed())
+
+		Expect(control.attachHostCSS(a, switchTestKey)).To(Succeed())
+		control.SetStateMetadata(ui.StateMetadata{Hover: true})
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
+		unchecked := switchPaintCommands(control)
+		state.SetChecked(true)
+		checked := switchPaintCommands(control)
+		Expect(checked[0].Color).NotTo(Equal(unchecked[0].Color))
+
+		Expect(control.attachHostCSS(b, switchTestKey)).To(Succeed())
+		Expect(switchPaintCommands(control)).To(Equal(checked))
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("no registered state 0x9")))
+		Expect(switchPaintCommands(control)).To(Equal(checked))
+		state.SetChecked(false)
+		Expect(switchPaintCommands(control)).To(Equal(unchecked))
+
+		Expect(a.SwitchTheme(css.ThemeDark)).To(Succeed())
+		unchecked[2].Color = ui.Color{R: 0xdd, G: 0xee, B: 0xff, A: 255}
+		checked[2].Color = ui.Color{R: 0xff, G: 0xee, B: 0xdd, A: 255}
+		Expect(switchPaintCommands(control)).To(Equal(unchecked))
+		state.SetChecked(true)
+		Expect(switchPaintCommands(control)).To(Equal(checked))
+		Expect(measurements).To(Equal(1))
+
+		control.SetStateMetadata(ui.StateMetadata{Focus: true})
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 75, Height: 36}))
+		Expect(a.SwitchTheme(css.ThemeLight)).To(Succeed())
+		commands := switchPaintCommands(control)
+		Expect(commands[0].Color).To(Equal(style.SelectionColor))
+		Expect(commands[2].Color).To(Equal(ui.Color{R: 0x99, G: 0x66, B: 0x33, A: 255}))
+		state.SetChecked(false)
+		commands = switchPaintCommands(control)
+		Expect(commands[0].Color).To(Equal(style.BackgroundColor))
+		Expect(commands[2].Color).To(Equal(ui.Color{R: 0x33, G: 0x66, B: 0x99, A: 255}))
+
+		control.hostBinding = nil
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+		Expect(switchPaintCommands(control)).To(Equal(commands))
+		control.SetInlineStyle("")
+		context.StyleSheet = nil
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 73, Height: 36}))
+		Expect(switchPaintCommands(control)[2].Color).To(Equal(style.TextColor))
+	})
+
 	ginkgo.It("uses typed track, thumb, label and gap until returning to live compiled CSS", func() {
 		base := []css.Source{{Name: "base.css", Text: `
 			switch { color: #123; gap: 5px; }
@@ -386,9 +448,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 			switch::part(thumb) { background-color: #789; }
 		`}}
 		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
-		var err error
-		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
 		compiled := switchPaintCommands(control)
 
@@ -399,6 +459,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		typed.TextColor = ui.Color{B: 180, A: 255}
 		Expect(control.LayoutResolved(context, constraints, typed)).To(Equal(ui.Size{Width: 76, Height: 36}))
 		commands := switchPaintCommands(control)
+		typedUnchecked := commands
 		Expect(commands[0].Color).To(Equal(typed.BackgroundColor))
 		Expect(commands[1].Color).To(Equal(typed.TextColor))
 		Expect(commands[2].Color).To(Equal(typed.TextColor))
@@ -421,10 +482,14 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(router.Route(enter)).To(BeFalse())
 		Expect(changes).To(Equal([]bool{true, false}))
 
+		// The router's disabled metadata is not registered in this fixture.
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("no registered state 0x10")))
+		Expect(switchPaintCommands(control)).To(Equal(typedUnchecked))
+		Expect(router.SetDisabled(control.ID(), false)).To(Succeed())
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
 		Expect(switchPaintCommands(control)).To(Equal(compiled))
 		Expect(measurements).To(Equal(3))
-		control.compiled = nil
+		control.hostBinding = nil
 		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
 		Expect(control.LayoutResolved(context, constraints, typed)).To(Equal(ui.Size{Width: 76, Height: 36}))
 
@@ -440,13 +505,15 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 	})
 
 	ginkgo.It("repaints after publication, rolls back a failed reload, and switches themes without measuring", func() {
-		base := []css.Source{{Name: "base.css", Text: `switch { gap: 5px; }`}}
-		light := []css.Source{{Name: "light.css", Text: `switch:checked::part(track) { background-color: #123; }`}}
-		dark := []css.Source{{Name: "dark.css", Text: `switch:checked::part(thumb) { background-color: #456; }`}}
-		Expect(bindings.Reload(base, light, dark)).To(Succeed())
-		var err error
-		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
+		const interaction = presentation.Hovered | presentation.Focused | presentation.Pressed | presentation.Disabled
+		bindings, err := newSwitchTestBindings(interaction, interaction|presentation.Checked)
 		Expect(err).NotTo(HaveOccurred())
+		control.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true, Active: true, Disabled: true})
+		base := []css.Source{{Name: "base.css", Text: `switch { gap: 5px; }`}}
+		light := []css.Source{{Name: "light.css", Text: `switch:hover:focus:active:disabled:checked::part(track) { background-color: #123; }`}}
+		dark := []css.Source{{Name: "dark.css", Text: `switch:hover:focus:active:disabled:checked::part(thumb) { background-color: #456; }`}}
+		Expect(bindings.Reload(base, light, dark)).To(Succeed())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
 		initial := switchPaintCommands(control)
 		Expect(initial[0].Color).To(Equal(style.BackgroundColor))
@@ -456,7 +523,10 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		checked := switchPaintCommands(control)
 		Expect(checked[0].Color).To(Equal(ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}))
 
-		light[0].Text = `switch:checked { color: #789; gap: 2px; indicator-size: 30px; }`
+		// Metadata may change before the next layout; paint still uses the laid-out pair.
+		laidOutState := control.StateMetadata()
+		control.SetStateMetadata(ui.StateMetadata{Hover: true})
+		light[0].Text = `switch:hover:focus:active:disabled:checked { color: #789; gap: 2px; indicator-size: 30px; }`
 		Expect(bindings.Reload(base, light, dark)).To(Succeed())
 		checked[0].Color = style.SelectionColor
 		checked[2].Color = ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}
@@ -478,6 +548,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(changes).To(BeEmpty())
 		Expect(measurements).To(Equal(1))
 
+		control.SetStateMetadata(laidOutState)
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 87, Height: 46}))
 		resized := switchPaintCommands(control)
 		Expect(resized[0].Rect).To(Equal(ui.Rect{X: 5, Y: 7, Width: 60, Height: 30}))
@@ -501,14 +572,46 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(state.Checked()).To(BeTrue())
 	})
 
+	ginkgo.DescribeTable("refuses an incomplete interaction pair and keeps the last laid-out pair for paint",
+		func(registered presentation.State, checked bool, missing string) {
+			bindings, err := newSwitchTestBindings(registered)
+			Expect(err).NotTo(HaveOccurred())
+			base := []css.Source{{Name: "base.css", Text: `
+				switch::part(track) { background-color: #123; }
+				switch:checked::part(track) { background-color: #456; }
+				switch:hover { indicator-size: 40px; }
+				switch:hover::part(track) { background-color: #789; }
+			`}}
+			Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+			Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
+			Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 73, Height: 36}))
+			unchecked := switchPaintCommands(control)
+			state.SetChecked(true)
+			checkedPaint := switchPaintCommands(control)
+			Expect(unchecked[0].Color).NotTo(Equal(checkedPaint[0].Color))
+
+			state.SetChecked(checked)
+			control.SetStateMetadata(ui.StateMetadata{Hover: true})
+			size, err := control.Layout(context, constraints)
+			Expect(err).To(MatchError(ContainSubstring("no registered state " + missing)))
+			Expect(size).To(BeZero())
+			Expect(measurements).To(Equal(1))
+			state.SetChecked(false)
+			Expect(switchPaintCommands(control)).To(Equal(unchecked))
+			state.SetChecked(true)
+			Expect(switchPaintCommands(control)).To(Equal(checkedPaint))
+		},
+		ginkgo.Entry("requested state is absent", presentation.Hovered, true, "0x9"),
+		ginkgo.Entry("checked counterpart is absent", presentation.Hovered, false, "0x9"),
+		ginkgo.Entry("unchecked counterpart is absent", presentation.Hovered|presentation.Checked, true, "0x1"),
+	)
+
 	ginkgo.It("uses compiled host font, padding and margins without letting invalid padding replace successful layout", func() {
 		base := []css.Source{{Name: "base.css", Text: `
 			switch { font-size: 18px; margin: 1px 2px 3px 4px; padding: 0; gap: 5px; }
 		`}}
 		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
-		var err error
-		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		context.Measure = func(text, font string, size float32) (ui.Size, error) {
 			measurements++
 			Expect(text).To(Equal("On"))
@@ -533,9 +636,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 	ginkgo.It("keeps valid geometry when a compiled reload would exceed the paint radius limit", func() {
 		base := []css.Source{{Name: "base.css", Text: `switch { indicator-size: 128px; color: #123; }`}}
 		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
-		var err error
-		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 289, Height: 144}))
 		want := switchPaintCommands(control)
@@ -569,9 +670,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 			switch::part(thumb) { background-color: #fed; }
 		`}}
 		Expect(bindings.Reload(nil, light, dark)).To(Succeed())
-		var err error
-		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(control.attachHostCSS(bindings, switchTestKey)).To(Succeed())
 		Expect(control.Layout(context, constraints)).Error().NotTo(HaveOccurred())
 		lightCommands := switchPaintCommands(control)
 		Expect(bindings.SwitchTheme(css.ThemeDark)).To(Succeed())
@@ -617,7 +716,8 @@ func BenchmarkSwitchLayout(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	bindings, err := newSwitchTestBindings()
+	const interaction = presentation.Hovered | presentation.Focused
+	bindings, err := newSwitchTestBindings(interaction, interaction|presentation.Checked)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -626,14 +726,15 @@ func BenchmarkSwitchLayout(b *testing.B) {
 	if err := bindings.Reload([]css.Source{{Name: "base.css", Text: compiledDeclarations}}, nil, nil); err != nil {
 		b.Fatal(err)
 	}
-	binding, err := newSwitchCSSBinding(bindings, switchTestKey)
-	if err != nil {
-		b.Fatal(err)
-	}
 	style := DefaultStyle()
 	legacy := NewSwitch("switch", "On", NewSwitchState(), style, nil)
 	compiled := NewSwitch("switch", "On", NewSwitchState(), style, nil)
-	compiled.compiled = binding
+	if err := compiled.attachHostCSS(bindings, switchTestKey); err != nil {
+		b.Fatal(err)
+	}
+	metadata := ui.StateMetadata{Hover: true, Focus: true}
+	legacy.SetStateMetadata(metadata)
+	compiled.SetStateMetadata(metadata)
 	legacyContext := &ui.LayoutContext{StyleSheet: legacySheet}
 	constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
 	want, err := legacy.Layout(legacyContext, constraints)

@@ -3,7 +3,6 @@ package widget
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
@@ -51,55 +50,12 @@ type Switch struct {
 	height   float32
 	textSize ui.Size
 	track    ui.Size
-	compiled *switchCSSBinding
-	resolved bool
 	laidOut  bool
-}
 
-// switchCSSBinding can be shared by switches using the same registered identity.
-// The caller chooses that identity before layout. A bound switch uses constructor
-// defaults and compiled values, not legacy styles. This private proof selects
-// only checked or unchecked; it does not combine checked with interaction metadata.
-type switchCSSBinding struct {
-	bindings *presentation.Bindings
-	key      string
-}
-
-func newSwitchCSSBinding(bindings *presentation.Bindings, key string) (*switchCSSBinding, error) {
-	if bindings == nil {
-		return nil, errors.New("widget: compiled switch requires presentation bindings")
-	}
-	frame, ok := bindings.Snapshot()
-	if !ok {
-		return nil, errors.New("widget: compiled switch requires a published CSS snapshot")
-	}
-	for _, state := range [...]presentation.State{0, presentation.Checked} {
-		binding, ok := frame.Lookup(key, state)
-		if !ok {
-			if state == 0 {
-				return nil, fmt.Errorf("widget: compiled switch key %.32q is not registered (%d bytes)", key, len(key))
-			}
-			return nil, fmt.Errorf("widget: compiled switch key %.32q is missing the checked state", key)
-		}
-		for _, part := range [...]string{"track", "thumb"} {
-			if _, ok := binding.PartSlots(part); !ok {
-				return nil, fmt.Errorf("widget: compiled switch key %.32q is missing part %q (checked=%t)", key, part, state == presentation.Checked)
-			}
-		}
-	}
-	return &switchCSSBinding{bindings: bindings, key: strings.Clone(key)}, nil
-}
-
-// snapshot selects the host and parts from one publication for a whole operation.
-func (b *switchCSSBinding) snapshot(checked bool) presentation.Binding {
-	var state presentation.State
-	if checked {
-		state = presentation.Checked
-	}
-	// Publications cannot disappear, and their registry was checked at binding time.
-	frame, _ := b.bindings.Snapshot()
-	binding, _ := frame.Lookup(b.key, state)
-	return binding
+	// Paint uses the binding and interaction from the last successful layout,
+	// even if a different host is now attached.
+	paintBinding     *hostCSSBinding
+	paintInteraction presentation.State
 }
 
 // NewSwitch retains shared state so reconstructed switches observe the same
@@ -119,8 +75,8 @@ func (s *Switch) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 	return s.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the switch with a complete style, bypassing both CSS
-// paths. Paint uses that style until Layout restores the usual CSS path.
+// LayoutResolved lays out the switch with a complete style, bypassing CSS.
+// Paint uses that style until a successful Layout restores the usual CSS path.
 func (s *Switch) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return s.layout(context, constraints, &style)
 }
@@ -130,6 +86,8 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		return ui.Size{}, errors.New("widget: switch state is required")
 	}
 	var style Style
+	var interaction presentation.State
+	var paintBinding *hostCSSBinding
 	switch {
 	case resolved != nil:
 		var err error
@@ -137,18 +95,29 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		if err != nil {
 			return ui.Size{}, err
 		}
-	case s.compiled != nil:
-		binding := s.compiled.snapshot(s.state.Checked())
-		var err error
+	case s.hostBinding != nil:
+		host := s.hostBinding
+		interaction = s.interactionState()
+		state := interaction | checkedState(s.state.Checked())
+		frame := host.frame()
+		binding, err := host.lookup(frame, state)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: resolve switch style %.32q: %w", s.id, err)
+		}
+		// Paint can flip the checked bit without laying out again.
+		if _, err := host.lookup(frame, state^presentation.Checked); err != nil {
+			return ui.Size{}, fmt.Errorf("widget: resolve switch paint pair %.32q: %w", s.id, err)
+		}
 		style, err = s.defaultStyle.withHostSlots(binding.Slots(presentation.Host))
 		if err != nil {
-			return ui.Size{}, fmt.Errorf("widget: resolve switch style %q: %w", s.id, err)
+			return ui.Size{}, fmt.Errorf("widget: resolve switch style %.32q: %w", s.id, err)
 		}
 		// Paint reads the host label and named part colors live. Keep the
 		// constructor fallbacks so a removed slot cannot expose an old color.
 		style.TextColor = s.defaultStyle.TextColor
 		style.BackgroundColor = s.defaultStyle.BackgroundColor
 		style.SelectionColor = s.defaultStyle.SelectionColor
+		paintBinding = host
 	default:
 		if err := s.resolveStyle(context, s, &style); err != nil {
 			return ui.Size{}, err
@@ -187,8 +156,9 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	size := style.outerSize(contentSize.Constrain(contentConstraints)).Constrain(constraints)
 	insets := style.layoutInsets()
 
+	s.paintBinding = paintBinding
+	s.paintInteraction = interaction
 	s.style = style
-	s.resolved = resolved != nil
 	s.textSize = textSize
 	s.track = track
 	s.width = max(0, size.Width-insets.Horizontal())
@@ -205,7 +175,7 @@ func (s *Switch) paintPart(context *ui.PaintContext, rect ui.Rect, color ui.Colo
 
 // Paint emits the track, thumb, and label after a successful layout. The
 // thumb position and colors reflect the external checked state. Compiled paint
-// values are live; track dimensions and label gap come from the last layout.
+// values are live for the interaction state and geometry of the last layout.
 func (s *Switch) Paint(context *ui.PaintContext) {
 	if !s.laidOut {
 		return
@@ -223,8 +193,9 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		trackColor = s.style.SelectionColor
 	}
 	thumbColor, textColor := s.style.TextColor, s.style.TextColor
-	if s.compiled != nil && !s.resolved {
-		binding := s.compiled.snapshot(checked)
+	if b := s.paintBinding; b != nil {
+		// Layout checked both states, and the registry is fixed across publications.
+		binding, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
 		host := binding.Slots(presentation.Host)
 		trackStyle, _ := binding.PartSlots("track")
 		thumb, _ := binding.PartSlots("thumb")
