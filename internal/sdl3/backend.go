@@ -9,7 +9,8 @@ const (
 	// BackendRenderer uses the SDL renderer, like NewPlatform.
 	BackendRenderer Backend = "renderer"
 	// BackendGPU requires hardware Vulkan on Linux/amd64 with Wayland and SDL 3.4+.
-	// GPU frames currently support solid and rounded rectangles and text.
+	// GPU frames support solid and rounded rectangles, two-stop gradients,
+	// outward shadows, and embedded text and icons. Nine-slice images are not supported.
 	BackendGPU Backend = "gpu"
 	// BackendAuto tries BackendGPU first and falls back only during startup.
 	BackendAuto Backend = "auto"

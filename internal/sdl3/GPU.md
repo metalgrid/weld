@@ -1,6 +1,55 @@
-# T04: SDL3 Vulkan offscreen proof
+# SDL3 GPU backend
 
-This private Linux/amd64 probe does not select or replace the demo's renderer.
+## Run the legacy demo
+
+`cmd/demo` still defaults to the SDL renderer. `--backend renderer` makes
+that choice explicit. `--backend gpu` requires Linux/amd64, a Wayland session,
+SDL 3.4+ with SDL_ttf, and a hardware Vulkan device. `--backend auto` tries GPU
+at startup and reports the reason on stderr if it falls back to the SDL
+renderer. Explicit GPU mode refuses to start if its requirements are not met.
+Neither mode switches backends after startup; unsupported GPU draws fail
+rather than being omitted or drawn by the SDL renderer.
+
+```sh
+out=$(mktemp -d)
+SDL_VIDEODRIVER=wayland go run ./cmd/demo --backend gpu --smoke-test
+for theme in light dark; do
+  for tab in buttons collections inputs typography dropdowns gallery; do
+    SDL_VIDEODRIVER=wayland go run ./cmd/demo --backend gpu --theme "$theme" \
+      --tab "$tab" --screenshot "$out/$theme-$tab.png"
+  done
+done
+SDL_VIDEODRIVER=dummy go run ./cmd/demo --smoke-test
+SDL_VIDEODRIVER=dummy go run ./cmd/demo --backend auto --smoke-test
+# Expected to fail:
+SDL_VIDEODRIVER=dummy go run ./cmd/demo --backend gpu --smoke-test
+```
+
+The GPU path lays out in logical window units and draws at the current
+physical drawable size. `--width` and `--height` request the initial window
+size, not the PNG dimensions; Wayland can configure a different size. The
+demo pumps SDL events on the startup thread. It skips hidden, minimized, and
+zero-size windows and retries skipped frames. A screenshot or each smoke step
+requires a presented frame, with a five-second retry budget per frame; this
+budget does not interrupt an SDL call blocked inside the driver. Screenshots
+contain the rendered source before compositor processing, not compositor output
+or display scanout.
+
+GPU paint supports clipped solid and rounded rectangles, two-stop gradients,
+layered outward shadows, and embedded Go Regular, Go Mono, and Font Awesome
+Free Solid icon text. There is no nine-slice support or arbitrary font-file
+support on GPU. See T07d and T07m below for text budgets and effect limits.
+
+On 2026-12-25 the legacy demo smoke test passed on Wayland/Vulkan with SDL
+3.4.22 and SDL_ttf 3.2.2 (Hyprland, Intel Iris Xe, Mesa 26.3.3), including a
+frame with the resized Go Mono preview. The six tabs in both themes produced
+12 distinct 1407×1677 source PNGs. The dummy driver passed renderer and auto
+smoke, and refused explicit GPU mode. These runs do not establish renderer
+pixel parity or compositor output.
+
+## T04: SDL3 Vulkan offscreen proof
+
+This private Linux/amd64 probe is independent of demo backend selection.
 It requires SDL 3.4+, a Vulkan-capable SDL video driver, and Vulkan hardware.
 It creates no window or swapchain. SDL is asked explicitly for Vulkan, SPIR-V,
 and hardware acceleration; there is no software or renderer fallback.
@@ -225,10 +274,11 @@ texts or acquiring its paint command buffer. The supported operations are:
 - `PaintRect` and `PaintRoundedRect`, with T07b's hard pixel-center geometry.
   The 1× path rejects radii outside `[0, 64]` before clamping to the box.
 - `PaintGradient` and `PaintShadow`, using the same shape pipeline (see T07m).
-- `PaintText` with `FontPath == ""` (embedded Go Regular) or
-  `FontPath == "prism-icons"` (embedded Font Awesome Free Solid). Icons use
-  `PaintText` with an icon glyph, not a separate paint type. Both faces accept
-  physical sizes from 6 to 128 px inclusive; no face or size is substituted.
+- `PaintText` with `FontPath == ""` or `"go-regular"` (embedded Go Regular),
+  `"go-mono"` (embedded Go Mono), or `"prism-icons"` (embedded Font Awesome
+  Free Solid). Icons use `PaintText` with an icon glyph, not a separate paint
+  type. All three faces accept physical sizes from 6 to 128 px inclusive; no
+  face or size is substituted.
   `Rect.X/Y` are integer pixel origins; `Rect.Width/Height` do not clip glyphs.
 
 Fonts are keyed by face and effective size, rounded to the nearest 1/64 px
@@ -296,7 +346,8 @@ SDL, the hardware Vulkan device and the window; it pumps window events, uses
 `present(commands, screenshot)` serially, and calls `close()` before destroying
 its window or device. The presenter releases its paint resources and then the
 window claim. The child destroys the window, destroys the device, quits SDL and
-closes the adapter. Nothing routes production rendering or the demo to this path.
+closes the adapter. The GPU `Platform` uses this same presenter in responsive
+mode; the fixed-size path remains a private test path.
 
 `present` interprets the T07d mixed list at 1× and keeps the fixed constructor
 source size; the blit can stretch it on resize. `presentResponsive` instead
@@ -318,8 +369,9 @@ back to logical units on their respective axes, with no integer rounding. It
 requires a usable drawable viewport and does not size or submit a frame. A later
 viewport change can invalidate the result; measure again for the new viewport.
 
-Both modes render into an RGBA8 source cleared to opaque black and created for
-color-target and sampler usage. After render/copy passes end, the presenter
+Both modes render into an RGBA8 source created for color-target and sampler
+usage. The fixed-size proof clears to opaque black; responsive callers can
+supply any opaque clear color. After render/copy passes end, the presenter
 acquires the swapchain texture, queries the actual format, and blits over the
 entire acquired extent with nearest filtering and no flip. It uses SDL's default
 SDR/vsync swapchain and lets SDL manage resizing. If a responsive frame races a
@@ -443,7 +495,7 @@ RGBA8 step. The fixture detects a changed shadow radius and reversed order,
 and verifies that the effects between the two text draws break batching.
 
 The effect fixtures compare offscreen readbacks, not compositor output. The
-Platform and presenter proofs exercise the shared draw path and swapchain, but
-do not capture an effect-specific presentation screenshot. A shadow uses up to
-65 draws; this correctness check does not benchmark shadow throughput or
-establish parity with the SDL renderer's tessellated corner edges.
+Platform and presenter proofs exercise the shared draw path and swapchain; the
+demo also exercises effects in its themed controls. A shadow uses up to 65
+draws; these checks do not benchmark shadow throughput or establish parity with
+the SDL renderer's tessellated corner edges.
