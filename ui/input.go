@@ -31,6 +31,27 @@ const (
 	EventTextEditing
 )
 
+// TextInputMode describes the native text entry requested by a focused element.
+type TextInputMode uint8
+
+const (
+	TextInputNone TextInputMode = iota
+	TextInputText
+	TextInputPassword
+)
+
+// TextInputIntent identifies the focused owner and how it accepts native text.
+type TextInputIntent struct {
+	Owner ID
+	Mode  TextInputMode
+}
+
+// TextInputProvider is an optional element capability. The context lets
+// composite elements account for disabled parents or children.
+type TextInputProvider interface {
+	TextInputMode(*EventContext) TextInputMode
+}
+
 // Key identifies a logical key.
 type Key string
 
@@ -87,14 +108,35 @@ func (r *Router) Focus(id ID) error {
 	if r.disabled[id] || isElementDisabled(element) {
 		return fmt.Errorf("ui: cannot focus disabled element %q", id)
 	}
-	r.updateState(r.focused, func(metadata *StateMetadata) {
-		metadata.Focus = false
-	})
+	r.Blur()
 	r.focused = id
 	r.updateState(id, func(metadata *StateMetadata) {
 		metadata.Focus = true
 	})
 	return nil
+}
+
+// Blur clears logical keyboard focus.
+func (r *Router) Blur() {
+	r.updateState(r.focused, func(metadata *StateMetadata) {
+		metadata.Focus = false
+	})
+	r.focused = ""
+}
+
+// TextInput returns the native text input intent of the focused enabled element.
+func (r *Router) TextInput() TextInputIntent {
+	element := r.elements[r.focused]
+	context := &EventContext{router: r}
+	if context.IsDisabled(element) {
+		return TextInputIntent{}
+	}
+	if provider, ok := element.(TextInputProvider); ok {
+		if mode := provider.TextInputMode(context); mode != TextInputNone {
+			return TextInputIntent{Owner: r.focused, Mode: mode}
+		}
+	}
+	return TextInputIntent{}
 }
 
 // SetDisabled changes whether an element suppresses input events.

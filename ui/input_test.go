@@ -25,6 +25,15 @@ func (e *recordingElement) HandleEvent(_ *EventContext, event Event) bool {
 	return true
 }
 
+type textIntentElement struct {
+	interactionElement
+	mode TextInputMode
+}
+
+func (e *textIntentElement) TextInputMode(*EventContext) TextInputMode {
+	return e.mode
+}
+
 type interactionElement struct {
 	recordingElement
 	metadata StateMetadata
@@ -69,6 +78,35 @@ var _ = Describe("Router", func() {
 		Expect(handled).To(BeTrue())
 		Expect(element.events).To(HaveLen(1))
 		Expect(element.events[0].Target).To(Equal(element.id))
+	})
+
+	It("reports text intent only for the current enabled focus owner", func() {
+		var router Router
+		text := &textIntentElement{mode: TextInputText}
+		text.id = "text"
+		password := &textIntentElement{mode: TextInputPassword}
+		password.id = "password"
+		button := &recordingElement{id: "button"}
+		for _, element := range []Element{text, password, button} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		Expect(router.TextInput()).To(BeZero())
+		Expect(router.Focus(text.id)).To(Succeed())
+		Expect(router.TextInput()).To(Equal(TextInputIntent{Owner: text.id, Mode: TextInputText}))
+		Expect(router.Focus(password.id)).To(Succeed())
+		Expect(router.TextInput()).To(Equal(TextInputIntent{Owner: password.id, Mode: TextInputPassword}))
+		password.metadata.Disabled = true
+		Expect(router.TextInput()).To(BeZero())
+		Expect(router.Focus(button.id)).To(Succeed())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(router.Focus(text.id)).To(Succeed())
+		router.Blur()
+		Expect(text.metadata.Focus).To(BeFalse())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(router.Focus(text.id)).To(Succeed())
+		Expect(router.SetDisabled(text.id, true)).To(Succeed())
+		Expect(router.SetDisabled(text.id, false)).To(Succeed())
+		Expect(router.TextInput()).To(BeZero())
 	})
 
 	Context("IME preedit", func() {
