@@ -7,7 +7,6 @@ import (
 
 type layoutStyleElement struct {
 	id            ID
-	metadata      StyleMetadata
 	state         StateMetadata
 	layoutContext *LayoutContext
 	events        []Event
@@ -23,21 +22,25 @@ func (e *layoutStyleElement) HandleEvent(_ *EventContext, event Event) bool {
 	e.events = append(e.events, event)
 	return true
 }
-func (e *layoutStyleElement) StyleMetadata() StyleMetadata         { return e.metadata }
 func (e *layoutStyleElement) StateMetadata() StateMetadata         { return e.state }
 func (e *layoutStyleElement) SetStateMetadata(state StateMetadata) { e.state = state }
 
-var _ = Describe("Layout style context", func() {
-	It("propagates a stylesheet through nested containers", func() {
-		sheet, err := ParseStyleSheet(`button { padding: 1; }`)
-		Expect(err).NotTo(HaveOccurred())
+var _ = Describe("Nested layout and input routing", func() {
+	It("forwards text measurement and shaping through nested containers", func() {
 		child := &layoutStyleElement{id: ID("child")}
 		row := NewRow(ID("row"), child)
 		column := NewColumn(ID("column"), row)
+		size := Size{Width: 42, Height: 17}
+		geometry := TextGeometry{EndCaret: Rect{Height: 17}}
+		context := &LayoutContext{
+			Measure: func(string, string, float32) (Size, error) { return size, nil },
+			Shape:   func(string, string, float32) (TextGeometry, error) { return geometry, nil },
+		}
 
-		_, err = column.Layout(&LayoutContext{StyleSheet: sheet}, Constraints{Max: Size{Width: 100, Height: 100}})
+		_, err := column.Layout(context, Constraints{Max: Size{Width: 100, Height: 100}})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(child.layoutContext.StyleSheet).To(BeIdenticalTo(sheet))
+		Expect(child.layoutContext.MeasureText("", "", 17)).To(Equal(size))
+		Expect(child.layoutContext.ShapeText("", "", 17)).To(Equal(geometry))
 	})
 
 	It("routes nested events through disabled state suppression", func() {
