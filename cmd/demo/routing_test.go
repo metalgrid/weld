@@ -26,27 +26,15 @@ var routingTabs = []struct {
 }
 
 func newRoutingDemo() *demo {
-	d := &demo{tabState: widget.NewTabState(), themeState: widget.NewThemeState()}
-	Expect(d.themeState.SetTheme(widget.PrismLight)).To(Succeed())
-	items := make([]widget.TabItem, len(routingTabs))
-	for i, tab := range routingTabs {
-		items[i] = widget.TabItem{ID: tab.id, Label: tab.label}
-	}
-	style := widget.DefaultStyle()
-	d.tabs = widget.NewTabs(ui.ID("tabs"), items, d.tabState, style, nil)
-	d.content = d.chromePanel(d.tabs, style)
-	d.elements = append(d.elements, d.content, d.tabs)
-	for _, element := range d.elements {
-		Expect(d.router.Register(element)).To(Succeed())
-	}
+	d := &demo{}
+	Expect(d.prepare("light", "", "")).To(Succeed())
 	return d
 }
 
 func (d *demo) layoutRouting(size ui.Size) {
 	d.viewport = size
-	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{})
 	constraints := ui.Constraints{Min: size, Max: size}
-	_, err := d.content.Layout(layoutContext, constraints)
+	_, err := d.content.Layout(nil, constraints)
 	Expect(err).NotTo(HaveOccurred())
 	paintContext := ui.NewPaintContext(ui.Point{})
 	d.content.Paint(paintContext)
@@ -125,14 +113,13 @@ var _ = Describe("Demo routing", func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
-		d := newRoutingDemo()
-		start := len(d.elements)
+		d := &demo{tabState: widget.NewTabState()}
 		style := widget.DefaultStyle()
 		inputs := d.inputsPanel(style)
 		d.dropdownsPanel(style)
 		d.content = ui.NewRow("test-row", widget.NewLabel("test-spacer", "Left column", style), inputs)
 		var input ui.Element
-		for _, element := range d.elements[start:] {
+		for _, element := range d.elements {
 			Expect(d.router.Register(element)).To(Succeed())
 			switch element.ID() {
 			case "input":
@@ -304,7 +291,7 @@ var _ = Describe("Demo routing", func() {
 		}
 		const dropdownID ui.ID = "searchable-dropdown"
 		var dropdown *widget.Dropdown
-		for _, element := range d.elements[start:] {
+		for _, element := range d.elements {
 			if element.ID() == dropdownID {
 				dropdown = element.(*widget.Dropdown)
 				break

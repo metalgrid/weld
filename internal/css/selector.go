@@ -44,9 +44,19 @@ type selector struct {
 	specificity   specificity
 }
 
-func (s selector) match(subject Subject) bool {
-	if s.part != subject.Part || s.typ != "" && s.typ != subject.Type || s.id != "" && s.id != subject.ID {
+// lookupID is only used for dynamic subjects; static subjects already have an ID.
+func (s selector) match(subject Subject, lookupID func() string) bool {
+	if s.part != subject.Part || s.typ != "" && s.typ != subject.Type {
 		return false
+	}
+	if s.id != "" {
+		id := subject.ID
+		if lookupID != nil {
+			id = lookupID()
+		}
+		if s.id != id {
+			return false
+		}
 	}
 	if s.states&selectorRoot != 0 && !subject.Root ||
 		s.states&selectorHover != 0 && !subject.Hover ||
@@ -62,6 +72,45 @@ func (s selector) match(subject Subject) bool {
 			return false
 		}
 	}
+	return true
+}
+
+func (s *selector) setType(name string) {
+	s.typ = name
+	s.specificity.types++
+}
+
+func (s *selector) setID(name string) {
+	s.id = name
+	s.specificity.ids++
+}
+
+func (s *selector) addClass(name string) {
+	s.classes = append(s.classes, name)
+	s.specificity.classes++
+}
+
+func (s *selector) addState(name string) bool {
+	switch name {
+	case "root":
+		s.states |= selectorRoot
+	case "hover":
+		s.states |= selectorHover
+	case "focus":
+		s.states |= selectorFocus
+	case "active":
+		s.states |= selectorActive
+	case "disabled":
+		s.states |= selectorDisabled
+	case "checked":
+		s.states |= selectorChecked
+	case "selected":
+		s.states |= selectorSelected
+	default:
+		return false
+	}
+	// Repeated pseudo-classes test the same flag but each counts toward specificity.
+	s.specificity.classes++
 	return true
 }
 
@@ -111,8 +160,7 @@ func compileSelector(input TokenRange) (selector, error) {
 			if err != nil {
 				return selector{}, err
 			}
-			s.typ = name
-			s.specificity.types++
+			s.setType(name)
 		case kind == Hash:
 			if s.id != "" {
 				return selector{}, c.fail("multiple ID selectors are not supported")
@@ -125,8 +173,7 @@ func compileSelector(input TokenRange) (selector, error) {
 			if !selectorIDStart(id) {
 				return selector{}, c.fail("expected identifier after '#'")
 			}
-			s.id = id
-			s.specificity.ids++
+			s.setID(id)
 			c.pos++
 		case raw == ".":
 			c.pos++
@@ -135,8 +182,7 @@ func compileSelector(input TokenRange) (selector, error) {
 			if err != nil {
 				return selector{}, err
 			}
-			s.classes = append(s.classes, name)
-			s.specificity.classes++
+			s.addClass(name)
 		case kind == Colon:
 			if err := c.pseudo(&s); err != nil {
 				return selector{}, err
@@ -205,25 +251,9 @@ func (c *selectorCompiler) pseudo(s *selector) error {
 	if strings.Contains(raw, `\`) {
 		return c.fail("escapes in selector names are not supported")
 	}
-	switch selectorKeyword(raw) {
-	case "root":
-		s.states |= selectorRoot
-	case "hover":
-		s.states |= selectorHover
-	case "focus":
-		s.states |= selectorFocus
-	case "active":
-		s.states |= selectorActive
-	case "disabled":
-		s.states |= selectorDisabled
-	case "checked":
-		s.states |= selectorChecked
-	case "selected":
-		s.states |= selectorSelected
-	default:
+	if !s.addState(selectorKeyword(raw)) {
 		return c.fail("unsupported pseudo-class")
 	}
-	s.specificity.classes++
 	c.pos++
 	return nil
 }

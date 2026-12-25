@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/metalgrid/weld/internal/css"
 )
 
 // StyleMetadata describes the type and classes available to style selectors.
@@ -27,40 +29,15 @@ type InlineStyleProvider interface {
 // StyleDeclarations contains declaration values keyed by CSS property name.
 type StyleDeclarations map[string]string
 
-type selectorSpecificity struct {
-	ids     int
-	classes int
-	types   int
-}
-
-type selector struct {
-	id          string
-	typeName    string
-	classes     []string
-	states      []string
-	specificity selectorSpecificity
-}
-
 type declarationOccurrence struct {
 	property string
 	value    string
 }
 
-type styleRule struct {
-	selectors    []selector
-	declarations StyleDeclarations
-	occurrences  []declarationOccurrence
-}
-
 // StyleSheet is a parsed bounded stylesheet.
 type StyleSheet struct {
-	rules []styleRule
-}
-
-type rankedDeclaration struct {
-	specificity selectorSpecificity
-	order       int
-	value       string
+	cascade     css.RawCascade
+	occurrences [][]declarationOccurrence
 }
 
 // ParseStyleSheet parses selectors and declaration blocks without interpreting values.
@@ -100,7 +77,8 @@ func ParseStyleSheet(source string) (*StyleSheet, error) {
 			errs = append(errs, declarationErr)
 		}
 		if selectorErr == nil && declarationErr == nil {
-			sheet.rules = append(sheet.rules, styleRule{selectors: selectors, declarations: declarations, occurrences: occurrences})
+			sheet.cascade = append(sheet.cascade, css.RawRule{Selectors: selectors, Declarations: declarations})
+			sheet.occurrences = append(sheet.occurrences, occurrences)
 		}
 		position = close + 1
 	}
@@ -116,8 +94,8 @@ func (s *StyleSheet) Validate(validate func(property, value string) error) error
 		return nil
 	}
 	var errs []error
-	for _, rule := range s.rules {
-		if err := validateDeclarationOccurrences(rule.occurrences, validate); err != nil {
+	for _, occurrences := range s.occurrences {
+		if err := validateDeclarationOccurrences(occurrences, validate); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -149,29 +127,16 @@ func (s *StyleSheet) Resolve(element Element, defaults StyleDeclarations, inline
 	if result == nil {
 		result = make(StyleDeclarations)
 	}
-	winners := make(map[string]rankedDeclaration)
 	if s != nil && element != nil {
 		metadata := styleMetadataFor(element)
 		state := StateMetadata{}
 		if provider, ok := element.(StateMetadataProvider); ok {
 			state = provider.StateMetadata()
 		}
-		for order, rule := range s.rules {
-			specificity, matches := rule.match(element, metadata, state)
-			if !matches {
-				continue
-			}
-			for _, property := range sortedDeclarationKeys(rule.declarations) {
-				candidate := rankedDeclaration{specificity: specificity, order: order, value: rule.declarations[property]}
-				current, exists := winners[property]
-				if !exists || specificity.compare(current.specificity) >= 0 && (specificity.compare(current.specificity) > 0 || order >= current.order) {
-					winners[property] = candidate
-				}
-			}
-		}
-	}
-	for property, declaration := range winners {
-		result[property] = declaration.value
+		s.cascade.Apply(result, css.Subject{
+			Type: metadata.Type, Classes: metadata.Classes,
+			Hover: state.Hover, Focus: state.Focus, Active: state.Active, Disabled: state.Disabled,
+		}, func() string { return string(element.ID()) })
 	}
 	inlineDeclarations, _, err := parseDeclarations(inline)
 	if err != nil {
@@ -188,78 +153,8 @@ func styleMetadataFor(element Element) StyleMetadata {
 	return StyleMetadata{}
 }
 
-func (r styleRule) match(element Element, metadata StyleMetadata, state StateMetadata) (selectorSpecificity, bool) {
-	var best selectorSpecificity
-	found := false
-	for _, candidate := range r.selectors {
-		if !candidate.matches(element, metadata, state) {
-			continue
-		}
-		if !found || candidate.specificity.compare(best) > 0 {
-			best = candidate.specificity
-			found = true
-		}
-	}
-	return best, found
-}
-
-func (s selector) matches(element Element, metadata StyleMetadata, state StateMetadata) bool {
-	if s.typeName != "" && metadata.Type != s.typeName {
-		return false
-	}
-	if s.id != "" && string(element.ID()) != s.id {
-		return false
-	}
-	for _, class := range s.classes {
-		if !slices.Contains(metadata.Classes, class) {
-			return false
-		}
-	}
-	for _, name := range s.states {
-		switch name {
-		case "hover":
-			if !state.Hover {
-				return false
-			}
-		case "focus":
-			if !state.Focus {
-				return false
-			}
-		case "active":
-			if !state.Active {
-				return false
-			}
-		case "disabled":
-			if !state.Disabled {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func (s selectorSpecificity) compare(other selectorSpecificity) int {
-	for _, comparison := range []int{compareInts(s.ids, other.ids), compareInts(s.classes, other.classes), compareInts(s.types, other.types)} {
-		if comparison != 0 {
-			return comparison
-		}
-	}
-	return 0
-}
-
-func compareInts(a, b int) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	default:
-		return 0
-	}
-}
-
-func parseSelectorList(source string) ([]selector, error) {
-	var selectors []selector
+func parseSelectorList(source string) ([]css.RawSelector, error) {
+	var selectors []css.RawSelector
 	var errs []error
 	for text := range strings.SplitSeq(source, ",") {
 		parsed, err := parseSelector(text)
@@ -275,20 +170,19 @@ func parseSelectorList(source string) ([]selector, error) {
 	return selectors, errors.Join(errs...)
 }
 
-func parseSelector(source string) (selector, error) {
+func parseSelector(source string) (css.RawSelector, error) {
 	source = strings.TrimSpace(source)
 	if source == "" {
-		return selector{}, errors.New("style: empty selector")
+		return css.RawSelector{}, errors.New("style: empty selector")
 	}
-	var result selector
+	var result css.RawSelector
 	position := 0
 	if source[0] != '#' && source[0] != '.' && source[0] != ':' {
 		end := styleIdentifierEnd(source, 0)
 		if end == 0 {
-			return selector{}, fmt.Errorf("style: invalid selector %q", source)
+			return css.RawSelector{}, fmt.Errorf("style: invalid selector %q", source)
 		}
-		result.typeName = source[:end]
-		result.specificity.types = 1
+		result.SetType(source[:end])
 		position = end
 	}
 	for position < len(source) {
@@ -296,30 +190,23 @@ func parseSelector(source string) (selector, error) {
 		position++
 		end := styleIdentifierEnd(source, position)
 		if end == position {
-			return selector{}, fmt.Errorf("style: invalid selector %q", source)
+			return css.RawSelector{}, fmt.Errorf("style: invalid selector %q", source)
 		}
 		name := source[position:end]
 		position = end
 		switch kind {
 		case '#':
-			if result.id != "" {
-				return selector{}, fmt.Errorf("style: multiple IDs in selector %q", source)
+			if !result.SetID(name) {
+				return css.RawSelector{}, fmt.Errorf("style: multiple IDs in selector %q", source)
 			}
-			result.id = name
-			result.specificity.ids++
 		case '.':
-			result.classes = append(result.classes, name)
-			result.specificity.classes++
+			result.AddClass(name)
 		case ':':
-			switch name {
-			case "hover", "focus", "active", "disabled":
-				result.states = append(result.states, name)
-				result.specificity.classes++
-			default:
-				return selector{}, fmt.Errorf("style: unsupported pseudo-class %q", name)
+			if !result.AddState(name) {
+				return css.RawSelector{}, fmt.Errorf("style: unsupported pseudo-class %q", name)
 			}
 		default:
-			return selector{}, fmt.Errorf("style: unsupported selector %q", source)
+			return css.RawSelector{}, fmt.Errorf("style: unsupported selector %q", source)
 		}
 	}
 	return result, nil
@@ -419,8 +306,4 @@ func isStyleIdentifierString(value string) bool {
 		}
 	}
 	return true
-}
-
-func sortedDeclarationKeys(declarations StyleDeclarations) []string {
-	return slices.Sorted(maps.Keys(declarations))
 }

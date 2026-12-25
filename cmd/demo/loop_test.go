@@ -99,7 +99,7 @@ var _ = Describe("Demo interactive loop", func() {
 	BeforeEach(func() {
 		p = &loopPlatform{viewport: ui.Size{Width: 640, Height: 480}}
 		e = &loopElement{id: "probe"}
-		d = &demo{platform: p, content: e, themeState: widget.NewThemeState()}
+		d = &demo{platform: p, content: e}
 		Expect(d.router.Register(e)).To(Succeed())
 		Expect(d.router.Focus(e.ID())).To(Succeed())
 	})

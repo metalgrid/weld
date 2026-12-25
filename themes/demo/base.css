@@ -9,6 +9,20 @@ list, password, radio-group, tabs, tree {
   shadow: 0 4 6 1 var(--shadow-ink);
 }
 
+/* The window clear reads this host's color, independently of label paint. */
+#demo-window {
+  background-color: var(--surface);
+}
+
+/* Compact hosts are attached once and selected by shell layout below 800px. */
+label.compact-sidebar {
+  font-size: 12px;
+  padding: 4px;
+  shadow: none;
+  gradient: none;
+  border-radius: 0;
+}
+
 /* Match the legacy Demo theme's effects, including the shadow's layout outsets. */
 #gallery-label,
 #gallery-slider,

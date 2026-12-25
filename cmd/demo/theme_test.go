@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -41,8 +43,12 @@ var _ = Describe("Demo file theme", func() {
 		func(name string, expected *widget.Theme) {
 			d := newDemo()
 			Expect(d.prepare(name, "", "gallery")).To(Succeed())
-			Expect(paintedText(d)["Reference controls"].Color).To(Equal(expected.Palette.TextColor))
-			Expect(d.themeState.Theme()).To(BeIdenticalTo(expected))
+			painted := paintedText(d)
+			Expect(painted["Reference controls"].Color).To(Equal(expected.Palette.TextColor))
+			Expect(painted["Prism — Widget gallery"].Color).To(Equal(expected.Palette.TextColor))
+			clear, err := d.windowClear()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(clear).To(Equal(expected.Palette.BackgroundColor))
 		},
 		Entry("light", "light", widget.PrismLight),
 		Entry("dark", "dark", widget.PrismDark),
@@ -64,13 +70,17 @@ var _ = Describe("Demo file theme", func() {
 				widget.NewProgressBar("gallery-progress", d.galleryProgress.Value(), style),
 				widget.NewDataTable("gallery-table", []string{"Name", "Status"}, d.galleryTable.Rows(), style),
 			}
-			context := d.themeState.LayoutContext(nil)
+			legacyTheme := widget.PrismLight
+			if name == "dark" {
+				legacyTheme = widget.PrismDark
+			}
+			context := &ui.LayoutContext{StyleSheet: legacyTheme.Stylesheet}
 			compare := func(control, reference ui.Element, constraints ui.Constraints) {
 				GinkgoHelper()
 				Expect(control).NotTo(BeNil(), "missing Gallery control %s", reference.ID())
 				wantSize, err := reference.Layout(context, constraints)
 				Expect(err).NotTo(HaveOccurred())
-				size, err := control.Layout(context, constraints)
+				size, err := control.Layout(nil, constraints)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(size).To(Equal(wantSize), "%s layout at %v", reference.ID(), constraints)
 				want, got := ui.NewPaintContext(ui.Point{}), ui.NewPaintContext(ui.Point{})
@@ -106,6 +116,53 @@ var _ = Describe("Demo file theme", func() {
 		)))
 	})
 
+	It("uses the precompiled compact hosts below 800px without replacing routed labels", func() {
+		dir := GinkgoT().TempDir()
+		write(dir, "base", `
+#chrome-layouts { font-size: 19px; }
+label.compact-sidebar { font-size: 11px; }
+#chrome-layouts-compact:disabled { color: #fedcba; }
+`)
+		write(dir, "light", `#chrome-layouts-compact { color: #123456; }`)
+		write(dir, "dark", `#chrome-layouts-compact { color: #abcdef; }`)
+		platform := &loopPlatform{viewport: ui.Size{Width: 1024, Height: 720}}
+		d := &demo{platform: platform}
+		Expect(d.prepare("light", dir, "buttons")).To(Succeed())
+		Expect(paintedText(d)["Layouts"].FontSize).To(Equal(float32(19)))
+		wide := d.shell.rects["chrome-layouts"]
+		Expect(wide.Width).To(BeNumerically(">", 0))
+
+		resize := func(width float32) ui.PaintCommand {
+			GinkgoHelper()
+			platform.viewport.Width = width
+			Expect(d.routeNative(sdl3.EventResult{GeometryChanged: true})).To(Succeed())
+			Expect(d.dirty).To(BeTrue())
+			Expect(d.hitLayoutDirty).To(BeTrue())
+			painted := paintedText(d)["Layouts"]
+			Expect(d.shell.rects).To(HaveKey(ui.ID("chrome-layouts")))
+			Expect(d.shell.rects).NotTo(HaveKey(ui.ID("chrome-layouts-compact")))
+			return painted
+		}
+
+		Expect(os.Remove(filepath.Join(dir, "base.css"))).To(Succeed())
+		Expect(resize(799).Color).To(Equal(ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 255}))
+		Expect(d.setTheme(true)).To(Succeed())
+		compact := paintedText(d)["Layouts"]
+		Expect(compact.FontSize).To(Equal(float32(11)))
+		Expect(compact.Color).To(Equal(ui.Color{R: 0xab, G: 0xcd, B: 0xef, A: 255}))
+		Expect(d.shell.rects["chrome-layouts"].Width).To(BeNumerically("<", wide.Width))
+		Expect(d.router.SetDisabled("chrome-layouts", true)).To(Succeed())
+		Expect(paintedText(d)["Layouts"].Color).To(Equal(ui.Color{R: 0xfe, G: 0xdc, B: 0xba, A: 255}))
+		Expect(resize(800).FontSize).To(Equal(float32(19)))
+		Expect(d.shell.rects["chrome-layouts"]).To(Equal(wide))
+		Expect(resize(640).FontSize).To(Equal(float32(11)))
+
+		write(dir, "base", `label.compact-sidebar { font-size: 13px; }`)
+		Expect(d.route(ui.Event{Type: ui.EventKeyDown, Key: "F5"})).To(Succeed())
+		Expect(d.themeErr).NotTo(HaveOccurred())
+		Expect(paintedText(d)["Layouts"].FontSize).To(Equal(float32(13)))
+	})
+
 	It("reloads CSS across all tabs on SDL F5 and rejects a bad inactive palette", func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -118,10 +175,12 @@ var _ = Describe("Demo file theme", func() {
 		dir := GinkgoT().TempDir()
 		write(dir, "base", `
 button.primary, #radios, #list, #tree, #input, #font, #size, #theme-switch,
-#plain-dropdown, #searchable-dropdown, #gallery-label, #tabs {
+#plain-dropdown, #searchable-dropdown, #gallery-label, #tabs,
+#preview, #chrome-title, #chrome-status, #chrome-count, #chrome-minimize,
+#chrome-maximize, #chrome-close, #chrome-search, #chrome-menu, #chrome-settings {
   color: var(--ink);
 }
-#preview, #chrome-title, #searchable-dropdown-search { color: #ff0000; }
+#searchable-dropdown-search { color: #ff0000; }
 `)
 		write(dir, "light", `:root { --ink: #123456; }`)
 		write(dir, "dark", `:root { --ink: #abcdef; }`)
@@ -156,17 +215,31 @@ button.primary, #radios, #list, #tree, #input, #font, #size, #theme-switch,
 					Expect(painted).To(HaveKey(label), "tab %s", tab.id)
 					Expect(painted[label].Color).To(Equal(color), "tab %s, text %q", tab.id, label)
 				}
-				legacyInk := d.themeState.Theme().Palette.TextColor
-				Expect(painted["Prism — Widget gallery"].Color).To(Equal(legacyInk))
+				for _, label := range []string{"Prism — Widget gallery", "Ready", "6 items"} {
+					Expect(painted[label].Color).To(Equal(color), "shell text %q", label)
+				}
+				for _, glyph := range []rune{icons.IconMinimize, icons.IconMaximize, icons.IconClose, icons.IconSearch, icons.IconMenu, icons.IconSettings} {
+					icon := painted[string(glyph)]
+					Expect(icon.Color).To(Equal(color), "icon %U", glyph)
+					Expect(icon.FontPath).To(Equal(icons.FontIdentifier), "icon %U", glyph)
+				}
 				if tab.id == "typography" {
 					preview := painted["Live preview"]
-					Expect(preview.Color).To(Equal(legacyInk))
+					Expect(preview.Color).To(Equal(color))
 					Expect(preview.FontPath).To(Equal(sdl3.GoRegularFontIdentifier))
 					Expect(preview.FontSize).To(BeNumerically("==", 16))
 				}
 			}
 		}
+		expectClear := func(want color.RGBA) {
+			GinkgoHelper()
+			frame, err := d.drawFrame(true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(frame.Screenshot).NotTo(BeNil())
+			Expect(frame.Screenshot.RGBAAt(0, 0)).To(Equal(want))
+		}
 		expectTabs(dark)
+		expectClear(color.RGBA{R: 24, G: 28, B: 36, A: 255})
 		Expect(d.router.Focus("gallery-slider")).To(Succeed())
 		Expect(d.route(ui.Event{Type: ui.EventKeyDown, Key: "End"})).To(Succeed())
 		Expect(d.router.Focus("gallery-switch")).To(Succeed())
@@ -227,24 +300,25 @@ button.primary, #radios, #list, #tree, #input, #font, #size, #theme-switch,
 		}
 
 		// A bad inactive palette must prevent publication of either edit.
-		write(dir, "dark", `:root { --ink: #214365; }`)
+		write(dir, "dark", `:root { --ink: #214365; } #demo-window { background-color: #37577980; }`)
 		write(dir, "light", `:root { --ink: not-a-color; }`)
 		reloadWithPreedit(dark)
 		Expect(d.themeErr).To(MatchError(And(ContainSubstring("reload file theme"), ContainSubstring("light"))))
 		expectTabs(dark)
+		expectClear(color.RGBA{R: 24, G: 28, B: 36, A: 255})
 		expectState()
 
 		write(dir, "light", `:root { --ink: #123456; }`)
 		reloadWithPreedit(updated)
 		Expect(d.themeErr).NotTo(HaveOccurred())
 		expectTabs(updated)
-		Expect(d.themeState.Theme()).To(BeIdenticalTo(widget.PrismDark))
+		expectClear(color.RGBA{R: 0x37, G: 0x57, B: 0x79, A: 255})
 		expectState()
 
 		// The smoke reset uses the same palette switch as the interactive toggle.
 		Expect(d.setTheme(false)).To(Succeed())
 		expectTabs(light)
-		Expect(d.themeState.Theme()).To(BeIdenticalTo(widget.PrismLight))
+		expectClear(color.RGBA{R: 24, G: 28, B: 36, A: 255})
 		expectState()
 
 		// Switch theme in Dropdowns without rereading (now missing) CSS files.
@@ -255,7 +329,7 @@ button.primary, #radios, #list, #tree, #input, #font, #size, #theme-switch,
 		Expect(d.click("theme-switch", ui.Point{X: 10, Y: 10})).To(Succeed())
 		Expect(d.themeErr).NotTo(HaveOccurred())
 		Expect(d.tabState.Selected()).To(Equal(ui.ID("dropdowns")))
-		Expect(d.themeState.Theme()).To(BeIdenticalTo(widget.PrismDark))
+		expectClear(color.RGBA{R: 0x37, G: 0x57, B: 0x79, A: 255})
 		d.tabState.Select("gallery")
 		Expect(d.router.Focus("gallery-switch")).To(Succeed())
 		expectTabs(updated)
@@ -271,6 +345,14 @@ button.primary, #radios, #list, #tree, #input, #font, #size, #theme-switch,
 		preview := painted["Live preview"]
 		Expect(preview.FontPath).To(Equal(sdl3.GoMonoFontIdentifier))
 		Expect(preview.FontSize).To(BeNumerically("==", 24))
-		Expect(preview.Color).To(Equal(widget.PrismDark.Palette.TextColor))
+		Expect(preview.Color).To(Equal(updated))
+
+		write(dir, "dark", `:root { --ink: #124578; }`)
+		reload()
+		Expect(d.themeErr).NotTo(HaveOccurred())
+		preview = paintedText(d)["Live preview"]
+		Expect(preview.FontPath).To(Equal(sdl3.GoMonoFontIdentifier))
+		Expect(preview.FontSize).To(BeNumerically("==", 24))
+		Expect(preview.Color).To(Equal(ui.Color{R: 0x12, G: 0x45, B: 0x78, A: 255}))
 	})
 })
