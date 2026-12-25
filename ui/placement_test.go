@@ -69,12 +69,10 @@ var _ = Describe("Styled container placement", func() {
 		`), styledChild{a, compileSizing("padding: 2px; border-width: 1px; margin: 1px 4px 3px 2px;")},
 			styledChild{b, compileSizing("width: 20px; height: 8px; flex-grow: 1;")})
 		measure := func(string, string, float32) (Size, error) { return Size{Width: 42}, nil }
-		sheet, err := ParseStyleSheet(`button { padding: 9; }`)
-		Expect(err).NotTo(HaveOccurred())
 		shape := func(string, string, float32) (TextGeometry, error) {
 			return TextGeometry{EndCaret: Rect{Height: 17}}, nil
 		}
-		ctx := &LayoutContext{Measure: measure, Shape: shape, StyleSheet: sheet}
+		ctx := &LayoutContext{Measure: measure, Shape: shape}
 
 		Expect(row.Layout(ctx, bounds)).To(Equal(Size{Width: 58, Height: 28}))
 		Expect(row.Layout(ctx, Constraints{Min: Size{Width: 72, Height: 34}, Max: bounds.Max})).To(Equal(Size{Width: 72, Height: 34}))
@@ -85,10 +83,8 @@ var _ = Describe("Styled container placement", func() {
 			{Min: Size{Width: 20, Height: 8}, Max: Size{Width: 20, Height: 8}},
 			{Min: Size{Width: 34, Height: 8}, Max: Size{Width: 34, Height: 8}},
 		}))
-		Expect(a.measureContext.StyleSheet).To(BeNil())
-		Expect(a.layoutContext.StyleSheet).To(BeNil())
-		Expect(a.measureContext.MeasureText("", "", 1)).To(Equal(Size{Width: 42}))
 		for _, childContext := range []*LayoutContext{a.measureContext, a.layoutContext} {
+			Expect(childContext.MeasureText("", "", 1)).To(Equal(Size{Width: 42}))
 			Expect(childContext.ShapeText("", "", 17)).To(Equal(TextGeometry{EndCaret: Rect{Height: 17}}))
 		}
 
