@@ -21,7 +21,7 @@ var _ = ginkgo.Describe("Tabs and tree visual paint paths", func() {
 		Expect(countPaintCommands(paintCommandsForWidget(tree), ui.PaintRoundedRect)).To(Equal(3))
 	})
 
-	ginkgo.It("invalidates cached tree measurements when inline styles change", func() {
+	ginkgo.It("invalidates cached tree measurements when the file palette changes the font size", func() {
 		style := DefaultStyle()
 		style.Padding = 0
 		calls := 0
@@ -39,10 +39,17 @@ var _ = ginkgo.Describe("Tabs and tree visual paint paths", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(calls).To(Equal(firstCalls))
 
-		tree.SetInlineStyle("font-size: 30")
-		_, err = tree.Layout(context, constraints)
+		paths := newFileThemePaths("", "", `tree { font-size: 30px; }`)
+		theme, err := paths.load(tree)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(calls).To(BeNumerically(">", firstCalls))
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(firstCalls))
+
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(firstCalls + 1))
 		Expect(tree.style.FontSize).To(Equal(float32(30)))
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(firstCalls + 1))
 	})
 })
