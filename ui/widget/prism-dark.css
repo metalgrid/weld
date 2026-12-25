@@ -1,0 +1,9 @@
+button, checkbox, dropdown, font-picker, font-size-picker, input, label, list, password, radio, radio-group, tabs, tree, slider, switch, progress-bar, data-table {
+	color: #eef2ffff;
+	background-color: #17202eff;
+	selection-color: #294b7aff;
+	border-radius: 12;
+	gradient: linear-gradient(to right, #2b3952ff, #17202eff);
+	shadow: 0 4 6 1 #00000048;
+	shadow-color: #00000048;
+}

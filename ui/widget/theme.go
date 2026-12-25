@@ -1,6 +1,7 @@
 package widget
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"strings"
@@ -8,7 +9,7 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// Palette contains the colors used to build a Prism-inspired theme.
+// Palette describes the colors of a Prism-inspired theme.
 type Palette struct {
 	TextColor       ui.Color
 	BackgroundColor ui.Color
@@ -142,14 +143,20 @@ func PrismDarkPalette() Palette {
 	}
 }
 
+//go:embed prism-light.css
+var prismLightCSS string
+
+//go:embed prism-dark.css
+var prismDarkCSS string
+
 // PrismLightTheme returns a light Prism-inspired theme.
 func PrismLightTheme() *Theme {
-	return mustPrismTheme("prism-light", PrismLightPalette(), "to bottom")
+	return mustPrismTheme("prism-light", PrismLightPalette(), prismLightCSS)
 }
 
 // PrismDarkTheme returns a dark Prism-inspired theme.
 func PrismDarkTheme() *Theme {
-	return mustPrismTheme("prism-dark", PrismDarkPalette(), "to right")
+	return mustPrismTheme("prism-dark", PrismDarkPalette(), prismDarkCSS)
 }
 
 // PrismLight and PrismDark are convenient shared built-in themes. Use the
@@ -159,28 +166,7 @@ var (
 	PrismDark  = PrismDarkTheme()
 )
 
-const prismThemeSelectors = "button, checkbox, dropdown, font-picker, font-size-picker, input, label, list, password, radio, radio-group, tabs, tree, slider, switch, progress-bar, data-table"
-
-func mustPrismTheme(name string, palette Palette, direction string) *Theme {
-	source := fmt.Sprintf(`%s {
-	color: %s;
-	background-color: %s;
-	selection-color: %s;
-	border-radius: 12;
-	gradient: linear-gradient(%s, %s, %s);
-	shadow: 0 4 6 1 %s;
-	shadow-color: %s;
-}`,
-		prismThemeSelectors,
-		formatStyleColor(palette.TextColor),
-		formatStyleColor(palette.BackgroundColor),
-		formatStyleColor(palette.SelectionColor),
-		direction,
-		formatStyleColor(palette.GradientFrom),
-		formatStyleColor(palette.GradientTo),
-		formatStyleColor(palette.ShadowColor),
-		formatStyleColor(palette.ShadowColor),
-	)
+func mustPrismTheme(name string, palette Palette, source string) *Theme {
 	theme, err := NewThemeWithPalette(name, palette, source)
 	if err != nil {
 		panic(fmt.Sprintf("widget: invalid built-in theme %q: %v", name, err))
