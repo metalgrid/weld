@@ -168,11 +168,25 @@ func (r Rect) union(other Rect) Rect {
 	return Rect{X: left, Y: top, Width: right - left, Height: bottom - top}
 }
 
+// TextInputArea describes an editor's visible field and horizontal caret
+// position without any text. Cursor is an X coordinate in the same space as
+// Bounds.X, not an offset from it.
+type TextInputArea struct {
+	Owner  ID
+	Bounds Rect
+	Cursor float32
+}
+
+type textInputAreaCollector struct {
+	areas map[ID]TextInputArea
+}
+
 // PaintContext collects paint operations for one frame.
 type PaintContext struct {
-	origin   Point
-	commands []PaintCommand
-	clip     *Rect
+	origin    Point
+	commands  []PaintCommand
+	clip      *Rect
+	textInput *textInputAreaCollector
 }
 
 // NewPaintContext creates a paint context at an origin.
@@ -185,10 +199,64 @@ func (c *PaintContext) Child(origin Point) *PaintContext {
 	return &PaintContext{origin: Point{
 		X: c.origin.X + origin.X,
 		Y: c.origin.Y + origin.Y,
-	}, clip: c.clip}
+	}, clip: c.clip, textInput: c.textInputCollector()}
 }
 
-// SetClip sets an absolute clip rectangle for subsequent commands.
+func (c *PaintContext) textInputCollector() *textInputAreaCollector {
+	if c.textInput == nil {
+		c.textInput = new(textInputAreaCollector)
+	}
+	return c.textInput
+}
+
+// ReportTextInputArea records field bounds and caret X relative to this
+// context's origin. Report from the same padded child context used to paint
+// the editor. The origin is applied once, the bounds are intersected with the
+// effective clip, and the caret is clamped to the visible horizontal span.
+// A fully clipped or invalid report removes any prior report for that owner
+// this frame. Reports with no owner are ignored.
+func (c *PaintContext) ReportTextInputArea(area TextInputArea) {
+	if area.Owner == "" {
+		return
+	}
+	collector := c.textInputCollector()
+	bounds := area.Bounds
+	bounds.X += c.origin.X
+	bounds.Y += c.origin.Y
+	cursor := area.Cursor + c.origin.X
+	for _, v := range [...]float32{bounds.X, bounds.Y, bounds.X + bounds.Width, bounds.Y + bounds.Height, cursor} {
+		if !(v >= -math.MaxFloat32 && v <= math.MaxFloat32) {
+			delete(collector.areas, area.Owner)
+			return
+		}
+	}
+	if c.clip != nil {
+		bounds = c.intersect(bounds, *c.clip)
+	}
+	if !(bounds.Width > 0 && bounds.Height > 0) {
+		delete(collector.areas, area.Owner)
+		return
+	}
+	if collector.areas == nil {
+		collector.areas = make(map[ID]TextInputArea)
+	}
+	collector.areas[area.Owner] = TextInputArea{
+		Owner: area.Owner, Bounds: bounds, Cursor: min(max(cursor, bounds.X), bounds.X+bounds.Width),
+	}
+}
+
+// TextInputArea returns the owner's report in logical window coordinates.
+// All contexts derived via Child share the same collection. Create a fresh
+// root via NewPaintContext for each frame; nothing carries over to the next.
+func (c *PaintContext) TextInputArea(owner ID) (TextInputArea, bool) {
+	if c.textInput == nil {
+		return TextInputArea{}, false
+	}
+	area, ok := c.textInput.areas[owner]
+	return area, ok
+}
+
+// SetClip sets a local clip rectangle for subsequent commands and reports.
 func (c *PaintContext) SetClip(rect Rect) {
 	rect.X += c.origin.X
 	rect.Y += c.origin.Y
