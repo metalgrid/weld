@@ -351,6 +351,18 @@ func (c *PaintContext) constrainClip(clip *Rect) *Rect {
 func (c *PaintContext) Add(command PaintCommand) {
 	command.Rect.X += c.origin.X
 	command.Rect.Y += c.origin.Y
+	c.addAbsolute(command)
+}
+
+// AddPixelAligned is like Add but rounds the translated rectangle origin to
+// whole logical window pixels. The rectangle size and clip are not rounded.
+func (c *PaintContext) AddPixelAligned(command PaintCommand) {
+	command.Rect.X = float32(math.Round(float64(command.Rect.X + c.origin.X)))
+	command.Rect.Y = float32(math.Round(float64(command.Rect.Y + c.origin.Y)))
+	c.addAbsolute(command)
+}
+
+func (c *PaintContext) addAbsolute(command PaintCommand) {
 	command.Clip = c.constrainClip(command.Clip)
 	command.Clip = command.RenderClip()
 	c.commands = append(c.commands, command)

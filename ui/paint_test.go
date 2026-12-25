@@ -21,6 +21,18 @@ var _ = Describe("PaintContext", func() {
 		Expect(commands[0].Clip).NotTo(BeNil())
 		Expect(*commands[0].Clip).To(Equal(Rect{X: 11, Y: 22, Width: 30, Height: 40}))
 	})
+
+	It("rounds only the command origin after applying all parent offsets", func() {
+		context := NewPaintContext(Point{X: 0.25, Y: -2.25})
+		context.SetClip(Rect{Width: 9.5, Height: 7.5})
+		child := context.Child(Point{X: 0.5, Y: 0.5})
+		child.AddPixelAligned(PaintCommand{Type: PaintText, Rect: Rect{X: 0.5, Y: 0.25, Width: 3.75, Height: 2.5}})
+		Expect(child.Commands()).To(Equal([]PaintCommand{{
+			Type: PaintText,
+			Rect: Rect{X: 1, Y: -2, Width: 3.75, Height: 2.5},
+			Clip: new(Rect{X: 0.25, Y: -2.25, Width: 9.5, Height: 7.5}),
+		}}))
+	})
 })
 
 var _ = Describe("Paint command payloads", func() {
