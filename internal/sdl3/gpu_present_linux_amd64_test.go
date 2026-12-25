@@ -234,10 +234,12 @@ var _ = Describe("responsive GPU target", func() {
 				return true
 			},
 		}}
-		_, err := p.presentResponsive([]ui.PaintCommand{{Type: ui.PaintText, FontSize: 0}}, false)
+		_, err := p.presentResponsive(ui.Color{A: 128}, nil, true)
+		Expect(err).To(MatchError(ContainSubstring("clear color must be opaque")))
+		_, err = p.presentResponsive(ui.Color{A: 255}, []ui.PaintCommand{{Type: ui.PaintText, FontSize: 0}}, false)
 		Expect(err).To(MatchError(ContainSubstring("font size")))
 		Expect(calls).To(BeEmpty())
-		_, err = p.presentResponsive(nil, true)
+		_, err = p.presentResponsive(ui.Color{A: 255}, nil, true)
 		Expect(err).To(MatchError(ContainSubstring("injected allocation failure")))
 		Expect(p.paint.frame).To(BeIdenticalTo(old))
 		Expect(old.target).To(BeIdenticalTo(oldTexture))
@@ -285,7 +287,7 @@ var _ = Describe("responsive GPU target", func() {
 					return mode != "drawable failure"
 				},
 			}}
-			got, err := p.presentResponsive(nil, true)
+			got, err := p.presentResponsive(ui.Color{A: 255}, nil, true)
 			Expect(got).To(Equal(gpuPresentation{}))
 			if diagnostic == "" {
 				Expect(err).NotTo(HaveOccurred())
@@ -446,14 +448,17 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 			RoundedRect: ui.RoundedRect{Radius: 44.875}, Color: ui.Color{R: 225, G: 87, B: 146, A: 255}},
 	}
 	pipeline, atlas := p.paint.rect, p.paint.atlas
-	plain, err := presentAtWindowSize(p, commands, false, gpuPresentation{}, p.presentResponsive)
+	present := func(commands []ui.PaintCommand, capture bool) (gpuPresentation, error) {
+		return p.presentResponsive(ui.Color{A: 255}, commands, capture)
+	}
+	plain, err := presentAtWindowSize(p, commands, false, gpuPresentation{}, present)
 	if err != nil {
 		return err
 	}
 	if plain.source != nil || p.paint.frame.transfer != nil {
 		return errors.New("sdl3 gpu: responsive presentation allocated an unrequested readback")
 	}
-	r.nativeInitial, err = presentAtWindowSize(p, commands, true, gpuPresentation{}, p.presentResponsive)
+	r.nativeInitial, err = presentAtWindowSize(p, commands, true, gpuPresentation{}, present)
 	if err != nil {
 		return err
 	}
@@ -467,7 +472,7 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 		return gpuFailure("resize and sync responsive window", sdl.GetError())
 	}
 	commands[0].Color = ui.Color{R: 224, G: 96, B: 64, A: 255}
-	r.nativeResized, err = presentAtWindowSize(p, commands, true, r.nativeInitial, p.presentResponsive)
+	r.nativeResized, err = presentAtWindowSize(p, commands, true, r.nativeInitial, present)
 	if err != nil {
 		return err
 	}
@@ -488,7 +493,7 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 	if err := r.checkNativeSource(p, r.nativeResized, commands, 1); err != nil {
 		return fmt.Errorf("after stale responsive frame: %w", err)
 	}
-	retry, err := presentAtWindowSize(p, commands, true, gpuPresentation{}, p.presentResponsive)
+	retry, err := presentAtWindowSize(p, commands, true, gpuPresentation{}, present)
 	if err != nil {
 		return err
 	}
@@ -515,7 +520,7 @@ func checkNativeResizeFallback(p *gpuPresenter, native gpuPresentation) error {
 		info = *params
 		blit(cmd, params)
 	}
-	got, err := p.presentResponsive(nil, true)
+	got, err := p.presentResponsive(ui.Color{A: 255}, nil, true)
 	if err != nil {
 		return err
 	}
