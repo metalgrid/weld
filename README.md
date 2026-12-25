@@ -158,9 +158,9 @@ SDL_VIDEODRIVER=dummy go run ./cmd/demo -screenshot=/tmp/weld-demo.png
 ```
 
 In the SDL renderer, fully transparent rectangle fills leave what's underneath
-visible, and translucent fills blend with it instead of replacing it. As a
-result, Prism's light and dark screenshots no longer show an opaque black strip
-where transparent fills covered the background. Opaque fills are unchanged.
+visible, and translucent fills blend with it instead of replacing it. Opaque
+fills are unchanged. In a historical Prism screenshot comparison, this fix
+removed an opaque black strip where transparent fills had covered the background.
 
 The demo has six tabs:
 
@@ -184,8 +184,8 @@ SDL_VIDEODRIVER=dummy go run ./cmd/demo --smoke-test
 ## Packages
 
 - `weld` owns the public one-window runtime and callback lifecycle.
-- `ui` defines elements, geometry, spacing, grid layout, scroll state, paint commands, input routing, interaction state, and bounded stylesheets.
-- `ui/widget` provides buttons, collections, tabs, input boxes, password boxes, typography controls, dropdowns, sliders, switches, progress bars, data tables, reference chrome, and a bounded style resolver.
+- `ui` defines elements, selector metadata, geometry, spacing, grid layout, scroll state, paint commands, and input routing.
+- `ui/widget` provides reusable controls, typed styles, and bounded CSS file themes.
 - `internal/icons` embeds the icon font, license, and named glyph catalog.
 - `internal/sdl3` isolates SDL3 window, event, renderer, image, and font calls.
 
@@ -197,45 +197,61 @@ font, not a separate font. The font provides toolbar and window-control glyphs. 
 [license and attribution](internal/icons/LICENSE.txt) are retained.
 Slider, Switch, ProgressBar, and DataTable controls are included in the widget set.
 
-## Bounded CSS
+## Style widgets
 
-Pass a parsed stylesheet through `ui.LayoutContext.StyleSheet`.
-The resolver supports ID, class, type, and interaction-state selectors.
-It supports only the existing `widget.Style` properties.
-Full browser CSS is not supported.
+Use `widget.LoadFileTheme` for external CSS, or pass typed `widget.Style`
+defaults to widget constructors if you do not need CSS. For upgrades from
+legacy stylesheets or built-in Prism helpers, see the
+[styling migration guide](docs/styling-migration.md).
+
+### File themes
+
+`widget.LoadFileTheme(base, light, dark, elements...)` takes three trusted local
+CSS file paths and the widget instances to attach. Each palette combines the
+base with its own light or dark file. Import `github.com/metalgrid/weld/ui/widget`,
+call this helper from your build callback, and include the button in the
+returned tree:
 
 ```go
-sheet, err := ui.ParseStyleSheet(`button { padding: 10; }`)
-if err != nil {
-	// Handle the error.
+func loadSaveButton() (*widget.Button, *widget.FileTheme, error) {
+	save := widget.NewButton("save", "Save", widget.DefaultStyle(), nil)
+	save.SetStyleClasses("primary")
+	theme, err := widget.LoadFileTheme("base.css", "light.css", "dark.css", save)
+	if err != nil {
+		return nil, nil, err
+	}
+	return save, theme, nil
 }
-context := &ui.LayoutContext{StyleSheet: sheet}
 ```
 
-In Weld's typed CSS compiler, `indicator-size` follows the same length rules as
-`gap`: a single finite, nonnegative number, either unitless (pixels) or with a
-`px` suffix. The compiler validates the value after resolving `var()`.
-The canonical length slot is `indicator-size`; an explicit zero is distinct
-from an absent declaration. Changing, adding, or removing the compiled value
-invalidates measurement, paint, and semantic bounds.
+For example, `base.css` can contain:
 
-## File themes for widgets
+```css
+button#save.primary { padding: 10px; background-color: var(--surface); }
+```
 
-Call `widget.LoadFileTheme(base, light, dark, elements...)` with three trusted
-local CSS file paths and the widget instances to attach. It starts in light
-mode. Call `theme.SetDark(true)` to switch to the already compiled dark palette,
-or `theme.Reload()` to reread all three files and keep the active mode. A failed
-load leaves previous attachments intact; a failed reload keeps both palettes,
-even if only the inactive one is invalid. Call these methods on the UI thread
-between frames and run ordinary `Layout` again after a successful change.
+Define `:root { --surface: #def; }` in `light.css` and
+`:root { --surface: #345; }` in `dark.css`. Keep `theme` for palette switches
+and reloads. Ordinary `Layout` picks up the attached style; no stylesheet goes
+in `ui.LayoutContext`.
 
-Registration snapshots widget IDs (which must be nonempty and unique), classes,
-and style defaults. It does not discover children or track subsequent class or
-fallback changes (including `Label.SetFont`). A new load replaces attachments
-only on the widgets it lists; there is no detach operation. A file theme can
-attach up to 4,096 widgets. Widgets matched by the same selectors can share
-compiled CSS, but each widget's own defaults still apply and are validated for
-both palettes.
+A load starts in light mode. Call `theme.SetDark(true)` to select the compiled
+dark palette, or `theme.Reload()` to reread all three files without changing the
+active mode. The strict compiler rejects unknown properties and unsupported
+selector syntax or values; this is not browser CSS. A failed load leaves prior
+attachments intact, and a failed reload keeps both palettes, even if only the
+inactive one is invalid. Load, switch, and reload on the UI thread between
+frames, and run ordinary `Layout` again after a successful change.
+
+Widget IDs, types, and classes remain selector metadata (`ui.StyleMetadata` and
+`ui.StyleMetadataProvider` expose type and classes). Set classes with
+`SetStyleClasses` before loading. Registration requires nonempty, unique IDs and
+snapshots selector metadata and typed defaults. It does not discover children or
+track subsequent class or default changes (including `Label.SetFont`). A new
+load replaces attachments only on the widgets it lists; there is no detach
+operation. A file theme can attach up to 4,096 widgets. Widgets matched by the
+same selectors can share compiled CSS, but each widget's own defaults still
+apply and are validated for both palettes.
 
 The 4,096-widget limit is a ceiling, not a guarantee. CSS that distinguishes
 many IDs, states, or named parts can exhaust the 1,023 compiled entries
@@ -273,12 +289,17 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
 selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no selectors for individual rows, cells, tabs, or
-options, child or descendant selectors, or automatic reflow. Custom properties can be defined at `:root` and
-used with `var()`. Fields the compiler accepts but the widget does not consume
-have no effect. For widgets that paint these effects, CSS supports
-[gradients and shadows](docs/css-effects.md) on the host. CSS does not set font
-paths or images; those still come from constructor styles. Layout can still
-fail, for example if text measurement makes a Switch track too tall.
+options, child or descendant selectors, or automatic reflow. Define custom
+properties at `:root` and use them with `var()`. Compiler acceptance does not
+imply a widget uses the property: for example, width, border, and flex slots do
+not provide sizing, borders, or flex layout to generic widgets. For widgets that
+paint these effects, CSS supports [gradients and shadows](docs/css-effects.md)
+on the host. Set font paths and nine-slice images through typed styles, not CSS.
+Layout can still fail, for example if text measurement makes a Switch track
+too tall.
+
+`indicator-size` takes a finite, nonnegative number (unitless pixels or `px`),
+like `gap`. An explicit zero differs from an absent declaration.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
@@ -316,39 +337,36 @@ rectangle, and its range stays inside the padding. These colors follow the
 same layout and state rules as the other parts and don't change slider input
 or the widths painted at the minimum and maximum values.
 
-Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
-ordinary layout. A Dropdown's owned search field uses the dropdown's resolved
-style without its margin. The field is not registered separately with the file
-theme and does not match `input` selectors; router registration is unchanged.
-A RadioGroup's owned options use the group's resolved style without its margin.
-They are not separate selector targets and do not match `radio` or `:checked`;
-the selected option still uses the group's `selection-color` for its mark.
-Tabs lays out its selected panel normally: it can use its own legacy
-style declarations or have a file theme attached explicitly.
-`LayoutResolved`, where available, bypasses the file theme for that call.
-Use `theme.HostStyle(element)` on the UI thread to read an attached widget's
-current compiled host style without layout. It returns an owned snapshot, so
-you can read a CSS color or override its font before calling `LayoutResolved`.
-It uses live selector state and excludes named parts such as the Switch thumb.
-Other containers and custom elements are not attachable. For runnable
-examples using only public packages:
+A Dropdown's owned search field and a RadioGroup's owned options use their
+host's resolved style without its margin. They are not separate selector
+targets, so the search field does not match `input` and the options do not
+match `radio` or `:checked`. The selected radio option still uses the group's
+`selection-color` for its mark. Tabs lays out its selected panel normally;
+widgets in it use their typed defaults unless attached explicitly. Containers
+and custom elements cannot be attached to a file theme just by exposing
+selector metadata.
+
+### Typed defaults and explicit layout
+
+Start with `widget.DefaultStyle()`, modify the fields you need, and pass the
+style to the constructor. An unattached widget uses its typed defaults in
+ordinary layout. The default font is embedded Go Regular; use `Style.FontPath`
+for a custom TrueType font and `Style.Background` for a nine-slice image on
+widgets that paint one.
+
+When you own the layout call, `LayoutResolved(context, constraints, style)`
+takes a complete `widget.Style` and bypasses the attachment for that call. It
+does not change constructor defaults or detach the theme; the next ordinary
+`Layout` uses the normal style source again. On the UI thread,
+`theme.HostStyle(element)` returns an owned snapshot for the active palette and
+live selector state, without measuring text or including named parts. For
+example, use it to read a CSS color or adjust a font before `LayoutResolved`.
+
+Runnable examples using only public packages:
 
 ```sh
 go test ./ui/widget -run '^Example(LoadFileTheme|FileTheme_HostStyle)$' -v
 ```
-
-## Prism themes
-
-Use `widget.PrismLight` or `widget.PrismDark` with `widget.ThemeState`.
-Call `ThemeState.SetTheme` to replace the active theme at runtime.
-Call `ThemeState.LayoutContext` for each layout so reused elements receive the new stylesheet.
-
-The themes support rounded corners, two-stop linear gradients, and outward soft shadows.
-Full browser CSS and other renderer effects are not supported.
-
-The default font is embedded Go Regular.
-Set `widget.Style.FontPath` to use a custom TrueType font.
-Set `widget.Style.Background` to use a nine-slice background image.
 
 ## Verify
 
