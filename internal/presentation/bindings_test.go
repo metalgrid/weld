@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"unsafe"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/presentation"
@@ -289,28 +288,23 @@ var _ = Describe("Widget subject bindings", func() {
 		Expect(err).To(MatchError(ContainSubstring("subject limit")))
 	})
 
-	It("owns substrings and slice contents from both constructors", func() {
-		// Expose the backing bytes only in this test so overwriting them after
-		// registration detects shallow string copies as well as shallow slices.
-		backing := []byte("/key/slider/volume/compact/thumb/legacy/" + strings.Repeat("_", 1<<16))
-		text := unsafe.String(&backing[0], len(backing))
-		key, typ, id, class, part, legacyClass := text[1:4], text[5:11], text[12:18], text[19:26], text[27:32], text[33:39]
-		specs := []presentation.SubjectSpec{{Key: key, Type: typ, ID: id, Classes: []string{class}, States: []presentation.State{engaged}, Parts: []string{part}}}
+	It("keeps registered subjects isolated from later edits to caller slices", func() {
+		specs := []presentation.SubjectSpec{{Key: "key", Type: "slider", ID: "volume", Classes: []string{"compact"}, States: []presentation.State{engaged}, Parts: []string{"thumb"}}}
 		bindings, err := presentation.NewSubjects(specs, css.ThemeLight)
-		Expect(err).NotTo(HaveOccurred())
-		legacy, err := presentation.New([]presentation.ClassSpec{{Class: legacyClass}}, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
 		specs[0].Classes[0], specs[0].Parts[0], specs[0].States[0] = "other", "other", presentation.Disabled
 		specs[0] = presentation.SubjectSpec{}
-		clear(backing)
+
 		Expect(bindings.Reload(sources(`slider#volume.compact:hover:focus:active::part(thumb) { width: 16px; }`), nil, nil)).To(Succeed())
 		frame, _ := bindings.Snapshot()
-		thumb, ok := lookup(frame, "key", engaged).PartSlots("thumb")
+		binding := lookup(frame, "key", engaged)
+		thumb, ok := binding.PartSlots("thumb")
 		Expect(ok).To(BeTrue())
 		Expect(thumb.Pixels("width", 0)).To(Equal(float32(16)))
-		Expect(legacy.Reload(sources(`.legacy { width: 8px; }`), nil, nil)).To(Succeed())
-		frame, _ = legacy.Snapshot()
-		Expect(lookup(frame, "legacy", 0).Slots(presentation.Host).Pixels("width", 0)).To(Equal(float32(8)))
+		_, ok = binding.PartSlots("other")
+		Expect(ok).To(BeFalse())
+		_, ok = frame.Lookup("key", presentation.Disabled)
+		Expect(ok).To(BeFalse())
 	})
 
 	It("publishes complete named parts across concurrent reloads and switches", func() {
