@@ -409,6 +409,8 @@ func (d *demo) route(event ui.Event) error {
 	if missedClick || leftTextPanel {
 		d.router.Blur()
 	}
+	// The router must receive native focus-loss cancellation before sync
+	// stops the SDL text session. Logical keyboard focus stays in place.
 	return d.syncTextInput()
 }
 
