@@ -94,7 +94,8 @@ func (g *RadioGroup) layout(context *ui.LayoutContext, constraints ui.Constraint
 	contentConstraints := g.style.contentConstraints(constraints)
 	g.rowRects = make([]ui.Rect, len(g.radios))
 	var childStyle *Style
-	if resolved != nil {
+	if resolved != nil || g.hostBinding != nil {
+		// Use the group's style for its owned options without applying its margin twice.
 		style := g.style
 		style.Margin = ui.Edges{}
 		childStyle = &style

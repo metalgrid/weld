@@ -43,9 +43,10 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
 // Switch, Slider, ProgressBar, List, Tree, DataTable, Tabs, Dropdown, FontPicker,
-// and FontSizePicker. Use ordinary Layout; attached elements ignore LayoutContext.StyleSheet and inline
-// declarations. A Dropdown's owned search field uses the dropdown's resolved
-// style without its margin, and is not a separate selector target.
+// FontSizePicker, and RadioGroup. Use ordinary Layout; attached elements ignore
+// LayoutContext.StyleSheet and inline declarations. A Dropdown's owned search
+// field and a RadioGroup's owned radio options use their host's resolved style
+// without its margin. They are not separate selector targets.
 func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
 	const maxElements = (css.MaxSubjects - 1) / fileThemeInteractionCount // One subject is reserved for :root.
 	if len(elements) == 0 || len(elements) > maxElements {
@@ -127,7 +128,7 @@ func fileThemeRegistration(element ui.Element) (*styleMetadata, []presentation.S
 	case *Checkbox, *Radio:
 		states = fileThemeStates[:]
 	case *Button, *Label, *InputBox, *PasswordBox, *Slider, *ProgressBar, *List, *Tree, *DataTable, *Tabs, *Dropdown,
-		*FontPicker, *FontSizePicker:
+		*FontPicker, *FontSizePicker, *RadioGroup:
 	default:
 		return nil, nil, nil, fmt.Errorf("unsupported element type %T", element)
 	}
