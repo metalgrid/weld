@@ -91,7 +91,7 @@ var _ = Describe("Compile property", func() {
 		for _, name := range []string{
 			"padding-top", "padding-right", "padding-bottom", "padding-left",
 			"margin-top", "margin-right", "margin-bottom", "margin-left",
-			"gap", "font-size", "border-width", "border-radius",
+			"gap", "indicator-size", "font-size", "border-width", "border-radius",
 		} {
 			got, err := compileProperty(name, propertyTestTokens("1.25px"))
 			Expect(err).NotTo(HaveOccurred(), name)
@@ -178,6 +178,15 @@ var _ = Describe("Compile property", func() {
 		Entry("Go hex float", "gap", "0x1p2px", "0x1p2px", "invalid value"),
 		Entry("Go digit separator", "gap", "1_2px", "1_2px", "invalid value"),
 		Entry("auto outside axis sizing", "padding", "auto", "auto", "invalid value"),
+		Entry("automatic indicator size", "indicator-size", "auto", "auto", "invalid value"),
+		Entry("negative indicator size", "indicator-size", "-1", "-1", "invalid value"),
+		Entry("negative indicator size underflow", "indicator-size", "-1e-100px", "-1e-100px", "invalid value"),
+		Entry("indicator size overflow", "indicator-size", "1e40px", "1e40px", "invalid value"),
+		Entry("non-finite indicator size", "indicator-size", "NaN", "NaN", "invalid value"),
+		Entry("percentage indicator size", "indicator-size", "30%", "30%", "invalid value"),
+		Entry("relative indicator size", "indicator-size", "2em", "2em", "invalid value"),
+		Entry("calculated indicator size", "indicator-size", "calc(2px)", "calc(", "invalid value"),
+		Entry("multiple indicator sizes", "indicator-size", "2px 3px", "3px", "too many values"),
 		Entry("unexpanded variable", "width", "var(--size)", "var(", "invalid value"),
 		Entry("sized flex factor", "flex-grow", "1px", "1px", "invalid value"),
 		Entry("negative flex factor", "flex-shrink", "-0.1", "-0.1", "invalid value"),
