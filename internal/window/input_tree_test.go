@@ -292,6 +292,41 @@ var _ = Describe("Automatic retained input", func() {
 		Expect(p.intent).To(BeZero())
 	})
 
+	DescribeTable("forwards cancellation but blocks ordinary owned-part dispatch during shutdown", func(ownedID ui.ID) {
+		root := &inputParent{testElement: &testElement{id: "root"}}
+		owned := &inputParent{testElement: &testElement{id: ownedID}}
+		var received []ui.EventType
+		owned.event = func(_ *ui.EventContext, event ui.Event) bool {
+			received = append(received, event.Type)
+			return true
+		}
+		root.event = func(ctx *ui.EventContext, event ui.Event) bool {
+			if event.Type == ui.EventPointerCancel {
+				for _, kind := range []ui.EventType{ui.EventPointerCancel, ui.EventPointerMove, ui.EventKeyDown} {
+					ctx.HandleEvent(owned, ui.Event{Type: kind, Target: owned.ID()})
+				}
+			}
+			return true
+		}
+		w, err := newWindow(p, root)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(w.route(ui.Event{Type: ui.EventPointerDown})).To(Succeed())
+		Expect(w.route(ui.Event{Type: ui.EventPointerCancel})).To(Succeed())
+		Expect(received).To(Equal([]ui.EventType{ui.EventPointerCancel, ui.EventPointerMove, ui.EventKeyDown}))
+		Expect(owned.state.Hover).To(BeTrue(), "normal cancellation must not shut down ordinary dispatch")
+
+		received = nil
+		Expect(w.route(ui.Event{Type: ui.EventPointerDown})).To(Succeed())
+		p.quit()
+		Expect(w.run()).To(Succeed())
+		Expect(received).To(Equal([]ui.EventType{ui.EventPointerCancel}))
+		Expect(owned.state.Hover).To(BeFalse())
+	},
+		Entry("with an unregistered ID", ui.ID("part")),
+		Entry("with a registered ID but different identity", ui.ID("root")),
+	)
+
 	It("routes radio options through their group without claiming their IDs", func() {
 		state := widget.NewRadioGroupState()
 		group := widget.NewRadioGroup("group", []widget.RadioOption{{ID: "option", Label: "Option"}}, state, style, nil)

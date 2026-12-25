@@ -44,7 +44,6 @@ type window struct {
 	filter   func(ui.ID) bool
 
 	ran         bool
-	stopping    bool
 	dirty       bool
 	layoutDirty bool
 	viewport    ui.Size
@@ -130,10 +129,8 @@ func (w *window) run() (err error) {
 	w.ran = true
 	defer func() {
 		w.mailbox.Stop()
-		// Final cancellation is for cleanup, not for starting new input.
-		w.stopping = true
-		w.cancelPointer()
-		w.router.Blur()
+		w.pointerDown = false
+		w.router.Stop()
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
 
@@ -282,7 +279,7 @@ func (w *window) reconcileInput() error {
 
 func (w *window) targetEligible(id ui.ID) bool {
 	index, exists := w.input.ids[id]
-	return !exists || (!w.stopping && w.input.nodes[index].eligible && (w.eligible == nil || w.eligible(id)))
+	return !exists || (w.input.nodes[index].eligible && (w.eligible == nil || w.eligible(id)))
 }
 
 func (w *window) frameSize() (ui.Size, error) {
