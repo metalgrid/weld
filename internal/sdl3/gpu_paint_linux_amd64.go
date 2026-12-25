@@ -97,8 +97,13 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 	if err != nil {
 		return nil, err
 	}
+	return r.renderDraws(draws)
+}
+
+// renderDraws reads back a preflighted batch, including draws prepared at scale.
+func (r *gpuPaintRenderer) renderDraws(draws []gpuPaintDraw) (*image.RGBA, error) {
 	var pixels *image.RGBA
-	err = r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
+	err := r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
 		var renderErr error
 		pixels, renderErr = r.frame.render(func(cmd *sdl.GPUCommandBuffer) error {
 			if err := record(cmd); err != nil {

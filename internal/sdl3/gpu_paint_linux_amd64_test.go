@@ -125,6 +125,7 @@ type gpuPaintTestResult struct {
 	gpuDeviceInfo
 	frames, width, height, maxDelta, orderPixels int
 	fontFrames, fontMeasurements                 int
+	effectFrames, effectMaxDelta                 int
 	repeatedRuns                                 int
 	workload                                     []gpuWorkloadEvidence
 }
@@ -143,6 +144,8 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	t.Logf("%d %dx%d frames, %d pixels matched (max delta %d); %d overlap pixels prove rect–text–rect order",
 		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
 	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
+	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1× and unequal axes",
+		r.effectFrames, r.effectFrames*r.width*r.height, r.effectMaxDelta)
 	t.Logf("%d visible repeated-font runs with interleaved rectangles; over-budget fonts and vertices rejected", r.repeatedRuns)
 	for _, frame := range r.workload {
 		t.Logf("1920×1080 1× offset %d (%s): %d ink, %d clipped ink pixels, max delta %d; %d text draw, %d vertex upload (%d vertices)",
@@ -262,6 +265,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	}
 	r.repeatedRuns = (len(many) - 1) / 2
 	if err := r.checkFontSizes(renderer); err != nil {
+		return err
+	}
+	if err := r.checkEffects(renderer); err != nil {
 		return err
 	}
 	if err := r.checkPaintVertexLimit(abi, device); err != nil {
