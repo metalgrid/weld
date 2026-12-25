@@ -103,6 +103,55 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		ginkgo.Entry("while open", true),
 	)
 
+	ginkgo.DescribeTable("clips truncated menu row text without clipping shadows", func(fileTheme bool) {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		style := DefaultStyle()
+		style.Margin = ui.Edges{Left: 3, Top: 5}
+		style.Shadow = &ui.Shadow{Spread: 2}
+		dropdown := NewDropdown("clipped", []string{"Alpha"}, state, style, nil)
+		layout := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 75, Height: 16}, nil
+		}}
+		if fileTheme {
+			paths := newFileThemePaths(`dropdown { padding: 4px; gap: 0px; }`, "", "")
+			Expect(paths.load(dropdown)).Error().NotTo(HaveOccurred())
+		} else {
+			sheet, err := ui.ParseStyleSheet(`dropdown { padding: 4; item-gap: 0; }`)
+			Expect(err).NotTo(HaveOccurred())
+			layout.StyleSheet = sheet
+		}
+		bounds := ui.Size{Width: 100, Height: 45}
+		Expect(dropdown.Layout(layout, ui.Constraints{Max: bounds})).To(Equal(bounds))
+
+		// Use a translated child and a clip that cuts across the row in both axes.
+		root := ui.NewPaintContext(ui.Point{X: 20, Y: 30})
+		root.SetClip(ui.Rect{X: 18, Y: 43, Width: 45, Height: 4})
+		clipped := root.Child(ui.Point{X: 7, Y: 9})
+		unclipped := ui.NewPaintContext(ui.Point{X: 27, Y: 39})
+		row := ui.Rect{X: 36, Y: 74, Width: 85, Height: 4}
+		text := ui.Rect{X: 40, Y: 68, Width: 75, Height: 16}
+		background := ui.Rect{X: 32, Y: 46, Width: 93, Height: 36}
+		for _, tc := range []struct {
+			paint      *ui.PaintContext
+			textClip   ui.Rect
+			shadowClip ui.Rect
+		}{
+			{unclipped, row, background},
+			{clipped, ui.Rect{X: 38, Y: 74, Width: 45, Height: 3}, style.Shadow.Bounds(row)},
+		} {
+			dropdown.Paint(tc.paint)
+			Expect(tc.paint.Commands()).To(ContainElements(
+				And(HaveField("Type", ui.PaintShadow), HaveField("Rect", background), HaveField("Clip", Equal(new(style.Shadow.Bounds(background))))),
+				And(HaveField("Type", ui.PaintShadow), HaveField("Rect", row), HaveField("Clip", Equal(new(tc.shadowClip)))),
+				And(HaveField("Type", ui.PaintText), HaveField("Text", "Alpha"), HaveField("Rect", text), HaveField("Clip", Equal(new(tc.textClip)))),
+			))
+		}
+	},
+		ginkgo.Entry("with legacy styling", false),
+		ginkgo.Entry("with an attached file theme", true),
+	)
+
 	ginkgo.It("handles empty options without selecting or panicking", func() {
 		for _, searchable := range []bool{false, true} {
 			state := NewDropdownState()

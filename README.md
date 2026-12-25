@@ -107,7 +107,7 @@ even if only the inactive one is invalid. Call these methods on the UI thread
 between frames and run ordinary `Layout` again after a successful change.
 
 Registration snapshots widget IDs (which must be nonempty and unique), classes,
-and style defaults. It does not follow children or track subsequent class or
+and style defaults. It does not discover children or track subsequent class or
 fallback changes (including `Label.SetFont`). A new load replaces attachments
 only on the widgets it lists; there is no detach operation. The registry has a
 shared budget of 1,023 host/state/part entries,
@@ -126,7 +126,8 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`; only `background-color` on `::part(track)` and `::part(thumb)` changes their fills. |
 | Slider (`slider`), ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
-| List (`list`), Tree (`tree`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius` |
+| List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
+| Dropdown (`dropdown`) | `color`, `font-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 
 Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
 selectors. Checkbox, Radio, and Switch also support `:checked` in combination
@@ -138,9 +139,14 @@ existing constructor style defaults still apply. Layout can still fail, for
 example if text measurement makes a Switch track too tall.
 
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
-ordinary layout. `LayoutResolved`, where available, bypasses the file theme for
-that call. Containers, Tabs, Dropdown, RadioGroup, the font pickers, and custom
-elements are not attachable. For a runnable example using only public packages:
+ordinary layout. A Dropdown's owned search field uses the dropdown's resolved
+style without its margin. The field is not registered separately with the file
+theme and does not match `input` selectors; router registration is unchanged.
+Tabs lays out its selected panel normally: it can use its own legacy
+style declarations or have a file theme attached explicitly.
+`LayoutResolved`, where available, bypasses the file theme for that call.
+Containers, RadioGroup, the font pickers, and custom elements are not
+attachable. For a runnable example using only public packages:
 
 ```sh
 go test ./ui/widget -run '^ExampleLoadFileTheme$' -v

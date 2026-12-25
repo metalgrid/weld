@@ -162,6 +162,24 @@ var _ = ginkgo.Describe("File themes", func() {
 		Expect(hostPaintCommands(label)).To(ContainElement(HaveField("FontSize", DefaultStyle().FontSize)))
 	})
 
+	ginkgo.DescribeTable("refuses theme operations before loading", func(theme *FileTheme) {
+		Expect(theme.Reload()).To(MatchError("widget: file theme is not loaded"))
+		Expect(theme.SetDark(true)).To(MatchError("widget: file theme is not loaded"))
+	},
+		ginkgo.Entry("nil receiver", nil),
+		ginkgo.Entry("zero receiver", new(FileTheme)),
+	)
+
+	ginkgo.DescribeTable("rejects a zero composite before reading files or measuring it", func(element ui.Element, layoutError string) {
+		theme, err := LoadFileTheme("", "", "", element)
+		Expect(theme).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("element ID must not be empty")))
+		Expect(element.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(layoutError)))
+	},
+		ginkgo.Entry("Tabs", new(Tabs), "tab state is required"),
+		ginkgo.Entry("Dropdown", new(Dropdown), "dropdown state is required"),
+	)
+
 	ginkgo.DescribeTable("rejects bad registrations before reading files", func(elements []ui.Element, reason string) {
 		theme, err := LoadFileTheme("", "", "", elements...)
 		Expect(theme).To(BeNil())
@@ -171,7 +189,8 @@ var _ = ginkgo.Describe("File themes", func() {
 		ginkgo.Entry("too many elements", make([]ui.Element, 64), "requires 1 to"),
 		ginkgo.Entry("a nil element", []ui.Element{nil}, "nil element"),
 		ginkgo.Entry("a typed nil element", []ui.Element{(*Button)(nil)}, "nil element"),
-		ginkgo.Entry("a composite", []ui.Element{new(RadioGroup)}, "unsupported element type"),
+		ginkgo.Entry("an unsupported composite", []ui.Element{new(RadioGroup)}, "unsupported element type"),
+		ginkgo.Entry("an owned search field alone", []ui.Element{NewDropdown("search", nil, NewDropdownState(), DefaultStyle(), nil, true).SearchInput()}, "unsupported element type"),
 		ginkgo.Entry("an empty ID", []ui.Element{NewButton("", "Save", DefaultStyle(), nil)}, "element ID must not be empty"),
 		ginkgo.Entry("a duplicate ID", []ui.Element{NewButton("same", "Save", DefaultStyle(), nil), NewLabel("same", "Caption", DefaultStyle())}, "duplicate element ID"),
 	)

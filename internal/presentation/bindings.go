@@ -461,7 +461,7 @@ func (b Binding) PartSlots(name string) (Slots, bool) {
 }
 
 // Slots is an immutable view of typed CSS values, with no default values
-// applied. Use Color or Length to distinguish absent values from explicit zeroes.
+// applied. Its getters distinguish absent values from explicit zeroes or none.
 type Slots struct{ style css.Style }
 
 func (s Slots) Color(slot string) (ui.Color, bool) {
@@ -470,6 +470,30 @@ func (s Slots) Color(slot string) (ui.Color, bool) {
 }
 
 func (s Slots) Length(slot string) (css.Length, bool) { return s.style.Length(slot) }
+
+// Gradient returns a fresh paint payload, or nil for explicit none. The
+// boolean reports whether the slot was present.
+func (s Slots) Gradient() (*ui.Gradient, bool) {
+	v, ok := s.style.Gradient()
+	if !ok || v.None {
+		return nil, ok
+	}
+	direction := ui.GradientToBottom
+	if v.Direction == css.GradientToRight {
+		direction = ui.GradientToRight
+	}
+	return &ui.Gradient{Direction: direction, From: ui.Color(v.From), To: ui.Color(v.To)}, true
+}
+
+// Shadow returns fresh shadow geometry, or nil for explicit none. The boolean
+// reports whether the slot was present. Read its color from shadow-color.
+func (s Slots) Shadow() (*ui.Shadow, bool) {
+	v, ok := s.style.Shadow()
+	if !ok || v.None {
+		return nil, ok
+	}
+	return &ui.Shadow{Offset: ui.Point{X: v.X, Y: v.Y}, Blur: v.Blur, Spread: v.Spread}, true
+}
 
 // RGBA returns a transparent color for an absent color slot.
 func (s Slots) RGBA(slot string) ui.Color {
