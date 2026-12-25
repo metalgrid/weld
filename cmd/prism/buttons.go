@@ -40,34 +40,13 @@ func (g *gallery) initButtons() {
 	g.buttons[2].SetStateMetadata(ui.StateMetadata{Disabled: true})
 }
 
-// The gallery owns hit testing, focus, and press capture. Only an eligible
-// release or keyboard activation reaches the widget, through the event
-// context so disabled widgets still refuse delivery.
-func (h hit) handleActivation(e ui.Event) bool {
-	if h.button != nil {
-		e.Target = h.id
-		// Preserve Prism's Space shortcut without changing widget.Button's keys.
-		if e.Type == ui.EventKeyDown && e.Key == "Space" {
-			e.Key = "Enter"
-		}
-		return (*ui.EventContext)(nil).HandleEvent(h.button, e)
-	}
-	if h.activate != nil {
-		h.activate()
-		return true
-	}
-	return false
-}
-
 func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 	id := b.ID()
 	var base visualState
 	if b.StateMetadata().Disabled {
 		base = disabled
 	} else {
-		if valid(r) {
-			v.g.hits = append(v.g.hits, hit{id: id, rect: r, content: v.content, button: b.Button})
-		}
+		v.addElement(r, b.Button, "Enter")
 		base = on(id == "latched" && v.g.latched)
 	}
 	state := v.state(id, base)
