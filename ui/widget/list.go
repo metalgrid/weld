@@ -112,15 +112,33 @@ func (l *List) measure(context *ui.LayoutContext) error {
 // Layout measures items and caches only rows intersecting the current viewport.
 // Missing state or measurement failures are returned to the caller.
 func (l *List) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return l.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the list with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (l *List) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return l.layout(context, constraints, &style)
+}
+
+func (l *List) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if l.state == nil {
 		return ui.Size{}, errors.New("widget: list state is required")
 	}
 	previousStyle := l.style
-	if err := l.resolveStyle(context, l, &l.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := l.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := l.resolveStyle(context, l, &l.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := l.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		l.style = style
 	}
 	if !previousStyle.equal(l.style) {
 		l.measured = false

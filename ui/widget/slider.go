@@ -134,17 +134,35 @@ func (s *Slider) setValue(value float32) {
 // Layout validates state, range, and style before caching the geometry used
 // for painting and pointer conversion.
 func (s *Slider) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return s.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the slider with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (s *Slider) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return s.layout(context, constraints, &style)
+}
+
+func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if s.state == nil {
 		return ui.Size{}, errors.New("widget: slider state is required")
 	}
 	if err := s.validateRange(); err != nil {
 		return ui.Size{}, err
 	}
-	if err := s.resolveStyle(context, s, &s.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := s.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := s.resolveStyle(context, s, &s.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := s.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		s.style = style
 	}
 	contentConstraints := s.style.contentConstraints(constraints)
 	thumb := max(0, s.style.IndicatorSize)

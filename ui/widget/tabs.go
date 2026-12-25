@@ -90,14 +90,33 @@ func (t *Tabs) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 // Layout requires tab state and lays out only the selected panel, returning
 // measurement or child layout failures to the caller.
 func (t *Tabs) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return t.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the tabs chrome with a complete style for this call.
+// It bypasses legacy declarations on the tabs without changing their defaults.
+// The selected panel still uses its own Layout method and style context.
+func (t *Tabs) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return t.layout(context, constraints, &style)
+}
+
+func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if t.state == nil {
 		return ui.Size{}, errors.New("widget: tab state is required")
 	}
-	if err := t.resolveStyle(context, t, &t.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := t.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := t.resolveStyle(context, t, &t.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := t.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		t.style = style
 	}
 	contentConstraints := t.style.contentConstraints(constraints)
 	t.tabRects = make([]ui.Rect, len(t.items))

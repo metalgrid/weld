@@ -71,14 +71,32 @@ func (t *DataTable) ID() ui.ID {
 // Layout validates the schema and dimensions, measures all cells, and caches
 // the sizes needed to paint within the resulting content clip.
 func (t *DataTable) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return t.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the data table with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (t *DataTable) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return t.layout(context, constraints, &style)
+}
+
+func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if err := t.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
-	if err := t.resolveStyle(context, t, &t.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := t.validateStyle(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := t.resolveStyle(context, t, &t.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := t.validateStyle(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		t.style = style
 	}
 	if err := t.validateSchema(); err != nil {
 		return ui.Size{}, err
