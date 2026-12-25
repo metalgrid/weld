@@ -83,6 +83,46 @@ cp -R "$repo/examples/onewindow/theme" "$example/"
 )
 ```
 
+## Opt in to Linux accessibility
+
+Use keyed `weld.Options` literals; adding `AccessibilityName` changes the
+number of fields in an unkeyed literal. To expose a window to local assistive
+technology, set a nonempty application name:
+
+```go
+options := weld.Options{
+    Title:             "Preferences",
+    Width:             640,
+    Height:            480,
+    AccessibilityName: "Example Settings",
+}
+```
+
+An empty name leaves accessibility off: no bus connection, action handoff,
+bounds collection, or snapshot publication. The name must be valid UTF-8
+without NUL and at most 4096 bytes; invalid names fail before SDL starts.
+After build and successful tree attachment, Weld tries to register with AT-SPI
+on Linux (excluding Android). If registration is unavailable or the platform
+is unsupported, Weld reports it on stderr and continues without accessibility.
+It does not retry registration. Once enabled, snapshot, input, and teardown
+errors are returned by `Run`; application panics still propagate after cleanup.
+
+The bridge exposes a queryable window with visible, painted buttons, checkboxes,
+switches, text fields, and password fields. Bounds are clipped, window-relative
+logical pixels from presented frames only. Focus and activation requests go to
+the window thread after posted callbacks, and are checked against the current
+visibility, enablement, permissions, and frame. Activation follows the normal
+keyboard handler (Enter for buttons and Space for checkboxes and switches); it
+does not synthesize a click or move focus. This is not a full screen-reader
+integration: there are no accessibility events, text/value interfaces, screen
+coordinates, hit testing, or scrolling, and other controls are not exposed.
+
+Opting in shares the application name, window title, accessible labels,
+control identities, bounds, and state with clients on the local accessibility
+bus. Do not put secrets in titles, labels, or IDs. Built-in editors use only
+names explicitly assigned with `SetAccessibleName`; text and password values,
+placeholder text, preedit, and masked display text are not shared.
+
 ## Run the experimental demo
 
 ```sh
