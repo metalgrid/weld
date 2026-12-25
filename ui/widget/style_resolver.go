@@ -101,8 +101,12 @@ func checkedState(checked bool) presentation.State {
 }
 
 func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Element, target *Style) error {
+	return m.resolveStyleWithChecked(context, element, target, false)
+}
+
+func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, element ui.Element, target *Style, checked bool) error {
 	if b := m.hostBinding; b != nil {
-		binding, err := b.lookup(b.frame(), m.interactionState())
+		binding, err := b.lookup(b.frame(), m.interactionState()|checkedState(checked))
 		if err != nil {
 			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 		}

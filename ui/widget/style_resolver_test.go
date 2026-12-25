@@ -103,12 +103,14 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 
 	ginkgo.It("lays out and paints a choice indicator with compiled host values", func() {
 		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
-			Key: key, Type: "checkbox", ID: "choice", States: []presentation.State{presentation.Pressed | presentation.Disabled},
+			Key: key, Type: "checkbox", ID: "choice", States: []presentation.State{
+				presentation.Pressed | presentation.Disabled | presentation.Checked,
+			},
 		}}, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
 		base := []css.Source{{Name: "choice.css", Text: `
 			#choice { indicator-size: 20px; gap: 5px; padding: 0; background-color: #123; }
-			#choice:active:disabled { indicator-size: 24px; gap: 0; selection-color: transparent; border-radius: 3px; }
+			#choice:active:disabled:checked { indicator-size: 24px; gap: 0; selection-color: transparent; border-radius: 3px; }
 		`}}
 		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
 		state := NewCheckboxState()
@@ -124,6 +126,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(commands[1].Rect.X).To(Equal(float32(25)))
 
 		state.SetChecked(true)
+		Expect(choice.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("no registered state 0x8")))
 		choice.SetStateMetadata(ui.StateMetadata{Active: true, Disabled: true})
 		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 34, Height: 24}))
 		commands = hostPaintCommands(choice)
@@ -133,6 +136,52 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(commands[0].Color).To(BeZero())
 		Expect(commands[1].Text).To(Equal("x"))
 		Expect(commands[2].Rect.X).To(Equal(float32(24)))
+	})
+
+	ginkgo.It("uses :checked rather than :selected for the externally selected radio", func() {
+		const interaction = presentation.Hovered | presentation.Focused
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
+			Key: key, Type: "radio", ID: "choice",
+			States: []presentation.State{interaction, interaction | presentation.Checked, interaction | presentation.Selected, presentation.Hovered | presentation.Selected},
+		}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload([]css.Source{{Name: "radio.css", Text: `
+			#choice { indicator-size: 20px; gap: 3px; padding: 0; }
+			#choice:hover:focus:checked { indicator-size: 26px; gap: 0; selection-color: #abc; }
+			#choice:hover:focus:selected { indicator-size: 60px; }
+		`}}, nil, nil)).To(Succeed())
+		legacy, err := ui.ParseStyleSheet(`#choice { indicator-size: 15; item-gap: 2; padding: 1; }`)
+		Expect(err).NotTo(HaveOccurred())
+		context := &ui.LayoutContext{StyleSheet: legacy, Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 10, Height: 12}, nil
+		}}
+		group := NewRadioGroupState()
+		choice := NewRadio("choice", group, "On", DefaultStyle(), nil)
+		Expect(choice.attachHostCSS(bindings, key)).To(Succeed())
+		choice.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true})
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 33, Height: 20}))
+		Expect(hostPaintCommands(choice)[0].Text).To(Equal("○"))
+
+		group.Select(choice.ID())
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 36, Height: 26}))
+		checked := hostPaintCommands(choice)
+		Expect(checked[0].Text).To(Equal("●"))
+		Expect(checked[0].Color).To(Equal(ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 255}))
+
+		choice.SetStateMetadata(ui.StateMetadata{Hover: true})
+		Expect(choice.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("no registered state 0x9")))
+		Expect(hostPaintCommands(choice)).To(Equal(checked))
+		Expect(choice.LayoutResolved(context, constraints, DefaultStyle())).To(Equal(ui.Size{Width: 50, Height: 32}))
+		Expect(hostPaintCommands(choice)[0].Color).To(Equal(DefaultStyle().SelectionColor))
+		choice.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true})
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 36, Height: 26}))
+		Expect(hostPaintCommands(choice)).To(Equal(checked))
+
+		group.Select("other")
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 33, Height: 20}))
+		Expect(hostPaintCommands(choice)[0].Text).To(Equal("○"))
+		choice.hostBinding = nil
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 29, Height: 17}))
 	})
 
 	ginkgo.It("reports binding and projection failures without falling back or replacing the last paint style", func() {
@@ -155,6 +204,44 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(hostPaintCommands(button)).To(Equal(previous))
 	})
 })
+
+func BenchmarkCheckedChoiceHostLayout(b *testing.B) {
+	const state = presentation.Focused | presentation.Checked
+	bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{
+		{Key: "checkbox", Type: "checkbox", States: []presentation.State{state}},
+		{Key: "radio", Type: "radio", States: []presentation.State{state}},
+	}, css.ThemeLight)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := bindings.Reload([]css.Source{{Name: "choices.css", Text: `:checked:focus { indicator-size: 20px; }`}}, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	checked := NewCheckboxState()
+	checked.SetChecked(true)
+	group := NewRadioGroupState()
+	group.Select("radio")
+	checkbox := NewCheckbox("checkbox", "On", checked, DefaultStyle(), nil)
+	radio := NewRadio("radio", group, "On", DefaultStyle(), nil)
+	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+	for _, choice := range []struct {
+		ui.Element
+		*styleMetadata
+	}{{checkbox, &checkbox.styleMetadata}, {radio, &radio.styleMetadata}} {
+		b.Run(choice.typeName, func(b *testing.B) {
+			choice.SetStateMetadata(ui.StateMetadata{Focus: true})
+			if err := choice.attachHostCSS(bindings, choice.typeName); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := choice.Layout(nil, constraints); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 func BenchmarkButtonHostLayout(b *testing.B) {
 	const rules = `button#save.primary { font-size: 20px; padding: 2px; color: #123; background-color: #456; border-radius: 3px; margin: 1px 2px 3px 4px; }`

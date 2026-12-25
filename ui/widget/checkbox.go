@@ -82,7 +82,7 @@ func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		return ui.Size{}, errors.New("widget: checkbox state is required")
 	}
 	if resolved == nil {
-		if err := c.resolveStyle(context, c, &c.style); err != nil {
+		if err := c.resolveStyleWithChecked(context, c, &c.style, c.state.Checked()); err != nil {
 			return ui.Size{}, err
 		}
 		if err := c.style.validate(); err != nil {

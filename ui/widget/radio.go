@@ -76,7 +76,8 @@ func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, re
 		return ui.Size{}, errors.New("widget: radio group state is required")
 	}
 	if resolved == nil {
-		if err := r.resolveStyle(context, r, &r.style); err != nil {
+		// The selected radio matches :checked, the choice-control selector used by Prism.
+		if err := r.resolveStyleWithChecked(context, r, &r.style, r.group.Selected() == r.id); err != nil {
 			return ui.Size{}, err
 		}
 		if err := r.style.validate(); err != nil {
