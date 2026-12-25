@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -41,22 +42,6 @@ func (p *semanticFixturePlatform) WaitEvent() (sdl3.EventResult, error) {
 	return p.Platform.WaitEvent()
 }
 
-// semanticFixtureButton binds Enter to the very same callback as the Button.
-// This fixture-only adapter lets the live router arbitrate semantic activation
-// without creating a pointer event or changing the Button implementation.
-type semanticFixtureButton struct {
-	*widget.Button
-	activate func()
-}
-
-func (b *semanticFixtureButton) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
-	if event.Target == b.ID() && event.Type == ui.EventKeyDown && event.Key == "Enter" {
-		b.activate()
-		return true
-	}
-	return b.Button.HandleEvent(ctx, event)
-}
-
 type semanticFixture struct {
 	demo         demo
 	password     *widget.TextState
@@ -79,8 +64,8 @@ func newSemanticFixture() *semanticFixture {
 	f.password.SetText(semanticSecret)
 	activate := func() { f.activations++ }
 	style := widget.DefaultStyle()
-	f.elements[0] = &semanticFixtureButton{widget.NewButton(semanticButtonID, "Apply", style, activate), activate}
-	f.elements[1] = &semanticFixtureButton{widget.NewButton(semanticDisabledID, "Unavailable", style, activate), activate}
+	f.elements[0] = widget.NewButton(semanticButtonID, "Apply", style, activate)
+	f.elements[1] = widget.NewButton(semanticDisabledID, "Unavailable", style, activate)
 	f.elements[2] = widget.NewPasswordBox(semanticPasswordID, f.password, style, nil)
 	f.demo.content = f
 	f.demo.themeState = widget.NewThemeState()
@@ -164,6 +149,12 @@ func (f *semanticFixture) dispatch(id ui.ID, action semantics.Action) bool {
 	}
 }
 
+func pushSemanticFixtureQuit() bool {
+	var quit sdl.Event
+	(*sdl.QuitEvent)(unsafe.Pointer(&quit)).Type = sdl.EventQuit
+	return sdl.PushEvent(&quit)
+}
+
 // run gives an off-thread driver only the callback and immutable snapshot
 // reader. SDL initialization, action handling, rendering, and teardown stay on
 // the caller's locked OS thread. The watchdog posts the same native quit used
@@ -207,16 +198,15 @@ func (f *semanticFixture) run(ctx context.Context, drive func(context.Context, f
 
 	stopped := make(chan error, 1)
 	context.AfterFunc(ctx, func() {
-		var quit sdl.Event
-		(*sdl.QuitEvent)(unsafe.Pointer(&quit)).Type = sdl.EventQuit
-		if sdl.PushEvent(&quit) {
+		if pushSemanticFixtureQuit() {
 			stopped <- nil
 		} else {
 			stopped <- errors.Join(errors.New("semantic fixture: could not queue SDL quit"), platform.Wake())
 		}
 	})
 	result := make(chan error, 1)
-	go func() {
+	var driver sync.WaitGroup
+	driver.Go(func() {
 		defer cancel()
 		select {
 		case <-ready:
@@ -229,25 +219,41 @@ func (f *semanticFixture) run(ctx context.Context, drive func(context.Context, f
 		case <-ctx.Done():
 			result <- ctx.Err()
 		}
-	}()
+	})
 
 	loopErr := f.demo.runEventLoop()
-	handoff.Close()
+	var driverErr, stopErr error
 	select {
-	case driverErr := <-result:
-		cancel()
-		return errors.Join(loopErr, driverErr, <-stopped)
+	case driverErr = <-result:
 	default:
-		stopErr := ctx.Err()
+		stopErr = ctx.Err()
 		if stopErr == nil {
 			stopErr = errors.New("semantic fixture: SDL loop exited before the driver finished")
 		}
 		cancel()
-		return errors.Join(loopErr, stopErr, <-stopped)
+		handoff.Close()
+		driverErr = <-result
 	}
+	// Both the driver and the watchdog may use SDL until they stop.
+	driver.Wait()
+	return errors.Join(loopErr, stopErr, driverErr, <-stopped)
 }
 
 var _ = Describe("Demo semantic action handoff", func() {
+	It("cancels and joins the driver when SDL quits early", func(ctx SpecContext) {
+		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
+		joined := errors.New("driver observed cancellation and returned")
+		err := newSemanticFixture().run(ctx, func(ctx context.Context, _ func(context.Context, ui.ID, semantics.Action) bool, _ func() semantics.Snapshot) error {
+			if !pushSemanticFixtureQuit() {
+				return errors.New("could not post early quit")
+			}
+			<-ctx.Done()
+			return joined
+		})
+		Expect(err).To(MatchError(ContainSubstring("SDL loop exited before the driver finished")))
+		Expect(errors.Is(err, joined)).To(BeTrue())
+	})
+
 	It("activates a real button and focuses a password editor from SDL wake events", func(ctx SpecContext) {
 		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
 		fixture := newSemanticFixture()
