@@ -356,6 +356,10 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		if event.Key != "Backspace" {
 			return false
 		}
+		if b.preedit.text != "" {
+			// SDL updates the composition through text editing events.
+			return true
+		}
 		before := b.state.Text()
 		b.state.Backspace()
 		if before != b.state.Text() {

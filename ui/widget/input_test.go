@@ -151,6 +151,8 @@ var _ = ginkgo.Describe("Input boxes", func() {
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Escape"})).To(BeTrue())
 		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abc"}))
 		edit("へん")
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})).To(BeTrue())
+		Expect(paintedText(paintCommandsForWidget(input))).To(Equal([]string{"abcへん"}))
 		Expect(state.Text()).To(Equal("abc"))
 		Expect(changes).To(BeEmpty())
 
