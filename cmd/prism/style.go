@@ -27,7 +27,12 @@ type themeStyles struct {
 	dir      string
 	indices  map[selector]int
 	reload   *css.Reloader
-	surfaces [2][]surface.Style
+	surfaces [2][]surfacePaint
+}
+
+type surfacePaint struct {
+	base surface.Style
+	fill surface.Fill
 }
 
 func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
@@ -82,7 +87,7 @@ func (t *themeStyles) refresh() error {
 	// them without decoding CSS slots or looking up part names on every draw.
 	snapshot, _ := t.reload.Snapshot()
 	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
-		styles := make([]surface.Style, snapshot.Len())
+		styles := make([]surfacePaint, snapshot.Len())
 		for key, index := range t.indices {
 			if key.part != "" {
 				continue
@@ -91,9 +96,13 @@ func (t *themeStyles) refresh() error {
 				style, _ := snapshot.Style(theme, t.indices[selector{key.class, name, key.state}])
 				return style
 			}
-			styles[index] = surface.NewStyle(part(""), surface.Parts{
-				Top: part("top"), Highlight: part("highlight"), Shadow: part("shadow"), Glow: part("glow"),
-			})
+			base, _ := snapshot.Style(theme, index)
+			styles[index] = surfacePaint{
+				base: surface.NewStyle(base, surface.Parts{
+					Top: part("top"), Highlight: part("highlight"), Shadow: part("shadow"), Glow: part("glow"),
+				}),
+				fill: surface.NewFill(part("fill")),
+			}
 		}
 		t.surfaces[theme] = styles
 	}
@@ -103,7 +112,7 @@ func (t *themeStyles) refresh() error {
 type styledFrame struct {
 	theme    *themeStyles
 	snapshot css.Snapshot
-	surfaces []surface.Style
+	surfaces []surfacePaint
 }
 
 func (t *themeStyles) current() styledFrame {

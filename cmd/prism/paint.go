@@ -57,7 +57,7 @@ func (p *painter) flat(r ui.Rect, c ui.Color, radius float32) {
 }
 
 func (p *painter) surface(r ui.Rect, class string, state visualState) {
-	p.surfacePainter().Surface(r, p.surfaces[p.index(class, "", state)])
+	p.surfacePainter().Surface(r, p.surfaces[p.index(class, "", state)].base)
 }
 
 func (p *painter) separator(r ui.Rect) { p.flat(r, p.style("line", "", 0).rgba("background-color"), 0) }
