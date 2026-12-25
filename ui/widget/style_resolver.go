@@ -506,10 +506,6 @@ func parseStyleEdges(value string) (ui.Edges, error) {
 	return edges, nil
 }
 
-func formatStyleColor(color ui.Color) string {
-	return fmt.Sprintf("#%02x%02x%02x%02x", color.R, color.G, color.B, color.A)
-}
-
 func parseStyleGradient(value string) (ui.Gradient, error) {
 	value = strings.TrimSpace(value)
 	const prefix = "linear-gradient("
