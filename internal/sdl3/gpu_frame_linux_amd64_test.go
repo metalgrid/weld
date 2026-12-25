@@ -115,6 +115,33 @@ var _ = Describe("offscreen GPU readback lifetime", func() {
 			[]string{"texture", "transfer", "command", "record", "submit", "wait", "map", "unmap", "release fence", "release transfer", "release texture"}, false),
 	)
 
+	It("creates a sampler-capable target without allocating readback until requested", func() {
+		var calls []string
+		usage := sdl.GPUTextureUsageColorTarget | sdl.GPUTextureUsageSampler
+		api := gpuFrameAPI{
+			createTexture: func(_ *sdl.GPUDevice, info *sdl.GPUTextureCreateInfo) *sdl.GPUTexture {
+				Expect(info.Format).To(Equal(probeFormat))
+				Expect(info.Usage).To(Equal(usage))
+				calls = append(calls, "target")
+				return new(sdl.GPUTexture)
+			},
+			createTransfer: func(_ *sdl.GPUDevice, info *sdl.GPUTransferBufferCreateInfo) *sdl.GPUTransferBuffer {
+				Expect(info.Size).To(Equal(uint32(32)))
+				calls = append(calls, "transfer")
+				return new(sdl.GPUTransferBuffer)
+			},
+			releaseTransfer: func(*sdl.GPUDevice, *sdl.GPUTransferBuffer) { calls = append(calls, "release transfer") },
+			releaseTexture:  func(*sdl.GPUDevice, *sdl.GPUTexture) { calls = append(calls, "release target") },
+		}
+		frame, err := api.newTarget(new(sdl.GPUDevice), 4, 2, usage)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls).To(Equal([]string{"target"}))
+		Expect(frame.ensureTransfer()).To(Succeed())
+		Expect(frame.ensureTransfer()).To(Succeed())
+		frame.close()
+		Expect(calls).To(Equal([]string{"target", "transfer", "release transfer", "release target"}))
+	})
+
 	DescribeTable("rejects dimensions SDL cannot represent before making native calls", func(w, h int) {
 		_, err := (gpuFrameAPI{}).newFrame(nil, w, h)
 		Expect(err).To(MatchError(ContainSubstring("invalid RGBA8 target dimensions")))

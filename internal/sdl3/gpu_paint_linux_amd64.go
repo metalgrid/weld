@@ -26,7 +26,14 @@ func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 	if err != nil {
 		return nil, err
 	}
+	return newGPUPaintRendererForFrame(abi, frame)
+}
+
+// newGPUPaintRendererForFrame takes ownership of frame even on failure.
+func newGPUPaintRendererForFrame(abi *gpuABI, frame *gpuFrame) (*gpuPaintRenderer, error) {
 	r := &gpuPaintRenderer{abi: abi, frame: frame}
+	device := frame.device
+	var err error
 	r.rect, err = newGPURectPipeline(device)
 	if err == nil {
 		r.atlas, err = newGPUAtlasResources(device)
@@ -69,7 +76,17 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 	if err != nil {
 		return nil, err
 	}
-	pixels, err := r.renderValidated(draws)
+	var pixels *image.RGBA
+	err = r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
+		var renderErr error
+		pixels, renderErr = r.frame.render(func(cmd *sdl.GPUCommandBuffer) error {
+			if err := record(cmd); err != nil {
+				return err
+			}
+			return r.abi.recordDownload(cmd, r.frame)
+		})
+		return renderErr
+	})
 	if err != nil {
 		// No more writes or atlas reuse after a native failure. The device
 		// owner must tear down the device, as with the standalone proofs.
@@ -146,7 +163,9 @@ func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (g
 	return run, nil
 }
 
-func (r *gpuPaintRenderer) renderValidated(draws []gpuPaintDraw) (*image.RGBA, error) {
+// withPaint keeps text and its atlas slots alive while run records and
+// consumes the command buffer. Run must wait for submitted work before returning.
+func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run func(record func(*sdl.GPUCommandBuffer) error) error) error {
 	var geometry gpuAtlasGeometry
 	defer geometry.close()
 	for i := range draws {
@@ -154,16 +173,19 @@ func (r *gpuPaintRenderer) renderValidated(draws []gpuPaintDraw) (*image.RGBA, e
 		if d.run.text != "" {
 			d.first = len(geometry.draws)
 			if err := r.atlas.prepareRun(&geometry, d.run, r.frame.width, r.frame.height); err != nil {
-				return nil, fmt.Errorf("sdl3 gpu: command %d: %w", d.index, err)
+				return fmt.Errorf("sdl3 gpu: command %d: %w", d.index, err)
 			}
 			d.end = len(geometry.draws)
 		}
 	}
 	if err := r.atlas.stageVertices(geometry.vertices); err != nil {
-		return nil, err
+		return err
 	}
-	return r.frame.renderPaint(r.abi, r.atlas.vertexUpload(len(geometry.vertices)), func(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
-		r.recordDraws(cmd, pass, draws, geometry.draws)
+	upload := r.atlas.vertexUpload(len(geometry.vertices))
+	return run(func(cmd *sdl.GPUCommandBuffer) error {
+		return r.frame.recordPaint(cmd, clear, upload, func(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
+			r.recordDraws(cmd, pass, draws, geometry.draws)
+		})
 	})
 }
 

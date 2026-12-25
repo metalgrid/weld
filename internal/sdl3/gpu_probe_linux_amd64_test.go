@@ -36,6 +36,8 @@ func TestMain(m *testing.M) {
 			gpuAtlasEvidence, gpuAtlasError = checkGPUAtlasFrames()
 		case gpuPaintChild:
 			gpuPaintEvidence, gpuPaintError = checkGPUPaintFrames()
+		case gpuPresentChild:
+			gpuPresentEvidence, gpuPresentError = checkGPUPresentation()
 		}
 	}
 	os.Exit(m.Run())
@@ -46,7 +48,7 @@ func TestGPUOffscreenInheritedChildEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects", "TestGPUOffscreenAtlas", "TestGPUOffscreenPaint"} {
+	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects", "TestGPUOffscreenAtlas", "TestGPUOffscreenPaint", "TestGPUPresent"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 			defer cancel()
@@ -93,7 +95,7 @@ func superviseGPU(t *testing.T, child, marker string) bool {
 		t.Fatalf("sdl3 gpu: hardware proof failed: %v\n%s", err, output)
 	}
 	if !bytes.Contains(output, []byte("\n"+marker+"\n")) {
-		t.Fatalf("sdl3 gpu: child exited without completing GPU readback validation\n%s", output)
+		t.Fatalf("sdl3 gpu: child exited without completing GPU validation\n%s", output)
 	}
 	t.Logf("%s", output)
 	return false

@@ -1,0 +1,202 @@
+package sdl3
+
+import (
+	"errors"
+	"fmt"
+	"image"
+
+	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/ui"
+)
+
+type gpuPresentAPI struct {
+	claim   func(*sdl.GPUDevice, *sdl.Window) bool
+	release func(*sdl.GPUDevice, *sdl.Window)
+	format  func(*sdl.GPUDevice, *sdl.Window) sdl.GPUTextureFormat
+	acquire func(*sdl.GPUCommandBuffer, *sdl.Window, **sdl.GPUTexture, *uint32, *uint32) bool
+	blit    func(*sdl.GPUCommandBuffer, *sdl.GPUBlitInfo)
+	idle    func(*sdl.GPUDevice) bool
+}
+
+// gpuPresenter borrows the Wayland window and Vulkan device and owns the
+// window claim and mixed source. Call serially on the locked window thread;
+// close before destroying either borrowed handle.
+type gpuPresenter struct {
+	api    gpuPresentAPI
+	device *sdl.GPUDevice
+	window *sdl.Window
+	paint  *gpuPaintRenderer
+}
+
+func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sourceWidth, sourceHeight int) (*gpuPresenter, error) {
+	if abi == nil || device == nil || window == nil {
+		return nil, errors.New("sdl3 gpu: presenter requires an adapter, device and window")
+	}
+	if !sdl.IsMainThread() || sdl.GetCurrentVideoDriver() != "wayland" || sdl.GetGPUDeviceDriver(device) != "vulkan" {
+		return nil, errors.New("sdl3 gpu: presenter requires Wayland and Vulkan on the SDL main thread")
+	}
+	if sdl.GetWindowFlags(window)&sdl.WindowResizable == 0 {
+		return nil, errors.New("sdl3 gpu: presenter requires a resizable window")
+	}
+	p := &gpuPresenter{device: device, api: gpuPresentAPI{
+		claim: sdl.ClaimWindowForGPUDevice, release: sdl.ReleaseWindowFromGPUDevice,
+		format: sdl.GetGPUSwapchainTextureFormat, acquire: sdl.WaitAndAcquireGPUSwapchainTexture,
+		blit: abi.blit, idle: abi.waitIdle,
+	}}
+	api := abi.frameAPI()
+	if err := p.claimWindow(window, api.lastError); err != nil {
+		return nil, err
+	}
+	frame, err := api.newTarget(device, sourceWidth, sourceHeight, sdl.GPUTextureUsageColorTarget|sdl.GPUTextureUsageSampler)
+	if err == nil {
+		p.paint, err = newGPUPaintRendererForFrame(abi, frame)
+	}
+	if err != nil {
+		p.close()
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *gpuPresenter) claimWindow(window *sdl.Window, lastError func() string) error {
+	if !p.api.claim(p.device, window) {
+		return gpuFailure("claim window for GPU presentation", lastError())
+	}
+	p.window = window
+	return nil
+}
+
+func (p *gpuPresenter) close() {
+	if p.paint != nil {
+		p.paint.close()
+		p.paint = nil
+	}
+	if p.window != nil {
+		p.api.release(p.device, p.window)
+		p.window = nil
+	}
+}
+
+// gpuPresentation describes a successful submission; a zero value means SDL
+// had no swapchain texture. Source is optional and is never compositor output.
+type gpuPresentation struct {
+	width, height uint32
+	format        sdl.GPUTextureFormat
+	source        *image.RGBA
+}
+
+// present paints at 1× into an opaque source, then scales that fixed target to
+// the acquired drawable pixels. Only a requested source screenshot downloads
+// pixels. Callers must pump events; SDL handles the swapchain on resize.
+func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpuPresentation, error) {
+	if p.paint == nil {
+		return gpuPresentation{}, errors.New("sdl3 gpu: presenter is closed")
+	}
+	draws, err := p.paint.prepare(commands)
+	if err != nil {
+		return gpuPresentation{}, err
+	}
+	result, err := p.presentValidated(draws, screenshot)
+	if err != nil {
+		// No more writes or atlas reuse after a native failure. The caller
+		// must tear down the device rather than try a new presenter.
+		p.close()
+		return gpuPresentation{}, err
+	}
+	return result, nil
+}
+
+func (p *gpuPresenter) presentValidated(draws []gpuPaintDraw, screenshot bool) (result gpuPresentation, err error) {
+	frame := p.paint.frame
+	if screenshot {
+		if err := frame.ensureTransfer(); err != nil {
+			return result, err
+		}
+	}
+	err = p.paint.withPaint(draws, sdl.FColor{A: 1}, func(record func(*sdl.GPUCommandBuffer) error) error {
+		var submitErr error
+		result, submitErr = p.submitFrame(frame, func(cmd *sdl.GPUCommandBuffer) error {
+			if err := record(cmd); err != nil {
+				return err
+			}
+			if screenshot {
+				return p.paint.abi.recordDownload(cmd, frame)
+			}
+			return nil
+		})
+		return submitErr
+	})
+	if err == nil && screenshot && result.width != 0 {
+		result.source, err = frame.readPixels()
+	}
+	return result, err
+}
+
+func (p *gpuPresenter) submitFrame(frame *gpuFrame, record func(*sdl.GPUCommandBuffer) error) (_ gpuPresentation, err error) {
+	api := frame.api
+	cmd := api.acquire(p.device)
+	if cmd == nil {
+		return gpuPresentation{}, gpuFailure("acquire presentation command buffer", api.lastError())
+	}
+	defer func() {
+		if cmd != nil && !api.cancel(cmd) {
+			err = errors.Join(err, gpuFailure("cancel presentation command buffer", api.lastError()))
+		}
+	}()
+	// Do fallible paint and screenshot recording before acquisition, while
+	// cancellation is still legal. Both passes have ended before the blit.
+	if err := record(cmd); err != nil {
+		return gpuPresentation{}, err
+	}
+	var texture *sdl.GPUTexture
+	var result gpuPresentation
+	ok := p.api.acquire(cmd, p.window, &texture, &result.width, &result.height)
+	var acquireErr error
+	if !ok {
+		acquireErr = gpuFailure("acquire swapchain texture", api.lastError())
+	}
+	if texture == nil {
+		return gpuPresentation{}, acquireErr // A successful nil is a skip.
+	}
+
+	// Even an inconsistent result with a nonnil texture must be submitted.
+	// SDL owns the texture and ties it to this command buffer.
+	result.format = p.api.format(p.device, p.window)
+	if acquireErr == nil && (result.width == 0 || result.height == 0 || result.format == sdl.GPUTextureFormatInvalid) {
+		acquireErr = fmt.Errorf("sdl3 gpu: unusable acquired swapchain: %dx%d, format %d", result.width, result.height, result.format)
+	}
+	if acquireErr == nil {
+		p.api.blit(cmd, new(sdl.GPUBlitInfo{
+			Source:      sdl.GPUBlitRegion{Texture: frame.target, W: frame.width, H: frame.height},
+			Destination: sdl.GPUBlitRegion{Texture: texture, W: result.width, H: result.height},
+			LoadOp:      sdl.GPULoadOpDontCare,
+			Filter:      sdl.GPUFilterNearest,
+		}))
+	}
+	fence := api.submit(cmd) // Acquiring a texture makes submission present it.
+	cmd = nil                // Submission consumes the command buffer even on failure.
+	if err := p.waitForPaint(api, fence); err != nil || acquireErr != nil {
+		return gpuPresentation{}, errors.Join(acquireErr, err)
+	}
+	return result, nil
+}
+
+func (p *gpuPresenter) waitForPaint(api gpuFrameAPI, fence *sdl.GPUFence) error {
+	var err error
+	if fence == nil {
+		err = gpuFailure("submit presentation and acquire fence", api.lastError())
+	} else {
+		defer api.releaseFence(p.device, fence)
+		if api.wait(p.device, true, &fence, 1) {
+			return nil
+		}
+		err = gpuFailure("wait for presentation fence", api.lastError())
+	}
+	// The submission might have reached the GPU. Try to drain it before
+	// withPaint destroys the texts. Even if idle succeeds, do not retry or
+	// expose a screenshot; if idle fails, only terminal teardown remains.
+	if !p.api.idle(p.device) {
+		err = errors.Join(err, gpuFailure("drain GPU after presentation failure", api.lastError()))
+	}
+	return err
+}

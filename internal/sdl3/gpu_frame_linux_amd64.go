@@ -79,8 +79,7 @@ func (a *gpuABI) recordDownload(cmd *sdl.GPUCommandBuffer, frame *gpuFrame) erro
 	return nil
 }
 
-// gpuFrame owns a fixed-size RGBA8 target and its download buffer. Only
-// successful submissions may be followed by another frame on these buffers.
+// gpuFrame owns a fixed-size RGBA8 target and an optional download buffer.
 type gpuFrame struct {
 	api                 gpuFrameAPI
 	device              *sdl.GPUDevice
@@ -90,6 +89,18 @@ type gpuFrame struct {
 }
 
 func (api gpuFrameAPI) newFrame(device *sdl.GPUDevice, width, height int) (*gpuFrame, error) {
+	frame, err := api.newTarget(device, width, height, sdl.GPUTextureUsageColorTarget)
+	if err != nil {
+		return nil, err
+	}
+	if err := frame.ensureTransfer(); err != nil {
+		frame.close()
+		return nil, err
+	}
+	return frame, nil
+}
+
+func (api gpuFrameAPI) newTarget(device *sdl.GPUDevice, width, height int, usage sdl.GPUTextureUsageFlags) (*gpuFrame, error) {
 	// SDL's transfer size is uint32 and scissor coordinates are int32.
 	if width <= 0 || height <= 0 || width > math.MaxInt32 || height > math.MaxInt32 ||
 		uint64(width)*uint64(height)*4 > math.MaxUint32 {
@@ -99,7 +110,7 @@ func (api gpuFrameAPI) newFrame(device *sdl.GPUDevice, width, height int) (*gpuF
 	frame.target = api.createTexture(device, new(sdl.GPUTextureCreateInfo{
 		Type:              sdl.GPUTextureType2D,
 		Format:            probeFormat,
-		Usage:             sdl.GPUTextureUsageColorTarget,
+		Usage:             usage,
 		Width:             frame.width,
 		Height:            frame.height,
 		LayerCountOrDepth: 1,
@@ -108,16 +119,20 @@ func (api gpuFrameAPI) newFrame(device *sdl.GPUDevice, width, height int) (*gpuF
 	if frame.target == nil {
 		return nil, gpuFailure("create offscreen RGBA8 target", api.lastError())
 	}
-	frame.transfer = api.createTransfer(device, new(sdl.GPUTransferBufferCreateInfo{
-		Usage: sdl.GPUTransferBufferUsageDownload,
-		Size:  frame.size,
-	}))
-	if frame.transfer == nil {
-		err := gpuFailure("create readback transfer buffer", api.lastError())
-		frame.close()
-		return nil, err
-	}
 	return frame, nil
+}
+
+func (f *gpuFrame) ensureTransfer() error {
+	if f.transfer == nil {
+		f.transfer = f.api.createTransfer(f.device, new(sdl.GPUTransferBufferCreateInfo{
+			Usage: sdl.GPUTransferBufferUsageDownload,
+			Size:  f.size,
+		}))
+		if f.transfer == nil {
+			return gpuFailure("create readback transfer buffer", f.api.lastError())
+		}
+	}
+	return nil
 }
 
 func (f *gpuFrame) close() {
@@ -135,23 +150,31 @@ func (f *gpuFrame) close() {
 // download sequence. Draw recording itself does not depend on the target.
 func (f *gpuFrame) renderPaint(abi *gpuABI, upload func(*sdl.GPUCommandBuffer) error, draw func(*sdl.GPUCommandBuffer, *sdl.GPURenderPass)) (*image.RGBA, error) {
 	return f.render(func(cmd *sdl.GPUCommandBuffer) error {
-		if upload != nil {
-			if err := upload(cmd); err != nil {
-				return err
-			}
+		if err := f.recordPaint(cmd, sdl.FColor{}, upload, draw); err != nil {
+			return err
 		}
-		pass := sdl.BeginGPURenderPass(cmd, []sdl.GPUColorTargetInfo{{
-			Texture: f.target,
-			LoadOp:  sdl.GPULoadOpClear,
-			StoreOp: sdl.GPUStoreOpStore,
-		}}, nil)
-		if pass == nil {
-			return gpuFailure("begin offscreen paint pass", sdl.GetError())
-		}
-		draw(cmd, pass)
-		sdl.EndGPURenderPass(pass)
 		return abi.recordDownload(cmd, f)
 	})
+}
+
+func (f *gpuFrame) recordPaint(cmd *sdl.GPUCommandBuffer, clear sdl.FColor, upload func(*sdl.GPUCommandBuffer) error, draw func(*sdl.GPUCommandBuffer, *sdl.GPURenderPass)) error {
+	if upload != nil {
+		if err := upload(cmd); err != nil {
+			return err
+		}
+	}
+	pass := sdl.BeginGPURenderPass(cmd, []sdl.GPUColorTargetInfo{{
+		Texture:    f.target,
+		ClearColor: clear,
+		LoadOp:     sdl.GPULoadOpClear,
+		StoreOp:    sdl.GPUStoreOpStore,
+	}}, nil)
+	if pass == nil {
+		return gpuFailure("begin offscreen paint pass", sdl.GetError())
+	}
+	draw(cmd, pass)
+	sdl.EndGPURenderPass(pass)
+	return nil
 }
 
 func (f *gpuFrame) render(record func(*sdl.GPUCommandBuffer) error) (_ *image.RGBA, err error) {
@@ -181,6 +204,12 @@ func (f *gpuFrame) render(record func(*sdl.GPUCommandBuffer) error) (_ *image.RG
 		return nil, gpuFailure("wait for offscreen readback fence", api.lastError())
 	}
 
+	return f.readPixels()
+}
+
+// readPixels is only valid after the download has completed.
+func (f *gpuFrame) readPixels() (*image.RGBA, error) {
+	api, device := f.api, f.device
 	pixels := api.mapTransfer(device, f.transfer, false)
 	if pixels == nil {
 		return nil, gpuFailure("map readback transfer buffer", api.lastError())
