@@ -353,18 +353,27 @@ func (d *demo) runEventLoop() error {
 func (d *demo) pumpEvents() (quit bool, err error) {
 	// Use a bounded batch so continuous input cannot starve the next frame.
 	for range 256 {
-		event, ok := d.platform.PollEvent()
+		result, ok := d.platform.PollEventResult()
 		if !ok {
 			break
 		}
-		if event.Type == ui.EventQuit {
+		if result.Event.Type == ui.EventQuit {
 			return true, nil
 		}
-		if err := d.route(event); err != nil {
+		if err := d.routeNative(result); err != nil {
 			return false, err
 		}
 	}
 	return false, nil
+}
+
+func (d *demo) routeNative(result sdl3.EventResult) error {
+	if result.FocusLost {
+		d.router.CancelPointer()
+	}
+	// SDL delivers IME cancellation in Event. Route it before sync stops
+	// the native session; neither kind of cancellation blurs logical focus.
+	return d.route(result.Event)
 }
 
 // frame requires a presentation before smoke advances to its next action.
@@ -449,27 +458,29 @@ func (d *demo) drawFrame(capture bool) (_ sdl3.FrameResult, frameErr error) {
 
 func (d *demo) route(event ui.Event) error {
 	if event.Type == ui.EventNone {
-		// SDL updates keyboard-focus state while polling, not while routing.
+		// SDL can update native keyboard focus without a logical input event.
 		return d.syncTextInput()
 	}
 	selected := d.tabState.Selected()
-	if event.Target == "" && event.Type == ui.EventMouseWheel {
-		event.Target = d.content.ID()
-	}
-	if event.Target == "" && (event.Type == ui.EventPointerMove || event.Type == ui.EventPointerDown || event.Type == ui.EventPointerUp) {
-		event.Target = d.content.ID()
+	if event.Target == "" {
+		switch event.Type {
+		case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
+			event.Target = d.content.ID()
+		}
 	}
 	handled, err := d.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("demo: route event: %w", err)
 	}
 	missedClick := event.Type == ui.EventPointerDown && !handled
-	leftTextPanel := selected != d.tabState.Selected() && d.router.TextInput().Owner != ""
-	if missedClick || leftTextPanel {
+	tabChanged := selected != d.tabState.Selected()
+	if tabChanged {
+		// A keyboard tab change can leave a press in the old panel.
+		d.router.CancelPointer()
+	}
+	if missedClick || (tabChanged && d.router.TextInput().Owner != "") {
 		d.router.Blur()
 	}
-	// The router must receive native focus-loss cancellation before sync
-	// stops the SDL text session. Logical keyboard focus stays in place.
 	return d.syncTextInput()
 }
 

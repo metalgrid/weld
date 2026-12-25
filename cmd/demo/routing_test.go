@@ -205,9 +205,9 @@ var _ = Describe("Demo routing", func() {
 			focus := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
 			focus.Type, focus.WindowID = typ, sdl.GetWindowID(window)
 			Expect(sdl.PushEvent(&raw)).To(BeTrue())
-			event, ok := platform.PollEvent()
+			result, ok := platform.PollEventResult()
 			Expect(ok).To(BeTrue())
-			Expect(d.route(event)).To(Succeed())
+			Expect(d.routeNative(result)).To(Succeed())
 		}
 		route := func(event ui.Event) { Expect(d.route(event)).To(Succeed()) }
 		poll := func() ui.Event {
@@ -376,6 +376,33 @@ var _ = Describe("Demo routing", func() {
 		pushText(sdl.EventTextInput)
 		route(poll())
 		Expect(d.passwordState.Text()).To(Equal("examplelp"))
+	})
+
+	It("cancels a tab press on native focus loss without blurring the tabs", func() {
+		d := newRoutingDemo()
+		d.layoutRouting(routingSizes[0])
+		pointer := d.pointerForTab("collections")
+		Expect(d.route(ui.Event{Type: ui.EventPointerDown, Pointer: pointer})).To(Succeed())
+		Expect(d.tabs.StateMetadata().Active).To(BeTrue())
+		Expect(d.routeNative(sdl3.EventResult{FocusLost: true, Redraw: true})).To(Succeed())
+		Expect(d.router.Focused()).To(Equal(d.tabs.ID()))
+		Expect(d.tabs.StateMetadata().Active).To(BeFalse())
+		Expect(d.route(ui.Event{Type: ui.EventPointerUp, Pointer: pointer})).To(Succeed())
+		Expect(d.tabState.Selected()).To(BeEmpty())
+
+		d.clickThroughShell(pointer)
+		Expect(d.tabState.Selected()).To(Equal(ui.ID("collections")))
+	})
+
+	It("blurs a text editor when keyboard routing changes its panel", func() {
+		d := newRoutingDemo()
+		d.tabState.Select("inputs")
+		input := widget.NewInputBox("test-input", widget.NewTextState(), widget.DefaultStyle(), nil)
+		Expect(d.router.Register(input)).To(Succeed())
+		Expect(d.router.Focus(input.ID())).To(Succeed())
+		Expect(d.route(ui.Event{Type: ui.EventKeyDown, Target: d.tabs.ID(), Key: "ArrowRight"})).To(Succeed())
+		Expect(d.tabState.Selected()).To(Equal(ui.ID("typography")))
+		Expect(d.router.Focused()).To(BeEmpty())
 	})
 
 	DescribeTable("keeps complete tab labels visible within the shell",
