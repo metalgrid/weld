@@ -19,17 +19,23 @@ const (
 )
 
 type sparseCatalog struct {
-	indices map[string]int
-	hosts   []css.SparseHost
+	indices     map[string]int
+	hosts       []css.SparseHost
+	decorations []bool // Nil when no host opts in.
+}
+
+func (c *sparseCatalog) hasDecorations(host int) bool {
+	return c.decorations != nil && c.decorations[host]
 }
 
 // NewSparseSubjectsWithValidator fixes the identities for sparse compilation.
 // Each host must omit decorations and list every nonzero subset of its allowed
 // state flags, in any order. Zero is implicit. Fixed parts count toward the
-// name budget even if no selector targets them. Optional parts count only
-// when a rule can match. Validator and publication guarantees are
-// the same as for NewSubjectsWithValidator; use Frame.HostStates to enumerate
-// the states that need validation for each key.
+// name budget even if no selector targets them. OptionalParts and
+// OptionalDecorations share the capability limits, but consume subject and
+// active name budgets only when a rule can match. Validator and publication
+// guarantees are the same as for NewSubjectsWithValidator; use Frame.HostStates
+// to enumerate the states that need validation for each key.
 func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate func(Frame) error) (*Bindings, error) {
 	if initial != css.ThemeLight && initial != css.ThemeDark {
 		return nil, fmt.Errorf("presentation: invalid theme %d", initial)
@@ -43,6 +49,12 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 	allowed := make([]State, len(specs))
 	keys := make(map[string]struct{}, len(specs))
 	var nameBytes, optionalBytes, totalParts int
+	decorations := partNames[1:]
+	var decorationBytes int
+	for _, name := range decorations {
+		decorationBytes += len(name)
+	}
+	var hasDecorations bool
 	for i, spec := range specs {
 		if spec.Key == "" {
 			return nil, errors.New("presentation: empty key")
@@ -62,11 +74,20 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 			return nil, err
 		}
 		allowed[i] = mask
-		partLimit := min(maxSparseParts, maxSparseTotalParts-totalParts)
+		var builtins int
+		if spec.OptionalDecorations {
+			hasDecorations = true
+			builtins = len(decorations)
+			if decorationBytes > maxSparseNameBytes-optionalBytes {
+				return nil, fmt.Errorf("presentation: sparse optional part name size limit exceeded for key %q", spec.Key)
+			}
+			optionalBytes += decorationBytes
+		}
+		partLimit := min(maxSparseParts, maxSparseTotalParts-totalParts) - builtins
 		if len(spec.Parts) > partLimit || len(spec.OptionalParts) > partLimit-len(spec.Parts) {
 			return nil, fmt.Errorf("presentation: sparse part count limit exceeded for key %q", spec.Key)
 		}
-		totalParts += len(spec.Parts) + len(spec.OptionalParts)
+		totalParts += builtins + len(spec.Parts) + len(spec.OptionalParts)
 		if err := spec.checkNameSizes(); err != nil {
 			return nil, err
 		}
@@ -119,11 +140,29 @@ func NewSparseSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, vali
 	}
 
 	c := &sparseCatalog{indices: make(map[string]int, len(specs)), hosts: make([]css.SparseHost, len(specs))}
+	if hasDecorations {
+		c.decorations = make([]bool, len(specs))
+	}
 	for i, spec := range specs {
+		optional := spec.OptionalParts
+		if spec.OptionalDecorations {
+			c.decorations[i] = true
+			// Hosts with only built-ins share one immutable name slice.
+			optional = decorations
+			if len(spec.OptionalParts) != 0 {
+				optional = make([]string, len(decorations), len(decorations)+len(spec.OptionalParts))
+				copy(optional, decorations)
+				for _, name := range spec.OptionalParts {
+					optional = append(optional, strings.Clone(name))
+				}
+			}
+		} else {
+			optional = cloneNames(optional)
+		}
 		c.indices[strings.Clone(spec.Key)] = i
 		c.hosts[i] = css.SparseHost{
 			Subject: css.Subject{Type: strings.Clone(spec.Type), ID: strings.Clone(spec.ID), Classes: cloneNames(spec.Classes)},
-			Allowed: allowed[i].cssState(), Parts: cloneNames(spec.Parts), OptionalParts: cloneNames(spec.OptionalParts),
+			Allowed: allowed[i].cssState(), Parts: cloneNames(spec.Parts), OptionalParts: optional,
 		}
 	}
 	return &Bindings{sparse: c, initial: initial, validate: validate}, nil
@@ -223,11 +262,22 @@ func (c *sparseCatalog) prepareDense(base, light, dark []css.Source) (*palettes,
 			}
 		}
 		parts := host.Parts
-		if hasOptional && len(activeParts[i]) != 0 {
-			parts = slices.Concat(parts, activeParts[i])
+		var decorations partMask
+		if hasOptional {
+			for _, name := range activeParts[i] {
+				if part := slices.Index(partNames[:], name); part > 0 {
+					decorations |= 1 << part
+					continue
+				}
+				if len(parts) == len(host.Parts) {
+					// Do not append into the retained capability catalog.
+					parts = slices.Grow(slices.Clip(parts), len(activeParts[i]))
+				}
+				parts = append(parts, name)
+			}
 		}
 		specs[i] = SubjectSpec{Key: key, Type: host.Subject.Type, ID: host.Subject.ID, Classes: host.Subject.Classes,
-			States: states, Parts: parts, OmitDecorations: true}
+			States: states, Parts: parts, OmitDecorations: true, activeDecorations: decorations}
 	}
 	registry, catalog, err := registerDense(specs, count)
 	if err != nil {

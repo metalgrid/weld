@@ -71,8 +71,13 @@ type SubjectSpec struct {
 	// a rule. Only NewSparseSubjectsWithValidator accepts these capabilities.
 	OptionalParts []string
 
-	// OmitDecorations registers only the host and the explicit Parts for each state.
+	// OmitDecorations disables the default dense registration of built-in parts.
 	OmitDecorations bool
+
+	// OptionalDecorations lets CSS target top, highlight, shadow, glow, fill,
+	// and mark. Only sparse registration accepts this flag, and it still
+	// requires OmitDecorations. Untargeted built-ins remain unregistered.
+	OptionalDecorations bool
 
 	// activeDecorations is populated only when expanding a sparse catalog for dense fallback.
 	activeDecorations partMask
@@ -155,6 +160,9 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 	}
 	count := 1 // The root is shared by every host.
 	for _, spec := range specs {
+		if spec.OptionalDecorations {
+			return nil, errors.New("presentation: optional decorations require sparse registration")
+		}
 		if len(spec.OptionalParts) != 0 {
 			return nil, errors.New("presentation: optional parts require sparse registration")
 		}
@@ -532,10 +540,18 @@ func (b Binding) Surface() surface.Style {
 	if b.data == nil {
 		return surface.Style{}
 	}
-	if b.data.palettes.plan != nil {
-		return surface.NewStyle(b.Slots(Host).style, surface.Parts{})
+	p := b.data.palettes
+	if p.plan != nil {
+		var parts surface.Parts
+		if p.sparse.hasDecorations(b.host) {
+			parts = surface.Parts{
+				Top: b.Slots(Top).style, Highlight: b.Slots(Highlight).style,
+				Shadow: b.Slots(Shadow).style, Glow: b.Slots(Glow).style,
+			}
+		}
+		return surface.NewStyle(b.Slots(Host).style, parts)
 	}
-	return b.data.palettes.paint[b.data.active][b.host].surface
+	return p.paint[b.data.active][b.host].surface
 }
 
 func (b Binding) Fill() surface.Fill {
@@ -543,7 +559,7 @@ func (b Binding) Fill() surface.Fill {
 		return surface.Fill{}
 	}
 	if b.data.palettes.plan != nil {
-		return surface.NewFill(css.Style{}) // Built-in parts are omitted.
+		return surface.NewFill(b.Slots(Fill).style)
 	}
 	return b.data.palettes.paint[b.data.active][b.host].fill
 }
@@ -556,10 +572,10 @@ func (b Binding) Slots(part Part) Slots {
 	}
 	p := b.data.palettes
 	if p.plan != nil {
-		if part != Host {
+		if part >= partCount || (part != Host && !p.sparse.hasDecorations(b.host)) {
 			return Slots{}
 		}
-		slots, _ := b.sparseSlots("")
+		slots, _ := b.sparseSlots(partNames[part])
 		return slots
 	}
 	style, _ := p.builtinStyle(b.data.active, p.catalog.hosts[b.host], part)
