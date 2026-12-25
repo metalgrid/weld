@@ -11,6 +11,13 @@ type Element interface {
 	HandleEvent(*EventContext, Event) bool
 }
 
+// TabStop optionally lets an element participate in keyboard focus traversal.
+// A true result makes the element a candidate when it is visible and enabled.
+// The result may change with the element's state.
+type TabStop interface {
+	TabStop() bool
+}
+
 // InputChildrenProvider optionally exposes an element's direct, independently
 // routed children. InputChildren calls yield synchronously in stable order,
 // including hidden children with visible=false, and stops when yield returns

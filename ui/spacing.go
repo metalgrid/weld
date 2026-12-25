@@ -98,6 +98,15 @@ func (s *Spaced) InputChildren(yield func(Element, bool) bool) {
 	}
 }
 
+// TabStop reports whether the wrapped element participates in keyboard focus traversal.
+func (s *Spaced) TabStop() bool {
+	if s == nil {
+		return false
+	}
+	stop, ok := s.element.(TabStop)
+	return ok && stop.TabStop()
+}
+
 // TextInputIntent forwards the wrapped element's native text input request.
 func (s *Spaced) TextInputIntent(context *EventContext) TextInputIntent {
 	if provider, ok := s.element.(TextInputProvider); ok {

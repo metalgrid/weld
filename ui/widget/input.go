@@ -150,6 +150,9 @@ func (b *textBox) ID() ui.ID {
 	return b.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*textBox) TabStop() bool { return true }
+
 // TextInputIntent requests native entry only when there is backing text state.
 func (b *textBox) TextInputIntent(*ui.EventContext) ui.TextInputIntent {
 	if b.state == nil {

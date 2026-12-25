@@ -30,6 +30,9 @@ func (b *Button) ID() ui.ID {
 	return b.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Button) TabStop() bool { return true }
+
 // Layout resolves and validates the button style before measuring its label.
 // Measurement errors are returned with the button ID so callers can identify
 // the failing widget.

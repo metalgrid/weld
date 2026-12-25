@@ -69,6 +69,9 @@ func (t *Tabs) ID() ui.ID {
 	return t.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Tabs) TabStop() bool { return true }
+
 // InputChildren visits all nonnil panels, with only the effective selection visible.
 func (t *Tabs) InputChildren(yield func(ui.Element, bool) bool) {
 	selected := t.selectedIndex()
