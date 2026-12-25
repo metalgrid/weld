@@ -29,6 +29,9 @@ var _ platform = (*sdl3.Platform)(nil)
 
 var errCloseRequested = errors.New("window: close requested")
 
+// A cleanup handler may start a new interaction, but it must eventually settle.
+const maxInputCleanupPasses = 32
+
 type window struct {
 	platform platform
 	mailbox  *mailbox.Mailbox
@@ -41,6 +44,7 @@ type window struct {
 	filter   func(ui.ID) bool
 
 	ran         bool
+	stopping    bool
 	dirty       bool
 	layoutDirty bool
 	viewport    ui.Size
@@ -75,7 +79,9 @@ func newWindow(p platform, root ui.Element, descendants ...ui.Element) (*window,
 	}
 	w.input.yield = w.input.visit
 	w.filter = w.targetEligible
-	w.reconcileInput()
+	if err := w.reconcileInput(); err != nil {
+		return nil, err
+	}
 	w.mailbox = mailbox.New(p.Wake)
 	return w, nil
 }
@@ -124,12 +130,16 @@ func (w *window) run() (err error) {
 	w.ran = true
 	defer func() {
 		w.mailbox.Stop()
+		// Final cancellation is for cleanup, not for starting new input.
+		w.stopping = true
 		w.cancelPointer()
 		w.router.Blur()
-		err = errors.Join(err, w.syncTextInput(), w.syncTextInputArea(nil))
+		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
 
-	w.reconcileInput()
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
 		Dirty: &w.dirty,
 		Size:  w.frameSize,
@@ -182,7 +192,9 @@ func (w *window) route(event ui.Event) error {
 	if event.Type == ui.EventNone {
 		return nil
 	}
-	w.reconcileInput()
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
 	positional := false
 	switch event.Type {
 	case ui.EventPointerCancel:
@@ -242,8 +254,7 @@ func (w *window) route(event ui.Event) error {
 		}
 	}
 	w.invalidate()
-	w.reconcileInput()
-	return nil
+	return w.reconcileInput()
 }
 
 func (w *window) cancelPointer() {
@@ -252,25 +263,26 @@ func (w *window) cancelPointer() {
 	w.invalidate()
 }
 
-func (w *window) reconcileInput() {
-	for {
+func (w *window) reconcileInput() error {
+	for range maxInputCleanupPasses {
 		w.input.refresh(&w.router)
 		changed, pointerCanceled := w.router.ReconcileInput(w.filter)
 		if pointerCanceled {
 			w.pointerDown = false
 		}
 		if !changed {
-			return
+			return nil
 		}
 		w.invalidate()
-		// Clearing press, hover, or focus can run element code. Refresh
-		// again before dispatching input or publishing a native text owner.
+		// Each step can run element code. Refresh before deciding whether
+		// the next interaction still needs to be cleared.
 	}
+	return fmt.Errorf("window: input eligibility did not settle after %d cleanup passes", maxInputCleanupPasses)
 }
 
 func (w *window) targetEligible(id ui.ID) bool {
 	index, exists := w.input.ids[id]
-	return !exists || (w.input.nodes[index].eligible && (w.eligible == nil || w.eligible(id)))
+	return !exists || (!w.stopping && w.input.nodes[index].eligible && (w.eligible == nil || w.eligible(id)))
 }
 
 func (w *window) frameSize() (ui.Size, error) {
@@ -293,8 +305,7 @@ func (w *window) layout(size ui.Size) error {
 		return fmt.Errorf("window: layout: %w", err)
 	}
 	w.viewport, w.layoutDirty = size, false
-	w.reconcileInput()
-	return nil
+	return w.reconcileInput()
 }
 
 func (w *window) draw(size ui.Size) (bool, error) {
@@ -321,8 +332,14 @@ func (w *window) draw(size ui.Size) (bool, error) {
 }
 
 func (w *window) syncTextInput() error {
-	w.reconcileInput()
-	if err := w.platform.SetTextInput(w.router.TextInput()); err != nil {
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
+	return w.setTextInput(w.router.TextInput())
+}
+
+func (w *window) setTextInput(intent ui.TextInputIntent) error {
+	if err := w.platform.SetTextInput(intent); err != nil {
 		return fmt.Errorf("window: sync text input: %w", err)
 	}
 	return nil

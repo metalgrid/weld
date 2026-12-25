@@ -53,12 +53,18 @@ var _ = Describe("Router interaction state", func() {
 		Expect(router.Route(Event{Type: EventPointerDown, Target: button.id})).To(BeTrue())
 		Expect(router.Route(Event{Type: EventPointerMove, Target: editor.id})).To(BeTrue())
 
-		changed, canceled := router.ReconcileInput(func(id ID) bool { return id != editor.id })
+		eligible := func(id ID) bool { return id != editor.id }
+		changed, canceled := router.ReconcileInput(eligible)
+		Expect(changed).To(BeTrue())
+		Expect(canceled).To(BeFalse())
+		Expect(editor.metadata.Hover).To(BeFalse())
+		Expect(router.Focused()).To(Equal(editor.id))
+
+		changed, canceled = router.ReconcileInput(eligible)
 		Expect(changed).To(BeTrue())
 		Expect(canceled).To(BeFalse())
 		Expect(router.Focused()).To(BeEmpty())
 		Expect(router.TextInput()).To(BeZero())
-		Expect(editor.metadata.Hover).To(BeFalse())
 		Expect(editor.metadata.Disabled).To(BeFalse())
 		Expect(button.metadata.Active).To(BeTrue())
 		Expect(router.Focus(editor.id)).NotTo(Succeed())

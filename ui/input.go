@@ -215,23 +215,28 @@ func (r *Router) Focused() ID {
 // changing element metadata such as Disabled. The predicate must be read-only,
 // accept IDs the host does not manage, and may be nil to remove the rule.
 // The rule remains in effect for focus and dispatch, including nested dispatch.
-// The results report whether reconciliation changed interaction state and
-// whether the last pointer gesture was canceled.
+//
+// Each call clears at most one stale interaction. If changed is true, the
+// host must refresh eligibility before calling again: cleanup can run element
+// code that changes whether other interactions are still eligible. The
+// second result reports whether a gesture was canceled without a replacement.
 func (r *Router) ReconcileInput(eligible func(ID) bool) (changed, pointerCanceled bool) {
 	r.inputEligible = eligible
-	press := r.press
-	r.cancelDisabledPress()
-	changed = press != nil && r.press != press
 	context := &EventContext{router: r}
-	if r.hovered != nil && context.IsDisabled(r.hovered) {
+	switch {
+	case r.hasDisabledPress():
+		r.pointerCanceled = true
+		r.cancelPress(r.press)
+		// A reentrant handler can replace the canceled press.
+		return true, r.press == nil || r.pointerCanceled
+	case r.hovered != nil && context.IsDisabled(r.hovered):
 		r.setHovered(nil)
-		changed = true
-	}
-	if r.focused != "" && context.IsDisabled(r.elements[r.focused]) {
+	case r.focused != "" && context.IsDisabled(r.elements[r.focused]):
 		r.Blur()
-		changed = true
+	default:
+		return false, r.pointerCanceled
 	}
-	return changed, r.pointerCanceled
+	return true, r.pointerCanceled
 }
 
 func (r *Router) inputSuppressed(element Element, id ID) bool {
@@ -354,13 +359,19 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 }
 
 func (r *Router) cancelDisabledPress() {
+	if r.hasDisabledPress() {
+		r.CancelPointer()
+	}
+}
+
+func (r *Router) hasDisabledPress() bool {
 	context := &EventContext{router: r}
 	for press := r.press; press != nil; press = press.via {
 		if context.IsDisabled(press.owner) {
-			r.CancelPointer()
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (r *Router) cancelPress(press *pointerPress) {

@@ -164,7 +164,7 @@ var _ = Describe("Automatic retained input", func() {
 
 		parent.hidden = false
 		parent.layout = nil
-		w.reconcileInput()
+		Expect(w.reconcileInput()).To(Succeed())
 		Expect(w.router.Focus(editor.ID())).To(Succeed())
 		parent.state.Disabled = true
 		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Target: editor.ID(), Text: "disabled parent"}})).To(Succeed())
@@ -215,6 +215,81 @@ var _ = Describe("Automatic retained input", func() {
 		Expect(w.route(ui.Event{Type: ui.EventPointerDown, Pointer: point})).To(Succeed())
 		Expect(w.route(ui.Event{Type: ui.EventPointerUp, Pointer: point})).To(Succeed())
 		Expect(clicks).To(Equal(1))
+	})
+
+	It("refreshes eligibility after cancellation before blurring a revealed editor", func() {
+		text := widget.NewTextState()
+		editor := widget.NewInputBox("editor", text, style, nil)
+		editorBranch := &inputParent{testElement: &testElement{id: "editor-branch"}, children: []ui.Element{editor}}
+		pressed := &testElement{id: "pressed"}
+		pressBranch := &inputParent{testElement: &testElement{id: "press-branch"}, children: []ui.Element{pressed}}
+		var releases int
+		replacement := &testElement{id: "replacement", event: func(_ *ui.EventContext, event ui.Event) bool {
+			if event.Type == ui.EventPointerUp {
+				releases++
+			}
+			return true
+		}}
+		w, err := newWindow(p, ui.NewStack("root", pressBranch, editorBranch, replacement))
+		Expect(err).NotTo(HaveOccurred())
+		pressed.event = func(_ *ui.EventContext, event ui.Event) bool {
+			if event.Type == ui.EventPointerCancel {
+				editorBranch.hidden = false
+				Expect(w.router.Route(ui.Event{Type: ui.EventPointerDown, Target: replacement.ID()})).To(BeTrue())
+			}
+			return true
+		}
+		Expect(w.route(ui.Event{Type: ui.EventPointerDown, Target: pressed.ID()})).To(Succeed())
+		Expect(w.router.Focus(editor.ID())).To(Succeed())
+		pressBranch.hidden, editorBranch.hidden = true, true
+
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Text: "kept"}})).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(editor.ID()))
+		Expect(p.intent.Owner).To(Equal(editor.ID()))
+		Expect(text.Text()).To(Equal("kept"))
+		Expect(w.route(ui.Event{Type: ui.EventPointerUp, Target: replacement.ID()})).To(Succeed())
+		Expect(releases).To(Equal(1), "the replacement gesture must survive cancellation of the old one")
+	})
+
+	It("stops the run when cancellation handlers keep starting gestures that become ineligible", func() {
+		first := &inputParent{testElement: &testElement{id: "first"}}
+		second := &inputParent{testElement: &testElement{id: "second"}}
+		firstBranch := &inputParent{testElement: &testElement{id: "first-branch"}, children: []ui.Element{first}}
+		secondBranch := &inputParent{testElement: &testElement{id: "second-branch"}, children: []ui.Element{second}}
+		editor := widget.NewInputBox("editor", widget.NewTextState(), style, nil)
+		w, err := newWindow(p, ui.NewStack("root", firstBranch, secondBranch, editor))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.router.Focus(editor.ID())).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(p.intent.Owner).To(Equal(editor.ID()))
+		cancellations := 0
+		// Stop the fixture on the old implementation too, so a regression
+		// fails with an assertion instead of hanging the test process.
+		const fixtureLimit = 100
+		onEvent := func(current, next *inputParent) func(*ui.EventContext, ui.Event) bool {
+			return func(_ *ui.EventContext, event ui.Event) bool {
+				if event.Type == ui.EventPointerCancel {
+					cancellations++
+					if cancellations < fixtureLimit {
+						handled, err := w.router.Route(ui.Event{Type: ui.EventPointerDown, Target: next.children[0].ID()})
+						Expect(err).NotTo(HaveOccurred())
+						if handled {
+							current.hidden, next.hidden = false, true
+						}
+					}
+				}
+				return true
+			}
+		}
+		first.event, second.event = onEvent(firstBranch, secondBranch), onEvent(secondBranch, firstBranch)
+		Expect(w.route(ui.Event{Type: ui.EventPointerDown, Target: first.ID()})).To(Succeed())
+		Expect(w.Post(func() error { firstBranch.hidden = true; return nil })).To(Succeed())
+		p.quit()
+		Expect(w.run()).To(MatchError(ContainSubstring("input eligibility did not settle")))
+		Expect(cancellations).To(Equal(maxInputCleanupPasses+1), "bounded cleanup plus final shutdown cancellation")
+		Expect(first.state.Active || second.state.Active).To(BeFalse())
+		Expect(w.router.Focused()).To(BeEmpty())
+		Expect(p.intent).To(BeZero())
 	})
 
 	It("routes radio options through their group without claiming their IDs", func() {
@@ -275,7 +350,11 @@ func TestInputRefreshDoesNotAllocate(t *testing.T) {
 	}
 	const runs = 100
 	before := parents[0].visits
-	if allocations := testing.AllocsPerRun(runs, w.reconcileInput); allocations != 0 {
+	if allocations := testing.AllocsPerRun(runs, func() {
+		if err := w.reconcileInput(); err != nil {
+			t.Fatal(err)
+		}
+	}); allocations != 0 {
 		t.Errorf("allocations per eligibility reconciliation: %v", allocations)
 	}
 	for _, parent := range parents {
