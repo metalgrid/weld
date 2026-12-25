@@ -47,7 +47,7 @@ func (r *gpuAtlasResources) fontFor(key gpuFontKey) *ttf.Font {
 }
 
 // loadFonts reserves the whole batch before creating any text. Call it only
-// between submissions, after destroying the previous batch's texts.
+// between submissions, after releasing the previous batch's frame references.
 func (r *gpuAtlasResources) loadFonts(keys []gpuFontKey) error {
 	for _, key := range keys {
 		i := slices.IndexFunc(r.fonts, func(e gpuFontEntry) bool { return e.key == key })

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
@@ -15,6 +17,18 @@ import (
 )
 
 var _ = Describe("SDL text fonts", func() {
+	for _, id := range []string{GoMonoFontIdentifier, icons.FontIdentifier} {
+		It("does not retain the backing string for "+id, func() {
+			const padding = 1 << 20
+			backing := strings.Repeat("x", padding) + id
+			input := backing[padding:]
+			source := string(newFontSource(input))
+			Expect(source).To(Equal(id))
+			Expect(unsafe.StringData(source) == unsafe.StringData(input)).To(BeFalse(),
+				"embedded font source must not retain the caller's backing string")
+		})
+	}
+
 	It("keeps embedded faces and arbitrary files usable until the renderer closes", func() {
 		initialTTF := ttf.WasInit()
 		platform, err := NewPlatform("text font test", 160, 80)
