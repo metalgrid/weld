@@ -85,3 +85,45 @@ uncached hardware command above; it must fail at Vulkan device creation.
 This proves offscreen draw and readback on the recorded device and driver,
 not swapchain behavior, recovery, rendering performance, or general driver
 compatibility.
+
+## T07b: ordered offscreen rectangle paint
+
+`newGPURectRenderer(abi, device, width, height)` borrows the initialized
+hardware Vulkan device and creates one pipeline, RGBA8 target, and download
+buffer. Use `render([]ui.PaintCommand)` and `close()` serially on the owning
+thread, before tearing down the device. The supervised test uses the same
+locked-main-thread device setup as T04. The target size is fixed per renderer.
+
+Each frame clears to transparent black and draws `ui.PaintRect` and
+`ui.PaintRoundedRect` in list order at 1×. The scissor includes only pixel
+centers in the half-open intersection of the command bounds, `RenderClip`,
+and the target. An empty intersection does not draw. Rounded corners use
+unclipped geometry, clamp the radius to half the shorter side, and use a
+hard pixel-center mask (no antialiasing). Unsupported paint types and invalid
+geometry are rejected before acquiring a command buffer. The fragment uniform
+block packs bounds, straight RGBA, and radius/padding into three std140
+`vec4`s at set 3, binding 0. See the [offline shader commands](shaders/README.md).
+
+The shader emits straight RGBA, and fixed-function source-over accumulates
+premultiplied RGBA in the target. The synchronous readback returns a fresh
+Go-owned `*image.RGBA` after fence wait and copy, before the next submission
+can reuse the buffers. A native frame failure closes the renderer; its owner
+must tear down the device rather than retry. No window swapchain, text, other
+paint types, HiDPI scaling, or recovery is implemented. The SDL renderer is
+unchanged. This is a correctness slice, not a performance result.
+
+Run both supervised hardware tests (no PNG is needed for the rectangle test):
+
+```sh
+WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
+  -run '^TestGPUOffscreen(Rects)?$' -count=1 -timeout=40s
+```
+
+The rectangle child checks all pixels in four 37×23 frames on one renderer:
+ordered translucent overlaps, reversed overlap order, changed geometry, and
+an empty frame. The test includes solid fills, rounded corners, and fractional
+and empty clips, and checks that later frames do not modify earlier readbacks.
+On 2026-12-25, SDL 3.4.22 on Wayland/Vulkan with the Intel Iris Xe and Mesa
+26.3.3 driver listed above validated all 3,404 pixels with zero channel delta
+against the CPU reference (`WELD_GPU_RECT_VALIDATED`). The existing T04 test
+also passed with its original pixel counts and hash.

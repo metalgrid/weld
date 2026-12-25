@@ -26,8 +26,13 @@ var (
 func TestMain(m *testing.M) {
 	// Run SDL video setup and teardown on the child's main thread, not
 	// the testing goroutine. The parent enforces a deadline on native calls.
-	if os.Getenv("WELD_GPU_TEST") == "1" && os.Args[0] == gpuProbeChild {
-		offscreenResult, offscreenError = probeRoundedGPU()
+	if os.Getenv("WELD_GPU_TEST") == "1" {
+		switch os.Args[0] {
+		case gpuProbeChild:
+			offscreenResult, offscreenError = probeRoundedGPU()
+		case gpuRectChild:
+			gpuRectEvidence, gpuRectError = checkGPURectFrames()
+		}
 	}
 	os.Exit(m.Run())
 }
@@ -37,17 +42,24 @@ func TestGPUOffscreenInheritedChildEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestGPUOffscreen$")
-	cmd.Env = append(os.Environ(), "WELD_GPU_TEST=1", "WELD_GPU_TEST_CHILD=1", "SDL_VIDEODRIVER=weld-invalid", "WELD_GPU_PNG=")
-	output, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "hardware proof failed:") {
-		t.Fatalf("expected the supervising parent to report the child failure, got %v\n%s", err, output)
+	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^"+name+"$")
+			cmd.Env = append(os.Environ(), "WELD_GPU_TEST=1", "WELD_GPU_TEST_CHILD=1", "SDL_VIDEODRIVER=weld-invalid", "WELD_GPU_PNG=")
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), "hardware proof failed:") {
+				t.Fatalf("expected the supervising parent to report the child failure, got %v\n%s", err, output)
+			}
+		})
 	}
 }
 
-func TestGPUOffscreen(t *testing.T) {
+// superviseGPU returns true in the guarded child. The parent only accepts
+// an explicit success marker emitted after validation and native teardown.
+func superviseGPU(t *testing.T, child, marker string) bool {
+	t.Helper()
 	switch os.Getenv("WELD_GPU_TEST") {
 	case "":
 		t.Skip("set WELD_GPU_TEST=1 to require the SDL Vulkan hardware proof")
@@ -56,31 +68,37 @@ func TestGPUOffscreen(t *testing.T) {
 		t.Fatal("sdl3 gpu: set WELD_GPU_TEST=1 to request the hardware proof")
 	}
 
-	if os.Args[0] != gpuProbeChild {
-		executable, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestGPUOffscreen$", "-test.v")
-		// Only this launch sets the child's argv[0]; inherited environment
-		// variables cannot send the test binary into native setup directly.
-		cmd.Args[0] = gpuProbeChild
-		output, err := cmd.CombinedOutput()
-		if ctx.Err() != nil {
-			t.Fatalf("sdl3 gpu: hardware probe exceeded its 20s deadline: %v\n%s", ctx.Err(), output)
-		}
-		if err != nil {
-			t.Fatalf("sdl3 gpu: hardware proof failed: %v\n%s", err, output)
-		}
-		if !bytes.Contains(output, []byte("\n"+gpuProbePass+"\n")) {
-			t.Fatalf("sdl3 gpu: child exited without completing GPU readback validation\n%s", output)
-		}
-		t.Logf("%s", output)
+	if os.Args[0] == child {
+		return true
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+t.Name()+"$", "-test.v")
+	// Only this launch sets the child's argv[0]; inherited environment
+	// variables cannot send the test binary into native setup directly.
+	cmd.Args[0] = child
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("sdl3 gpu: hardware probe exceeded its 20s deadline: %v\n%s", ctx.Err(), output)
+	}
+	if err != nil {
+		t.Fatalf("sdl3 gpu: hardware proof failed: %v\n%s", err, output)
+	}
+	if !bytes.Contains(output, []byte("\n"+marker+"\n")) {
+		t.Fatalf("sdl3 gpu: child exited without completing GPU readback validation\n%s", output)
+	}
+	t.Logf("%s", output)
+	return false
+}
+
+func TestGPUOffscreen(t *testing.T) {
+	if !superviseGPU(t, gpuProbeChild, gpuProbePass) {
 		return
 	}
-
 	r := offscreenResult
 	t.Logf("SDL %s video=%q backend=%q physical=%q driver=%q version=%q info=%q",
 		r.version, r.video, r.backend, r.device, r.driver, r.driverVersion, r.driverInfo)
