@@ -141,7 +141,7 @@ func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color)
 		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: shadow})
 	}
 	if s.Background != nil {
-		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: s.Background})
+		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: new(*s.Background)})
 		return
 	}
 	if s.BorderRadius > 0 {

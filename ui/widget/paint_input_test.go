@@ -505,9 +505,11 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		Expect(changes).To(Equal([]string{want + "👩🏽‍💻", want}))
 	})
 
-	ginkgo.It("gives nine-slice backgrounds precedence over gradients", func() {
+	ginkgo.It("gives an owned nine-slice payload precedence over gradients and rounded fills", func() {
 		style := DefaultStyle()
-		style.Background = &ui.NineTile{Path: "panel.png"}
+		style.BorderRadius = 4
+		want := ui.NineTile{Path: "panel.png", Slice: ui.Edges{Left: 2}}
+		style.Background = new(want)
 		style.Gradient = &ui.Gradient{
 			From: ui.Color{R: 1, A: 255}, To: ui.Color{B: 255, A: 255}, Direction: ui.GradientToRight,
 		}
@@ -516,7 +518,14 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		commands := context.Commands()
 		Expect(commands).To(HaveLen(1))
 		Expect(commands[0].Type).To(Equal(ui.PaintNineTile))
-		Expect(commands[0].NineTile).To(BeIdenticalTo(style.Background))
+		Expect(commands[0].NineTile).To(HaveValue(Equal(want)))
+		commands[0].NineTile.Path = "changed.png"
+		commands[0].NineTile.Slice.Left = 10
+		Expect(style.Background).To(HaveValue(Equal(want)))
+
+		next := ui.NewPaintContext(ui.Point{})
+		style.paintBackground(next, ui.Rect{Width: 20, Height: 10})
+		Expect(next.Commands()[0].NineTile).To(HaveValue(Equal(want)))
 	})
 
 	ginkgo.It("emits shadow and gradient payloads with the border radius", func() {
