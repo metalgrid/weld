@@ -94,8 +94,11 @@ func (g *gpuAtlasGeometry) appendRun(seq *ttf.GPUAtlasDrawSequence, run gpuAtlas
 		}
 		if seq.AtlasTexture == nil || seq.XY == nil || seq.UV == nil || seq.Indices == nil ||
 			seq.NumVertices <= 0 || seq.NumVertices > gpuAtlasMaxVertices || seq.NumIndices <= 0 ||
-			seq.NumIndices%3 != 0 || int(seq.NumIndices) > gpuAtlasMaxVertices-len(g.vertices) {
+			seq.NumIndices%3 != 0 {
 			return errors.New("sdl3 gpu: invalid atlas sequence pointers or counts")
+		}
+		if int(seq.NumIndices) > gpuAtlasMaxVertices-len(g.vertices) {
+			return fmt.Errorf("sdl3 gpu: expanded atlas vertex limit (%d) exceeded", gpuAtlasMaxVertices)
 		}
 		xy := unsafe.Slice(seq.XY, seq.NumVertices)
 		uv := unsafe.Slice(seq.UV, seq.NumVertices)

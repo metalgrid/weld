@@ -6,12 +6,15 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
 	"github.com/metalgrid/weld/ui"
 )
+
+const gpuPaintMaxTextCommands = 256
 
 // gpuPaintRenderer draws in physical pixels. It borrows the Vulkan device
 // and adapter and must be used serially on their owning thread.
@@ -106,11 +109,29 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 	return pixels, err
 }
 
+type gpuPaintFonts struct {
+	keys [gpuFontCapacity]gpuFontKey
+	used int
+}
+
+func (f *gpuPaintFonts) add(key gpuFontKey) bool {
+	if slices.Contains(f.keys[:f.used], key) {
+		return true
+	}
+	if f.used == len(f.keys) {
+		return false
+	}
+	f.keys[f.used] = key
+	f.used++
+	return true
+}
+
 // prepare checks the entire paint list before creating native texts or
 // acquiring a command buffer, including commands hidden by clipping.
 func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, error) {
-	draws := make([]gpuPaintDraw, 0, len(commands))
+	draws := make([]gpuPaintDraw, 0, min(len(commands), gpuPaintMaxTextCommands))
 	width, height := r.frame.width, r.frame.height
+	var fonts gpuPaintFonts
 	runs := 0
 	for i, command := range commands {
 		if command.Type != ui.PaintText {
@@ -124,14 +145,17 @@ func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, 
 			continue
 		}
 		runs++
-		if runs > gpuAtlasMaxRuns {
-			return nil, fmt.Errorf("sdl3 gpu: command %d exceeds atlas run limit", i)
+		if runs > gpuPaintMaxTextCommands {
+			return nil, fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint text command limit (%d)", i, gpuPaintMaxTextCommands)
 		}
 		draw, err := prepareGPUText(i, command, width, height)
 		if err != nil {
 			return nil, err
 		}
 		if draw.run.text != "" {
+			if !fonts.add(draw.font) {
+				return nil, fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", i, gpuFontCapacity)
+			}
 			draws = append(draws, draw)
 		}
 	}
@@ -166,7 +190,7 @@ func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (g
 		}
 		run.clip = new(image.Rect(int(scissor.X), int(scissor.Y), int(scissor.X+scissor.W), int(scissor.Y+scissor.H)))
 	}
-	if strings.TrimSpace(run.text) == "" {
+	if run.tint.A == 0 || strings.TrimSpace(run.text) == "" {
 		return gpuPaintDraw{}, nil
 	}
 	return gpuPaintDraw{index: index, run: run, font: key}, nil
@@ -207,15 +231,14 @@ func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run
 	r.painting = true
 	defer func() { r.painting = false }()
 
-	var keys [gpuAtlasMaxRuns]gpuFontKey
-	batch := keys[:0]
+	var fonts gpuPaintFonts
 	for _, d := range draws {
-		if d.run.text != "" {
-			batch = append(batch, d.font)
+		if d.run.text != "" && !fonts.add(d.font) {
+			return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", d.index, gpuFontCapacity)
 		}
 	}
-	if len(batch) != 0 {
-		if err := r.atlas.loadFonts(batch); err != nil {
+	if fonts.used != 0 {
+		if err := r.atlas.loadFonts(fonts.keys[:fonts.used]); err != nil {
 			return err
 		}
 		if err := r.atlas.ensureEngine(); err != nil {

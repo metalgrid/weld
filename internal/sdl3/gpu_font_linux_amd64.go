@@ -15,7 +15,7 @@ import (
 const (
 	gpuFontMinPixels = 6
 	gpuFontMaxPixels = 128
-	gpuFontCapacity  = gpuAtlasMaxRuns // Every distinct font in one paint list must fit.
+	gpuFontCapacity  = 16 // Maximum resident face/size pairs.
 )
 
 // SDL_ttf uses 72 DPI by default and rounds these scalable faces to 1/64 px

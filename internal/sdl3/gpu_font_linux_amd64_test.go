@@ -34,13 +34,14 @@ var _ = Describe("GPU paint fonts", func() {
 
 	It("accepts bounded physical sizes and single-line whitespace before native work", func() {
 		r := gpuPaintRenderer{frame: &gpuFrame{width: 30, height: 20}}
+		ink := ui.Color{A: 255}
 		draws, err := r.prepare([]ui.PaintCommand{
-			{Type: ui.PaintText, Text: "A", FontSize: 6},
-			{Type: ui.PaintText, Text: string(icons.IconSearch), FontPath: icons.FontIdentifier, FontSize: 20},
-			{Type: ui.PaintText, Text: "A", FontSize: 18},
-			{Type: ui.PaintText, Text: "A", FontSize: 128},
-			{Type: ui.PaintText, Text: "A", FontSize: 23.75},
-			{Type: ui.PaintText, Text: " \t\u00a0", FontPath: icons.FontIdentifier, FontSize: 128},
+			{Type: ui.PaintText, Text: "A", FontSize: 6, Color: ink},
+			{Type: ui.PaintText, Text: string(icons.IconSearch), FontPath: icons.FontIdentifier, FontSize: 20, Color: ink},
+			{Type: ui.PaintText, Text: "A", FontSize: 18, Color: ink},
+			{Type: ui.PaintText, Text: "A", FontSize: 128, Color: ink},
+			{Type: ui.PaintText, Text: "A", FontSize: 23.75, Color: ink},
+			{Type: ui.PaintText, Text: " \t\u00a0", FontPath: icons.FontIdentifier, FontSize: 128, Color: ink},
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(draws).To(HaveLen(5))
