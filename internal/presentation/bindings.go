@@ -150,6 +150,14 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 		count += width * (1 + len(spec.States))
 	}
 
+	registry, c, err := registerDense(specs, count)
+	if err != nil {
+		return nil, err
+	}
+	return &Bindings{registry: registry, catalog: c, initial: initial, validate: validate}, nil
+}
+
+func registerDense(specs []SubjectSpec, count int) (*css.Registry, *catalog, error) {
 	c := &catalog{indices: make(map[lookupKey]int)}
 	subjects := make([]css.Subject, 1, count)
 	subjects[0].Root = true
@@ -157,14 +165,14 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 		var err error
 		subjects, err = c.register(subjects, spec)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	registry, err := css.NewRegistry(subjects)
 	if err != nil {
-		return nil, fmt.Errorf("presentation: %w", err)
+		return nil, nil, fmt.Errorf("presentation: %w", err)
 	}
-	return &Bindings{registry: registry, catalog: c, initial: initial, validate: validate}, nil
+	return registry, c, nil
 }
 
 func subjectLimitError() error {
@@ -263,19 +271,24 @@ func (s SubjectSpec) checkNameSizes() error {
 // Reload compiles both variants from source and publishes their prepared paint
 // values together. On failure it leaves the current frame unchanged.
 func (b *Bindings) Reload(base, light, dark []css.Source) error {
-	return b.reload(func(r *css.Reloader) error { return r.Reload(base, light, dark) })
+	b.writers.Lock()
+	defer b.writers.Unlock()
+	return b.reloadLocked(base, light, dark)
 }
 
 // ReloadFiles reloads both variants from trusted local paths using the CSS
 // file loader's bounded reads. It has the same publication guarantee as Reload.
 func (b *Bindings) ReloadFiles(base, light, dark string) error {
-	return b.reload(func(r *css.Reloader) error { return r.ReloadFiles(base, light, dark) })
-}
-
-func (b *Bindings) reload(load func(*css.Reloader) error) error {
 	b.writers.Lock()
 	defer b.writers.Unlock()
+	sources, err := css.ReadThemeFiles(base, light, dark)
+	if err != nil {
+		return err
+	}
+	return b.reloadLocked(sources[:1], sources[1:2], sources[2:])
+}
 
+func (b *Bindings) reloadLocked(base, light, dark []css.Source) error {
 	prev := b.current.Load()
 	active, generation := b.initial, uint64(1)
 	if prev != nil {
@@ -284,32 +297,9 @@ func (b *Bindings) reload(load func(*css.Reloader) error) error {
 			return errors.New("presentation: generation exhausted")
 		}
 	}
-	// Use the CSS reloader as a private staging area. No caller can see the
-	// compiled values until their surface caches are also ready.
-	staging, err := css.NewReloader(b.registry, active)
+	prepared, err := prepareDense(b.registry, b.catalog, base, light, dark)
 	if err != nil {
 		return err
-	}
-	if err := load(staging); err != nil {
-		return err
-	}
-	styles, _ := staging.Snapshot() // A successful load always produces a CSS snapshot.
-	prepared := &palettes{catalog: b.catalog, styles: styles}
-	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
-		paints := make([]paint, len(b.catalog.hosts))
-		for host, target := range b.catalog.hosts {
-			part := func(p Part) css.Style {
-				style, _ := prepared.builtinStyle(theme, target, p)
-				return style
-			}
-			paints[host] = paint{
-				surface: surface.NewStyle(part(Host), surface.Parts{
-					Top: part(Top), Highlight: part(Highlight), Shadow: part(Shadow), Glow: part(Glow),
-				}),
-				fill: surface.NewFill(part(Fill)),
-			}
-		}
-		prepared.paint[theme] = paints
 	}
 	if b.validate != nil {
 		var errs []error
@@ -325,6 +315,34 @@ func (b *Bindings) reload(load func(*css.Reloader) error) error {
 	}
 	b.current.Store(&publication{prepared, active, generation})
 	return nil
+}
+
+func prepareDense(registry *css.Registry, c *catalog, base, light, dark []css.Source) (*palettes, error) {
+	prepared := &palettes{catalog: c}
+	for theme, variant := range [...][]css.Source{light, dark} {
+		styles, err := css.Compile(registry, base, variant)
+		if err != nil {
+			return nil, fmt.Errorf("css: reload %s: %w", [...]string{"light", "dark"}[theme], err)
+		}
+		prepared.styles[theme] = styles
+	}
+	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
+		paints := make([]paint, len(c.hosts))
+		for host, target := range c.hosts {
+			part := func(p Part) css.Style {
+				style, _ := prepared.builtinStyle(theme, target, p)
+				return style
+			}
+			paints[host] = paint{
+				surface: surface.NewStyle(part(Host), surface.Parts{
+					Top: part(Top), Highlight: part(Highlight), Shadow: part(Shadow), Glow: part(Glow),
+				}),
+				fill: surface.NewFill(part(Fill)),
+			}
+		}
+		prepared.paint[theme] = paints
+	}
+	return prepared, nil
 }
 
 // SwitchTheme selects an already prepared variant without visiting any styles.
@@ -357,12 +375,12 @@ type paint struct {
 
 type palettes struct {
 	catalog *catalog
-	styles  css.Snapshot
+	styles  [2]*css.Styles
 	paint   [2][]paint
 }
 
 func (p *palettes) style(theme css.Theme, index int) css.Style {
-	style, _ := p.styles.Style(theme, index)
+	style, _ := p.styles[theme].Style(index)
 	return style
 }
 
