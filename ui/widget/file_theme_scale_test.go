@@ -244,9 +244,10 @@ func TestFileThemeScale100Switches(t *testing.T) {
 	}
 	check("initial dark", darkTrack)
 
-	// The shared rule disagrees with only the final switch's default padding.
-	// It must be validated even though neither light nor focus is active.
-	files.write(t, base, `
+	// Removing the ID rules makes every switch share a CSS representative for
+	// each projected state. Only the last default disagrees with the shared rule.
+	// The invalid light palette and focus state are both inactive.
+	files.write(t, `switch::part(track) { background-color: var(--track); }`, `
 		:root { --track: #aaa; }
 		switch:focus { padding-left: 4px; }
 	`, `:root { --track: #789; }`)
@@ -259,6 +260,52 @@ func TestFileThemeScale100Switches(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("light after rejection", lightTrack)
+}
+
+func TestFileThemeScaleHostLimit(t *testing.T) {
+	labels := make([]ui.Element, 4096)
+	for i := range labels {
+		labels[i] = widget.NewLabel(ui.ID(fmt.Sprintf("label-%d", i)), "Label", widget.DefaultStyle())
+	}
+	files := newFileThemeScaleFiles(t)
+	files.write(t, `label { font-size: 24px; }`, "", "")
+	theme := files.load(t, labels)
+	for _, label := range labels {
+		if got, err := theme.HostStyle(label); err != nil || got.FontSize != 24 {
+			t.Fatalf("HostStyle(%s) = %+v, %v; want font size 24", label.ID(), got, err)
+		}
+	}
+}
+
+func TestFileThemeSparseFallback(t *testing.T) {
+	// 257 rules of 64 selectors exceed the sparse planner's 16,384-selector
+	// budget but stay within the dense compiler's per-rule and source limits.
+	overflow := strings.Repeat(strings.Repeat("x,", 63)+"x{}\n", 257)
+	labels := make([]ui.Element, 64)
+	for i := range labels {
+		labels[i] = widget.NewLabel(ui.ID(fmt.Sprintf("label-%d", i)), "Label", widget.DefaultStyle())
+	}
+	files := newFileThemeScaleFiles(t)
+	files.write(t, `label { font-size: 24px; }`, "", "")
+	theme := files.load(t, labels)
+
+	files.write(t, overflow+`label { font-size: 28px; }`, "", "")
+	// The sparse theme fits, but expanding all 64 hosts for a dense retry does not.
+	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "sparse selector count limit") ||
+		!strings.Contains(err.Error(), "dense fallback: presentation: registry subject limit") {
+		t.Fatalf("Reload() = %v; want sparse selector and dense subject limit errors", err)
+	}
+	late := labels[len(labels)-1]
+	if got, err := theme.HostStyle(late); err != nil || got.FontSize != 24 {
+		t.Fatalf("HostStyle(%s) after rejected reload = %+v, %v; want font size 24", late.ID(), got, err)
+	}
+
+	// The same files can load through the dense fallback for a single host.
+	label := widget.NewLabel("fallback", "Label", widget.DefaultStyle())
+	fallback := files.load(t, []ui.Element{label})
+	if got, err := fallback.HostStyle(label); err != nil || got.FontSize != 28 {
+		t.Fatalf("HostStyle(%s) = %+v, %v; want font size 28 from dense fallback", label.ID(), got, err)
+	}
 }
 
 func BenchmarkFileThemeScale50(b *testing.B) { benchmarkFileThemeScaleButtons(b, 50) }
