@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -17,6 +18,8 @@ type DataTable struct {
 	columns      []string
 	rows         [][]string
 	style        Style
+	headerColors partColors
+	cellColors   partColors
 	width        float32
 	height       float32
 	columnWidths []float32
@@ -83,11 +86,15 @@ func (t *DataTable) LayoutResolved(context *ui.LayoutContext, constraints ui.Con
 }
 
 func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+	t.headerColors, t.cellColors = partColors{}, partColors{}
 	if err := t.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
+	var binding presentation.Binding
 	if resolved == nil {
-		if err := t.resolveStyle(context, t, &t.style); err != nil {
+		var err error
+		binding, err = t.resolveStyleWithParts(context, t, &t.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := t.validateStyle(); err != nil {
@@ -117,6 +124,8 @@ func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints
 	insets := t.style.layoutInsets()
 	t.width = max(0, size.Width-insets.Horizontal())
 	t.height = max(0, size.Height-insets.Vertical())
+	t.headerColors = newPartColors(binding, "header")
+	t.cellColors = newPartColors(binding, "cell")
 	return size, nil
 }
 
@@ -264,13 +273,13 @@ func (t *DataTable) Paint(context *ui.PaintContext) {
 		tableContext := contentContext.Child(ui.Point{X: padding, Y: padding})
 		tableContext.SetClip(ui.Rect{Width: viewport.Width, Height: viewport.Height})
 		y := float32(0)
-		t.paintRow(tableContext, y, t.headerHeight, t.columns, t.headerSizes, viewport)
+		t.paintRow(tableContext, y, t.headerHeight, t.columns, t.headerSizes, viewport, t.headerColors)
 		y += t.headerHeight
 		for i := range t.rows {
 			if y >= viewport.Height {
 				break
 			}
-			t.paintRow(tableContext, y, t.rowHeights[i], t.rows[i], t.cellSizes[i], viewport)
+			t.paintRow(tableContext, y, t.rowHeights[i], t.rows[i], t.cellSizes[i], viewport, t.cellColors)
 			y += t.rowHeights[i]
 		}
 		contentContext.Append(tableContext.Commands())
@@ -278,7 +287,7 @@ func (t *DataTable) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
-func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, texts []string, sizes []ui.Size, viewport ui.Size) {
+func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, texts []string, sizes []ui.Size, viewport ui.Size, colors partColors) {
 	if rowHeight <= 0 || y >= viewport.Height {
 		return
 	}
@@ -288,6 +297,12 @@ func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, tex
 			break
 		}
 		if columnWidth > 0 && column < len(sizes) && column < len(texts) {
+			if colors.hasFill {
+				context.Add(ui.PaintCommand{
+					Type: ui.PaintRect, Rect: ui.Rect{X: x, Y: y, Width: columnWidth, Height: rowHeight},
+					Color: colors.fill,
+				})
+			}
 			textSize := sizes[column]
 			if textSize.Width > 0 && textSize.Height > 0 {
 				cellContext := context.Child(ui.Point{
@@ -301,7 +316,7 @@ func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, tex
 				cellContext.Add(ui.PaintCommand{
 					Type:     ui.PaintText,
 					Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
-					Color:    t.style.TextColor,
+					Color:    colors.textColor(t.style.TextColor),
 					Text:     texts[column],
 					FontPath: t.style.FontPath,
 					FontSize: t.style.FontSize,
