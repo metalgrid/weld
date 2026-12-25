@@ -28,7 +28,8 @@ type EventResult struct {
 	Event           ui.Event
 	Redraw          bool
 	GeometryChanged bool // Recheck the logical viewport and drawable dimensions.
-	FocusLost       bool // Cancel interactions, even when there is no IME session.
+	FocusLost       bool // Native keyboard focus was lost, even if no IME session was active.
+	CancelPointer   bool // The window became hidden or minimized, even if already restored.
 	Wake            bool
 }
 
@@ -64,7 +65,7 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 		sdl.EventWindowDisplayChanged, sdl.EventWindowRestored, sdl.EventWindowMaximized, sdl.EventWindowShown:
 		return EventResult{Redraw: true, GeometryChanged: true}
 	case sdl.EventWindowMinimized, sdl.EventWindowHidden:
-		return EventResult{GeometryChanged: true}
+		return EventResult{GeometryChanged: true, CancelPointer: true}
 	case sdl.EventWindowFocusGained:
 		p.windowFocused = true
 		return EventResult{Redraw: true}
