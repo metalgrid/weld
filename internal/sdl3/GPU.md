@@ -218,21 +218,35 @@ three proofs.
 `newGPUPaintRenderer(abi, device, width, height)` borrows the hardware Vulkan
 device on the same owning thread as the standalone proofs. It owns one fixed
 RGBA8 target and download buffer, both graphics pipelines, and the atlas engine,
-fonts, sampler, vertex buffer and upload buffer. `render([]ui.PaintCommand)`
+font cache, sampler, vertex buffer and upload buffer. `render([]ui.PaintCommand)`
 preflights the entire list, even clipped-out commands, before creating SDL_ttf
 texts or acquiring its paint command buffer. The supported operations are:
 
 - `PaintRect` and `PaintRoundedRect`, with T07b's hard pixel-center geometry.
-- `PaintText` with `FontPath == ""` at exactly 20 pt (embedded Go Regular), or
-  `FontPath == "prism-icons"` at exactly 18 pt (embedded Font Awesome Free
-  Solid). Icons use `PaintText` with an icon glyph, not a separate paint type.
-  No other font or size is substituted. `Rect.X/Y` are integer pixel origins;
-  `Rect.Width/Height` do not clip glyphs. Text is subject to T07c's single-line,
-  UTF-8, alpha atlas and run/geometry limits, including no visible nonempty
-  runs without atlas geometry.
+  The 1× path rejects radii outside `[0, 64]` before clamping to the box.
+- `PaintText` with `FontPath == ""` (embedded Go Regular) or
+  `FontPath == "prism-icons"` (embedded Font Awesome Free Solid). Icons use
+  `PaintText` with an icon glyph, not a separate paint type. Both faces accept
+  physical sizes from 6 to 128 px inclusive; no face or size is substituted.
+  `Rect.X/Y` are integer pixel origins; `Rect.Width/Height` do not clip glyphs.
 
-Both pipelines respect `RenderClip` and the target at half-open pixel centers.
-Empty text and empty scissors do not draw. All expanded text vertices are
+Fonts are keyed by face and effective size, rounded to the nearest 1/64 px
+at SDL_ttf's default 72 DPI. The cache holds up to 16 face/size pairs and
+reserves all visible frame keys before creating any text. Eviction happens
+between text batches and discards the atlas engine before closing a font, so a
+reused native font pointer cannot hit the evicted font's glyph entries.
+`measureText` uses the same cache and size key and returns SDL_ttf string
+width and height in physical pixels without creating an atlas text. It can
+populate or evict cached fonts and is not allowed during paint.
+
+Mixed paint accepts up to 256 text commands per frame, including hidden ones,
+and 16 distinct face/size pairs among drawable text commands. There is no
+separate 16-run limit here: repeated sizes share a key. Each run is limited to
+256 UTF-8 bytes with no NUL or line breaks. Only alpha atlas images are
+supported, with up to 32 sequence nodes per run and 6,144 expanded text vertices
+per frame. Both pipelines respect `RenderClip` and the target at half-open
+pixel centers. Empty or whitespace-only text, transparent text, and empty
+scissors do not draw; other visible runs require atlas geometry. All expanded text vertices are
 staged together and uploaded once per frame with text (SDL_ttf manages its own
 glyph texture uploads). The paint submission clears once to transparent black,
 records every draw in original list order in one render pass, switches pipelines
@@ -261,9 +275,12 @@ than the combined forward and reverse tolerance.
 and Mesa 26.3.3 driver listed above: 32,768 pixels across four 128×64 frames
 passed (`WELD_GPU_PAINT_VALIDATED`), with maximum channel delta 1 and 344
 order-sensitive triple-overlap pixels. All three standalone hardware proofs
-also passed. This remains a private Linux/amd64, fixed-size 1× correctness proof.
-It does not drive the demo or a window, exercise swapchain behavior, guarantee
-multipage atlases, or establish GPU performance or broader driver compatibility.
+also passed. The current mixed proof additionally checks sized text and icons
+against CPU rasters and native metrics, exercises cache pressure and eviction,
+and checks repeated-font commands and the vertex budget. This remains a private
+Linux/amd64 offscreen correctness proof. It does not drive the demo or a window,
+guarantee multipage atlases, or establish GPU performance or broader driver
+compatibility.
 
 ## T07f: private Wayland/Vulkan presentation
 
@@ -275,16 +292,36 @@ its window or device. The presenter releases its paint resources and then the
 window claim. The child destroys the window, destroys the device, quits SDL and
 closes the adapter. Nothing routes production rendering or the demo to this path.
 
-The T07d mixed paint list renders into a fixed-size 1× RGBA8 target, cleared to
-opaque black and created for both color-target and sampler usage. After all
-render/copy passes have ended, the presenter acquires the swapchain texture,
-queries the actual format, and blits the source over the entire acquired pixel
-extent with nearest filtering and no flip. It uses SDL's default SDR/vsync
-swapchain and lets SDL manage resizing; the destination may change aspect ratio.
-The window's requested logical dimensions do not control the blit's pixel
-extent. Submission hands the image to SDL for presentation. Each submission is
-fenced, even without a readback, to keep text objects and atlas slots alive until
-the GPU is done using them.
+`present` interprets the T07d mixed list at 1× and keeps the fixed constructor
+source size; the blit can stretch it on resize. `presentResponsive` instead
+queries the current logical window size and drawable pixel extent on each call.
+It skips minimized and zero-size windows. It uses independent X/Y scales for
+rectangle geometry, maps explicit clips outward to whole pixels within the
+drawable, rounds text origins to the nearest integer pixel (ties away from zero),
+and rasterizes fonts at the vertically scaled size. Rounded corners stay
+circular: the logical radius must still be in `[0, 64]`, then it is multiplied
+by the smaller axis scale and clamped to half the shorter physical side. A valid
+scaled radius can exceed 64 px. The shared preflight uses the intended drawable
+extent before allocating a target. A resize replaces only the target and its
+optional transfer; a failed replacement leaves the previous frame resources
+intact. The pipelines and font cache survive resize.
+
+`measureLogicalText` uses the same current viewport query, vertical font scale,
+and native size key as responsive paint. It converts native width and height
+back to logical units on their respective axes, with no integer rounding. It
+requires a usable drawable viewport and does not size or submit a frame. A later
+viewport change can invalidate the result; measure again for the new viewport.
+
+Both modes render into an RGBA8 source cleared to opaque black and created for
+color-target and sampler usage. After render/copy passes end, the presenter
+acquires the swapchain texture, queries the actual format, and blits over the
+entire acquired extent with nearest filtering and no flip. It uses SDL's default
+SDR/vsync swapchain and lets SDL manage resizing. If a responsive frame races a
+resize and the acquired extent differs, the presenter still fills it with the
+prepared opaque source and submits, but reports a skipped frame with no
+screenshot. The caller pumps events and retries to re-query and rerasterize at
+the new extent. Each submission is fenced, even without a readback, to keep
+text objects and atlas slots alive until the GPU is done using them.
 
 Normal presentation allocates no download buffer and records no download. With
 `screenshot=true`, the presenter lazily allocates a transfer buffer, records a
@@ -309,19 +346,28 @@ SDL_VIDEODRIVER=wayland WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
 ```
 
 The presentation test uses the same guarded main-thread child and 20-second
-parent deadline. It first presents without allocating readback storage, then
-checks an initial and a resized presentation against the current window pixel
-size and verifies that the acquired extent actually changed. It compares both
-128×64 screenshots against independent CPU geometry and standalone SDL_ttf
-rasterization of an asymmetric opaque rectangle/text/rounded-rectangle fixture,
-including a color change after resize and no aliasing of the earlier image.
-Compositors can constrain or deny resize requests: the test requires a changed
-pixel extent, not the exact logical size requested.
+parent deadline. It checks both modes with no unrequested readback, and verifies
+that a resize changes the acquired extent without modifying earlier screenshots.
+The fixed path compares its 128×64 source snapshots to independent CPU geometry
+and SDL_ttf rasterization. The responsive path validates every pixel at the true
+initial and resized drawable extents, including a clipped solid rectangle, a
+rounded rectangle, and variable-size regular text and an icon. The reference
+opens separate CPU fonts at the independently calculated physical sizes and
+checks the presenter's logical metrics against native SDL_ttf metrics. Shapes,
+coverage and clear pixels must match exactly; covered text channels allow two
+RGBA8 steps for sampling and blend rounding. The test also injects a stale size
+query while acquiring, blitting, and submitting to the real swapchain. It
+checks that measurement still uses the live viewport and that retry restores
+the validated native-size source. A compositor can constrain or deny resize requests: the test requires a changed
+pixel extent, not the exact logical size requested. Targeted tests separately
+exercise 1.25× and 1.5× scaling and unequal axes.
 
 On 2026-12-25, SDL 3.4.22 and SDL_ttf 3.2.2 on Wayland/Vulkan (Hyprland, Intel
-Iris Xe, Mesa 26.3.3) submitted **400×250** initially and **1392×1670** after
-resize; both acquired textures were `SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM` (12).
-All 16,384 source pixels matched exactly (`WELD_GPU_PRESENT_VALIDATED`). All
-four previous hardware proofs also passed. This verifies SDL submission for
-presentation and the source pixels, not compositor output, display scanout,
-frame pacing, color accuracy, HiDPI text rerasterization or device recovery.
+Iris Xe, Mesa 26.3.3) submitted responsive frames at logical **844×1006** →
+drawable **1407×1677** and logical **835×1002** → drawable **1392×1670**. Both
+acquired textures were `SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM` (12); all source
+pixels matched exactly and regular/icon metrics matched before and after the
+resize (`WELD_GPU_PRESENT_VALIDATED`). All four offscreen hardware proofs also
+passed. This verifies native-size source rendering and SDL submission, not
+compositor output, display scanout, frame pacing, color accuracy, performance,
+or device recovery.
