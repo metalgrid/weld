@@ -50,6 +50,9 @@ func (p *Platform) PollEventResult() (EventResult, bool) {
 
 func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	typ := raw.Type()
+	if p.wakeEvent != 0 && typ == p.wakeEvent {
+		return EventResult{Wake: true}
+	}
 	if typ >= sdl.EventWindowFirst && typ <= sdl.EventWindowLast && raw.Window().WindowID != p.windowID {
 		return EventResult{}
 	}
