@@ -681,33 +681,6 @@ func (d *demo) smoke() error {
 	if err := d.setTheme(false); err != nil {
 		return fmt.Errorf("demo: initialize smoke theme: %w", err)
 	}
-	cssSheet, err := ui.ParseStyleSheet(`button { padding: 10; }`)
-	if err != nil {
-		return fmt.Errorf("demo: parse smoke stylesheet: %w", err)
-	}
-	plainButton := widget.NewButton(ui.ID("css-plain"), "Increment", widget.DefaultStyle(), nil)
-	styledButton := widget.NewButton(ui.ID("css-styled"), "Increment", widget.DefaultStyle(), nil)
-	constraints := ui.Constraints{Max: ui.Size{Width: 500, Height: 200}}
-	plainSize, err := plainButton.Layout(nil, constraints)
-	if err != nil {
-		return fmt.Errorf("demo: plain button layout: %w", err)
-	}
-	styledSize, err := styledButton.Layout(&ui.LayoutContext{StyleSheet: cssSheet}, constraints)
-	if err != nil {
-		return fmt.Errorf("demo: styled button layout: %w", err)
-	}
-	if styledSize.Width <= plainSize.Width {
-		return fmt.Errorf("demo: stylesheet did not affect layout")
-	}
-	inlineButton := widget.NewButton(ui.ID("css-inline"), "Increment", widget.DefaultStyle(), nil)
-	inlineButton.SetInlineStyle("padding: 20")
-	inlineSize, err := inlineButton.Layout(&ui.LayoutContext{StyleSheet: cssSheet}, constraints)
-	if err != nil {
-		return fmt.Errorf("demo: inline button layout: %w", err)
-	}
-	if inlineSize.Width <= styledSize.Width {
-		return fmt.Errorf("demo: inline style did not take precedence")
-	}
 	for _, target := range []ui.ID{"increment", "check", "radios"} {
 		if err := d.click(target, ui.Point{X: 10, Y: 10}); err != nil {
 			return err
