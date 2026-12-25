@@ -22,6 +22,7 @@ type Container struct {
 	childRects []Rect
 	width      float32
 	height     float32
+	styled     *styledPlacement
 }
 
 // NewRow creates a left-to-right container.
@@ -55,6 +56,9 @@ func (c *Container) ID() ID {
 
 // Layout computes child rectangles and returns the container size.
 func (c *Container) Layout(context *LayoutContext, constraints Constraints) (Size, error) {
+	if c.styled != nil {
+		return c.layoutStyled(context, constraints)
+	}
 	var size Size
 	var err error
 	switch c.direction {
@@ -135,6 +139,10 @@ func (c *Container) layoutStack(context *LayoutContext, constraints Constraints)
 
 // Paint paints children in their recorded order.
 func (c *Container) Paint(context *PaintContext) {
+	if c.styled != nil {
+		c.styled.paint(context)
+		return
+	}
 	context.SetClip(Rect{Width: c.width, Height: c.height})
 	for i, child := range c.children {
 		rect := c.childRects[i]
@@ -146,6 +154,9 @@ func (c *Container) Paint(context *PaintContext) {
 
 // HandleEvent forwards an event to the matching child.
 func (c *Container) HandleEvent(context *EventContext, event Event) bool {
+	if c.styled != nil {
+		return c.handleStyledEvent(context, event)
+	}
 	if event.Target == c.id && (event.Type == EventPointerMove || event.Type == EventPointerDown || event.Type == EventPointerUp || event.Type == EventMouseWheel) {
 		if !(Rect{Width: c.width, Height: c.height}).Contains(event.Pointer) {
 			return false
