@@ -188,8 +188,9 @@ func (b hardwareScrollBenchmark) drawSDL(baseline *cachedWorkloadSDL, offset int
 	if err := baseline.draw(offset); err != nil {
 		return err
 	}
-	if err := baseline.present(); err != nil {
-		return err
+	// The offscreen renderer borrows the device; its Platform does not own SDL.
+	if !sdl.RenderPresent(baseline.platform.renderer) {
+		return gpuFailure("present offscreen SDL GPU renderer", sdl.GetError())
 	}
 	return b.waitIdle()
 }
