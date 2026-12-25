@@ -148,6 +148,9 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 			if gap, ok := host.Length("gap"); ok {
 				style.ItemGap = gap.PX
 			}
+			if indicatorSize, ok := host.Length("indicator-size"); ok {
+				style.IndicatorSize = indicatorSize.PX
+			}
 		}
 		if err := style.validate(); err != nil {
 			return ui.Size{}, err
@@ -181,7 +184,7 @@ func (s *Switch) paintPart(context *ui.PaintContext, rect ui.Rect, color ui.Colo
 
 // Paint emits a rounded track, thumb, and label inside the content clip. The
 // thumb position and colors reflect the external checked state. Compiled paint
-// values are live; gap and other geometry come from the last layout.
+// values are live; track dimensions and label gap come from the last layout.
 func (s *Switch) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(s.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: s.width, Height: s.height})

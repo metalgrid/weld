@@ -195,12 +195,12 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		ginkgo.Entry("without a thumb", []presentation.State{presentation.Checked}, []string{"track"}, `missing part "thumb"`),
 	)
 
-	ginkgo.It("paints independent host and part colors and uses the selected host gap on layout", func() {
+	ginkgo.It("paints live host and part colors but uses the selected host gap and indicator size only on layout", func() {
 		base := []css.Source{{Name: "base.css", Text: `
-			switch#switch.notifications { color: #123; gap: 5px; }
+			switch#switch.notifications { color: #123; gap: 5px; indicator-size: 28px; }
 			switch.notifications::part(track) { background-color: #456; }
 			switch#switch::part(thumb) { background-color: transparent; }
-			switch#switch.notifications:checked { color: #abc; gap: 0; }
+			switch#switch.notifications:checked { color: #abc; gap: 0; indicator-size: 0; }
 			switch.notifications:checked::part(track) { background-color: transparent; }
 			switch#switch:checked::part(thumb) { background-color: #def8; }
 		`}}
@@ -208,12 +208,12 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		var err error
 		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
-		clip := ui.Rect{X: 2, Y: 4, Width: 63, Height: 26}
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 86, Height: 44}))
+		clip := ui.Rect{X: 2, Y: 4, Width: 79, Height: 34}
 		want := []ui.PaintCommand{
-			{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 5, Y: 7, Width: 40, Height: 20}, Color: ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}, RoundedRect: ui.RoundedRect{Radius: 10}, Clip: &clip},
-			{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 5, Y: 7, Width: 20, Height: 20}, RoundedRect: ui.RoundedRect{Radius: 10}, Clip: &clip},
-			{Type: ui.PaintText, Rect: ui.Rect{X: 50, Y: 11, Width: 12, Height: 12}, Color: ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}, Text: "On", FontPath: "switch-font", FontSize: 10, Clip: &clip},
+			{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 5, Y: 7, Width: 56, Height: 28}, Color: ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}, RoundedRect: ui.RoundedRect{Radius: 14}, Clip: &clip},
+			{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 5, Y: 7, Width: 28, Height: 28}, RoundedRect: ui.RoundedRect{Radius: 14}, Clip: &clip},
+			{Type: ui.PaintText, Rect: ui.Rect{X: 66, Y: 15, Width: 12, Height: 12}, Color: ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}, Text: "On", FontPath: "switch-font", FontSize: 10, Clip: &clip},
 		}
 		Expect(switchPaintCommands(control)).To(Equal(want))
 
@@ -222,7 +222,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Space", Target: control.ID()})).To(BeTrue())
 		Expect(changes).To(Equal([]bool{true}))
 		want[0].Color = ui.Color{}
-		want[1].Rect.X = 25
+		want[1].Rect.X = 33
 		want[1].Color = ui.Color{R: 0xdd, G: 0xee, B: 0xff, A: 0x88}
 		want[2].Color = ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 255}
 		Expect(switchPaintCommands(control)).To(Equal(want))
@@ -230,9 +230,13 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 
 		rebuilt := NewSwitch(control.ID(), "On", state, style, nil)
 		rebuilt.compiled = control.compiled
-		Expect(rebuilt.Layout(context, constraints)).To(Equal(ui.Size{Width: 65, Height: 36}))
-		clip.Width = 58
-		want[2].Rect.X = 45
+		// An explicit zero leaves the measured label height as the track minimum.
+		Expect(rebuilt.Layout(context, constraints)).To(Equal(ui.Size{Width: 49, Height: 28}))
+		clip.Width, clip.Height = 42, 18
+		want[0].Rect.Width, want[0].Rect.Height = 24, 12
+		want[1].Rect.X, want[1].Rect.Width, want[1].Rect.Height = 17, 12, 12
+		want[0].RoundedRect.Radius, want[1].RoundedRect.Radius = 6, 6
+		want[2].Rect.X, want[2].Rect.Y = 29, 7
 		Expect(switchPaintCommands(rebuilt)).To(Equal(want))
 		Expect(state.Checked()).To(BeTrue())
 	})
@@ -314,13 +318,13 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		checked := switchPaintCommands(control)
 		Expect(checked[0].Color).To(Equal(ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}))
 
-		light[0].Text = `switch:checked { color: #789; }`
+		light[0].Text = `switch:checked { color: #789; gap: 2px; indicator-size: 30px; }`
 		Expect(bindings.Reload(base, light, dark)).To(Succeed())
 		checked[0].Color = style.SelectionColor
 		checked[2].Color = ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}
 		Expect(switchPaintCommands(control)).To(Equal(checked))
 
-		light[0].Text = `switch:checked { color: #abc; gap: 42px; }`
+		light[0].Text = `switch:checked { color: #abc; gap: 42px; indicator-size: 40px; }`
 		badDark := []css.Source{{Name: "bad-dark.css", Text: `switch { color: var(--missing); }`}}
 		Expect(bindings.Reload(base, light, badDark)).To(MatchError(ContainSubstring("reload dark: bad-dark.css")))
 		Expect(switchPaintCommands(control)).To(Equal(checked))
@@ -336,10 +340,23 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(changes).To(BeEmpty())
 		Expect(measurements).To(Equal(1))
 
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 87, Height: 46}))
+		resized := switchPaintCommands(control)
+		Expect(resized[0].Rect).To(Equal(ui.Rect{X: 5, Y: 7, Width: 60, Height: 30}))
+		Expect(resized[1].Rect).To(Equal(ui.Rect{X: 35, Y: 7, Width: 30, Height: 30}))
+		Expect(resized[2].Rect.X).To(Equal(float32(67)))
+
 		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
-		Expect(switchPaintCommands(control)[2].Rect).To(Equal(checked[2].Rect))
+		removed := switchPaintCommands(control)
+		for i := range resized {
+			Expect(removed[i].Rect).To(Equal(resized[i].Rect))
+			Expect(removed[i].Clip).To(Equal(resized[i].Clip))
+		}
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 73, Height: 36}))
-		Expect(switchPaintCommands(control)[2].Rect.X).To(Equal(float32(53)))
+		defaults := switchPaintCommands(control)
+		Expect(defaults[0].Rect).To(Equal(ui.Rect{X: 5, Y: 7, Width: 40, Height: 20}))
+		Expect(defaults[1].Rect).To(Equal(ui.Rect{X: 25, Y: 7, Width: 20, Height: 20}))
+		Expect(defaults[2].Rect.X).To(Equal(float32(53)))
 		Expect(state.Checked()).To(BeTrue())
 	})
 
