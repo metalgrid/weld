@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/metalgrid/weld/ui"
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/ui"
 )
 
-// Render applies commands in order and stops at the first SDL or validation
-// error. Clip state is restored before the renderer is reused.
+// Render applies commands in order on the SDL renderer and stops at the first
+// SDL or validation error. Clip state is restored before the renderer is reused.
 func (p *Platform) Render(commands []ui.PaintCommand) error {
+	if err := p.requireRenderer("render"); err != nil {
+		return err
+	}
 	defer sdl.SetRenderClipRect(p.renderer, nil)
 	for _, command := range commands {
 		if err := p.applyClip(command.RenderClip()); err != nil {

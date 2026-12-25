@@ -56,16 +56,18 @@ var _ = Describe("mixed offscreen paint", func() {
 
 	It("counts every text command separately from rectangles and the font cache", func() {
 		r := gpuPaintRenderer{frame: &gpuFrame{width: 30, height: 20}}
-		text := ui.PaintCommand{Type: ui.PaintText, FontSize: 20}
+		text := ui.PaintCommand{Type: ui.PaintText, Text: "I", FontSize: 20, Color: ui.Color{A: 255}}
 		rect := ui.PaintCommand{Type: ui.PaintRect, Rect: ui.Rect{Width: 4, Height: 4}}
-		commands := slices.Repeat([]ui.PaintCommand{text, rect}, 256)
+		commands := slices.Repeat([]ui.PaintCommand{text, rect}, 1024)
 		draws, err := r.prepare(commands)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(draws).To(HaveLen(256))
+		Expect(draws).To(HaveLen(2048))
 
-		pixels, err := r.render(append(commands, text))
+		hidden := text
+		hidden.Color.A = 0
+		pixels, err := r.render(append(commands, hidden))
 		Expect(pixels).To(BeNil())
-		Expect(err).To(MatchError(ContainSubstring("command 512 exceeds mixed paint text command limit (256)")))
+		Expect(err).To(MatchError(ContainSubstring("command 2048 exceeds mixed paint text command limit (1024)")))
 		Expect(r.frame).NotTo(BeNil())
 	})
 
@@ -108,6 +110,7 @@ type gpuPaintTestResult struct {
 	frames, width, height, maxDelta, orderPixels int
 	fontFrames, fontMeasurements                 int
 	repeatedRuns                                 int
+	workload                                     []gpuWorkloadEvidence
 }
 
 func TestGPUOffscreenPaint(t *testing.T) {
@@ -125,6 +128,10 @@ func TestGPUOffscreenPaint(t *testing.T) {
 		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
 	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
 	t.Logf("%d visible repeated-font runs with interleaved rectangles; over-budget fonts and vertices rejected", r.repeatedRuns)
+	for _, frame := range r.workload {
+		t.Logf("1920×1080 1× offset %d (%s): %d ink, %d clipped ink pixels, max delta %d; %d text draw, %d vertex upload (%d vertices)",
+			frame.offset, frame.mode, frame.ink, frame.clipped, frame.delta, frame.stats.draws, frame.stats.vertexUploads, frame.stats.uploadedVertices)
+	}
 	fmt.Println(gpuPaintPass)
 }
 
@@ -189,6 +196,12 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		if err != nil {
 			return fmt.Errorf("frame %d: %w", i, err)
 		}
+		if i == 2 && renderer.textStats != (gpuPaintTextStats{}) {
+			return fmt.Errorf("empty frame recorded text work: %+v", renderer.textStats)
+		}
+		if i == 4 && renderer.textStats.draws != (len(many)-1)/2 {
+			return fmt.Errorf("interleaved rectangles did not preserve text draw barriers: %+v", renderer.textStats)
+		}
 		if got.Bounds() != bounds || got.Stride != r.width*4 || len(got.Pix) != r.width*r.height*4 {
 			return fmt.Errorf("frame %d: unexpected readback layout: bounds %v, stride %d, bytes %d", i, got.Bounds(), got.Stride, len(got.Pix))
 		}
@@ -249,7 +262,8 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	if _, err := renderer.measureText("Weld", "", 20); err == nil {
 		return fmt.Errorf("sdl3 gpu: closed paint renderer accepted measurement")
 	}
-	return nil
+	r.workload, err = checkGPUScrollWorkload(abi, device)
+	return err
 }
 
 func fontPressurePaintCommands() []ui.PaintCommand {
@@ -264,7 +278,13 @@ func repeatedFontPaintCommands() []ui.PaintCommand {
 	const runs = 24
 	commands := make([]ui.PaintCommand, 0, 2*runs+1)
 	for i := range runs {
-		x, y := float32(i%8*16), float32(i/8*20)
+		// The first two text commands share a texture and scissor; the
+		// intervening rectangle must still prevent coalescing them.
+		pos := i
+		if i == 1 {
+			pos = 0
+		}
+		x, y := float32(pos%8*16), float32(pos/8*20)
 		text := ui.PaintCommand{Type: ui.PaintText, Text: "A", FontSize: 20, Rect: ui.Rect{X: x, Y: y},
 			Color: ui.Color{R: 30, G: 220, B: 100, A: 230}, Clip: new(ui.Rect{X: x + 2.75, Y: y, Width: 9.5, Height: 20})}
 		rect := ui.PaintCommand{Type: ui.PaintRect, Rect: ui.Rect{X: x + 4, Y: y + 7, Width: 11, Height: 11},
@@ -277,26 +297,32 @@ func repeatedFontPaintCommands() []ui.PaintCommand {
 }
 
 func (r *gpuPaintTestResult) checkPaintVertexLimit(abi *gpuABI, device *sdl.GPUDevice) error {
-	renderer, err := newGPUPaintRenderer(abi, device, r.width, r.height)
+	limitFrame := gpuPaintTestResult{width: r.width, height: 256}
+	renderer, err := newGPUPaintRenderer(abi, device, limitFrame.width, limitFrame.height)
 	if err != nil {
 		return err
 	}
 	defer renderer.close()
 
-	// Four 256-glyph runs emit exactly 6144 expanded vertices. Viewport
-	// clipping does not reduce this count: the GPU still reads the vertices.
-	commands := make([]ui.PaintCommand, 4, 5)
+	// Sixteen 256-glyph runs emit exactly 24,576 expanded vertices.
+	// Off-target glyphs still count: the GPU reads their vertices.
+	commands := make([]ui.PaintCommand, 16, 17)
 	for i := range commands {
 		commands[i] = ui.PaintCommand{Type: ui.PaintText, Text: strings.Repeat("I", 256), FontSize: 8,
 			Rect: ui.Rect{Y: float32(i * 16)}, Color: ui.Color{R: 255, G: 255, B: 255, A: 255}}
 	}
-	if err := r.checkSizedFontFrame(renderer, commands); err != nil {
+	if err := limitFrame.checkSizedFontFrame(renderer, commands); err != nil {
 		return fmt.Errorf("at the expanded vertex limit: %w", err)
+	}
+	r.fontFrames += limitFrame.fontFrames
+	r.fontMeasurements += limitFrame.fontMeasurements
+	if stats := renderer.textStats; stats.vertexUploads != 1 || stats.uploadedVertices != 24576 {
+		return fmt.Errorf("at the expanded vertex limit: unexpected upload %+v", stats)
 	}
 	extra := commands[0]
 	extra.Text = "I"
 	pixels, err := renderer.render(append(commands, extra))
-	if pixels != nil || err == nil || !strings.Contains(err.Error(), "command 4: sdl3 gpu: expanded atlas vertex limit (6144) exceeded") {
+	if pixels != nil || err == nil || !strings.Contains(err.Error(), "command 16: sdl3 gpu: expanded atlas vertex limit (24576) exceeded") {
 		return fmt.Errorf("excess vertices were not explicitly refused: %v", err)
 	}
 	return nil
