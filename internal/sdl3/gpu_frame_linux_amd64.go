@@ -131,6 +131,29 @@ func (f *gpuFrame) close() {
 	}
 }
 
+// renderPaint wraps pass recording in the offscreen-only upload, clear, and
+// download sequence. Draw recording itself does not depend on the target.
+func (f *gpuFrame) renderPaint(abi *gpuABI, upload func(*sdl.GPUCommandBuffer) error, draw func(*sdl.GPUCommandBuffer, *sdl.GPURenderPass)) (*image.RGBA, error) {
+	return f.render(func(cmd *sdl.GPUCommandBuffer) error {
+		if upload != nil {
+			if err := upload(cmd); err != nil {
+				return err
+			}
+		}
+		pass := sdl.BeginGPURenderPass(cmd, []sdl.GPUColorTargetInfo{{
+			Texture: f.target,
+			LoadOp:  sdl.GPULoadOpClear,
+			StoreOp: sdl.GPUStoreOpStore,
+		}}, nil)
+		if pass == nil {
+			return gpuFailure("begin offscreen paint pass", sdl.GetError())
+		}
+		draw(cmd, pass)
+		sdl.EndGPURenderPass(pass)
+		return abi.recordDownload(cmd, f)
+	})
+}
+
 func (f *gpuFrame) render(record func(*sdl.GPUCommandBuffer) error) (_ *image.RGBA, err error) {
 	api, device := f.api, f.device
 	cmd := api.acquire(device)

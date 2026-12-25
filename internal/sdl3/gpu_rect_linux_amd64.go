@@ -71,9 +71,21 @@ func newGPURectRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (
 	if err != nil {
 		return nil, err
 	}
-	// The shader emits straight RGBA; the RGBA8 target accumulates
-	// premultiplied RGB and source-over alpha.
-	pipeline, err := newOffscreenPipeline(device, "paint rectangle", gpuRectFragment, 1, sdl.GPUColorTargetBlendState{
+	pipeline, err := newGPURectPipeline(device)
+	if err != nil {
+		frame.close()
+		return nil, err
+	}
+	return &gpuRectRenderer{abi: abi, pipeline: pipeline, frame: frame}, nil
+}
+
+func newGPURectPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error) {
+	return newOffscreenPipeline(device, "paint rectangle", gpuRectFragment, 1, gpuPaintBlendState())
+}
+
+// The shaders emit straight RGBA; the target accumulates premultiplied RGBA.
+func gpuPaintBlendState() sdl.GPUColorTargetBlendState {
+	return sdl.GPUColorTargetBlendState{
 		SrcColorBlendFactor: sdl.GPUBlendFactorSrcAlpha,
 		DstColorBlendFactor: sdl.GPUBlendFactorOneMinusSrcAlpha,
 		ColorBlendOp:        sdl.GPUBlendOpAdd,
@@ -81,12 +93,7 @@ func newGPURectRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (
 		DstAlphaBlendFactor: sdl.GPUBlendFactorOneMinusSrcAlpha,
 		AlphaBlendOp:        sdl.GPUBlendOpAdd,
 		EnableBlend:         true,
-	})
-	if err != nil {
-		frame.close()
-		return nil, err
 	}
-	return &gpuRectRenderer{abi: abi, pipeline: pipeline, frame: frame}, nil
 }
 
 func (r *gpuRectRenderer) close() {
@@ -109,8 +116,11 @@ func (r *gpuRectRenderer) render(commands []ui.PaintCommand) (*image.RGBA, error
 	if err != nil {
 		return nil, err
 	}
-	frame, err := r.frame.render(func(cmd *sdl.GPUCommandBuffer) error {
-		return r.record(cmd, draws)
+	frame, err := r.frame.renderPaint(r.abi, nil, func(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
+		sdl.BindGPUGraphicsPipeline(pass, r.pipeline)
+		for i := range draws {
+			draws[i].record(cmd, pass)
+		}
 	})
 	if err != nil {
 		r.close()
@@ -121,60 +131,51 @@ func (r *gpuRectRenderer) render(commands []ui.PaintCommand) (*image.RGBA, error
 func (r *gpuRectRenderer) prepare(commands []ui.PaintCommand) ([]gpuRectDraw, error) {
 	draws := make([]gpuRectDraw, 0, len(commands))
 	for i, command := range commands {
-		var radius float32
-		switch command.Type {
-		case ui.PaintRect:
-		case ui.PaintRoundedRect:
-			if err := command.RoundedRect.Validate(); err != nil {
-				return nil, fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
-			}
-			radius = min(command.RoundedRect.Radius, command.Rect.Width/2, command.Rect.Height/2)
-		default:
-			return nil, fmt.Errorf("sdl3 gpu: command %d has unsupported paint type %d", i, command.Type)
+		draw, err := prepareGPURect(i, command, r.frame.width, r.frame.height)
+		if err != nil {
+			return nil, err
 		}
-
-		bounds := newGPURectBounds(command.Bounds())
-		if !bounds.finite() {
-			return nil, fmt.Errorf("sdl3 gpu: command %d has non-finite rectangle bounds", i)
+		if draw.scissor.W > 0 && draw.scissor.H > 0 {
+			draws = append(draws, draw)
 		}
-		clipped := bounds
-		if clip := command.RenderClip(); clip != nil {
-			clipBounds := newGPURectBounds(*clip)
-			if !clipBounds.finite() {
-				return nil, fmt.Errorf("sdl3 gpu: command %d has non-finite clip bounds", i)
-			}
-			clipped = bounds.intersect(clipBounds)
-		}
-		scissor := clipped.scissor(r.frame.width, r.frame.height)
-		if scissor.W <= 0 || scissor.H <= 0 {
-			continue
-		}
-		c := command.Color
-		draws = append(draws, gpuRectDraw{scissor: scissor, uniform: gpuRectUniform{
-			bounds: bounds,
-			rgba:   [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255},
-			shape:  [4]float32{radius},
-		}})
 	}
 	return draws, nil
 }
 
-func (r *gpuRectRenderer) record(cmd *sdl.GPUCommandBuffer, draws []gpuRectDraw) error {
-	pass := sdl.BeginGPURenderPass(cmd, []sdl.GPUColorTargetInfo{{
-		Texture: r.frame.target,
-		LoadOp:  sdl.GPULoadOpClear,
-		StoreOp: sdl.GPUStoreOpStore,
-	}}, nil)
-	if pass == nil {
-		return gpuFailure("begin offscreen paint pass", sdl.GetError())
+func prepareGPURect(index int, command ui.PaintCommand, width, height uint32) (gpuRectDraw, error) {
+	var radius float32
+	switch command.Type {
+	case ui.PaintRect:
+	case ui.PaintRoundedRect:
+		if err := command.RoundedRect.Validate(); err != nil {
+			return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d: %w", index, err)
+		}
+		radius = min(command.RoundedRect.Radius, command.Rect.Width/2, command.Rect.Height/2)
+	default:
+		return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has unsupported paint type %d", index, command.Type)
 	}
-	sdl.BindGPUGraphicsPipeline(pass, r.pipeline)
-	for i := range draws {
-		draw := &draws[i]
-		sdl.SetGPUScissor(pass, &draw.scissor)
-		sdl.PushGPUFragmentUniformData(cmd, 0, unsafe.Pointer(&draw.uniform), uint32(unsafe.Sizeof(draw.uniform)))
-		sdl.DrawGPUPrimitives(pass, 3, 1, 0, 0)
+	bounds := newGPURectBounds(command.Bounds())
+	if !bounds.finite() {
+		return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has non-finite rectangle bounds", index)
 	}
-	sdl.EndGPURenderPass(pass)
-	return r.abi.recordDownload(cmd, r.frame)
+	clipped := bounds
+	if clip := command.RenderClip(); clip != nil {
+		clipBounds := newGPURectBounds(*clip)
+		if !clipBounds.finite() {
+			return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has non-finite clip bounds", index)
+		}
+		clipped = bounds.intersect(clipBounds)
+	}
+	c := command.Color
+	return gpuRectDraw{scissor: clipped.scissor(width, height), uniform: gpuRectUniform{
+		bounds: bounds,
+		rgba:   [4]float32{float32(c.R) / 255, float32(c.G) / 255, float32(c.B) / 255, float32(c.A) / 255},
+		shape:  [4]float32{radius},
+	}}, nil
+}
+
+func (d *gpuRectDraw) record(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
+	sdl.SetGPUScissor(pass, &d.scissor)
+	sdl.PushGPUFragmentUniformData(cmd, 0, unsafe.Pointer(&d.uniform), uint32(unsafe.Sizeof(d.uniform)))
+	sdl.DrawGPUPrimitives(pass, 3, 1, 0, 0)
 }

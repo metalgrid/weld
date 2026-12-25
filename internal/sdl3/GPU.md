@@ -211,3 +211,55 @@ uploads, fence wait, readback and frame text destruction, not benchmarks.
 `Weld Agj` at 81×24 and the search icon U+F002 at 19×20. T04 and T07b also
 passed unchanged; a separate opt-in run under Go's race detector passed all
 three proofs.
+
+## T07d: unified offscreen paint list
+
+`newGPUPaintRenderer(abi, device, width, height)` borrows the hardware Vulkan
+device on the same owning thread as the standalone proofs. It owns one fixed
+RGBA8 target and download buffer, both graphics pipelines, and the atlas engine,
+fonts, sampler, vertex buffer and upload buffer. `render([]ui.PaintCommand)`
+preflights the entire list, even clipped-out commands, before creating SDL_ttf
+texts or acquiring its paint command buffer. The supported operations are:
+
+- `PaintRect` and `PaintRoundedRect`, with T07b's hard pixel-center geometry.
+- `PaintText` with `FontPath == ""` at exactly 20 pt (embedded Go Regular), or
+  `FontPath == "prism-icons"` at exactly 18 pt (embedded Font Awesome Free
+  Solid). Icons use `PaintText` with an icon glyph, not a separate paint type.
+  No other font or size is substituted. `Rect.X/Y` are integer pixel origins;
+  `Rect.Width/Height` do not clip glyphs. Text is subject to T07c's single-line,
+  UTF-8, alpha atlas and run/geometry limits, including no visible nonempty
+  runs without atlas geometry.
+
+Both pipelines respect `RenderClip` and the target at half-open pixel centers.
+Empty text and empty scissors do not draw. All expanded text vertices are
+staged together and uploaded once per frame with text (SDL_ttf manages its own
+glyph texture uploads). The paint submission clears once to transparent black,
+records every draw in original list order in one render pass, switches pipelines
+in place, and downloads once. Text objects and their glyph slots stay alive
+through the render/readback fence. The result is a fresh Go-owned image of
+premultiplied RGBA8 pixels. Validation errors found in preflight do not close
+the renderer. A native preparation or frame failure is terminal: the renderer
+closes and the owner must tear down the device.
+
+```sh
+WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
+  -run '^TestGPUOffscreen(Rects|Atlas|Paint)?$' -count=1 -timeout=40s
+```
+
+The supervised mixed child tests a translucent rectangle–text–rounded rectangle
+overlap, two icon runs, fractional partial clips, a fully disjoint clip, reversed
+order, a clear frame, and byte-identical replay without aliasing earlier readbacks.
+The CPU reference uses independent corner-circle masks and standalone SDL_ttf
+rasterization, followed by ordered source-over compositing into RGBA8. Clear
+pixels and the coverage footprint must match exactly. Covered channels allow
+one RGBA8 step per contributing blend, plus one per atlas layer for sampling;
+the test verifies that reversal changes pixels in the triple overlap by more
+than the combined forward and reverse tolerance.
+
+2026-12-25, SDL 3.4.22 and SDL_ttf 3.2.2 on Wayland/Vulkan with the Intel Iris Xe
+and Mesa 26.3.3 driver listed above: 32,768 pixels across four 128×64 frames
+passed (`WELD_GPU_PAINT_VALIDATED`), with maximum channel delta 1 and 344
+order-sensitive triple-overlap pixels. All three standalone hardware proofs
+also passed. This remains a private Linux/amd64, fixed-size 1× correctness proof.
+It does not drive the demo or a window, exercise swapchain behavior, guarantee
+multipage atlases, or establish GPU performance or broader driver compatibility.

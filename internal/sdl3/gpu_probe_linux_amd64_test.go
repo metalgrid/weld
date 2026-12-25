@@ -34,6 +34,8 @@ func TestMain(m *testing.M) {
 			gpuRectEvidence, gpuRectError = checkGPURectFrames()
 		case gpuAtlasChild:
 			gpuAtlasEvidence, gpuAtlasError = checkGPUAtlasFrames()
+		case gpuPaintChild:
+			gpuPaintEvidence, gpuPaintError = checkGPUPaintFrames()
 		}
 	}
 	os.Exit(m.Run())
@@ -44,7 +46,7 @@ func TestGPUOffscreenInheritedChildEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects", "TestGPUOffscreenAtlas"} {
+	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects", "TestGPUOffscreenAtlas", "TestGPUOffscreenPaint"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 			defer cancel()
