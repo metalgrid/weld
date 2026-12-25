@@ -3,6 +3,7 @@ module github.com/metalgrid/weld
 go 1.27.5
 
 require (
+	github.com/ebitengine/purego v0.8.3
 	github.com/jupiterrider/purego-sdl3 v0.0.0-20260514083405-8523da70a041
 	github.com/onsi/ginkgo/v2 v2.39.1
 	github.com/onsi/gomega v1.47.1
@@ -11,7 +12,6 @@ require (
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
-	github.com/ebitengine/purego v0.8.3 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
