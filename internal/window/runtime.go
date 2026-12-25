@@ -36,7 +36,7 @@ func (h *Handle) Close() error {
 
 // Run adapts the retained window to SDL on the caller's locked startup thread.
 // The public entry point validates options before calling this adapter.
-func Run(title string, width, height int32, backend string, background ui.Color, build func(*Handle, string, error) (ui.Element, error)) (err error) {
+func Run(title, accessibilityName string, width, height int32, backend string, background ui.Color, build func(*Handle, string, error) (ui.Element, error)) (err error) {
 	// SDL can identify the process main thread before video init on macOS.
 	// Elsewhere the thread that initializes video becomes the SDL main thread.
 	if runtime.GOOS == "darwin" && !sdl.IsMainThread() {
@@ -52,7 +52,8 @@ func Run(title string, width, height int32, backend string, background ui.Color,
 	if reason != nil {
 		fmt.Fprintf(os.Stderr, "weld: auto backend fell back to %s: %v\n", selected, reason)
 	}
-	return runWindow(native, background, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
+	accessibility := accessibilityOptions{name: accessibilityName, title: title, open: openAccessibilityTransport}
+	return runWindow(native, background, accessibility, func(h *Handle) (ui.Element, error) {
 		return build(h, selected, reason)
 	})
 }
