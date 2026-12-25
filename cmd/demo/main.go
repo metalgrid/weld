@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -638,18 +637,16 @@ func (f *editorSmokeFrame) observe(result sdl3.EventResult) {
 }
 
 func (f *editorSmokeFrame) diagnostic(d *demo) string {
-	var native string
-	if p, ok := d.platform.(*sdl3.Platform); ok {
-		native = fmt.Sprintf("backend=%s videoDriver=%s ", p.Backend(), sdl.GetCurrentVideoDriver())
-		// Platform owns a single SDL window. Never report handles or IDs.
-		if windows := sdl.GetWindows(); len(windows) == 1 {
-			native += fmt.Sprintf("nativeFocus=%t nativeTextInputActive=%t ",
-				sdl.GetKeyboardFocus() == windows[0], sdl.TextInputActive(windows[0]))
+	backend := sdl3.Backend("unknown")
+	if p, ok := d.platform.(*sdl3.Platform); ok && p != nil {
+		// Backend reads the startup selection without querying SDL.
+		if selected := p.Backend(); selected != "" {
+			backend = selected
 		}
 	}
 	intent := d.router.TextInput()
-	return fmt.Sprintf("%sviewport=%gx%g presented=%t attempts=%d matchingPaint=%t focused=%t fixtureFocus=%t textOwner=%t fixtureOwner=%t textMode=%d focusLosses=%d blurCancels=%d geometryChanges=%d hidesOrMinimizes=%d",
-		native, d.viewport.Width, d.viewport.Height, f.presented, f.attempts, f.matchingPaint,
+	return fmt.Sprintf("backend=%s viewport=%gx%g presented=%t attempts=%d matchingPaint=%t focused=%t fixtureFocus=%t textOwner=%t fixtureOwner=%t textMode=%d focusLosses=%d blurCancels=%d geometryChanges=%d hidesOrMinimizes=%d",
+		backend, d.viewport.Width, d.viewport.Height, f.presented, f.attempts, f.matchingPaint,
 		d.router.Focused() != "", d.router.Focused() == f.focus, intent.Owner != "", intent.Owner == f.owner, intent.Mode,
 		f.focusLosses, f.blurCancels, f.geometryChanges, f.hidesOrMinimizes)
 }

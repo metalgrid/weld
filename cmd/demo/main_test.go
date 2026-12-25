@@ -129,12 +129,18 @@ var _ = Describe("demo editor smoke", func() {
 			focus: "private-focus-id", owner: "private-owner-id", want: "private-expected-text", forbidden: "INPUT",
 		})).To(MatchError(And(
 			ContainSubstring("private fixture text reached paint"),
-			ContainSubstring("backend=renderer videoDriver=dummy"),
-			ContainSubstring("nativeTextInputActive=false"),
-			ContainSubstring("viewport=640x480 presented=true attempts=1"),
+			ContainSubstring("backend=renderer viewport=640x480 presented=true attempts=1"),
+			Not(ContainSubstring("videoDriver=")), Not(ContainSubstring("nativeFocus=")), Not(ContainSubstring("nativeTextInputActive=")),
 			ContainSubstring("focused=true fixtureFocus=false textOwner=true fixtureOwner=false"),
 			Not(ContainSubstring("private-focus-id")), Not(ContainSubstring("private-owner-id")),
 			Not(ContainSubstring("private-expected-text")), Not(ContainSubstring("INPUT")),
+		)))
+
+		Expect(platform.Close()).To(Succeed())
+		Expect(d.smokeEditorPaint(editorSmokeFrame{})).To(MatchError(And(
+			ContainSubstring("frame size: sdl3: Platform is closed"),
+			ContainSubstring("backend=renderer"),
+			ContainSubstring("presented=false attempts=1"),
 		)))
 	})
 })
