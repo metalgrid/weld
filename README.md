@@ -59,8 +59,12 @@ Change widgets in build, widget callbacks, or callbacks passed to `Window.Post`.
 a successful callback. A callback error stops the loop and reaches `Run`.
 `Post` and `Close` can be called from other goroutines, including during build.
 `Close` requests exit without waiting and cancels callbacks that have not yet
-started. The queue is bounded; check `Post` and `Close` errors. Once the window
-shuts down, `Post` rejects further work and `Close` is a no-op.
+started. The queue holds up to 256 callbacks that have not yet started. Use
+`errors.Is(err, weld.ErrQueueFull)` to detect a full queue and
+`errors.Is(err, weld.ErrWindowClosed)` when the window no longer accepts posts
+(including the zero `Window`). A failed `Post` does not accept the callback;
+it can also fail for a nil callback or a native wake error. Check `Close`
+errors too; once the window shuts down, `Close` is a no-op.
 
 To build the example as a consumer outside this module, run the following from
 this repository (use `-theme-dir ./theme` when launching the resulting app):
