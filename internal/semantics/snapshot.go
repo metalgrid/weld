@@ -138,6 +138,8 @@ func NewSnapshot(nodes []Node) (Snapshot, error) {
 			if node.Parent != "" {
 				return Snapshot{}, errors.New("semantics: root has a parent")
 			}
+			// An empty substring can still retain the producer's backing storage.
+			node.Parent = ""
 		} else {
 			if node.Parent == "" {
 				return Snapshot{}, fmt.Errorf("semantics: node %d: more than one root", i)

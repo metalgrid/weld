@@ -76,6 +76,24 @@ var _ = ginkgo.Describe("Snapshot", func() {
 		Expect(snapshot.Focused()).To(BeEmpty())
 	})
 
+	ginkgo.It("does not retain backing storage for an empty root parent or label", func() {
+		source := strings.Repeat("x", 64<<10)
+		backing := unsafe.StringData(source)
+		empty := unsafe.String(backing, 0)
+		// Confirm this toolchain kept the source pointer despite the zero length.
+		Expect(unsafe.StringData(empty) == backing).To(BeTrue())
+		root.Parent, root.Label = ui.ID(empty), empty
+
+		snapshot, err := semantics.NewSnapshot([]semantics.Node{root})
+		Expect(err).NotTo(HaveOccurred())
+		node, ok := snapshot.Node(root.ID)
+		Expect(ok).To(BeTrue())
+		Expect(node.Parent).To(BeEmpty())
+		Expect(node.Label).To(BeEmpty())
+		Expect(unsafe.StringData(string(node.Parent)) == backing).To(BeFalse(), "empty parent retains producer backing")
+		Expect(unsafe.StringData(node.Label) == backing).To(BeFalse(), "empty label retains producer backing")
+	})
+
 	ginkgo.It("isolates the snapshot from input changes and concurrent readers' mutations", func() {
 		button := semantics.Node{ID: "ok", Parent: "root", Role: semantics.RoleButton, Label: "OK", Actions: semantics.ActionActivate}
 		nodes := []semantics.Node{root, button}
