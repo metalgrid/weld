@@ -9,6 +9,22 @@ import (
 )
 
 var _ = ginkgo.Describe("Input boxes", func() {
+	ginkgo.It("requests the appropriate native mode only with backing state", func() {
+		var router ui.Router
+		text := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
+		password := NewPasswordBox("private", NewTextState(), DefaultStyle(), nil)
+		missing := NewInputBox("missing", nil, DefaultStyle(), nil)
+		for _, element := range []ui.Element{text, password, missing} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		Expect(router.Focus(text.ID())).To(Succeed())
+		Expect(router.TextInput().Mode).To(Equal(ui.TextInputText))
+		Expect(router.Focus(password.ID())).To(Succeed())
+		Expect(router.TextInput().Mode).To(Equal(ui.TextInputPassword))
+		Expect(router.Focus(missing.ID())).To(Succeed())
+		Expect(router.TextInput()).To(BeZero())
+	})
+
 	ginkgo.It("ignores preedit without editing committed text or notifying listeners", func() {
 		state := NewTextState()
 		state.SetText("abc")

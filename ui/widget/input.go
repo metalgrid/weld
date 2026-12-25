@@ -88,6 +88,17 @@ func (b *textBox) ID() ui.ID {
 	return b.id
 }
 
+// TextInputMode requests native entry only when there is backing text state.
+func (b *textBox) TextInputMode(*ui.EventContext) ui.TextInputMode {
+	if b.state == nil {
+		return ui.TextInputNone
+	}
+	if b.mask {
+		return ui.TextInputPassword
+	}
+	return ui.TextInputText
+}
+
 // SetPlaceholder changes the placeholder shown for an empty value.
 func (b *textBox) SetPlaceholder(placeholder string) {
 	b.placeholder = placeholder
