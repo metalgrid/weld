@@ -77,7 +77,10 @@ func (s SubjectSpec) builtinParts() []string {
 	return partNames[:]
 }
 
-const maxKeyBytes = 4096
+const (
+	maxKeyBytes       = 4096
+	maxSubjectClasses = 64
+)
 
 type lookupKey struct {
 	name  string
@@ -96,10 +99,11 @@ type catalog struct {
 }
 
 // Bindings owns the fixed registry and publishes complete prepared palettes.
-// Construct it with New or NewSubjects and do not copy it after first use.
+// Use a constructor and do not copy it after first use.
 type Bindings struct {
 	registry *css.Registry
 	catalog  *catalog
+	sparse   *sparseCatalog
 	initial  css.Theme
 	validate func(Frame) error
 	writers  sync.Mutex
@@ -150,6 +154,14 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 		count += width * (1 + len(spec.States))
 	}
 
+	registry, c, err := registerDense(specs, count)
+	if err != nil {
+		return nil, err
+	}
+	return &Bindings{registry: registry, catalog: c, initial: initial, validate: validate}, nil
+}
+
+func registerDense(specs []SubjectSpec, count int) (*css.Registry, *catalog, error) {
 	c := &catalog{indices: make(map[lookupKey]int)}
 	subjects := make([]css.Subject, 1, count)
 	subjects[0].Root = true
@@ -157,14 +169,14 @@ func NewSubjectsWithValidator(specs []SubjectSpec, initial css.Theme, validate f
 		var err error
 		subjects, err = c.register(subjects, spec)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	registry, err := css.NewRegistry(subjects)
 	if err != nil {
-		return nil, fmt.Errorf("presentation: %w", err)
+		return nil, nil, fmt.Errorf("presentation: %w", err)
 	}
-	return &Bindings{registry: registry, catalog: c, initial: initial, validate: validate}, nil
+	return registry, c, nil
 }
 
 func subjectLimitError() error {
@@ -238,8 +250,8 @@ var errSubjectNameSize = errors.New("presentation: registry class or name size l
 func (s SubjectSpec) checkNameSizes() error {
 	// Mirror the CSS registry limits before copying names. NewRegistry still
 	// validates each expanded subject, including canonical CSS identity.
-	const maxClasses, maxNameBytes = 64, 4096
-	if len(s.Classes) > maxClasses {
+	const maxNameBytes = 4096
+	if len(s.Classes) > maxSubjectClasses {
 		return errSubjectNameSize
 	}
 	longestPart := 0
@@ -263,19 +275,24 @@ func (s SubjectSpec) checkNameSizes() error {
 // Reload compiles both variants from source and publishes their prepared paint
 // values together. On failure it leaves the current frame unchanged.
 func (b *Bindings) Reload(base, light, dark []css.Source) error {
-	return b.reload(func(r *css.Reloader) error { return r.Reload(base, light, dark) })
+	b.writers.Lock()
+	defer b.writers.Unlock()
+	return b.reloadLocked(base, light, dark)
 }
 
 // ReloadFiles reloads both variants from trusted local paths using the CSS
 // file loader's bounded reads. It has the same publication guarantee as Reload.
 func (b *Bindings) ReloadFiles(base, light, dark string) error {
-	return b.reload(func(r *css.Reloader) error { return r.ReloadFiles(base, light, dark) })
-}
-
-func (b *Bindings) reload(load func(*css.Reloader) error) error {
 	b.writers.Lock()
 	defer b.writers.Unlock()
+	sources, err := css.ReadThemeFiles(base, light, dark)
+	if err != nil {
+		return err
+	}
+	return b.reloadLocked(sources[:1], sources[1:2], sources[2:])
+}
 
+func (b *Bindings) reloadLocked(base, light, dark []css.Source) error {
 	prev := b.current.Load()
 	active, generation := b.initial, uint64(1)
 	if prev != nil {
@@ -284,32 +301,15 @@ func (b *Bindings) reload(load func(*css.Reloader) error) error {
 			return errors.New("presentation: generation exhausted")
 		}
 	}
-	// Use the CSS reloader as a private staging area. No caller can see the
-	// compiled values until their surface caches are also ready.
-	staging, err := css.NewReloader(b.registry, active)
+	var prepared *palettes
+	var err error
+	if b.sparse != nil {
+		prepared, err = b.sparse.prepare(base, light, dark)
+	} else {
+		prepared, err = prepareDense(b.registry, b.catalog, base, light, dark)
+	}
 	if err != nil {
 		return err
-	}
-	if err := load(staging); err != nil {
-		return err
-	}
-	styles, _ := staging.Snapshot() // A successful load always produces a CSS snapshot.
-	prepared := &palettes{catalog: b.catalog, styles: styles}
-	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
-		paints := make([]paint, len(b.catalog.hosts))
-		for host, target := range b.catalog.hosts {
-			part := func(p Part) css.Style {
-				style, _ := prepared.builtinStyle(theme, target, p)
-				return style
-			}
-			paints[host] = paint{
-				surface: surface.NewStyle(part(Host), surface.Parts{
-					Top: part(Top), Highlight: part(Highlight), Shadow: part(Shadow), Glow: part(Glow),
-				}),
-				fill: surface.NewFill(part(Fill)),
-			}
-		}
-		prepared.paint[theme] = paints
 	}
 	if b.validate != nil {
 		var errs []error
@@ -325,6 +325,34 @@ func (b *Bindings) reload(load func(*css.Reloader) error) error {
 	}
 	b.current.Store(&publication{prepared, active, generation})
 	return nil
+}
+
+func prepareDense(registry *css.Registry, c *catalog, base, light, dark []css.Source) (*palettes, error) {
+	prepared := &palettes{catalog: c}
+	for theme, variant := range [...][]css.Source{light, dark} {
+		styles, err := css.Compile(registry, base, variant)
+		if err != nil {
+			return nil, fmt.Errorf("css: reload %s: %w", [...]string{"light", "dark"}[theme], err)
+		}
+		prepared.styles[theme] = styles
+	}
+	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
+		paints := make([]paint, len(c.hosts))
+		for host, target := range c.hosts {
+			part := func(p Part) css.Style {
+				style, _ := prepared.builtinStyle(theme, target, p)
+				return style
+			}
+			paints[host] = paint{
+				surface: surface.NewStyle(part(Host), surface.Parts{
+					Top: part(Top), Highlight: part(Highlight), Shadow: part(Shadow), Glow: part(Glow),
+				}),
+				fill: surface.NewFill(part(Fill)),
+			}
+		}
+		prepared.paint[theme] = paints
+	}
+	return prepared, nil
 }
 
 // SwitchTheme selects an already prepared variant without visiting any styles.
@@ -356,13 +384,15 @@ type paint struct {
 }
 
 type palettes struct {
+	sparse  *sparseCatalog
+	plan    *css.SparsePlan
 	catalog *catalog
-	styles  css.Snapshot
+	styles  [2]*css.Styles
 	paint   [2][]paint
 }
 
 func (p *palettes) style(theme css.Theme, index int) css.Style {
-	style, _ := p.styles.Style(theme, index)
+	style, _ := p.styles[theme].Style(index)
 	return style
 }
 
@@ -399,26 +429,84 @@ func (f Frame) Generation() uint64 { return f.data.generation }
 // Lookup returns the exact compiled key and state, without falling back to
 // another state or matching a CSS selector. A miss returns an empty binding and false.
 func (f Frame) Lookup(key string, state State) (Binding, bool) {
-	if len(key) > maxKeyBytes {
+	if len(key) > maxKeyBytes || state&^allStates != 0 {
 		return Binding{}, false
 	}
-	host, ok := f.data.palettes.catalog.indices[lookupKey{key, state}]
+	p := f.data.palettes
+	if p.plan != nil {
+		host, ok := p.sparse.indices[key]
+		if !ok {
+			return Binding{}, false
+		}
+		mapped := state.cssState()
+		if mapped&^p.sparse.hosts[host].Allowed != 0 {
+			return Binding{}, false
+		}
+		return Binding{data: f.data, host: host, state: mapped}, true
+	}
+	host, ok := p.catalog.indices[lookupKey{key, state}]
 	if !ok {
 		return Binding{}, false
 	}
-	return Binding{f.data, host}, true
+	return Binding{data: f.data, host: host}, true
+}
+
+// HostStates returns the states to validate for a registered key. Bit n is
+// set for presentation State(n). Dense frames include every registered state;
+// sparse frames include the lowest reachable state for each distinct compiled
+// host representative for this key. Other reachable states still work with
+// Lookup. A validator whose defaults depend on the exact state must validate
+// all its reachable states instead. An unknown key returns zero and false.
+func (f Frame) HostStates(key string) (uint64, bool) {
+	if len(key) > maxKeyBytes {
+		return 0, false
+	}
+	p := f.data.palettes
+	var states uint64
+	if p.plan == nil {
+		if _, ok := p.catalog.indices[lookupKey{name: key}]; !ok {
+			return 0, false
+		}
+		for state := State(0); state <= allStates; state++ {
+			if _, ok := p.catalog.indices[lookupKey{key, state}]; ok {
+				states |= uint64(1) << state
+			}
+		}
+		return states, true
+	}
+	host, ok := p.sparse.indices[key]
+	if !ok {
+		return 0, false
+	}
+	var seen [(css.MaxSubjects + 63) / 64]uint64
+	for state := State(0); state <= allStates; state++ {
+		index, ok := p.plan.Lookup(host, state.cssState(), "")
+		if !ok {
+			continue
+		}
+		bit := uint64(1) << (index % 64)
+		if seen[index/64]&bit == 0 {
+			seen[index/64] |= bit
+			states |= uint64(1) << state
+		}
+	}
+	return states, true
 }
 
 // Binding is the resolved paint and style of one control in one frame.
 // Its zero value has no paint or slots.
 type Binding struct {
-	data *publication
-	host int
+	data  *publication
+	host  int
+	state css.State // Only used by sparse bindings.
 }
 
 func (b Binding) Surface() surface.Style {
 	if b.data == nil {
 		return surface.Style{}
+	}
+	if b.data.palettes.plan != nil {
+		return surface.NewStyle(b.Slots(Host).style, surface.Parts{})
 	}
 	return b.data.palettes.paint[b.data.active][b.host].surface
 }
@@ -426,6 +514,9 @@ func (b Binding) Surface() surface.Style {
 func (b Binding) Fill() surface.Fill {
 	if b.data == nil {
 		return surface.Fill{}
+	}
+	if b.data.palettes.plan != nil {
+		return surface.NewFill(css.Style{}) // Built-in parts are omitted.
 	}
 	return b.data.palettes.paint[b.data.active][b.host].fill
 }
@@ -437,6 +528,13 @@ func (b Binding) Slots(part Part) Slots {
 		return Slots{}
 	}
 	p := b.data.palettes
+	if p.plan != nil {
+		if part != Host {
+			return Slots{}
+		}
+		slots, _ := b.sparseSlots("")
+		return slots
+	}
 	style, _ := p.builtinStyle(b.data.active, p.catalog.hosts[b.host], part)
 	return Slots{style}
 }
@@ -448,6 +546,9 @@ func (b Binding) PartSlots(name string) (Slots, bool) {
 		return Slots{}, false
 	}
 	p := b.data.palettes
+	if p.plan != nil {
+		return b.sparseSlots(name)
+	}
 	target := p.catalog.hosts[b.host]
 	if part := slices.Index(partNames[:], name); part >= 0 {
 		style, ok := p.builtinStyle(b.data.active, target, Part(part))
@@ -458,6 +559,16 @@ func (b Binding) PartSlots(name string) (Slots, bool) {
 		return Slots{}, false
 	}
 	return Slots{p.style(b.data.active, target.first+offset)}, true
+}
+
+func (b Binding) sparseSlots(part string) (Slots, bool) {
+	plan := b.data.palettes.plan
+	index, ok := plan.Lookup(b.host, b.state, part)
+	if index < 0 {
+		return Slots{}, ok // A legal, untargeted part has no overrides.
+	}
+	style, _ := plan.Styles(b.data.active).Style(index)
+	return Slots{style}, true
 }
 
 // Slots is an immutable view of typed CSS values, with no default values
