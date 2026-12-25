@@ -1,13 +1,15 @@
 package widget
 
 import (
+	"errors"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = ginkgo.Describe("Radio", func() {
-	ginkgo.It("uses typed indicator and label styles without replacing selection or legacy CSS", func() {
+	ginkgo.It("uses typed indicator and label styles without replacing selection or the file theme", func() {
 		state := NewRadioGroupState()
 		var selections []ui.ID
 		radio := NewRadio("one", state, "One", DefaultStyle(), func(id ui.ID) { selections = append(selections, id) })
@@ -18,8 +20,9 @@ var _ = ginkgo.Describe("Radio", func() {
 			Expect(text).To(Equal("One"))
 			return ui.Size{Width: 12, Height: 10}, nil
 		}}
-		radio.SetInlineStyle("color: invalid")
-		Expect(radio.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+		paths := newFileThemePaths("", `radio { padding: 4px; }`, "")
+		theme, err := paths.load(radio)
+		Expect(err).NotTo(HaveOccurred())
 		style := DefaultStyle()
 		style.Padding, style.IndicatorSize, style.ItemGap = 3, 20, 5
 		style.TextColor = ui.Color{B: 190, A: 255}
@@ -48,8 +51,8 @@ var _ = ginkgo.Describe("Radio", func() {
 		Expect(router.Route(space)).To(BeFalse())
 		Expect(selections).To(Equal([]ui.ID{"one", "one"}))
 		Expect(state.Selected()).To(Equal(ui.ID("one")))
-		Expect(radio.InlineStyle()).To(Equal("color: invalid"))
-		radio.SetInlineStyle("padding: 4")
+		writeThemeCSS(paths.light, `radio { color: invalid; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("color")))
 		Expect(radio.Layout(context, constraints)).To(Equal(ui.Size{Width: 44, Height: 24}))
 	})
 })
@@ -67,11 +70,10 @@ var _ = ginkgo.Describe("RadioGroup", func() {
 		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
 			return ui.Size{Width: 12, Height: 10}, nil
 		}}
-		group.radios[1].SetInlineStyle("color: invalid")
-		Expect(group.Layout(context, constraints)).Error().To(MatchError(ContainSubstring(`layout radio group "group": widget: invalid inline style for "two"`)))
-		sheet, err := ui.ParseStyleSheet(`radio-group { padding: invalid; } radio { font-size: invalid; }`)
+		paths := newFileThemePaths("", `radio { padding: 4px; }`, "")
+		// With the group unbound, ordinary layout respects the options' own bindings.
+		theme, err := paths.load(group.radios[0], group.radios[1])
 		Expect(err).NotTo(HaveOccurred())
-		context.StyleSheet = sheet
 		style := DefaultStyle()
 		style.Padding, style.IndicatorSize, style.ItemGap = 3, 20, 5
 		style.FontPath, style.FontSize = "typed", 14
@@ -114,11 +116,22 @@ var _ = ginkgo.Describe("RadioGroup", func() {
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "ArrowDown", Target: group.ID()})).To(BeFalse())
 		Expect(selections).To(Equal([]ui.ID{"two", "one"}))
 
-		Expect(group.radios[1].InlineStyle()).To(Equal("color: invalid"))
-		group.radios[1].SetInlineStyle("")
-		context.StyleSheet, err = ui.ParseStyleSheet(`radio { padding: 4; }`)
-		Expect(err).NotTo(HaveOccurred())
+		writeThemeCSS(paths.light, `radio#two { font-size: invalid; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("font-size")))
 		Expect(group.Layout(context, constraints)).To(Equal(ui.Size{Width: 60, Height: 64}))
+
+		measure := context.Measure
+		failure := errors.New("test second radio measurement failure")
+		context.Measure = func(text, path string, size float32) (ui.Size, error) {
+			if text == "Two" {
+				return ui.Size{}, failure
+			}
+			return measure(text, path, size)
+		}
+		Expect(group.Layout(context, constraints)).Error().To(MatchError(And(
+			ContainSubstring(`layout radio group "group"`),
+			ContainSubstring(failure.Error()),
+		)))
 	})
 
 	ginkgo.It("selects an option and paints the group", func() {
