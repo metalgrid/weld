@@ -76,7 +76,7 @@ func (r *gpuPaintRenderer) close() {
 	r.geometry = gpuAtlasGeometry{}
 }
 
-// gpuPaintDraw represents one visible command. Its range starts at the first
+// gpuPaintDraw represents visible work from a command. Its range starts at the first
 // atlas draw not already represented by a preceding compatible text draw.
 type gpuPaintDraw struct {
 	index      int
@@ -97,8 +97,13 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 	if err != nil {
 		return nil, err
 	}
+	return r.renderDraws(draws)
+}
+
+// renderDraws reads back a preflighted batch, including draws prepared at scale.
+func (r *gpuPaintRenderer) renderDraws(draws []gpuPaintDraw) (*image.RGBA, error) {
 	var pixels *image.RGBA
-	err = r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
+	err := r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
 		var renderErr error
 		pixels, renderErr = r.frame.render(func(cmd *sdl.GPUCommandBuffer) error {
 			if err := record(cmd); err != nil {
@@ -146,27 +151,30 @@ func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, 
 // is the intended physical target; that target need not exist yet. A nil
 // scale means 1× input, with the original paint validation rules.
 func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) ([]gpuPaintDraw, error) {
-	if scale != nil {
-		var err error
-		commands, err = scale.commands(commands)
-		if err != nil {
-			return nil, err
-		}
-	}
 	draws := make([]gpuPaintDraw, 0, min(len(commands), gpuPaintMaxTextCommands))
 	var fonts gpuPaintFonts
 	runs := 0
 	for i, command := range commands {
-		if command.Type != ui.PaintText {
-			var draw gpuRectDraw
+		if command.Type == ui.PaintShadow {
 			var err error
-			if scale == nil {
-				draw, err = prepareGPURect(i, command, width, height)
-			} else {
-				// Conversion already validated the logical radius. The
-				// scaled radius can legitimately exceed 64 pixels.
-				draw, err = preparePhysicalGPURect(i, command, width, height)
+			draws, err = appendGPUShadow(draws, i, command, width, height, scale)
+			if err != nil {
+				return nil, err
 			}
+			continue
+		}
+		if scale != nil {
+			if err := scale.command(&command); err != nil {
+				return nil, fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
+			}
+		}
+		if command.Type != ui.PaintText {
+			if scale == nil {
+				if err := validateGPURectPayload(command); err != nil {
+					return nil, fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
+				}
+			}
+			draw, err := preparePhysicalGPURect(i, command, width, height)
 			if err != nil {
 				return nil, err
 			}
@@ -282,8 +290,8 @@ func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run
 	for i := range draws {
 		d := &draws[i]
 		if d.run.text == "" {
-			// A rectangle is an ordering barrier even if the adjacent text
-			// has the same atlas and clip.
+			// Shapes and effects break text batches even when adjacent text
+			// shares the same atlas and clip.
 			geometry.batchStart = len(geometry.draws)
 			continue
 		}

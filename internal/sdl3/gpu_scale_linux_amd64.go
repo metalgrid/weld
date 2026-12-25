@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"slices"
 
 	"github.com/metalgrid/weld/ui"
 )
@@ -27,19 +26,12 @@ func newGPUPaintScale(logical ui.Size, physical image.Point) (gpuPaintScale, err
 	return gpuPaintScale{coordinates: coordinates, logical: logical, physical: physical}, nil
 }
 
-func (s gpuPaintScale) commands(commands []ui.PaintCommand) ([]ui.PaintCommand, error) {
-	out := slices.Clone(commands)
-	for i := range out {
-		if err := s.command(&out[i]); err != nil {
-			return nil, fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
-		}
-	}
-	return out, nil
-}
-
 func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 	switch c.Type {
-	case ui.PaintRect, ui.PaintRoundedRect:
+	case ui.PaintRect, ui.PaintRoundedRect, ui.PaintGradient:
+		if err := validateGPURectPayload(*c); err != nil {
+			return err
+		}
 		origin, originOK := s.coordinates.ToPhysical(ui.Point{X: c.Rect.X, Y: c.Rect.Y})
 		size, sizeOK := s.coordinates.ToPhysical(ui.Point{X: c.Rect.Width, Y: c.Rect.Height})
 		pixel := ui.Rect{X: origin.X, Y: origin.Y, Width: size.X, Height: size.Y}
@@ -49,10 +41,7 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 			return errors.New("rectangle bounds cannot be scaled to finite pixel geometry")
 		}
 		c.Rect = pixel
-		if c.Type == ui.PaintRoundedRect {
-			if err := c.RoundedRect.Validate(); err != nil {
-				return err
-			}
+		if c.Type != ui.PaintRect {
 			x := float64(c.RoundedRect.Radius) * float64(s.physical.X) / float64(s.logical.Width)
 			y := float64(c.RoundedRect.Radius) * float64(s.physical.Y) / float64(s.logical.Height)
 			radius := min(x, y)
@@ -81,20 +70,26 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 		return fmt.Errorf("unsupported paint type %d", c.Type)
 	}
 
-	if c.Clip != nil {
-		if !newGPURectBounds(*c.Clip).finite() {
-			return errors.New("non-finite clip bounds")
-		}
-		clip := s.coordinates.PixelClip(*c.Clip)
-		pixel := ui.Rect{X: float32(clip.Min.X), Y: float32(clip.Min.Y), Width: float32(clip.Dx()), Height: float32(clip.Dy())}
-		if int(pixel.X) != clip.Min.X || int(pixel.Y) != clip.Min.Y ||
-			int(pixel.X+pixel.Width) != clip.Max.X || int(pixel.Y+pixel.Height) != clip.Max.Y {
-			return errors.New("pixel clip cannot be represented exactly")
-		}
-		// An empty clip must remain nonnil so the renderer hides the draw.
-		c.Clip = &pixel
+	clip, err := s.clipPixels(c.Clip)
+	c.Clip = clip
+	return err
+}
+
+func (s gpuPaintScale) clipPixels(logical *ui.Rect) (*ui.Rect, error) {
+	if logical == nil {
+		return nil, nil
 	}
-	return nil
+	if !newGPURectBounds(*logical).finite() {
+		return nil, errors.New("non-finite clip bounds")
+	}
+	clip := s.coordinates.PixelClip(*logical)
+	pixel := ui.Rect{X: float32(clip.Min.X), Y: float32(clip.Min.Y), Width: float32(clip.Dx()), Height: float32(clip.Dy())}
+	if int(pixel.X) != clip.Min.X || int(pixel.Y) != clip.Min.Y ||
+		int(pixel.X+pixel.Width) != clip.Max.X || int(pixel.Y+pixel.Height) != clip.Max.Y {
+		return nil, errors.New("pixel clip cannot be represented exactly")
+	}
+	// An empty clip must remain nonnil so the renderer hides the draw.
+	return &pixel, nil
 }
 
 func (s gpuPaintScale) fontPixels(logicalSize float32) (float32, error) {
