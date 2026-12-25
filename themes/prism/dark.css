@@ -79,6 +79,7 @@
 .input::part(top) { background-color: #242c43; }
 .input::part(highlight) { background-color: #9baac52b; }
 .input::part(fill) { background-color: #171d30; }
+.input::part(mark) { background-color: #465b94; }
 .input:hover { border-color: #9dadd0; }
 .input:focus { color: #f4f6ff; }
 .input:disabled { color: #777f98; background-color: #272d40; border-color: #3b4359; }

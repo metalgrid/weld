@@ -414,13 +414,18 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 	g := v.g
 	s := v.state(id, 0)
 	v.surface(r, "input", s)
-	style := v.style("input", s)
+	binding := v.binding("input", s)
+	style := binding.Slots(presentation.Host)
 	ed := g.editors[id]
 	// The reusable input owns composition, grapheme edits, shaping, and the
 	// platform caret area; the surrounding well is painted from Prism CSS.
 	font := v.textSize(style, 14)
-	in := widget.Style{TextColor: style.RGBA("color"), FontSize: font,
-		Padding: min(r.Width/3, style.Pixels("padding-left", 9), max(0, (r.Height-font*1.35)/2))}
+	in := widget.Style{
+		TextColor:      style.RGBA("color"),
+		SelectionColor: binding.Slots(presentation.Mark).RGBA("background-color"),
+		FontSize:       font,
+		Padding:        min(r.Width/3, style.Pixels("padding-left", 9), max(0, (r.Height-font*1.35)/2)),
+	}
 	if ed.box == nil {
 		ed.box = widget.NewInputBox(id, ed.text, widget.DefaultStyle(), nil)
 		ed.box.SetPlaceholder("Type here")
