@@ -1,0 +1,74 @@
+# T04: SDL3 Vulkan offscreen proof
+
+This private Linux/amd64 probe does not select or replace the demo's renderer.
+It requires SDL 3.4+, a Vulkan-capable SDL video driver, and Vulkan hardware.
+It creates no window or swapchain. SDL is asked explicitly for Vulkan, SPIR-V,
+and hardware acceleration; there is no software or renderer fallback.
+
+From the repository root:
+
+```sh
+WELD_GPU_TEST=1 WELD_GPU_PNG=/tmp/weld-rounded.png \
+  go test -v ./internal/sdl3 -run '^TestGPUOffscreen$' -count=1 -timeout=40s
+```
+
+`WELD_GPU_PNG` is optional and saves the real readback only after the pixel
+checks pass. Unrequested runs skip the hardware test. With `WELD_GPU_TEST=1`,
+unsupported paths fail with an SDL diagnostic. Use a Vulkan-capable video
+session (Wayland was used below), not `SDL_VIDEODRIVER=dummy`. The hardware
+test runs in a child test process, on its locked main OS thread, with a
+20-second parent deadline for native initialization, work and teardown.
+
+The vertex stage draws one full-target triangle; the fragment stage leaves clear
+pixels outside a rounded 40×24 control. Each of two submissions creates a 64×48
+RGBA8 target, records a draw and download, acquires a fence, waits, then copies
+mapped bytes into Go memory before unmapping. The test checks byte-for-byte
+repeatability and every pixel against independent CPU geometry. Regenerate or
+validate the embedded binaries using [shaders/README.md](shaders/README.md).
+
+## Adapter and failure checks
+
+The pinned binding supplies the render API and GPU types. The private dynamic
+adapter adds only six missing calls (create-with-properties, cancel, download,
+submit-with-fence, wait, release fence) from the same SDL shared library.
+To check the C signatures and layouts against the installed headers and the Go
+layouts against the same expectations:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags sdl3) \
+  -fsyntax-only internal/sdl3/testdata/gpu/abi.c
+go test ./internal/sdl3 -run '^TestGPUReadbackABI$' -count=1
+```
+
+The regular SDL test suite injects native-stage failures and checks reverse
+cleanup order, cancellation only before submission, and no mapping after a
+failed fence wait. The probe treats a native failure as terminal and tears
+its device down; `VK_ERROR_DEVICE_LOST` is identified in the diagnostic.
+Actual hardware loss was not induced, and there is no device recreation logic.
+An opt-in `SDL_VIDEODRIVER=dummy` run was also checked: it failed at Vulkan
+device creation, with `SDL_HINT_GPU_DRIVER vulkan unsupported!`.
+
+## Captured hardware evidence
+
+2026-12-25, Linux 7.3.10-arch1-1 x86_64, Go 1.27.5, SDL 3.4.22:
+
+- SDL selected `video="wayland"`, `backend="vulkan"`, physical device
+  `Intel(R) Iris(R) Xe Graphics (RPL-P)`, driver `Intel open-source Mesa driver`,
+  version `26.3.3`, info `Mesa 26.3.3-arch1.1`.
+- `vulkaninfo --summary` independently reported the same device and driver,
+  `PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`, `DRIVER_ID_INTEL_OPEN_SOURCE_MESA`,
+  vendor `0x8086`, device `0xa7a0`, Vulkan API `1.4.363`.
+- `lspci -nnk -s 00:02.0` reported Intel Raptor Lake-P Iris Xe `[8086:a7a0]`
+  with kernel driver `i915`. `/dev/dri/by-path/pci-0000:00:02.0-render` pointed
+  to `renderD128`.
+- The 3,072 pixels matched exactly: 920 fill and 2,152 clear. Both submissions
+  had raw RGBA8 SHA-256
+  `78538b0ba41f0d0f70a78b87ec2cfeaf8a8346c1643254e30bc3b802a7eeda8d`.
+- [Captured PNG](testdata/gpu/rounded-intel-iris-xe.png) SHA-256:
+  `92f4a87da282e16cff1c4047ee9d1fa8f961d74d83ea4316a67d404471f4c1ee`.
+
+![64 by 48 pixel GPU readback of a cyan rounded control on a dark background](testdata/gpu/rounded-intel-iris-xe.png)
+
+This proves offscreen draw and readback on the recorded device and driver,
+not swapchain behavior, recovery, rendering performance, or general driver
+compatibility.
