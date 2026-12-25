@@ -41,6 +41,74 @@ var _ = ginkgo.Describe("Slider", func() {
 		Expect(err).To(MatchError(ContainSubstring("slider state is required")))
 	})
 
+	ginkgo.It("uses the latest resolved track for painting and a routed drag", func() {
+		defaults := DefaultStyle()
+		state := NewSliderState()
+		var changes []float32
+		slider := NewSlider("slider", state, 0, 10, 1, defaults, func(value float32) {
+			changes = append(changes, value)
+		})
+		const invalidInline = "padding: bogus;"
+		slider.SetInlineStyle(invalidInline)
+		sheet, err := ui.ParseStyleSheet(`slider { indicator-size: bogus; }`)
+		Expect(err).NotTo(HaveOccurred())
+		layout := &ui.LayoutContext{StyleSheet: sheet}
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		style := defaults
+		style.Padding = 10
+		style.IndicatorSize = 20
+		style.Margin = ui.Edges{Left: 12, Right: 8, Top: 3}
+		Expect(slider.LayoutResolved(layout, constraints, style)).To(Equal(ui.Size{Width: 180, Height: 43}))
+
+		router := ui.Router{}
+		Expect(router.Register(slider)).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: slider.ID(), Pointer: ui.Point{X: 56, Y: 22}})).To(BeTrue())
+		Expect(router.Focused()).To(Equal(slider.ID()))
+		Expect(state.Value()).To(Equal(float32(2)))
+
+		style.Padding = 5
+		style.IndicatorSize = 40
+		style.Margin = ui.Edges{Left: 30, Top: 7}
+		style.SelectionColor = ui.Color{R: 220, A: 255}
+		Expect(slider.LayoutResolved(layout, constraints, style)).To(Equal(ui.Size{Width: 200, Height: 57}))
+		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: slider.ID(), Pointer: ui.Point{X: 151, Y: 32}})).To(BeTrue())
+		Expect(state.Value()).To(Equal(float32(8)))
+		paint := ui.NewPaintContext(ui.Point{})
+		slider.Paint(paint)
+		Expect(paint.Commands()).To(HaveLen(3))
+		Expect(paint.Commands()[0].Rect).To(Equal(ui.Rect{X: 55, Y: 30, Width: 120, Height: 4}))
+		Expect(paint.Commands()[1].Rect.Width).To(Equal(float32(96)))
+		Expect(paint.Commands()[2].Rect).To(Equal(ui.Rect{X: 131, Y: 12, Width: 40, Height: 40}))
+		Expect(paint.Commands()[2].Color).To(Equal(style.SelectionColor))
+
+		router.CancelPointer()
+		Expect(slider.StateMetadata().Active).To(BeFalse())
+		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: slider.ID(), Pointer: ui.Point{X: 175, Y: 32}})).To(BeFalse())
+		Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: ui.Point{X: 175, Y: 32}})).To(BeFalse())
+		Expect(changes).To(Equal([]float32{2, 8}))
+		Expect(slider.InlineStyle()).To(Equal(invalidInline))
+		Expect(slider.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
+		Expect(slider.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
+		slider.SetInlineStyle("")
+		Expect(slider.Layout(nil, constraints)).To(Equal(ui.Size{Width: 160, Height: 32}))
+		Expect(state.Value()).To(Equal(float32(8)))
+	})
+
+	ginkgo.It("validates the state, range, and dimensions of resolved sliders", func() {
+		style := DefaultStyle()
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		missingState := NewSlider("missing-state", nil, 0, 10, 1, style, nil)
+		Expect(missingState.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("slider state is required")))
+		badRange := NewSlider("bad-range", NewSliderState(), 10, 0, 0, style, nil)
+		Expect(badRange.LayoutResolved(nil, constraints, style)).Error().To(MatchError(And(
+			ContainSubstring("minimum must be less than maximum"),
+			ContainSubstring("step must be positive and finite"),
+		)))
+		slider := NewSlider("slider", NewSliderState(), 0, 10, 1, style, nil)
+		style.IndicatorSize = float32(math.NaN())
+		Expect(slider.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("dimensions must be finite")))
+	})
+
 	ginkgo.It("supports arrows, Home, and End with change callbacks", func() {
 		state := NewSliderState()
 		state.SetValue(4)
