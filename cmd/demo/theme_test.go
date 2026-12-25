@@ -44,45 +44,49 @@ var _ = Describe("Demo Gallery file theme", func() {
 		Entry("dark", "dark", widget.PrismDark),
 	)
 
-	DescribeTable("matches legacy Switch fills and geometry in both checked states",
+	DescribeTable("matches legacy geometry and every paint command for all Gallery controls",
 		func(name string) {
 			d := newDemo()
 			Expect(d.prepare(name, "", "gallery")).To(Succeed())
-			var control *widget.Switch
+			controls := make(map[ui.ID]ui.Element)
 			for _, element := range d.elements {
-				if element.ID() == "gallery-switch" {
-					control = element.(*widget.Switch)
-					break
-				}
+				controls[element.ID()] = element
 			}
-			Expect(control).NotTo(BeNil())
-			legacy := widget.NewSwitch(control.ID(), "Enabled", d.gallerySwitchState, widget.DefaultStyle(), nil)
+			style := widget.DefaultStyle()
+			legacy := []ui.Element{
+				widget.NewLabel("gallery-label", "Reference controls", style),
+				widget.NewSlider("gallery-slider", d.gallerySliderState, 0, 100, 1, style, nil),
+				widget.NewSwitch("gallery-switch", "Enabled", d.gallerySwitchState, style, nil),
+				widget.NewProgressBar("gallery-progress", d.galleryProgress.Value(), style),
+				widget.NewDataTable("gallery-table", []string{"Name", "Status"}, d.galleryTable.Rows(), style),
+			}
 			context := d.themeState.LayoutContext(nil)
-			constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 120}}
-			fills := func(s *widget.Switch) []ui.PaintCommand {
-				paint := ui.NewPaintContext(ui.Point{})
-				s.Paint(paint)
-				var commands []ui.PaintCommand
-				for _, command := range paint.Commands() {
-					if command.Type == ui.PaintRoundedRect {
-						commands = append(commands, command)
-					}
-				}
-				Expect(commands).To(HaveLen(2))
-				return commands
+			compare := func(control, reference ui.Element, constraints ui.Constraints) {
+				GinkgoHelper()
+				Expect(control).NotTo(BeNil(), "missing Gallery control %s", reference.ID())
+				wantSize, err := reference.Layout(context, constraints)
+				Expect(err).NotTo(HaveOccurred())
+				size, err := control.Layout(context, constraints)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(size).To(Equal(wantSize), "%s layout at %v", reference.ID(), constraints)
+				want, got := ui.NewPaintContext(ui.Point{}), ui.NewPaintContext(ui.Point{})
+				reference.Paint(want)
+				control.Paint(got)
+				Expect(got.Commands()).To(Equal(want.Commands()), "%s paint at %v", reference.ID(), constraints)
 			}
+			for _, reference := range legacy {
+				compare(controls[reference.ID()], reference, ui.Constraints{Max: ui.Size{Width: 400, Height: 160}})
+			}
+			panel := ui.NewColumn("gallery-panel", legacy...)
 			for _, checked := range []bool{false, true} {
 				d.gallerySwitchState.SetChecked(checked)
-				legacySize, err := legacy.Layout(context, constraints)
-				Expect(err).NotTo(HaveOccurred())
 				for _, state := range []ui.StateMetadata{
 					{}, {Hover: true, Focus: true, Active: true}, {Disabled: true},
 				} {
-					control.SetStateMetadata(state)
-					size, err := control.Layout(context, constraints)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(size).To(Equal(legacySize))
-					Expect(fills(control)).To(Equal(fills(legacy)))
+					controls["gallery-switch"].(*widget.Switch).SetStateMetadata(state)
+					for _, size := range []ui.Size{{Width: 220, Height: 300}, {Width: 800, Height: 600}} {
+						compare(controls[panel.ID()], panel, ui.Constraints{Min: size, Max: size})
+					}
 				}
 			}
 		},

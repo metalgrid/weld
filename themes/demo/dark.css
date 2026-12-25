@@ -2,4 +2,8 @@
   --ink: #eef2ff;
   --surface: #17202e;
   --selection: #294b7a;
+  --gradient-direction: to right;
+  --gradient-start: #2b3952;
+  --gradient-end: var(--surface);
+  --shadow-ink: #00000048;
 }

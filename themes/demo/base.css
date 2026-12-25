@@ -1,11 +1,12 @@
-/* Keep the 0 4 6 1 shadow's layout outsets without painting the shadow. */
+/* Match the legacy Demo theme's effects, including the shadow's layout outsets. */
 #gallery-label,
 #gallery-slider,
 #gallery-switch,
 #gallery-progress,
 #gallery-table {
-  margin: 3px 7px 11px;
   padding: 8px;
+  gradient: linear-gradient(var(--gradient-direction), var(--gradient-start), var(--gradient-end));
+  shadow: 0 4 6 1 var(--shadow-ink);
 }
 
 #gallery-label,
