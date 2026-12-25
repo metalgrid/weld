@@ -98,6 +98,29 @@ var _ = Describe("Compile cascade", func() {
 		Expect(style.values["color"]).To(Equal(rgbaValue{0x11, 0x22, 0x33, 255}))
 	})
 
+	It("checks unused fallbacks without evaluating their variable names", func() {
+		r := mustRegistry(Subject{Root: true})
+		styles, err := Compile(r, []Source{{"base.css", `:root {
+			--x: 1px;
+			--safe: var(--x, var(--safe));
+			--quoted: "var(bad)";
+			width: var(--safe, var(--missing)); /* var(bad) */
+		}`}}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		root, _ := styles.Style(0)
+		Expect(root.values["width"]).To(Equal(lengthValue{px: 1}))
+	})
+
+	It("charges nested variable syntax scans even in unregistered declarations", func() {
+		r := mustRegistry(Subject{Root: true})
+		const depth = 24
+		text := "other { --x: " + strings.Repeat("var(--unused,", depth) +
+			"/*" + strings.Repeat("x", 192<<10) + "*/1px" + strings.Repeat(")", depth) + " }"
+		styles, err := Compile(r, []Source{{"large.css", text}}, nil)
+		Expect(styles).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("cascade work limit exceeded")))
+	})
+
 	DescribeTable("rejects invalid input without returning a partial style vector",
 		func(css, message string) {
 			r := mustRegistry(Subject{Root: true}, Subject{Type: "knob"}, Subject{Type: "knob", Part: "thumb"})
@@ -141,6 +164,10 @@ var _ = Describe("Compile cascade", func() {
 		Entry("expanded value from a different source", `knób { width: var(--bad) 2px; }`, "var(--bad) 2px", 1, 15),
 		Entry("empty expansion", `knób { width: var(--absent,); }`, "var(--absent,)", 1, 15),
 		Entry("undefined variable reference", `knób { width: 1px var(--absent); }`, "var(--absent)", 1, 19),
+		Entry("malformed shadowed variable", `:root{--x:var(bad);--x:1px}`, "var(bad)", 1, 11),
+		Entry("malformed unregistered variable", `other{--x:var(bad)}`, "var(bad)", 1, 11),
+		Entry("malformed unevaluated fallback", `:root{--x:1px;width:var(--x,var(bad))}`, "var(bad)", 1, 29),
+		Entry("nested case-insensitive spelling in an unused fallback", ":root { --x: 1px; }\r\nknób { width: VAR(--x, f(var(--y, VAR(bad)))); }", "VAR(bad)", 2, 35),
 		Entry("invalid property name", `knób { bogus: var(--absent); }`, "bogus", 1, 8),
 		Entry("selector token", `knób[foo] { width: 1px; }`, "[", 1, 5),
 	)

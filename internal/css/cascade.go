@@ -157,7 +157,9 @@ func (s *Styles) Style(index int) (Style, bool) {
 
 // Compile cascades base sources followed by theme sources, in slice order.
 // Specificity takes precedence over source order. Only custom properties
-// inherit. A failed compile returns no styles.
+// inherit. A variable-dependent ordinary property is an error if its rule
+// matches no registered subject, since there is no scope to validate its value.
+// A failed compile returns no styles.
 func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
 	if registry == nil || len(registry.order) == 0 {
 		return nil, errors.New("css: compile requires a valid registry")
@@ -250,6 +252,28 @@ func (c *cascadeCompiler) addSource(source Source) error {
 	return nil
 }
 
+// validateReferences checks the original tokens without resolving names. Keep
+// scanning inside each reference so even an unused fallback is syntax-checked.
+func (c *cascadeCompiler) validateReferences(source Source, value TokenRange) (bool, error) {
+	dynamic := false
+	for i, token := range value.tokens {
+		if token.Kind != Function || !strings.EqualFold(value.source[token.Span.Start:token.Span.End], "var(") {
+			continue
+		}
+		ref, err := parseVariableReference(value, i)
+		if err != nil {
+			return false, source.locate(err, nil)
+		}
+		// The outer token walk is bounded by the source byte limit. Charge
+		// every lookahead separately, since nested references revisit tokens.
+		if err := c.charge(ref.span.End-ref.span.Start, source, ref.span); err != nil {
+			return false, err
+		}
+		dynamic = true
+	}
+	return dynamic, nil
+}
+
 func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) error {
 	if len(rule.declarations) > 0 {
 		clear(ranks)
@@ -290,6 +314,11 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 		name := declaration.Name().Text()
 		matchWork += 2 + len(name)
 		d := cascadeDeclaration{name: name, value: declaration.Value(), custom: declaration.Name().Token(0).Kind == CustomProperty}
+		dynamic, err := c.validateReferences(source, d.value)
+		if err != nil {
+			return err
+		}
+		d.dynamic = dynamic
 		if d.custom {
 			if len(name) <= 2 {
 				return source.diagnostic(declaration.Name().Span(), "expected a custom property name after '--'")
@@ -298,14 +327,10 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 			if slot, _, _ := lookupProperty(name); slot == "" {
 				return source.diagnostic(declaration.Name().Span(), fmt.Sprintf("unknown property %q", name))
 			}
-			d.dynamic = slices.ContainsFunc(d.value.tokens, func(t Token) bool {
-				return t.Kind == Function && strings.EqualFold(d.value.source[t.Span.Start:t.Span.End], "var(")
-			})
 			if d.dynamic && !matched {
 				return source.diagnostic(d.value.Span(), "variable-dependent property has no registered validation scope")
 			}
 			if !d.dynamic {
-				var err error
 				d.literal, err = compileProperty(name, d.value)
 				if err != nil {
 					return source.locate(err, nil)
