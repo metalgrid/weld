@@ -46,9 +46,9 @@ func (g *gallery) smoke() error {
 	click("switch-b")
 	click("level-up")
 	click("file-2")
-	before := g.theme.current().snapshot.ActiveTheme()
+	before := g.theme.current().ActiveTheme()
 	g.event(ui.Event{Type: ui.EventKeyDown, Key: "F6"})
-	if g.theme.current().snapshot.ActiveTheme() == before || g.editors["editor"].text.Text() != "Focused input ✓" ||
+	if g.theme.current().ActiveTheme() == before || g.editors["editor"].text.Text() != "Focused input ✓" ||
 		!g.checks[1].Checked() || !g.switches[1].Checked() || g.radio.Selected() != "radio-b" ||
 		g.slider.Value() != 30 || g.selected != 2 {
 		return fmt.Errorf("prism: smoke: interaction or theme state did not survive")

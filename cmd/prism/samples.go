@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -54,7 +55,7 @@ func (v *galleryView) choices(r ui.Rect, gap float32) float32 {
 	if r.Width < 280 {
 		cols = 2
 	}
-	row := min(64, max(24, v.style("check", "", 0).px("min-height", 28)))
+	row := min(64, max(24, v.style("check", 0).Pixels("min-height", 28)))
 	block := row * 3
 	w := max(0, (r.Width-gap*float32(cols-1))/float32(cols))
 	for i, group := range groups {
@@ -75,13 +76,13 @@ func (v *galleryView) choice(r ui.Rect, id ui.ID, class, label string, base visu
 		v.add(id, r, action)
 	}
 	s := v.state(id, base)
-	style := v.style(class, "", s)
-	h := min(r.Height, style.px("height", 18))
-	w := min(r.Width, style.px("width", 18))
+	style := v.style(class, s)
+	h := min(r.Height, style.Pixels("height", 18))
+	w := min(r.Width, style.Pixels("width", 18))
 	b := rect(r.X, r.Y+(r.Height-h)/2, w, h)
 	v.surface(b, class, s)
-	mark := v.style(class, "mark", s)
-	c := mark.rgba("background-color")
+	mark := v.binding(class, s).Slots(presentation.Mark)
+	c := mark.RGBA("background-color")
 	switch class {
 	case "check":
 		if s&checked != 0 {
@@ -134,7 +135,7 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 }
 
 func (v *galleryView) fill(b ui.Rect, class string, state visualState, fraction float32) {
-	v.surfacePainter().Fill(inset(b, 1, 1), v.surfaces[v.index(class, "", state)].fill, fraction)
+	v.surfacePainter().Fill(inset(b, 1, 1), v.binding(class, state).Fill(), fraction)
 }
 
 type fileSample struct {

@@ -40,10 +40,10 @@ var _ = Describe("Prism gallery", func() {
 		g.reloadTheme()
 		after := g.theme.current()
 		Expect(g.problem).To(BeTrue())
-		Expect(after.snapshot.Generation()).To(Equal(before.snapshot.Generation()))
-		Expect(after.style("window", "", 0).rgba("color")).To(Equal(before.style("window", "", 0).rgba("color")))
+		Expect(after.Generation()).To(Equal(before.Generation()))
+		Expect(after.style("window", 0).RGBA("color")).To(Equal(before.style("window", 0).RGBA("color")))
 		g.switchTheme()
-		Expect(g.theme.current().snapshot.ActiveTheme()).To(Equal(css.ThemeDark))
+		Expect(g.theme.current().ActiveTheme()).To(Equal(css.ThemeDark))
 
 		Expect(os.WriteFile(filepath.Join(dir, "dark.css"), []byte(`.window { color: #ffeedd; }`), 0600)).To(Succeed())
 		base, err := os.ReadFile(filepath.Join(dir, "base.css"))
@@ -53,9 +53,9 @@ var _ = Describe("Prism gallery", func() {
 		g.reloadTheme()
 		current := g.theme.current()
 		Expect(g.problem).To(BeFalse())
-		Expect(current.snapshot.ActiveTheme()).To(Equal(css.ThemeDark))
-		Expect(current.style("window", "", 0).rgba("color")).To(Equal(ui.Color{R: 255, G: 238, B: 221, A: 255}))
-		Expect(current.style("header", "", 0).px("height", 0)).To(Equal(float32(55)))
+		Expect(current.ActiveTheme()).To(Equal(css.ThemeDark))
+		Expect(current.style("window", 0).RGBA("color")).To(Equal(ui.Color{R: 255, G: 238, B: 221, A: 255}))
+		Expect(current.style("header", 0).Pixels("height", 0)).To(Equal(float32(55)))
 	})
 
 	It("repaints the progress fill from the selected theme after a successful reload", func() {

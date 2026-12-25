@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -32,7 +33,7 @@ var _ = Describe("Prism palette contrast", func() {
 					{"muted", "panel"}, {"title", "panel"}, {"statusbar", "statusbar"},
 					{"caption", "statusbar"}, {"error", "statusbar"}, {"muted", "column"},
 				} {
-					check.against(pair.ink+" on "+pair.surface, palette.style(pair.ink, "", 0).rgba("color"), palette.stops(pair.surface, 0))
+					check.against(pair.ink+" on "+pair.surface, palette.style(pair.ink, 0).RGBA("color"), palette.stops(pair.surface, 0))
 				}
 				for _, control := range []struct{ class, parent string }{
 					{"tab", "panel"}, {"nav", "sidebar"}, {"primary", "panel"},
@@ -48,13 +49,13 @@ var _ = Describe("Prism palette contrast", func() {
 							stops = palette.stops(control.class, state, surrounding...)
 						}
 						name := fmt.Sprintf("%s on %s (state %05b)", control.class, control.parent, state)
-						check.against(name, palette.style(control.class, "", state).rgba("color"), stops)
+						check.against(name, palette.style(control.class, state).RGBA("color"), stops)
 						if control.class == "primary" {
-							primary.against(name, palette.style("primary", "", state).rgba("color"), stops)
+							primary.against(name, palette.style("primary", state).RGBA("color"), stops)
 						}
 						if control.class == "row" {
 							for _, status := range []string{"ready", "syncing", "paused", "error"} {
-								check.against(status+" in "+name, palette.style(status, "", 0).rgba("color"), stops)
+								check.against(status+" in "+name, palette.style(status, 0).RGBA("color"), stops)
 							}
 						}
 					}
@@ -78,25 +79,25 @@ var _ = Describe("Prism palette contrast", func() {
 				} {
 					for _, state := range palette.enabledStates(control.class) {
 						name := fmt.Sprintf("%s on %s (state %05b)", control.class, control.parent, state)
-						style := palette.style(control.class, "", state)
+						style := palette.style(control.class, state)
 						outside := palette.stops(control.parent, 0)
 						inside := palette.stops(control.class, state, outside...)
-						border := style.rgba("border-color")
+						border := style.RGBA("border-color")
 						if control.boundary || state&checked != 0 && (control.class == "nav" || control.class == "row") {
-							Expect(style.px("border-width", 0)).To(BeNumerically(">=", 1), name)
+							Expect(style.Pixels("border-width", 0)).To(BeNumerically(">=", 1), name)
 							boundaries.against(name, border, outside)
 						}
 						if state&focused != 0 {
-							Expect(style.px("border-width", 0)).To(BeNumerically(">", palette.style(control.class, "", state&^focused).px("border-width", 0)), name)
+							Expect(style.Pixels("border-width", 0)).To(BeNumerically(">", palette.style(control.class, state&^focused).Pixels("border-width", 0)), name)
 							focus.against(name, border, outside)
 							// Our painter fills the entire border rect before the inner surface.
-							Expect(style.rgba("background-color").A).To(Equal(uint8(255)), name)
-							Expect(palette.style(control.class, "top", state).rgba("background-color").A).To(Equal(uint8(255)), name)
+							Expect(style.RGBA("background-color").A).To(Equal(uint8(255)), name)
+							Expect(palette.binding(control.class, state).Slots(presentation.Top).RGBA("background-color").A).To(Equal(uint8(255)), name)
 						}
 						switch control.class {
 						case "check", "radio", "switch":
 							if state&checked != 0 || control.class == "switch" {
-								marks.against(name, palette.style(control.class, "mark", state).rgba("background-color"), inside)
+								marks.against(name, palette.binding(control.class, state).Slots(presentation.Mark).RGBA("background-color"), inside)
 							}
 						case "button", "nav", "row":
 							if state&checked != 0 {
@@ -104,12 +105,12 @@ var _ = Describe("Prism palette contrast", func() {
 							}
 						case "tab":
 							if state&checked != 0 {
-								marks.against(name, palette.style("tab", "fill", state).rgba("background-color"), inside)
+								marks.against(name, palette.binding("tab", state).Slots(presentation.Fill).RGBA("background-color"), inside)
 							}
 						case "track", "progress":
-							fill := palette.style(control.class, "fill", state)
+							fill := palette.binding(control.class, state).Slots(presentation.Fill)
 							for _, prop := range []string{"color", "background-color"} {
-								marks.against(name+" fill "+prop, fill.rgba(prop), inside)
+								marks.against(name+" fill "+prop, fill.RGBA(prop), inside)
 							}
 						}
 					}
@@ -127,7 +128,7 @@ type contrastPalette struct{ styledFrame }
 func (p contrastPalette) enabledStates(class string) []visualState {
 	var states []visualState
 	for state := visualState(0); state < disabled; state++ {
-		if _, ok := p.theme.indices[selector{class: class, state: state}]; ok {
+		if _, ok := p.Lookup(class, selectorState(state)); ok {
 			states = append(states, state)
 		}
 	}
@@ -136,10 +137,10 @@ func (p contrastPalette) enabledStates(class string) []visualState {
 }
 
 func (p contrastPalette) stops(class string, state visualState, backdrop ...ui.Color) []ui.Color {
-	bottom := p.style(class, "", state).rgba("background-color")
+	bottom := p.style(class, state).RGBA("background-color")
 	top := bottom
-	if color, ok := p.style(class, "top", state).Color("background-color"); ok {
-		top = ui.Color(color)
+	if color, ok := p.binding(class, state).Slots(presentation.Top).Color("background-color"); ok {
+		top = color
 	}
 	var stops []ui.Color
 	for _, stop := range []ui.Color{top, bottom} {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
@@ -57,10 +58,10 @@ func (p *painter) flat(r ui.Rect, c ui.Color, radius float32) {
 }
 
 func (p *painter) surface(r ui.Rect, class string, state visualState) {
-	p.surfacePainter().Surface(r, p.surfaces[p.index(class, "", state)].base)
+	p.surfacePainter().Surface(r, p.binding(class, state).Surface())
 }
 
-func (p *painter) separator(r ui.Rect) { p.flat(r, p.style("line", "", 0).rgba("background-color"), 0) }
+func (p *painter) separator(r ui.Rect) { p.flat(r, p.style("line", 0).RGBA("background-color"), 0) }
 
 func (p *painter) measure(text, font string, size float32) ui.Size {
 	key := textKey{text, font, size}
@@ -111,26 +112,26 @@ func (p *painter) fontSize(font string, size float32) float32 {
 	return nearest
 }
 
-func (p *painter) textSize(s skin, fallback float32) float32 {
-	return p.fontSize("", s.px("font-size", fallback))
+func (p *painter) textSize(s presentation.Slots, fallback float32) float32 {
+	return p.fontSize("", s.Pixels("font-size", fallback))
 }
 
 func (p *painter) text(r ui.Rect, text, class string, state visualState, a align) {
-	s := p.style(class, "", state)
+	s := p.style(class, state)
 	c, ok := s.Color("color")
 	if !ok {
-		c, _ = p.style("window", "", 0).Color("color")
+		c, _ = p.style("window", 0).Color("color")
 	}
-	p.label(r, text, "", p.textSize(s, 14), ui.Color(c), a)
+	p.label(r, text, "", p.textSize(s, 14), c, a)
 }
 
 func (p *painter) glyph(r ui.Rect, glyph rune, class string, state visualState) {
-	s := p.style(class, "", state)
+	s := p.style(class, state)
 	c, ok := s.Color("color")
 	if !ok {
-		c, _ = p.style("icon", "", 0).Color("color")
+		c, _ = p.style("icon", 0).Color("color")
 	}
-	p.symbol(r, glyph, p.style("icon", "", 0).px("font-size", 13), ui.Color(c))
+	p.symbol(r, glyph, p.style("icon", 0).Pixels("font-size", 13), c)
 }
 
 func (p *painter) symbol(r ui.Rect, glyph rune, size float32, c ui.Color) {

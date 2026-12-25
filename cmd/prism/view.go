@@ -6,6 +6,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 )
@@ -55,11 +56,11 @@ func (v *galleryView) draw(size ui.Size) bool {
 	chromeBottom := headH + toolH
 	footY := max(chromeBottom, h-footH)
 	mainH := max(0, footY-chromeBottom)
-	panelGap := min(w*.1, 25, v.style("window", "", 0).px("gap", 11))
-	side := v.style("sidebar", "", 0)
-	sideW := min(w*.28, side.px("width", 192))
+	panelGap := min(w*.1, 25, v.style("window", 0).Pixels("gap", 11))
+	side := v.style("sidebar", 0)
+	sideW := min(w*.28, side.Pixels("width", 192))
 	if w < 660 {
-		sideW = min(side.px("min-width", 54), w*.16)
+		sideW = min(side.Pixels("min-width", 54), w*.16)
 	}
 	if w < 370 {
 		sideW = 0
@@ -83,7 +84,7 @@ func (v *galleryView) draw(size ui.Size) bool {
 		v.ctx = rootCtx.Child(ui.Point{})
 		v.ctx.SetClip(g.body)
 		v.effectsClip = &g.body
-		pad := min(v.style("panel", "", 0).px("padding-left", 14), g.body.Width*.12)
+		pad := min(v.style("panel", 0).Pixels("padding-left", 14), g.body.Width*.12)
 		content := rect(g.body.X+pad, g.body.Y-g.scroll, g.body.Width-2*pad, 0)
 		gap := v.panelGap()
 		content.Y += gap
@@ -96,7 +97,7 @@ func (v *galleryView) draw(size ui.Size) bool {
 			track := rect(g.body.X+g.body.Width-5, g.body.Y+5, 3, g.body.Height-10)
 			thumbH := track.Height * g.body.Height / (g.body.Height + g.maxScroll)
 			v.flat(rect(track.X, track.Y+(track.Height-thumbH)*min(g.scroll, g.maxScroll)/g.maxScroll, track.Width, thumbH),
-				v.style("line", "", 0).rgba("background-color"), 1.5)
+				v.style("line", 0).RGBA("background-color"), 1.5)
 		}
 	}
 	v.content = false
@@ -111,7 +112,7 @@ func (v *galleryView) draw(size ui.Size) bool {
 func (g *gallery) scrollbar() bool { return g.maxScroll > 0 && g.body.Height > 24 }
 
 func (v *galleryView) panelGap() float32 {
-	gap := min(32, v.style("panel", "", 0).px("gap", 12))
+	gap := min(32, v.style("panel", 0).Pixels("gap", 12))
 	if v.g.body.Height < 330 {
 		gap *= .72
 	}
@@ -119,7 +120,7 @@ func (v *galleryView) panelGap() float32 {
 }
 
 func (v *galleryView) height(class string, fallback float32) float32 {
-	return min(150, max(1, v.style(class, "", 0).px("height", fallback)))
+	return min(150, max(1, v.style(class, 0).Pixels("height", fallback)))
 }
 
 func (v *galleryView) add(id ui.ID, r ui.Rect, action func()) {
@@ -173,12 +174,12 @@ func (v *galleryView) button(r ui.Rect, id ui.ID, class, label string, glyph run
 
 func (v *galleryView) header(r ui.Rect) {
 	v.surface(r, "header", 0)
-	s := v.style("prism", "", 0)
-	badgeW, badgeH := min(34, s.px("width", 26)), min(r.Height-4, s.px("height", 26))
-	pad := min(22, v.style("header", "", 0).px("padding-left", 14))
+	s := v.style("prism", 0)
+	badgeW, badgeH := min(34, s.Pixels("width", 26)), min(r.Height-4, s.Pixels("height", 26))
+	pad := min(22, v.style("header", 0).Pixels("padding-left", 14))
 	badge := rect(pad, r.Y+(r.Height-badgeH)/2, badgeW, badgeH)
 	v.surface(badge, "prism", 0)
-	v.symbol(badge, gemGlyph, 16, s.rgba("color"))
+	v.symbol(badge, gemGlyph, 16, s.RGBA("color"))
 	x := badge.X + badge.Width + 12
 	v.text(rect(x, r.Y, r.Width-x-12, r.Height), "Weld — Widget gallery", "title", 0, left)
 	if r.Width >= 490 {
@@ -194,7 +195,7 @@ func (v *galleryView) toolbar(r ui.Rect) {
 	compact := r.Width < 390
 	bw, tw := float32(90), float32(100)
 	reload, reset, theme := "Reload", "Reset", "Light"
-	if v.snapshot.ActiveTheme() == css.ThemeDark {
+	if v.ActiveTheme() == css.ThemeDark {
 		theme = "Dark"
 	}
 	if compact {
@@ -219,7 +220,7 @@ func (v *galleryView) sidebar(r ui.Rect, compact bool) {
 	v.ctx.SetClip(r)
 	v.effectsClip = &r
 	defer func() { prev.Append(v.ctx.Commands()); v.ctx = prev; v.effectsClip = nil }()
-	pad := min(v.style("sidebar", "", 0).px("padding-left", 12), r.Width*.2)
+	pad := min(v.style("sidebar", 0).Pixels("padding-left", 12), r.Width*.2)
 	y := r.Y + 10
 	h := v.height("nav", 33)
 	if !compact && r.Height >= 290 {
@@ -245,7 +246,7 @@ func (v *galleryView) sidebar(r ui.Rect, compact bool) {
 			textWidth := b.Width - 39
 			if disclosure != 0 {
 				textWidth -= 19
-				v.symbol(rect(b.X+b.Width-23, b.Y, 18, b.Height), disclosure, 10, v.style("muted", "", 0).rgba("color"))
+				v.symbol(rect(b.X+b.Width-23, b.Y, 18, b.Height), disclosure, 10, v.style("muted", 0).RGBA("color"))
 			}
 			v.text(rect(b.X+34, b.Y, textWidth, b.Height), label, "nav", s, left)
 		}
@@ -283,7 +284,7 @@ func (v *galleryView) tabs(r ui.Rect) {
 	}{
 		{basics, "Basics"}, {inputs, "Inputs"}, {files, "Data"}, {states, "States"},
 	}
-	w := min(v.style("tab", "", 0).px("width", 106), max(0, (r.Width-16)/float32(len(tabs))))
+	w := min(v.style("tab", 0).Pixels("width", 106), max(0, (r.Width-16)/float32(len(tabs))))
 	v.separator(rect(r.X, r.Y+r.Height-1, r.Width, 1))
 	for i, t := range tabs {
 		x := r.X + 8 + float32(i)*w
@@ -294,7 +295,7 @@ func (v *galleryView) tabs(r ui.Rect) {
 		v.surface(b, "tab", s)
 		v.text(inset(b, 3, 0), t.text, "tab", s, center)
 		if s&checked != 0 {
-			c := v.style("tab", "fill", s).rgba("background-color")
+			c := v.binding("tab", s).Slots(presentation.Fill).RGBA("background-color")
 			v.flat(rect(b.X+5, b.Y+b.Height-3, b.Width-10, 3), c, 1.5)
 		}
 	}
@@ -329,7 +330,7 @@ func (v *galleryView) footer(r ui.Rect) {
 	if g.problem {
 		statusClass, symbol = "error", icons.IconError
 	}
-	statusW := min(end-infoW, 28+v.measure(g.message, "", v.textSize(v.style(statusClass, "", 0), 14)).Width)
+	statusW := min(end-infoW, 28+v.measure(g.message, "", v.textSize(v.style(statusClass, 0), 14)).Width)
 	if statusW >= 30 && end-infoW >= 84 {
 		x := end - statusW
 		v.glyph(rect(x+4, r.Y, 18, r.Height), symbol, statusClass, 0)
@@ -366,7 +367,7 @@ func (v *galleryView) page(r ui.Rect, gap float32) float32 {
 }
 
 func (v *galleryView) section(r ui.Rect, label, detail string) float32 {
-	h := max(20, v.textSize(v.style("caption", "", 0), 14)+8)
+	h := max(20, v.textSize(v.style("caption", 0), 14)+8)
 	v.text(rect(r.X+1, r.Y, r.Width*.58, h), label, "caption", 0, left)
 	if r.Width > 360 {
 		v.text(rect(r.X+r.Width*.50, r.Y, r.Width*.5-1, h), detail, "muted", 0, right)
@@ -413,13 +414,13 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 	g := v.g
 	s := v.state(id, 0)
 	v.surface(r, "input", s)
-	style := v.style("input", "", s)
+	style := v.style("input", s)
 	ed := g.editors[id]
 	// The reusable input owns composition, grapheme edits, shaping, and the
 	// platform caret area; the surrounding well is painted from Prism CSS.
 	font := v.textSize(style, 14)
-	in := widget.Style{TextColor: style.rgba("color"), FontSize: font,
-		Padding: min(r.Width/3, style.px("padding-left", 9), max(0, (r.Height-font*1.35)/2))}
+	in := widget.Style{TextColor: style.RGBA("color"), FontSize: font,
+		Padding: min(r.Width/3, style.Pixels("padding-left", 9), max(0, (r.Height-font*1.35)/2))}
 	if ed.box == nil {
 		ed.box = widget.NewInputBox(id, ed.text, widget.DefaultStyle(), nil)
 		ed.box.SetPlaceholder("Type here")
