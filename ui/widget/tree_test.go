@@ -189,6 +189,44 @@ var _ = ginkgo.Describe("Tree", func() {
 		Expect(calls).To(Equal(21))
 	})
 
+	ginkgo.DescribeTable("remeasures a changed label under the same node ID",
+		func(resolved bool) {
+			child := &TreeNode{ID: "child", Label: "C"}
+			root := &TreeNode{ID: "root", Label: "R", Children: []*TreeNode{child}}
+			state := NewTreeState()
+			state.SetExpanded(root.ID, true)
+			style := DefaultStyle()
+			style.Padding = 2
+			tree := NewTree("tree", root, state, style, nil)
+			constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+			var measured []string
+			context := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+				measured = append(measured, text)
+				return ui.Size{Width: float32(4 * len(text)), Height: float32(4 + len(text))}, nil
+			}}
+			layout := func() (ui.Size, error) {
+				if resolved {
+					return tree.LayoutResolved(context, constraints, style)
+				}
+				return tree.Layout(context, constraints)
+			}
+
+			Expect(layout()).To(Equal(ui.Size{Width: 24, Height: 22}))
+			child.Label = "Wide"
+			Expect(layout()).To(Equal(ui.Size{Width: 36, Height: 25}))
+			Expect(layout()).To(Equal(ui.Size{Width: 36, Height: 25}))
+			Expect(measured).To(Equal([]string{"R", "C", "Wide"}))
+
+			paint := ui.NewPaintContext(ui.Point{})
+			tree.Paint(paint)
+			Expect(paint.Commands()).To(HaveLen(4))
+			Expect(paint.Commands()[3].Text).To(Equal("Wide"))
+			Expect(paint.Commands()[3].Rect).To(Equal(ui.Rect{X: 18, Y: 13, Width: 16, Height: 8}))
+		},
+		ginkgo.Entry("legacy", false),
+		ginkgo.Entry("typed", true),
+	)
+
 	ginkgo.It("scrolls and collapses through input events", func() {
 		root := &TreeNode{ID: ui.ID("root"), Label: "Root"}
 		for i := range 20 {

@@ -62,6 +62,11 @@ type treeRow struct {
 	depth int
 }
 
+type treeTextMeasurement struct {
+	label string
+	size  ui.Size
+}
+
 // Tree is a virtualized element that keeps expansion, selection, and scrolling
 // in external state.
 type Tree struct {
@@ -77,7 +82,7 @@ type Tree struct {
 	rows           []treeRow
 	rowRects       []ui.Rect
 	rowOffsets     []float32
-	textSizes      map[ui.ID]ui.Size
+	textCache      map[ui.ID]treeTextMeasurement
 	visible        []int
 }
 
@@ -91,7 +96,7 @@ func NewTree(id ui.ID, root *TreeNode, state *TreeState, style Style, onSelect f
 		typeName:     "tree",
 		defaultStyle: style,
 		onSelect:     onSelect,
-		textSizes:    make(map[ui.ID]ui.Size),
+		textCache:    make(map[ui.ID]treeTextMeasurement),
 	}
 }
 
@@ -118,17 +123,18 @@ func (t *Tree) flatten() {
 }
 
 func (t *Tree) measureNode(context *ui.LayoutContext, node *TreeNode) (ui.Size, error) {
-	if size, ok := t.textSizes[node.ID]; ok {
-		return size, nil
+	label := node.Label
+	if cached, ok := t.textCache[node.ID]; ok && cached.label == label {
+		return cached.size, nil
 	}
-	size, err := context.MeasureText(node.Label, t.style.FontPath, t.style.FontSize)
+	size, err := context.MeasureText(label, t.style.FontPath, t.style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure tree %q: %w", t.id, err)
 	}
-	if t.textSizes == nil {
-		t.textSizes = make(map[ui.ID]ui.Size)
+	if t.textCache == nil {
+		t.textCache = make(map[ui.ID]treeTextMeasurement)
 	}
-	t.textSizes[node.ID] = size
+	t.textCache[node.ID] = treeTextMeasurement{label: label, size: size}
 	return size, nil
 }
 
@@ -165,7 +171,7 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		t.style = style
 	}
 	if !previousStyle.equal(t.style) {
-		clear(t.textSizes)
+		clear(t.textCache)
 	}
 	t.flatten()
 	t.rowRects = make([]ui.Rect, len(t.rows))
@@ -228,7 +234,7 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 			rowContext.Append(disclosureContext.Commands())
 			indent += 16
 		}
-		textSize := t.textSizes[row.node.ID]
+		textSize := t.textCache[row.node.ID].size
 		textContext := rowContext.Child(ui.Point{X: indent, Y: t.style.Padding})
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
