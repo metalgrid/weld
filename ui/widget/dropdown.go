@@ -184,6 +184,9 @@ func (d *Dropdown) ID() ui.ID {
 	return d.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Dropdown) TabStop() bool { return true }
+
 // Searchable reports the search configuration fixed at construction.
 func (d *Dropdown) Searchable() bool {
 	return d != nil && d.searchable
