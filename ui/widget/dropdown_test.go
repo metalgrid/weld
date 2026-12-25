@@ -113,16 +113,16 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		layout := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
 			return ui.Size{Width: 75, Height: 16}, nil
 		}}
+		bounds := ui.Size{Width: 100, Height: 45}
+		constraints := ui.Constraints{Max: bounds}
 		if fileTheme {
 			paths := newFileThemePaths(`dropdown { padding: 4px; gap: 0px; }`, "", "")
 			Expect(paths.load(dropdown)).Error().NotTo(HaveOccurred())
+			Expect(dropdown.Layout(layout, constraints)).To(Equal(bounds))
 		} else {
-			sheet, err := ui.ParseStyleSheet(`dropdown { padding: 4; item-gap: 0; }`)
-			Expect(err).NotTo(HaveOccurred())
-			layout.StyleSheet = sheet
+			style.Padding, style.ItemGap = 4, 0
+			Expect(dropdown.LayoutResolved(layout, constraints, style)).To(Equal(bounds))
 		}
-		bounds := ui.Size{Width: 100, Height: 45}
-		Expect(dropdown.Layout(layout, ui.Constraints{Max: bounds})).To(Equal(bounds))
 
 		// Use a translated child and a clip that cuts across the row in both axes.
 		root := ui.NewPaintContext(ui.Point{X: 20, Y: 30})
@@ -148,7 +148,7 @@ var _ = ginkgo.Describe("Dropdown", func() {
 			))
 		}
 	},
-		ginkgo.Entry("with legacy styling", false),
+		ginkgo.Entry("with a resolved style", false),
 		ginkgo.Entry("with an attached file theme", true),
 	)
 
@@ -518,37 +518,39 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 300}}
 		initial, err := dropdown.Layout(nil, constraints)
 		Expect(err).NotTo(HaveOccurred())
-		sheet, err := ui.ParseStyleSheet(`dropdown { padding: 14; }`)
-		Expect(err).NotTo(HaveOccurred())
-		styled, err := dropdown.Layout(&ui.LayoutContext{StyleSheet: sheet}, constraints)
+		paths := newFileThemePaths(`dropdown { padding: 14px; }`, "", "")
+		Expect(paths.load(dropdown)).Error().NotTo(HaveOccurred())
+		styled, err := dropdown.Layout(nil, constraints)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(styled.Width).To(BeNumerically(">", initial.Width))
 	})
 
-	ginkgo.It("restores legacy styling for both the dropdown and its owned editor", func() {
+	ginkgo.It("restores constructor styles for both the dropdown and its owned editor", func() {
 		state := NewDropdownState()
 		state.SetOpen(true)
-		dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), nil, true)
-		dropdown.SetInlineStyle("padding: bogus;")
-		dropdown.input.SetInlineStyle("font-size: bogus;")
-		invalidSheet, err := ui.ParseStyleSheet(`dropdown, input { padding: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
+		defaults := DefaultStyle()
+		defaults.Margin = ui.Edges{Left: 7, Top: 3}
+		dropdown := NewDropdown("search", []string{"Alpha"}, state, defaults, nil, true)
 		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 300}}
-		style := DefaultStyle()
+		initial, err := dropdown.Layout(nil, constraints)
+		Expect(err).NotTo(HaveOccurred())
+
+		style := defaults
 		style.Padding = 5
 		style.FontSize = 21
-
-		Expect(dropdown.LayoutResolved(&ui.LayoutContext{StyleSheet: invalidSheet}, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(dropdown.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(dropdown.style).To(Equal(style))
+		searchStyle := style
+		searchStyle.Margin = ui.Edges{}
+		Expect(dropdown.input.style).To(Equal(searchStyle))
+		Expect(dropdown.input.resolved).To(BeTrue())
 		Expect(dropdown.LayoutResolved(nil, constraints, Style{})).Error().To(MatchError(ContainSubstring("font size must be positive")))
-		Expect(dropdown.Layout(&ui.LayoutContext{StyleSheet: invalidSheet}, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-		Expect(dropdown.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "search"`)))
-		dropdown.SetInlineStyle("")
-		Expect(dropdown.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "search-search"`)))
 
-		dropdown.input.SetInlineStyle("font-size: 11;")
-		Expect(dropdown.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
-		Expect(dropdown.style).To(Equal(DefaultStyle()))
-		Expect(dropdown.input.style.FontSize).To(Equal(float32(11)))
+		Expect(dropdown.Layout(nil, constraints)).To(Equal(initial))
+		Expect(dropdown.style).To(Equal(defaults))
+		searchDefaults := defaults
+		searchDefaults.Margin = ui.Edges{}
+		Expect(dropdown.input.style).To(Equal(searchDefaults))
 		Expect(dropdown.input.resolved).To(BeFalse())
 	})
 

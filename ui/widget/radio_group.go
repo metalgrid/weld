@@ -61,7 +61,7 @@ func (g *RadioGroup) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if parent == nil {
 		parent = &ui.LayoutContext{}
 	}
-	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape, StyleSheet: parent.StyleSheet}
+	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape}
 }
 
 // Layout requires group state and lays out each radio within the remaining
@@ -70,8 +70,8 @@ func (g *RadioGroup) Layout(context *ui.LayoutContext, constraints ui.Constraint
 	return g.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the radio group with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
+// LayoutResolved lays out the radio group with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
 // Child radios use the same style, with margin applied only to the group.
 func (g *RadioGroup) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return g.layout(context, constraints, &style)
@@ -83,7 +83,7 @@ func (g *RadioGroup) layout(context *ui.LayoutContext, constraints ui.Constraint
 	}
 	var optionColors partColors
 	if resolved == nil {
-		binding, err := g.resolveStyleWithParts(context, g, &g.style)
+		binding, err := g.resolveStyleWithParts(g, &g.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

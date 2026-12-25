@@ -40,7 +40,7 @@ func (l *Label) SetFont(fontPath string, fontSize float32) {
 
 // Layout measures the label and applies its padding.
 func (l *Label) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	if err := l.resolveStyle(context, l, &l.style); err != nil {
+	if err := l.resolveStyle(l, &l.style); err != nil {
 		return ui.Size{}, err
 	}
 	if err := l.style.validate(); err != nil {
@@ -50,8 +50,7 @@ func (l *Label) Layout(context *ui.LayoutContext, constraints ui.Constraints) (u
 }
 
 // LayoutResolved lays out the label with a complete style for this call.
-// It bypasses stylesheet and inline declarations without changing them or the
-// constructor defaults.
+// It bypasses the file theme without changing the constructor defaults.
 func (l *Label) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	resolved, err := style.resolvedCopy()
 	if err != nil {

@@ -69,7 +69,7 @@ var _ = ginkgo.Describe("DataTable", func() {
 		}
 	})
 
-	ginkgo.It("uses resolved dimensions and clipped paint without replacing legacy defaults", func() {
+	ginkgo.It("uses resolved dimensions and clipped paint without replacing constructor defaults", func() {
 		defaults := DefaultStyle()
 		defaults.FontSize, defaults.Padding, defaults.IndicatorSize = 10, 1, 4
 		table := NewDataTable("table", []string{"A", "B"}, [][]string{{"row"}}, defaults)
@@ -78,10 +78,6 @@ var _ = ginkgo.Describe("DataTable", func() {
 			return ui.Size{Width: 2 * size, Height: size}, nil
 		}}
 		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 46, Height: 30}))
-		sheet, err := ui.ParseStyleSheet(`data-table { padding: invalid; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context.StyleSheet = sheet
-		Expect(table.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
 
 		style := defaults
 		style.FontPath, style.Padding = "typed", 2
@@ -115,8 +111,6 @@ var _ = ginkgo.Describe("DataTable", func() {
 		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: table.ID()})).To(BeFalse())
 		Expect(router.Focused()).To(BeEmpty())
 
-		Expect(table.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-		context.StyleSheet = nil
 		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 46, Height: 30}))
 	})
 
@@ -165,8 +159,8 @@ var _ = ginkgo.Describe("DataTable", func() {
 			}
 			Expect(size).To(Equal(ui.Size{Width: 57, Height: 49}))
 		},
-		ginkgo.Entry("legacy", false),
-		ginkgo.Entry("typed", true),
+		ginkgo.Entry("with constructor defaults", false),
+		ginkgo.Entry("with a resolved style", true),
 	)
 
 	ginkgo.It("does not add outer padding to a table without columns", func() {

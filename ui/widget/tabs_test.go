@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"errors"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -87,10 +89,11 @@ var _ = ginkgo.Describe("Tabs", func() {
 			{ID: "one", Label: "One", Content: panel},
 			{ID: "two", Label: "Two"},
 		}, state, DefaultStyle(), func(id ui.ID) { selections = append(selections, id) })
-		tabs.SetInlineStyle("font-size: bogus;")
-		sheet, err := ui.ParseStyleSheet(`tabs { padding: 2; } button { font-size: 13; color: red; }`)
-		Expect(err).NotTo(HaveOccurred())
-		layout := &ui.LayoutContext{StyleSheet: sheet, Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
+		tabsTheme := newFileThemePaths(`tabs { padding: 2px; }`, "", "")
+		Expect(tabsTheme.load(tabs)).Error().NotTo(HaveOccurred())
+		panelTheme := newFileThemePaths(`button { font-size: 13px; color: #f00; }`, "", "")
+		Expect(panelTheme.load(panel)).Error().NotTo(HaveOccurred())
+		layout := &ui.LayoutContext{Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
 			return ui.Size{Width: 2 * fontSize, Height: fontSize}, nil
 		}}
 		var router ui.Router
@@ -129,21 +132,23 @@ var _ = ginkgo.Describe("Tabs", func() {
 		Expect(selections).To(BeEmpty())
 		click(tabs.tabRects[1])
 		Expect(state.Selected()).To(Equal(ui.ID("two")))
-		invalidSheet, err := ui.ParseStyleSheet(`tabs { padding: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(tabs.LayoutResolved(&ui.LayoutContext{StyleSheet: invalidSheet}, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(tabs.LayoutResolved(layout, constraints, style)).Error().NotTo(HaveOccurred())
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "ArrowLeft"})).To(BeTrue())
 		Expect(state.Selected()).To(Equal(ui.ID("one")))
 		Expect(selections).To(Equal([]ui.ID{"two", "one"}))
 
-		panel.SetInlineStyle("font-size: bogus;")
-		Expect(tabs.LayoutResolved(layout, constraints, style)).Error().To(MatchError(And(
-			ContainSubstring(`layout tab content "one"`), ContainSubstring(`invalid inline style for "panel"`),
-		)))
-		panel.SetInlineStyle("")
+		measureErr := errors.New("panel measurement failed")
+		broken := *layout
+		broken.Measure = func(text, fontPath string, fontSize float32) (ui.Size, error) {
+			if text == "Panel" {
+				return ui.Size{}, measureErr
+			}
+			return layout.Measure(text, fontPath, fontSize)
+		}
+		Expect(tabs.LayoutResolved(&broken, constraints, style)).Error().To(And(
+			MatchError(ContainSubstring(`layout tab content "one"`)), MatchError(measureErr),
+		))
 		Expect(tabs.LayoutResolved(layout, constraints, Style{})).Error().To(MatchError(ContainSubstring("font size must be positive")))
-		Expect(tabs.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "tabs"`)))
-		tabs.SetInlineStyle("")
 		Expect(tabs.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
 		Expect(tabs.style.Padding).To(Equal(float32(2)))
 		Expect(tabs.style.FontSize).To(Equal(DefaultStyle().FontSize))

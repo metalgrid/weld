@@ -48,17 +48,12 @@ var _ = ginkgo.Describe("Slider", func() {
 		slider := NewSlider("slider", state, 0, 10, 1, defaults, func(value float32) {
 			changes = append(changes, value)
 		})
-		const invalidInline = "padding: bogus;"
-		slider.SetInlineStyle(invalidInline)
-		sheet, err := ui.ParseStyleSheet(`slider { indicator-size: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		layout := &ui.LayoutContext{StyleSheet: sheet}
 		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 		style := defaults
 		style.Padding = 10
 		style.IndicatorSize = 20
 		style.Margin = ui.Edges{Left: 12, Right: 8, Top: 3}
-		Expect(slider.LayoutResolved(layout, constraints, style)).To(Equal(ui.Size{Width: 180, Height: 43}))
+		Expect(slider.LayoutResolved(nil, constraints, style)).To(Equal(ui.Size{Width: 180, Height: 43}))
 
 		router := ui.Router{}
 		Expect(router.Register(slider)).To(Succeed())
@@ -70,7 +65,7 @@ var _ = ginkgo.Describe("Slider", func() {
 		style.IndicatorSize = 40
 		style.Margin = ui.Edges{Left: 30, Top: 7}
 		style.SelectionColor = ui.Color{R: 220, A: 255}
-		Expect(slider.LayoutResolved(layout, constraints, style)).To(Equal(ui.Size{Width: 200, Height: 57}))
+		Expect(slider.LayoutResolved(nil, constraints, style)).To(Equal(ui.Size{Width: 200, Height: 57}))
 		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: slider.ID(), Pointer: ui.Point{X: 151, Y: 32}})).To(BeTrue())
 		Expect(state.Value()).To(Equal(float32(8)))
 		paint := ui.NewPaintContext(ui.Point{})
@@ -86,10 +81,6 @@ var _ = ginkgo.Describe("Slider", func() {
 		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: slider.ID(), Pointer: ui.Point{X: 175, Y: 32}})).To(BeFalse())
 		Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: ui.Point{X: 175, Y: 32}})).To(BeFalse())
 		Expect(changes).To(Equal([]float32{2, 8}))
-		Expect(slider.InlineStyle()).To(Equal(invalidInline))
-		Expect(slider.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-		Expect(slider.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
-		slider.SetInlineStyle("")
 		Expect(slider.Layout(nil, constraints)).To(Equal(ui.Size{Width: 160, Height: 32}))
 		Expect(state.Value()).To(Equal(float32(8)))
 	})
@@ -146,6 +137,10 @@ var _ = ginkgo.Describe("Slider", func() {
 		active := []ui.PaintCommand{track, fill, thumb}
 		Expect(hostPaintCommands(slider)).To(Equal(active))
 
+		writeThemeCSS(paths.light, `slider { indicator-size: bogus; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("indicator-size")))
+		Expect(panel.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(slider)).To(Equal(active))
 		Expect(theme.SetDark(true)).To(Succeed())
 		badStyle := style
 		badStyle.IndicatorSize = -1

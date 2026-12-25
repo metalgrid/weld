@@ -1,9 +1,14 @@
 # Layout and sizing
 
-This document separates the original layout baseline from the private styled
-placement path. The baseline specs are executable observations of the legacy
-path, not a promise that every observation is desirable. Public constructors
-continue to use that path.
+Public layout is composed in Go with `ui` containers and constraints. Give
+widgets typed constructor defaults or attach a [file theme](../README.md#file-themes)
+and use ordinary `Layout`. When calling a widget's `LayoutResolved`, pass a
+complete typed style for that call. Neither path turns public containers into
+CSS layout containers.
+
+The measured baseline below records executable observations of the original
+public placement behavior. The proposed sizing contract and private placement
+prototype are not a public CSS sizing API.
 
 ## Coordinates and measurement
 
@@ -18,7 +23,7 @@ for rendering. Convert physical pointer positions back with `ToLogical` before
 hit testing. Pixel coverage after rounding does not enlarge the logical hit
 region.
 
-## Measured baseline
+## Measured baseline (historical evidence)
 
 The focused specs in `ui/sizing_baseline_test.go` establish these observations:
 
@@ -108,14 +113,14 @@ to the same logical coordinate space used by layout.
 ## Private styled placement
 
 The package-private `newStyledContainer` opts a row, column, or stack into
-placement with sizing records from `sizingFromStyle`. It neither parses CSS nor
-resolves legacy sheets. `NewRow`, `NewColumn`, `NewStack`, `Grid`, `Element`, and
+placement with sizing records from `sizingFromStyle`. It does not parse CSS or
+attach a file theme. `NewRow`, `NewColumn`, `NewStack`, `Grid`, `Element`, and
 `Constraints` are unchanged. No production widget is opted in here.
 
 - A leaf must implement `IntrinsicSize(*ui.LayoutContext) (ui.Size, error)`.
   Return finite, nonnegative, unconstrained **content** size, without padding,
   border, or margin, and do not mutate layout, paint, or event state. The
-  context carries the text measurer, but not a legacy stylesheet. There is no
+  context carries the text measurer. There is no
   fallback to `Layout` for children that do not implement this method.
 - Natural row and column size sums child outer sizes and gaps on the main
   axis and takes the largest outer size on the cross axis. A stack takes the
@@ -146,7 +151,7 @@ resolves legacy sheets. `NewRow`, `NewColumn`, `NewStack`, `Grid`, `Element`, an
   fallthrough on an unhandled hit. A caller that sends directly to a descendant
   instead of routing through the tree bypasses ancestor hit testing.
 - As a prototype limit, an outward shadow that would expand past the hard
-  clip is omitted: legacy shadow commands expand their clip at render time.
+  clip is omitted because shadow commands expand their clip at render time.
   Placement does not paint box decorations itself. There is no wrapping,
   width-dependent intrinsic measurement, CSS baseline alignment, or styled
   Grid. Use distinct element instances in the tree and perform layout, paint,

@@ -33,7 +33,6 @@ type Style struct {
 type styleMetadata struct {
 	typeName     string
 	classes      []string
-	inline       string
 	defaultStyle Style
 	state        ui.StateMetadata
 	hostBinding  *hostCSSBinding
@@ -54,19 +53,9 @@ func (m *styleMetadata) SetStateMetadata(state ui.StateMetadata) {
 	m.state = state
 }
 
-// InlineStyle returns the widget's inline declarations.
-func (m *styleMetadata) InlineStyle() string {
-	return m.inline
-}
-
 // SetStyleClasses replaces the widget's selector classes.
 func (m *styleMetadata) SetStyleClasses(classes ...string) {
 	m.classes = slices.Clone(classes)
-}
-
-// SetInlineStyle replaces the widget's inline declarations.
-func (m *styleMetadata) SetInlineStyle(declarations string) {
-	m.inline = declarations
 }
 
 // DefaultStyle returns the initial widget style.
@@ -224,7 +213,7 @@ func (s Style) withHostSlots(slots presentation.Slots) (Style, error) {
 
 // resolvedCopy prepares a complete typed style without changing its source.
 func (s Style) resolvedCopy() (Style, error) {
-	// As with declarations, a slice without an image path is not a background.
+	// A slice without an image path is not a background.
 	if s.Background != nil && s.Background.Path == "" {
 		s.Background = nil
 	}
@@ -237,7 +226,7 @@ func (s Style) resolvedCopy() (Style, error) {
 	return s.clone(), nil
 }
 
-// Typed callers do not get the legacy parser's finite-number checks.
+// hasFiniteDimensions checks values that can come from typed Go callers.
 func (s Style) hasFiniteDimensions() bool {
 	edgesFinite := func(e ui.Edges) bool {
 		return finiteDimension(e.Top) && finiteDimension(e.Right) && finiteDimension(e.Bottom) && finiteDimension(e.Left)

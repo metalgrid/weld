@@ -1,7 +1,6 @@
 package widget
 
 import (
-	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -126,12 +125,6 @@ var _ = ginkgo.Describe("Switch", func() {
 			style.IndicatorSize = height
 			return control.LayoutResolved(context, constraints, style)
 		}),
-		ginkgo.Entry("from a legacy stylesheet", func(control *Switch, context *ui.LayoutContext, constraints ui.Constraints, height float32) (ui.Size, error) {
-			sheet, err := ui.ParseStyleSheet(fmt.Sprintf(`switch { indicator-size: %gpx; }`, height))
-			Expect(err).NotTo(HaveOccurred())
-			context.StyleSheet = sheet
-			return control.Layout(context, constraints)
-		}),
 		ginkgo.Entry("from measured label height", func(control *Switch, context *ui.LayoutContext, constraints ui.Constraints, height float32) (ui.Size, error) {
 			context.Measure = func(string, string, float32) (ui.Size, error) { return ui.Size{Width: 12, Height: height}, nil }
 			return control.Layout(context, constraints)
@@ -203,6 +196,32 @@ var _ = ginkgo.Describe("Switch", func() {
 		ginkgo.Entry("track width overflow", ui.Size{Width: 12, Height: math.MaxFloat32}),
 	)
 
+	ginkgo.It("keeps the previous file theme when a reload exceeds the track radius limit", func() {
+		control := NewSwitch("switch", "On", NewSwitchState(), DefaultStyle(), nil)
+		paths := newFileThemePaths("", `switch { indicator-size: 128px; }`, "")
+		theme, err := paths.load(control)
+		Expect(err).NotTo(HaveOccurred())
+		context := &ui.LayoutContext{Measure: func(string, string, float32) (ui.Size, error) {
+			return ui.Size{Width: 12, Height: 12}, nil
+		}}
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 292, Height: 144}))
+		valid := switchPaintCommands(control)
+		Expect(valid).To(HaveLen(3))
+		for _, part := range valid[:2] {
+			Expect(part.Type).To(Equal(ui.PaintRoundedRect))
+			Expect(part.Rect.Height).To(Equal(float32(128)))
+			Expect(part.RoundedRect.Radius).To(Equal(float32(64)))
+			Expect(part.RoundedRect.Validate()).To(Succeed())
+		}
+
+		writeThemeCSS(paths.light, `switch { indicator-size: 128.5px; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("rounded rectangle radius must be between 0 and 64")))
+		Expect(switchPaintCommands(control)).To(Equal(valid))
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 292, Height: 144}))
+		Expect(switchPaintCommands(control)).To(Equal(valid))
+	})
+
 	ginkgo.It("does not paint when its first layout rejects the track radius", func() {
 		style := DefaultStyle()
 		style.IndicatorSize = 130
@@ -273,11 +292,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		style.Margin = ui.Edges{Left: 2, Top: 4, Right: 5, Bottom: 6}
 		changes, measurements = nil, 0
 		control = NewSwitch("switch", "On", state, style, func(checked bool) { changes = append(changes, checked) })
-		// These legacy inputs would fail widget validation if Layout used them.
-		control.SetInlineStyle("font-size: invalid")
-		legacy, err := ui.ParseStyleSheet(`label { padding: invalid; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context = &ui.LayoutContext{StyleSheet: legacy, Measure: func(text, font string, size float32) (ui.Size, error) {
+		context = &ui.LayoutContext{Measure: func(text, font string, size float32) (ui.Size, error) {
 			measurements++
 			Expect(text).To(Equal("On"))
 			Expect(font).To(Equal(style.FontPath))
@@ -433,10 +448,7 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(commands[2].Color).To(Equal(ui.Color{R: 0x33, G: 0x66, B: 0x99, A: 255}))
 
 		control.hostBinding = nil
-		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
 		Expect(switchPaintCommands(control)).To(Equal(commands))
-		control.SetInlineStyle("")
-		context.StyleSheet = nil
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 73, Height: 36}))
 		Expect(switchPaintCommands(control)[2].Color).To(Equal(style.TextColor))
 	})
@@ -489,14 +501,12 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
 		Expect(switchPaintCommands(control)).To(Equal(compiled))
 		Expect(measurements).To(Equal(3))
-		control.hostBinding = nil
-		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
 		Expect(control.LayoutResolved(context, constraints, typed)).To(Equal(ui.Size{Width: 76, Height: 36}))
-
-		control.SetInlineStyle("")
-		legacy, err := ui.ParseStyleSheet(`switch { color: #369; item-gap: 9px; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context.StyleSheet = legacy
+		paths := newFileThemePaths(`
+			switch { color: #369; gap: 9px; }
+			switch::part(thumb) { background-color: #369; }
+		`, "", "")
+		Expect(paths.load(control)).Error().NotTo(HaveOccurred())
 		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 74, Height: 36}))
 		commands = switchPaintCommands(control)
 		Expect(commands[1].Color).To(Equal(ui.Color{R: 0x33, G: 0x66, B: 0x99, A: 255}))
@@ -785,33 +795,31 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 })
 
 func BenchmarkSwitchLayout(b *testing.B) {
-	const declarations = `switch { color: #123; item-gap: 5px; }`
-	legacySheet, err := ui.ParseStyleSheet(declarations)
-	if err != nil {
-		b.Fatal(err)
-	}
 	const interaction = presentation.Hovered | presentation.Focused
 	bindings, err := newSwitchTestBindings(interaction, interaction|presentation.Checked)
 	if err != nil {
 		b.Fatal(err)
 	}
-	// Legacy Switch uses the label's resolved color for the thumb as well.
-	const compiledDeclarations = declarations + ` switch::part(thumb) { background-color: #123; }`
-	if err := bindings.Reload([]css.Source{{Name: "base.css", Text: compiledDeclarations}}, nil, nil); err != nil {
+	const declarations = `
+		switch { color: #123; gap: 5px; }
+		switch::part(thumb) { background-color: #123; }
+	`
+	if err := bindings.Reload([]css.Source{{Name: "base.css", Text: declarations}}, nil, nil); err != nil {
 		b.Fatal(err)
 	}
 	style := DefaultStyle()
-	legacy := NewSwitch("switch", "On", NewSwitchState(), style, nil)
-	compiled := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+	style.TextColor = ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+	style.ItemGap = 5
+	typed := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+	compiled := NewSwitch("switch", "On", NewSwitchState(), DefaultStyle(), nil)
 	if err := compiled.attachHostCSS(bindings, switchTestKey); err != nil {
 		b.Fatal(err)
 	}
 	metadata := ui.StateMetadata{Hover: true, Focus: true}
-	legacy.SetStateMetadata(metadata)
+	typed.SetStateMetadata(metadata)
 	compiled.SetStateMetadata(metadata)
-	legacyContext := &ui.LayoutContext{StyleSheet: legacySheet}
 	constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
-	want, err := legacy.Layout(legacyContext, constraints)
+	want, err := typed.Layout(nil, constraints)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -819,21 +827,20 @@ func BenchmarkSwitchLayout(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	if got != want || !reflect.DeepEqual(switchPaintCommands(compiled), switchPaintCommands(legacy)) {
-		b.Fatal("compiled and legacy paths produce different geometry or commands")
+	if got != want || !reflect.DeepEqual(switchPaintCommands(compiled), switchPaintCommands(typed)) {
+		b.Fatal("compiled and typed paths produce different geometry or commands")
 	}
 	for _, tc := range []struct {
 		name    string
 		control *Switch
-		context *ui.LayoutContext
 	}{
-		{"LegacyStylesheet", legacy, legacyContext},
-		{"CompiledSnapshot", compiled, nil},
+		{"TypedDefaults", typed},
+		{"CompiledSnapshot", compiled},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := tc.control.Layout(tc.context, constraints); err != nil {
+				if _, err := tc.control.Layout(nil, constraints); err != nil {
 					b.Fatal(err)
 				}
 			}

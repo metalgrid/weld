@@ -212,7 +212,7 @@ func (g *Grid) childContext(parent *LayoutContext) *LayoutContext {
 	if parent == nil {
 		parent = &LayoutContext{}
 	}
-	return &LayoutContext{Children: g.children, Measure: parent.Measure, Shape: parent.Shape, StyleSheet: parent.StyleSheet}
+	return &LayoutContext{Children: g.children, Measure: parent.Measure, Shape: parent.Shape}
 }
 
 // Paint paints cells in their recorded order.

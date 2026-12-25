@@ -223,8 +223,8 @@ type ruleRank struct {
 }
 
 // consider uses only matching selectors to rank a rule's selector list.
-func (r *ruleRank) consider(sel selector, subject Subject, lookupID func() string) bool {
-	if !sel.match(subject, lookupID) || r.matched && sel.specificity.compare(r.specificity) <= 0 {
+func (r *ruleRank) consider(sel selector, subject Subject) bool {
+	if !sel.match(subject) || r.matched && sel.specificity.compare(r.specificity) <= 0 {
 		return false
 	}
 	*r = ruleRank{sel.specificity, true}
@@ -237,9 +237,9 @@ func (s specificity) wins(previous specificity, found bool) bool {
 }
 
 // declarationRanks tracks which declarations to keep as they arrive in source order.
-type declarationRanks[K comparable] map[K]specificity
+type declarationRanks map[propertySlot]specificity
 
-func (r declarationRanks[K]) accept(key K, candidate specificity) bool {
+func (r declarationRanks) accept(key propertySlot, candidate specificity) bool {
 	previous, found := r[key]
 	if !candidate.wins(previous, found) {
 		return false
@@ -322,7 +322,7 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 			if err := c.charge(cost, source, tokens.Span()); err != nil {
 				return err
 			}
-			if ranks[i].consider(sel, target.Subject, nil) {
+			if ranks[i].consider(sel, target.Subject) {
 				matched = true
 			}
 		}
@@ -452,7 +452,7 @@ func (c *cascadeCompiler) resolveScope(rules []matchedRule, parent variableScope
 
 func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope) (Style, error) {
 	var style Style
-	var ranks declarationRanks[propertySlot]
+	var ranks declarationRanks
 	for _, rule := range rules {
 		for _, d := range rule.declarations {
 			if d.custom {
@@ -471,7 +471,7 @@ func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope)
 			}
 			if style.values == nil {
 				style.values = make(map[propertySlot]propertyValue)
-				ranks = make(declarationRanks[propertySlot])
+				ranks = make(declarationRanks)
 			}
 			for _, a := range assignments {
 				if ranks.accept(a.slot, rule.rank) {

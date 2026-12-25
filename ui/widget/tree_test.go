@@ -87,8 +87,6 @@ var _ = ginkgo.Describe("Tree", func() {
 			return ui.Size{Width: 2 * size, Height: size}, nil
 		}}
 		Expect(tree.Layout(context, constraints)).To(Equal(ui.Size{Width: 38, Height: 14}))
-		tree.SetInlineStyle("color: invalid")
-		Expect(tree.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
 
 		style := defaults
 		style.FontPath, style.FontSize, style.Padding = "typed", 12, 2
@@ -143,8 +141,6 @@ var _ = ginkgo.Describe("Tree", func() {
 		Expect(state.Selected()).To(Equal(ui.ID("second")))
 		Expect(selections).To(Equal([]ui.ID{"root", "second"}))
 
-		Expect(tree.InlineStyle()).To(Equal("color: invalid"))
-		tree.SetInlineStyle("")
 		Expect(tree.Layout(context, constraints)).To(Equal(ui.Size{Width: 38, Height: 45}))
 		Expect(calls).To(Equal(13))
 		Expect(state.Expanded(root.ID)).To(BeTrue())
@@ -226,8 +222,8 @@ var _ = ginkgo.Describe("Tree", func() {
 			Expect(paint.Commands()[3].Text).To(Equal("Wide"))
 			Expect(paint.Commands()[3].Rect).To(Equal(ui.Rect{X: 18, Y: 13, Width: 16, Height: 8}))
 		},
-		ginkgo.Entry("legacy", false),
-		ginkgo.Entry("typed", true),
+		ginkgo.Entry("with constructor defaults", false),
+		ginkgo.Entry("with a resolved style", true),
 	)
 
 	ginkgo.It("drops measurements for removed, renamed and collapsed rows", func() {

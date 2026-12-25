@@ -14,4 +14,8 @@ Click the **Light/Dark** control or press **F6** to switch palettes without rese
 
 The stylesheets are external. `--theme-dir` points to a trusted local directory containing `base.css`, `light.css`, and `dark.css`; the default is `themes/prism`. Reload uses Weld’s typed CSS compiler, not a browser or a second parser. The app supplies structure and reflow; the sheets supply colors, control sizes, type sizes, borders, radius and styling for control states. Surface parts use `::part(top)` for the gradient’s upper stop, `::part(highlight)` for the inner edge and `::part(shadow)` / `::part(glow)` for bounded soft effects (`height` is blur, `width` is spread, and `margin-top` is vertical offset). Track `::part(fill)` uses `color` and `background-color` as the upper and lower stops. An invalid edit keeps the previously published palettes, with a diagnostic on stderr.
 
+These selectors and parts belong to the Prism app. Its CSS files are not a
+portable palette for generic widgets; use the [public file-theme API](../../README.md#file-themes)
+and its supported selectors and parts for those widgets.
+
 This iteration uses native window management through SDL and the reusable Weld input editor for committed text and IME. It does not expose a Prism accessibility tree or reverse Tab traversal: the gallery’s custom control composition is not yet registered with the semantic bridge, and the SDL event abstraction does not expose key modifiers.

@@ -8,14 +8,13 @@ import (
 // TextMeasurer returns the size required to draw text in the requested font and size.
 type TextMeasurer func(text, fontPath string, fontSize float32) (Size, error)
 
-// LayoutContext carries child elements, style rules, and text services
+// LayoutContext carries child elements and text services
 // needed during layout. A nil context uses deterministic metrics so widgets can
 // still be layout-tested without a platform text service.
 type LayoutContext struct {
-	Children   []Element
-	Measure    TextMeasurer
-	Shape      TextShaper
-	StyleSheet *StyleSheet
+	Children []Element
+	Measure  TextMeasurer
+	Shape    TextShaper
 }
 
 // MeasureText uses the configured measurer when available. A nil context or
@@ -37,21 +36,6 @@ func (c *LayoutContext) ShapeText(text, fontPath string, fontSize float32) (Text
 		return TextGeometry{}, ErrTextShapeUnsupported
 	}
 	return c.Shape(text, fontPath, fontSize)
-}
-
-// ResolveStyle applies defaults before stylesheet and inline declarations so
-// inline styles take precedence. Invalid declarations are returned to the
-// caller instead of being silently ignored.
-func (c *LayoutContext) ResolveStyle(element Element, defaults StyleDeclarations) (StyleDeclarations, error) {
-	var sheet *StyleSheet
-	if c != nil {
-		sheet = c.StyleSheet
-	}
-	inline := ""
-	if provider, ok := element.(InlineStyleProvider); ok {
-		inline = provider.InlineStyle()
-	}
-	return sheet.Resolve(element, defaults, inline)
 }
 
 // EventContext delivers events while preserving router focus and disabled-state

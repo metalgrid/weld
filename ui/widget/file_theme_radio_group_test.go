@@ -70,16 +70,10 @@ var _ = ginkgo.Describe("File themes on RadioGroup", func() {
 		group := NewRadioGroup("choices", []RadioOption{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}},
 			state, DefaultStyle(), func(id ui.ID) { selections = append(selections, id) })
 		group.SetStyleClasses("compact")
-		group.radios[1].SetInlineStyle("color: bogus")
 		layout := &ui.LayoutContext{Measure: func(_, _ string, px float32) (ui.Size, error) {
 			return ui.Size{Width: 12, Height: px}, nil
 		}}
 		constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
-		Expect(group.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring(`invalid inline style for "two"`)))
-		group.SetInlineStyle("padding: bogus")
-		sheet, err := ui.ParseStyleSheet(`radio-group, radio { font-size: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		layout.StyleSheet = sheet
 
 		paths := newFileThemePaths(`
 			radio-group#choices.compact { margin: 4px 1px 2px 2px; padding: 3px; indicator-size: 20px; gap: 5px;
@@ -130,6 +124,10 @@ var _ = ginkgo.Describe("File themes on RadioGroup", func() {
 
 		Expect(theme.SetDark(true)).To(Succeed())
 		Expect(group.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(group)).To(ContainElement(textStyle("●", 0x66, 14)))
+		writeThemeCSS(paths.dark, `radio-group#choices.compact { padding: bogus; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("padding")))
+		Expect(group.Layout(layout, constraints)).To(Equal(ui.Size{Width: 52, Height: 64}))
 		Expect(hostPaintCommands(group)).To(ContainElement(textStyle("●", 0x66, 14)))
 		writeThemeCSS(paths.dark, `radio-group#choices.compact { font-size: 22px; selection-color: #789; }`)
 		Expect(theme.Reload()).To(Succeed())

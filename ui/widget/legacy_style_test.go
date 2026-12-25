@@ -6,21 +6,17 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = ginkgo.Describe("Detached button styles", func() {
+var _ = ginkgo.Describe("Button style lifecycle", func() {
 	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 
-	ginkgo.It("uses the current sheet, classes, state and inline declarations at each layout", func() {
-		first, err := ui.ParseStyleSheet(`.primary { padding: 2; color: red; }`)
-		Expect(err).NotTo(HaveOccurred())
-		second, err := ui.ParseStyleSheet(`
-			button { padding: 1; color: black; }
-			.primary { padding: 4; color: blue; }
-			.primary:hover { padding: 6; color: green; }
-		`)
-		Expect(err).NotTo(HaveOccurred())
+	ginkgo.It("keeps the last good layout across a failed reload and restores defaults when rules are removed", func() {
 		button := NewButton("save", "Save", DefaultStyle(), nil)
+		button.SetStyleClasses("primary")
+		paths := newFileThemePaths(`.primary { padding: 2px; color: #f00; }`, "", "")
+		theme, err := paths.load(button)
+		Expect(err).NotTo(HaveOccurred())
 		measures := 0
-		context := &ui.LayoutContext{StyleSheet: first, Measure: func(_, _ string, _ float32) (ui.Size, error) {
+		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
 			measures++
 			return ui.Size{Width: 10, Height: 12}, nil
 		}}
@@ -34,69 +30,60 @@ var _ = ginkgo.Describe("Detached button styles", func() {
 			)))
 		}
 
-		button.SetStyleClasses("primary")
 		expectLayout(2, ui.Color{R: 255, A: 255})
-		context.StyleSheet = second
+		writeThemeCSS(paths.base, `
+			button { padding: 1px; color: #000; }
+			.primary { padding: 4px; color: #00f; }
+			.primary:hover { padding: 6px; color: #008000; }
+		`)
+		Expect(theme.Reload()).To(Succeed())
 		expectLayout(4, ui.Color{B: 255, A: 255})
 		button.SetStateMetadata(ui.StateMetadata{Hover: true})
 		expectLayout(6, ui.Color{G: 128, A: 255})
-		button.SetStyleClasses("other")
-		expectLayout(1, ui.Color{A: 255})
-		button.SetInlineStyle("padding: 7; color: white")
-		expectLayout(7, ui.Color{R: 255, G: 255, B: 255, A: 255})
 		lastPaint, lastMeasures := hostPaintCommands(button), measures
 
-		ginkgo.By("rejecting even shadowed and unused stylesheet values before inline validation or measurement")
-		invalid, err := ui.ParseStyleSheet(`
-			button { padding: shadowed; }
-			#save { padding: 3; }
-			.unused { font-size: unused; }
-		`)
-		Expect(err).NotTo(HaveOccurred())
-		context.StyleSheet = invalid
-		button.SetInlineStyle("padding: invalid-inline")
-		Expect(button.Layout(context, constraints)).Error().To(MatchError(And(
-			HavePrefix(`widget: invalid stylesheet for "save":`),
-			ContainSubstring(`style: padding: invalid number "shadowed"`),
-			ContainSubstring(`style: font-size: invalid number "unused"`),
-			Not(ContainSubstring("invalid-inline")),
-		)))
-		context.StyleSheet = second
-		Expect(button.Layout(context, constraints)).Error().To(MatchError(
-			`widget: invalid inline style for "save": style: padding: invalid number "invalid-inline"`))
-		Expect(measures).To(Equal(lastMeasures))
-		Expect(hostPaintCommands(button)).To(Equal(lastPaint))
+		ginkgo.By("rejecting shadowed and unused invalid declarations before they can affect layout")
+		for _, invalid := range []struct{ css, property string }{
+			{`button { padding: invalid; } #save { padding: 3px; }`, "padding"},
+			{`.unused { font-size: invalid; }`, "font-size"},
+		} {
+			writeThemeCSS(paths.base, invalid.css)
+			Expect(theme.Reload()).To(MatchError(ContainSubstring(`invalid value for property "` + invalid.property + `"`)))
+			Expect(measures).To(Equal(lastMeasures))
+			Expect(hostPaintCommands(button)).To(Equal(lastPaint))
+		}
+		expectLayout(6, ui.Color{G: 128, A: 255})
 
-		ginkgo.By("recovering with corrected inputs and dropping overrides when removed")
-		button.SetInlineStyle("padding: 3")
+		writeThemeCSS(paths.base, `#save { padding: 3px; color: #000; }`)
+		Expect(theme.Reload()).To(Succeed())
 		expectLayout(3, ui.Color{A: 255})
-		button.SetInlineStyle("")
-		context.StyleSheet = nil
+		writeThemeCSS(paths.base, "")
+		Expect(theme.Reload()).To(Succeed())
 		expectLayout(DefaultStyle().Padding, DefaultStyle().TextColor)
 	})
 
-	ginkgo.It("applies background effects by origin without changing the constructor or earlier paint", func() {
+	ginkgo.It("keeps typed nine-tiles ahead of CSS gradients and owns resolved and recorded backgrounds", func() {
 		defaults := DefaultStyle()
-		tile := ui.NineTile{Path: "panel.png", Slice: ui.Edges{Left: 1}}
+		tile := ui.NineTile{Path: "panel.png", Slice: ui.Edges{Left: 3}}
 		defaults.Background = new(tile)
 		button := NewButton("save", "Save", defaults, nil)
-		sliceSheet, err := ui.ParseStyleSheet(`button { background-slice-left: 3; }`)
+		paths := newFileThemePaths(`button { margin-left: 3px; gradient: linear-gradient(to right, #123, #456); }`, "", "")
+		theme, err := paths.load(button)
 		Expect(err).NotTo(HaveOccurred())
-		clearSheet, err := ui.ParseStyleSheet(`button { background: none; margin-left: 3; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context := &ui.LayoutContext{StyleSheet: sliceSheet, Measure: func(_, _ string, _ float32) (ui.Size, error) {
+		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
 			return ui.Size{Width: 10, Height: 12}, nil
 		}}
 
-		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 26, Height: 28}))
+		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 29, Height: 28}))
 		firstPaint := hostPaintCommands(button)
 		Expect(firstPaint[0].Type).To(Equal(ui.PaintNineTile))
-		Expect(firstPaint[0].NineTile).To(Equal(&ui.NineTile{Path: "panel.png", Slice: ui.Edges{Left: 3}}))
+		Expect(firstPaint[0].NineTile).To(Equal(&tile))
 		Expect(defaults.Background).To(Equal(&tile))
 
-		context.StyleSheet = clearSheet
-		button.SetInlineStyle("gradient: linear-gradient(to right, #123, #456)")
-		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 29, Height: 28}))
+		preview, err := theme.HostStyle(button)
+		Expect(err).NotTo(HaveOccurred())
+		preview.Background = nil
+		Expect(button.LayoutResolved(context, constraints, preview)).To(Equal(ui.Size{Width: 29, Height: 28}))
 		gradientPaint := hostPaintCommands(button)
 		Expect(gradientPaint[0].Type).To(Equal(ui.PaintGradient))
 		Expect(gradientPaint[0].Rect).To(Equal(ui.Rect{X: 3, Width: 26, Height: 28}))
@@ -106,10 +93,12 @@ var _ = ginkgo.Describe("Detached button styles", func() {
 			Direction: ui.GradientToRight,
 		}))
 
-		button.SetInlineStyle("")
-		context.StyleSheet = nil
+		writeThemeCSS(paths.base, "")
+		Expect(theme.Reload()).To(Succeed())
 		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 26, Height: 28}))
+		Expect(firstPaint[0].NineTile).To(Equal(&tile))
+		firstPaint[0].NineTile.Slice.Left = 99
 		Expect(hostPaintCommands(button)[0].NineTile).To(Equal(&tile))
-		Expect(firstPaint[0].NineTile.Slice.Left).To(Equal(float32(3)))
+		Expect(defaults.Background).To(Equal(&tile))
 	})
 })

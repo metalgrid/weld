@@ -99,7 +99,7 @@ func (t *Tabs) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if parent == nil {
 		parent = &ui.LayoutContext{}
 	}
-	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape, StyleSheet: parent.StyleSheet}
+	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape}
 }
 
 // Layout requires tab state and lays out only the selected panel, returning
@@ -109,8 +109,8 @@ func (t *Tabs) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui
 }
 
 // LayoutResolved lays out the tabs chrome with a complete style for this call.
-// It bypasses legacy declarations on the tabs without changing their defaults.
-// The selected panel still uses its own Layout method and style context.
+// It bypasses the file theme on the tabs without changing their defaults.
+// The selected panel still uses its own Layout method.
 func (t *Tabs) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return t.layout(context, constraints, &style)
 }
@@ -122,7 +122,7 @@ func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = t.resolveStyleWithParts(context, t, &t.style)
+		binding, err = t.resolveStyleWithParts(t, &t.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

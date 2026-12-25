@@ -68,8 +68,8 @@ func (r *Radio) Layout(context *ui.LayoutContext, constraints ui.Constraints) (u
 	return r.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the radio with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
+// LayoutResolved lays out the radio with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
 func (r *Radio) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return r.layout(context, constraints, &style)
 }
@@ -88,7 +88,7 @@ func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, re
 		return ui.Size{}, err
 	}
 	if resolved == nil {
-		if err := r.resolveStyleWithChecked(context, r, &r.style, checked); err != nil {
+		if err := r.resolveStyleWithChecked(r, &r.style, checked); err != nil {
 			return ui.Size{}, err
 		}
 		if err := r.style.validate(); err != nil {

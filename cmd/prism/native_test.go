@@ -259,8 +259,6 @@ var _ = Describe("Prism native routing", func() {
 		n.text(p, ui.Event{Type: ui.EventTextInput, Text: " ✓"})
 		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1})
 		box := g.editors["editor"].box
-		const invalidLegacy = "font-size: bogus;"
-		box.SetInlineStyle(invalidLegacy)
 		present()
 		key("F6")
 		present()
@@ -283,7 +281,6 @@ var _ = Describe("Prism native routing", func() {
 			HaveField("Color", ui.Color{R: 255, A: 255}),
 		)))
 		Expect(g.editors["editor"].box).To(BeIdenticalTo(box))
-		Expect(box.InlineStyle()).To(Equal(invalidLegacy))
 		Expect(n.intent.Owner).To(Equal(ui.ID("editor")))
 		Expect(n.area.Owner).To(Equal(ui.ID("editor")))
 		Expect(g.editors["editor"].text.Text()).To(Equal("Focused input ✓"))

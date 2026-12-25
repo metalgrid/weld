@@ -100,7 +100,7 @@ func (c *Container) childContext(parent *LayoutContext) *LayoutContext {
 	if parent == nil {
 		parent = &LayoutContext{}
 	}
-	return &LayoutContext{Children: c.children, Measure: parent.Measure, Shape: parent.Shape, StyleSheet: parent.StyleSheet}
+	return &LayoutContext{Children: c.children, Measure: parent.Measure, Shape: parent.Shape}
 }
 
 func (c *Container) layoutLinear(context *LayoutContext, constraints Constraints, horizontal bool) (Size, error) {

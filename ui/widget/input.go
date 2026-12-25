@@ -210,8 +210,8 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 }
 
 // LayoutResolved lays out the text box with a complete style for this call.
-// It bypasses stylesheet and inline declarations without changing them or the
-// constructor defaults. SelectionColor paints only the preedit selection, not
+// It bypasses the file theme without changing the constructor defaults.
+// SelectionColor paints only the preedit selection, not
 // the outer well. Focus and composition stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style)
@@ -233,7 +233,7 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
 	if resolved == nil {
-		if err := b.resolveStyle(context, b, &b.style); err != nil {
+		if err := b.resolveStyle(b, &b.style); err != nil {
 			return ui.Size{}, err
 		}
 		if err := b.style.validate(); err != nil {

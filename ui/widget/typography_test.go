@@ -11,22 +11,18 @@ import (
 var _ = ginkgo.Describe("Typography controls", func() {
 	type makePicker func(*SelectionState, Style, func()) resolvedTextWidget
 
-	ginkgo.DescribeTable("restyles the live picker without losing selection or legacy styling",
+	ginkgo.DescribeTable("restyles the live picker without losing selection or changing constructor defaults",
 		func(makeControl makePicker) {
 			defaults := DefaultStyle()
 			state := NewSelectionState()
 			changes := 0
 			picker := makeControl(state, defaults, func() { changes++ })
-			const invalidInline = "font-size: bogus;"
-			picker.SetInlineStyle(invalidInline)
-			sheet, err := ui.ParseStyleSheet(`font-picker, font-size-picker { font-size: bogus; }`)
-			Expect(err).NotTo(HaveOccurred())
 			var measured []string
 			measure := func(label, _ string, size float32) (ui.Size, error) {
 				measured = append(measured, label)
 				return ui.Size{Width: float32(len(label)) * size, Height: size}, nil
 			}
-			layout := &ui.LayoutContext{StyleSheet: sheet, Measure: measure}
+			layout := &ui.LayoutContext{Measure: measure}
 			constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 			style := defaults
 			style.FontPath = "resolved-font"
@@ -64,12 +60,7 @@ var _ = ginkgo.Describe("Typography controls", func() {
 			Expect(state.Selected()).To(Equal(1))
 			Expect(changes).To(Equal(1))
 
-			Expect(picker.InlineStyle()).To(Equal(invalidInline))
-			Expect(picker.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-			legacy := &ui.LayoutContext{Measure: measure}
-			Expect(picker.Layout(legacy, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
-			picker.SetInlineStyle("")
-			Expect(picker.Layout(legacy, constraints)).To(Equal(ui.Size{Width: 96, Height: 32}))
+			Expect(picker.Layout(layout, constraints)).To(Equal(ui.Size{Width: 96, Height: 32}))
 			paint = ui.NewPaintContext(ui.Point{})
 			picker.Paint(paint)
 			Expect(paint.Commands()).To(ContainElement(And(

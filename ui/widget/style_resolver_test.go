@@ -21,18 +21,6 @@ func (m *styleMetadata) attachHostCSS(bindings *presentation.Bindings, key strin
 	return nil
 }
 
-type resolverTestElement struct {
-	styleMetadata
-	id ui.ID
-}
-
-func (e *resolverTestElement) ID() ui.ID { return e.id }
-func (e *resolverTestElement) Layout(*ui.LayoutContext, ui.Constraints) (ui.Size, error) {
-	return ui.Size{}, nil
-}
-func (e *resolverTestElement) Paint(*ui.PaintContext)                      {}
-func (e *resolverTestElement) HandleEvent(*ui.EventContext, ui.Event) bool { return true }
-
 func hostPaintCommands(element ui.Element) []ui.PaintCommand {
 	context := ui.NewPaintContext(ui.Point{})
 	element.Paint(context)
@@ -43,16 +31,13 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 	const key = "registered-host"
 	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 
-	ginkgo.DescribeTable("uses compiled layout and paint, then restores legacy declarations when detached",
+	ginkgo.DescribeTable("uses compiled layout and paint, then restores typed defaults when detached",
 		func(typeName string, makeWidget func(Style) (ui.Element, *styleMetadata)) {
 			defaults := DefaultStyle()
 			defaults.FontPath = "default-font"
 			element, meta := makeWidget(defaults)
 			meta.SetStyleClasses("primary")
-			meta.SetInlineStyle("font-size: bogus")
-			badSheet, err := ui.ParseStyleSheet(`button, label { padding: bogus; }`)
-			Expect(err).NotTo(HaveOccurred())
-			context := &ui.LayoutContext{StyleSheet: badSheet, Measure: func(_, _ string, size float32) (ui.Size, error) {
+			context := &ui.LayoutContext{Measure: func(_, _ string, size float32) (ui.Size, error) {
 				return ui.Size{Width: size / 2, Height: size}, nil
 			}}
 			bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
@@ -86,19 +71,15 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 				HaveField("Text", "Save"), HaveField("FontSize", defaults.FontSize), HaveField("Color", defaults.TextColor),
 			)))
 			Expect(meta.StyleMetadata()).To(Equal(ui.StyleMetadata{Type: typeName, Classes: []string{"primary"}}))
-			Expect(meta.InlineStyle()).To(Equal("font-size: bogus"))
 
+			// Publish a nonempty snapshot before detaching to distinguish the two paths.
+			Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 18, Height: 28}))
 			meta.hostBinding = nil
-			Expect(element.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-			legacy, err := ui.ParseStyleSheet(`#save { font-size: 18; padding: 3; color: #456; }`)
-			Expect(err).NotTo(HaveOccurred())
-			context.StyleSheet = legacy
-			Expect(element.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
-			meta.SetInlineStyle("font-size: 14")
-			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 13, Height: 20}))
+			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 24, Height: 32}))
 			Expect(hostPaintCommands(element)).To(ContainElement(And(
-				HaveField("Text", "Save"), HaveField("FontSize", float32(14)),
-				HaveField("Color", ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}),
+				HaveField("Text", "Save"), HaveField("FontSize", defaults.FontSize), HaveField("Color", defaults.TextColor),
+				HaveField("FontPath", defaults.FontPath), HaveField("Rect", ui.Rect{X: 8, Y: 8, Width: 8, Height: 16}),
 			)))
 		},
 		ginkgo.Entry("button", "button", func(style Style) (ui.Element, *styleMetadata) {
@@ -111,7 +92,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		}),
 	)
 
-	ginkgo.It("uses attached defaults without changing the legacy defaults", func() {
+	ginkgo.It("uses attached defaults without changing the detached defaults", func() {
 		label := NewLabel("caption", "Caption", DefaultStyle())
 		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: key, Type: "label"}}, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
@@ -177,9 +158,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 			#choice:hover:focus:checked { indicator-size: 26px; gap: 0; selection-color: #abc; }
 			#choice:hover:focus:selected { indicator-size: 60px; }
 		`}}, nil, nil)).To(Succeed())
-		legacy, err := ui.ParseStyleSheet(`#choice { indicator-size: 15; item-gap: 2; padding: 1; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context := &ui.LayoutContext{StyleSheet: legacy, Measure: func(_, _ string, _ float32) (ui.Size, error) {
+		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
 			return ui.Size{Width: 10, Height: 12}, nil
 		}}
 		group := NewRadioGroupState()
@@ -208,7 +187,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 33, Height: 20}))
 		Expect(hostPaintCommands(choice)[0].Text).To(Equal("○"))
 		choice.hostBinding = nil
-		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 29, Height: 17}))
+		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 50, Height: 32}))
 	})
 
 	ginkgo.It("reports binding and projection failures without falling back or replacing the last paint style", func() {
@@ -272,10 +251,6 @@ func BenchmarkCheckedChoiceHostLayout(b *testing.B) {
 
 func BenchmarkButtonHostLayout(b *testing.B) {
 	const rules = `button#save.primary { font-size: 20px; padding: 2px; color: #123; background-color: #456; border-radius: 3px; margin: 1px 2px 3px 4px; }`
-	sheet, err := ui.ParseStyleSheet(rules)
-	if err != nil {
-		b.Fatal(err)
-	}
 	bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
 		Key: "host", Type: "button", ID: "save", Classes: []string{"primary"},
 	}}, css.ThemeLight)
@@ -285,37 +260,41 @@ func BenchmarkButtonHostLayout(b *testing.B) {
 	if err := bindings.Reload([]css.Source{{Name: "host.css", Text: rules}}, nil, nil); err != nil {
 		b.Fatal(err)
 	}
-	legacy := NewButton("save", "Save", DefaultStyle(), nil)
+
+	style := DefaultStyle()
+	style.FontSize, style.Padding, style.BorderRadius = 20, 2, 3
+	style.TextColor = ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+	style.BackgroundColor = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+	style.Margin = ui.Edges{Top: 1, Right: 2, Bottom: 3, Left: 4}
+	typed := NewButton("save", "Save", style, nil)
 	compiled := NewButton("save", "Save", DefaultStyle(), nil)
-	legacy.SetStyleClasses("primary")
-	compiled.SetStyleClasses("primary")
 	if err := compiled.attachHostCSS(bindings, "host"); err != nil {
 		b.Fatal(err)
 	}
-	context := &ui.LayoutContext{StyleSheet: sheet}
+
 	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
-	want, err := legacy.Layout(context, constraints)
+	want, err := typed.Layout(nil, constraints)
 	if err != nil {
 		b.Fatal(err)
 	}
-	got, err := compiled.Layout(context, constraints)
+	got, err := compiled.Layout(nil, constraints)
 	if err != nil {
 		b.Fatal(err)
 	}
-	if got != want || !reflect.DeepEqual(hostPaintCommands(compiled), hostPaintCommands(legacy)) {
-		b.Fatal("compiled and legacy paths produce different geometry or commands")
+	if got != want || !reflect.DeepEqual(hostPaintCommands(compiled), hostPaintCommands(typed)) {
+		b.Fatal("compiled CSS and typed defaults produce different geometry or commands")
 	}
 	for _, tc := range []struct {
 		name   string
 		button *Button
 	}{
-		{"LegacyStylesheet", legacy},
+		{"TypedDefaults", typed},
 		{"CompiledSnapshot", compiled},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := tc.button.Layout(context, constraints); err != nil {
+				if _, err := tc.button.Layout(nil, constraints); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -324,237 +303,117 @@ func BenchmarkButtonHostLayout(b *testing.B) {
 }
 
 var _ = ginkgo.Describe("Widget style resolution", func() {
-	ginkgo.It("resolves defaults, stylesheet rules, and inline declarations", func() {
-		element := &resolverTestElement{
-			id:           ui.ID("save"),
-			typeName:     "button",
-			defaultStyle: DefaultStyle(),
-			inline:       "padding: 20; margin: 3",
-		}
-		sheet, err := ui.ParseStyleSheet(`button { padding: 4; font-size: 20; background-color: #112233; }`)
-		Expect(err).NotTo(HaveOccurred())
-		style := DefaultStyle()
-		err = element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(style.Padding).To(Equal(float32(20)))
-		Expect(style.FontSize).To(Equal(float32(20)))
-		Expect(style.Margin).To(Equal(ui.Edges{Top: 3, Right: 3, Bottom: 3, Left: 3}))
-		Expect(style.BackgroundColor).To(Equal(ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}))
-	})
-
-	ginkgo.It("keeps constructor defaults when interaction styles change", func() {
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: DefaultStyle()}
-		sheet, err := ui.ParseStyleSheet(`button { padding: 4; } button:hover { padding: 9; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context := &ui.LayoutContext{StyleSheet: sheet}
-		style := DefaultStyle()
-
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Padding).To(Equal(float32(4)))
-		element.SetStateMetadata(ui.StateMetadata{Hover: true})
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Padding).To(Equal(float32(9)))
-		element.SetStateMetadata(ui.StateMetadata{})
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Padding).To(Equal(float32(4)))
-	})
-
-	ginkgo.It("rejects malformed, unsupported, and invalid declarations", func() {
-		sheet, err := ui.ParseStyleSheet(`button { width: 10; }`)
-		Expect(err).NotTo(HaveOccurred())
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: DefaultStyle()}
-		style := DefaultStyle()
-		err = element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)
-		Expect(err).To(MatchError(ContainSubstring("unsupported declaration")))
-
-		element.inline = "padding"
-		err = element.resolveStyle(nil, element, &style)
-		Expect(err).To(MatchError(ContainSubstring("malformed declaration")))
-
-		sheet, err = ui.ParseStyleSheet(`button { font-size: nope; }`)
-		Expect(err).NotTo(HaveOccurred())
-		element.inline = ""
-		err = element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)
-		Expect(err).To(MatchError(ContainSubstring("invalid number")))
-	})
-
-	ginkgo.It("maps the existing style property families", func() {
-		element := &resolverTestElement{
-			id:           ui.ID("save"),
-			defaultStyle: DefaultStyle(),
-			inline: "text-color: #010203; selection-color: #040506; font-path: custom.ttf; " +
-				"indicator-size: 24; item-gap: 6; background: panel.png; background-slice: 1 2 3 4; margin-left: 5",
-		}
-		style := DefaultStyle()
-		Expect(element.resolveStyle(nil, element, &style)).To(Succeed())
-		Expect(style.TextColor).To(Equal(ui.Color{R: 1, G: 2, B: 3, A: 255}))
-		Expect(style.SelectionColor).To(Equal(ui.Color{R: 4, G: 5, B: 6, A: 255}))
-		Expect(style.FontPath).To(Equal("custom.ttf"))
-		Expect(style.IndicatorSize).To(Equal(float32(24)))
-		Expect(style.ItemGap).To(Equal(float32(6)))
-		Expect(style.Margin.Left).To(Equal(float32(5)))
-		Expect(style.Background).NotTo(BeNil())
-		Expect(style.Background.Path).To(Equal("panel.png"))
-		Expect(style.Background.Slice).To(Equal(ui.Edges{Top: 1, Right: 2, Bottom: 3, Left: 4}))
-	})
-
-	ginkgo.It("resolves shorthand and longhand declarations by cascade origin", func() {
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: DefaultStyle()}
-		sheet, err := ui.ParseStyleSheet(`button { margin-left: 2; } #save { margin: 1; }`)
-		Expect(err).NotTo(HaveOccurred())
-		style := DefaultStyle()
-		Expect(element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)).To(Succeed())
-		Expect(style.Margin).To(Equal(ui.Edges{Top: 1, Right: 1, Bottom: 1, Left: 1}))
-
-		element.inline = "margin: 5"
-		Expect(element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)).To(Succeed())
-		Expect(style.Margin).To(Equal(ui.Edges{Top: 5, Right: 5, Bottom: 5, Left: 5}))
-	})
-
-	ginkgo.It("restores constructor defaults when style inputs are removed", func() {
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: DefaultStyle(), inline: "padding: 20"}
-		context := &ui.LayoutContext{}
-		style := DefaultStyle()
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Padding).To(Equal(float32(20)))
-
-		sheet, err := ui.ParseStyleSheet(`button { padding: 12; }`)
-		Expect(err).NotTo(HaveOccurred())
-		element.inline = ""
-		context.StyleSheet = sheet
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Padding).To(Equal(float32(12)))
-
-		context.StyleSheet = nil
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Padding).To(Equal(DefaultStyle().Padding))
-	})
-
-	ginkgo.It("uses declaration order within a block", func() {
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: DefaultStyle()}
-		style := DefaultStyle()
-		sheet, err := ui.ParseStyleSheet(`button { margin-left: 9; margin: 1; }`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)).To(Succeed())
-		Expect(style.Margin).To(Equal(ui.Edges{Top: 1, Right: 1, Bottom: 1, Left: 1}))
-
-		sheet, err = ui.ParseStyleSheet(`button { margin: 1; margin-left: 9; }`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)).To(Succeed())
-		Expect(style.Margin).To(Equal(ui.Edges{Top: 1, Right: 1, Bottom: 1, Left: 9}))
-	})
-
-	ginkgo.It("validates overridden declaration occurrences", func() {
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: DefaultStyle(), inline: "padding: nope; padding: 8"}
-		style := DefaultStyle()
-		err := element.resolveStyle(nil, element, &style)
-		Expect(err).To(MatchError(ContainSubstring("invalid number")))
-
-		sheet, parseErr := ui.ParseStyleSheet(`button { padding: nope; padding: 8; }`)
-		Expect(parseErr).NotTo(HaveOccurred())
-		element.inline = ""
-		err = element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)
-		Expect(err).To(MatchError(ContainSubstring("invalid number")))
-	})
-
-	ginkgo.It("clears a nine-tile background when its path is removed", func() {
+	ginkgo.It("combines file declarations, selector specificity, and typed constructor fields", func() {
 		defaults := DefaultStyle()
+		defaults.FontPath = "custom.ttf"
 		defaults.Background = &ui.NineTile{Path: "panel.png", Slice: ui.Edges{Top: 1, Right: 2, Bottom: 3, Left: 4}}
-		element := &resolverTestElement{id: ui.ID("save"), defaultStyle: defaults, inline: "background: none"}
-		style := defaults
-		Expect(element.resolveStyle(nil, element, &style)).To(Succeed())
-		Expect(style.Background).To(BeNil())
+		button := NewButton("save", "Save", defaults, nil)
+		theme, err := newFileThemePaths(`
+			button {
+				padding: 4px; font-size: 20px; background-color: #123;
+				color: #010203; selection-color: #040506; indicator-size: 24px; gap: 6px;
+				margin-left: 2px;
+			}
+			#save { padding: 20px; margin: 3px; }
+			#save:hover { padding: 9px; }
+		`, "", "").load(button)
+		Expect(err).NotTo(HaveOccurred())
+
+		want := defaults
+		want.Padding, want.FontSize, want.IndicatorSize, want.ItemGap = 20, 20, 24, 6
+		want.TextColor = ui.Color{R: 1, G: 2, B: 3, A: 255}
+		want.SelectionColor = ui.Color{R: 4, G: 5, B: 6, A: 255}
+		want.BackgroundColor = ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+		want.Margin = ui.Edges{Top: 3, Right: 3, Bottom: 3, Left: 3}
+		Expect(theme.HostStyle(button)).To(Equal(want))
+		button.SetStateMetadata(ui.StateMetadata{Hover: true})
+		want.Padding = 9
+		Expect(theme.HostStyle(button)).To(Equal(want))
+		button.SetStateMetadata(ui.StateMetadata{})
+		want.Padding = 20
+		Expect(theme.HostStyle(button)).To(Equal(want))
 	})
 
-	ginkgo.It("validates declarations independently of overridden defaults", func() {
-		element := &resolverTestElement{id: ui.ID("save"), defaultStyle: Style{}, inline: "font-size: 20; padding: 8"}
-		style := Style{}
-		Expect(element.resolveStyle(nil, element, &style)).To(Succeed())
-		Expect(style.FontSize).To(Equal(float32(20)))
-		Expect(style.Padding).To(Equal(float32(8)))
-	})
-})
+	ginkgo.DescribeTable("applies declaration order within a block",
+		func(declarations string, left float32) {
+			button := NewButton("save", "Save", DefaultStyle(), nil)
+			theme, err := newFileThemePaths("button { "+declarations+" }", "", "").load(button)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(theme.HostStyle(button)).To(HaveField("Margin", ui.Edges{Top: 1, Right: 1, Bottom: 1, Left: left}))
+		},
+		ginkgo.Entry("shorthand wins", "margin-left: 9px; margin: 1px;", float32(1)),
+		ginkgo.Entry("longhand wins", "margin: 1px; margin-left: 9px;", float32(9)),
+	)
 
-var _ = ginkgo.Describe("Widget visual declarations", func() {
+	ginkgo.It("validates the effective style after CSS replaces constructor fields", func() {
+		button := NewButton("save", "Save", Style{}, nil)
+		theme, err := newFileThemePaths(`button { font-size: 20px; padding: 8px; }`, "", "").load(button)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(theme.HostStyle(button)).To(And(HaveField("FontSize", float32(20)), HaveField("Padding", float32(8))))
+	})
+
 	ginkgo.It("applies bounded radius, gradient, and shadow declarations", func() {
-		element := &resolverTestElement{
-			id:           ui.ID("save"),
-			defaultStyle: DefaultStyle(),
-			inline:       "border-radius: 64; gradient: linear-gradient(to right, #01020304, #05060708); shadow: -128 128 64 0 #09080706; shadow-radius: 64",
-		}
-		style := DefaultStyle()
-		Expect(element.resolveStyle(nil, element, &style)).To(Succeed())
+		button := NewButton("save", "Save", DefaultStyle(), nil)
+		theme, err := newFileThemePaths(`
+			button {
+				border-radius: 64px;
+				gradient: linear-gradient(to right, #01020304, #05060708);
+				shadow: -128px 128px 64px 0 #09080706;
+			}
+		`, "", "").load(button)
+		Expect(err).NotTo(HaveOccurred())
+		style, err := theme.HostStyle(button)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(style.BorderRadius).To(Equal(float32(64)))
 		Expect(style.Gradient).To(Equal(&ui.Gradient{
 			From:      ui.Color{R: 1, G: 2, B: 3, A: 4},
 			To:        ui.Color{R: 5, G: 6, B: 7, A: 8},
 			Direction: ui.GradientToRight,
 		}))
-		Expect(style.Shadow).To(Equal(&ui.Shadow{
-			Offset: ui.Point{X: -128, Y: 128},
-			Blur:   64,
-			Spread: 0,
-			Radius: 64,
-		}))
+		Expect(style.Shadow).To(Equal(&ui.Shadow{Offset: ui.Point{X: -128, Y: 128}, Blur: 64}))
 		Expect(style.ShadowColor).To(Equal(ui.Color{R: 9, G: 8, B: 7, A: 6}))
 	})
 
-	ginkgo.DescribeTable("rejects malformed or out-of-range declarations",
-		func(declaration, message string) {
-			element := &resolverTestElement{id: ui.ID("save"), defaultStyle: DefaultStyle(), inline: declaration}
-			style := DefaultStyle()
-			err := element.resolveStyle(nil, element, &style)
-			Expect(err).To(MatchError(ContainSubstring(message)))
-		},
-		ginkgo.Entry("radius above range", "border-radius: 65", "between 0 and 64"),
-		ginkgo.Entry("radius below range", "border-radius: -1", "between 0 and 64"),
-		ginkgo.Entry("unknown gradient direction", "gradient: linear-gradient(to left, #000000, #ffffff)", "invalid gradient direction"),
-		ginkgo.Entry("missing gradient stop", "gradient: linear-gradient(to bottom, #000000)", "expected two stops"),
-		ginkgo.Entry("shadow offset above range", "shadow: 129 0 0 0 #000000", "x offset"),
-		ginkgo.Entry("shadow offset below range", "shadow: 0 -129 0 0 0 #000000", "y offset"),
-		ginkgo.Entry("shadow blur above range", "shadow: 0 0 65 0 #000000", "blur"),
-		ginkgo.Entry("shadow blur below range", "shadow: 0 0 -1 0 #000000", "blur"),
-		ginkgo.Entry("shadow spread below range", "shadow: 0 0 0 -1 #000000", "spread"),
-		ginkgo.Entry("shadow spread above range", "shadow: 0 0 0 65 #000000", "spread"),
-		ginkgo.Entry("shadow radius above range", "shadow: 0 0 0 0 65 #000000", "radius"),
-		ginkgo.Entry("shadow radius below range", "shadow: 0 0 0 0 -1 #000000", "radius"),
-		ginkgo.Entry("malformed shadow", "shadow: 0 nope #000000", "invalid shadow"),
+	ginkgo.DescribeTable("validates typed shadow radii before replacing the paint style", func(radius float32) {
+		button := NewButton("save", "Save", DefaultStyle(), nil)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		style := DefaultStyle()
+		style.Shadow = &ui.Shadow{Radius: 64}
+		Expect(button.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		before := hostPaintCommands(button)
+		Expect(before).To(ContainElement(And(HaveField("Type", ui.PaintShadow), HaveField("Shadow.Radius", float32(64)))))
+
+		style.Shadow.Radius = radius
+		Expect(button.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("shadow radius")))
+		Expect(hostPaintCommands(button)).To(Equal(before))
+	},
+		ginkgo.Entry("radius above range", float32(65)),
+		ginkgo.Entry("radius below range", float32(-1)),
 	)
-})
 
-var _ = ginkgo.Describe("Widget visual cascade origins", func() {
-	ginkgo.It("keeps theme gradients behind constructor nine-tiles until inline background clears both", func() {
-		defaults := DefaultStyle()
-		defaults.Background = &ui.NineTile{Path: "default.png"}
-		element := &resolverTestElement{id: ui.ID("save"), typeName: "button", defaultStyle: defaults}
-		sheet, err := ui.ParseStyleSheet(`button { gradient: linear-gradient(to right, #01020304, #05060708); }`)
-		Expect(err).NotTo(HaveOccurred())
-		style := defaults
-		context := &ui.LayoutContext{StyleSheet: sheet}
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Background).NotTo(BeNil())
-		Expect(style.Gradient).NotTo(BeNil())
-
-		element.inline = "background: none"
-		Expect(element.resolveStyle(context, element, &style)).To(Succeed())
-		Expect(style.Background).To(BeNil())
-		Expect(style.Gradient).To(BeNil())
-	})
-
-	ginkgo.It("allows an inline gradient after a theme clears the background", func() {
-		defaults := DefaultStyle()
-		defaults.Background = &ui.NineTile{Path: "default.png"}
-		element := &resolverTestElement{
-			id:           ui.ID("save"),
-			typeName:     "button",
-			defaultStyle: defaults,
-			inline:       "gradient: linear-gradient(to right, #01020304, #05060708)",
-		}
-		sheet, err := ui.ParseStyleSheet(`button { background: none; }`)
-		Expect(err).NotTo(HaveOccurred())
-		style := defaults
-		Expect(element.resolveStyle(&ui.LayoutContext{StyleSheet: sheet}, element, &style)).To(Succeed())
-		Expect(style.Background).To(BeNil())
-		Expect(style.Gradient).NotTo(BeNil())
-	})
+	ginkgo.DescribeTable("rejects malformed, unsupported, or invalid CSS before attachment",
+		func(declarations, message string) {
+			button := NewButton("save", "Save", DefaultStyle(), nil)
+			theme, err := newFileThemePaths("button { "+declarations+" }", "", "").load(button)
+			Expect(theme).To(BeNil())
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(button.hostBinding).To(BeNil())
+		},
+		ginkgo.Entry("missing colon", "padding", "expected ':'"),
+		ginkgo.Entry("unknown property", "unknown-width: 10px;", `unknown property "unknown-width"`),
+		ginkgo.Entry("invalid number", "font-size: nope;", `invalid value for property "font-size"`),
+		ginkgo.Entry("overridden invalid value", "padding: nope; padding: 8px;", `invalid value for property "padding"`),
+		ginkgo.Entry("radius above range", "border-radius: 65px;", "invalid border radius"),
+		ginkgo.Entry("radius below range", "border-radius: -1px;", `invalid value for property "border-radius"`),
+		ginkgo.Entry("unknown gradient direction", "gradient: linear-gradient(to left, #000, #fff);", `invalid value for property "gradient"`),
+		ginkgo.Entry("missing gradient stop", "gradient: linear-gradient(to bottom, #000);", `invalid value for property "gradient"`),
+		ginkgo.Entry("shadow offset above range", "shadow: 129 0 0 0 #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("shadow offset below range", "shadow: 0 -129 0 0 #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("shadow blur above range", "shadow: 0 0 65 0 #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("shadow blur below range", "shadow: 0 0 -1 0 #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("shadow spread below range", "shadow: 0 0 0 -1 #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("shadow spread above range", "shadow: 0 0 0 65 #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("malformed shadow", "shadow: 0 nope #000;", `invalid value for property "shadow"`),
+		ginkgo.Entry("shadow radius in shorthand", "shadow: 0 0 0 0 64 #000;", `invalid value for property "shadow"`),
+	)
 })
