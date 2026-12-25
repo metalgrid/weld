@@ -144,12 +144,12 @@ func (a *gpuABI) createHardwareVulkanDevice() (*sdl.GPUDevice, error) {
 }
 
 func newOffscreenPipeline(device *sdl.GPUDevice, name string, fragmentCode []byte, fragmentUniforms uint32, blend sdl.GPUColorTargetBlendState) (*sdl.GPUGraphicsPipeline, error) {
-	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", 0)
+	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", 0, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer sdl.ReleaseGPUShader(device, vertex)
-	fragment, err := newOffscreenShader(device, fragmentCode, sdl.GPUShaderStageFragment, name+" fragment", fragmentUniforms)
+	fragment, err := newOffscreenShader(device, fragmentCode, sdl.GPUShaderStageFragment, name+" fragment", fragmentUniforms, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func newOffscreenPipeline(device *sdl.GPUDevice, name string, fragmentCode []byt
 	return pipeline, nil
 }
 
-func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage, name string, uniforms uint32) (*sdl.GPUShader, error) {
+func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage, name string, uniforms, samplers uint32) (*sdl.GPUShader, error) {
 	if len(code) < 20 || len(code)%4 != 0 {
 		return nil, fmt.Errorf("sdl3 gpu: invalid embedded %s SPIR-V length: %d bytes", name, len(code))
 	}
@@ -188,6 +188,7 @@ func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderS
 		Format:            sdl.GPUShaderFormatSPIRV,
 		Stage:             stage,
 		NumUniformBuffers: uniforms,
+		NumSamplers:       samplers,
 	}
 	info.SetEntryPoint("main")
 	shader := sdl.CreateGPUShader(device, &info)
