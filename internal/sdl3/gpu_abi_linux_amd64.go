@@ -18,6 +18,10 @@ type gpuABI struct {
 	submit       func(*sdl.GPUCommandBuffer) *sdl.GPUFence
 	wait         func(*sdl.GPUDevice, bool, **sdl.GPUFence, uint32) bool
 	releaseFence func(*sdl.GPUDevice, *sdl.GPUFence)
+
+	// blit records a command outside any GPU pass. SDL reads but does not
+	// modify the info, and the call neither submits nor returns a status.
+	blit func(*sdl.GPUCommandBuffer, *sdl.GPUBlitInfo)
 }
 
 func openGPUABI() (*gpuABI, error) {
@@ -43,6 +47,7 @@ func openGPUABI() (*gpuABI, error) {
 		{"SDL_SubmitGPUCommandBufferAndAcquireFence", &abi.submit},
 		{"SDL_WaitForGPUFences", &abi.wait},
 		{"SDL_ReleaseGPUFence", &abi.releaseFence},
+		{"SDL_BlitGPUTexture", &abi.blit},
 	} {
 		address, err := purego.Dlsym(library, binding.name)
 		if err != nil {
