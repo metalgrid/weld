@@ -7,16 +7,21 @@ import (
 )
 
 // FrameResult reports whether a frame was presented or skipped. A skipped
-// frame has no screenshot. A captured screenshot is copied before presenting.
+// frame has no screenshot. Captured pixels are a Go-owned copy of the rendered
+// frame, not compositor output.
 type FrameResult struct {
 	Presented  bool
 	Screenshot *image.RGBA
 }
 
-// DrawFrame clears, paints, optionally captures, and presents a frame. The SDL
-// renderer does not skip frames. A failure returns a zero result and stops the
-// remaining steps. Call this on the thread that owns the window and renderer.
+// DrawFrame clears, paints, optionally captures, and presents a frame using
+// the backend selected at startup. GPU requires an opaque clear color and may
+// skip a frame without error; pump events and retry. A failure returns a zero
+// result. Call this on the thread that owns the window.
 func (p *Platform) DrawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (FrameResult, error) {
+	if p.gpu != nil {
+		return p.gpu.drawFrame(clear, commands, capture)
+	}
 	if err := p.Clear(clear.R, clear.G, clear.B, clear.A); err != nil {
 		return FrameResult{}, err
 	}

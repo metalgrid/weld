@@ -106,8 +106,11 @@ func (p *Platform) renderText(command ui.PaintCommand) error {
 	return p.text.render(p.renderer, command)
 }
 
-// MeasureText measures text with the requested font.
+// MeasureText measures text in logical window units with the selected backend.
 func (p *Platform) MeasureText(text, fontPath string, fontSize float32) (ui.Size, error) {
+	if p.gpu != nil {
+		return p.gpu.measureText(text, fontPath, fontSize)
+	}
 	if err := p.requireRenderer("measure text"); err != nil {
 		return ui.Size{}, err
 	}

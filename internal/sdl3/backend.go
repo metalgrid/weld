@@ -1,0 +1,30 @@
+package sdl3
+
+import "github.com/metalgrid/weld/ui"
+
+// Backend selects how a Platform draws frames.
+type Backend string
+
+const (
+	// BackendRenderer uses the SDL renderer, like NewPlatform.
+	BackendRenderer Backend = "renderer"
+	// BackendGPU requires hardware Vulkan on Linux/amd64 with Wayland and SDL 3.4+.
+	// GPU frames currently support solid and rounded rectangles and text.
+	BackendGPU Backend = "gpu"
+	// BackendAuto tries BackendGPU first and falls back only during startup.
+	BackendAuto Backend = "auto"
+)
+
+// Backend reports the backend selected at startup, never BackendAuto.
+func (p *Platform) Backend() Backend { return p.backend }
+
+// FallbackReason returns the GPU startup error if BackendAuto selected the
+// SDL renderer. It is nil for explicit selections and successful GPU startup.
+func (p *Platform) FallbackReason() error { return p.fallback }
+
+// platformGPU keeps Linux/amd64 GPU handles out of the platform-neutral code.
+type platformGPU interface {
+	drawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (FrameResult, error)
+	measureText(text, fontPath string, fontSize float32) (ui.Size, error)
+	close() error
+}

@@ -13,20 +13,36 @@ import (
 // SDL_Quit is process-wide; only one Platform may own it at a time.
 var platformInUse atomic.Bool
 
-// Platform owns one SDL window and its renderer. Use it serially on the SDL main thread.
+// Platform owns one SDL window and one rendering backend. Use it serially on
+// the SDL main thread; the caller must keep that goroutine locked to the thread.
 type Platform struct {
 	ownsSDL       bool
 	window        *sdl.Window
 	windowID      sdl.WindowID
 	windowFocused bool
+	backend       Backend
+	fallback      error
+	gpu           platformGPU
 	renderer      *sdl.Renderer
 	text          *textRenderer
 	images        map[string]*sdl.Texture
 	textInput     textInputSession
 }
 
-// NewPlatform initializes SDL video and creates a resizable window and renderer.
+// NewPlatform initializes SDL video and creates a resizable window with the SDL renderer.
 func NewPlatform(title string, width, height int32) (*Platform, error) {
+	return NewPlatformWithBackend(title, width, height, BackendRenderer)
+}
+
+// NewPlatformWithBackend selects the rendering backend before returning.
+// Only BackendAuto falls back to the SDL renderer on GPU startup failure.
+// The caller must lock the SDL main thread before creating and using a Platform.
+func NewPlatformWithBackend(title string, width, height int32, backend Backend) (*Platform, error) {
+	switch backend {
+	case BackendRenderer, BackendGPU, BackendAuto:
+	default:
+		return nil, fmt.Errorf("sdl3: unknown rendering backend %q", backend)
+	}
 	if !platformInUse.CompareAndSwap(false, true) {
 		return nil, errors.New("sdl3: a Platform already owns SDL")
 	}
@@ -35,14 +51,20 @@ func NewPlatform(title string, width, height int32) (*Platform, error) {
 		err := fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
 		return nil, errors.Join(err, p.Close())
 	}
-	if !sdl.CreateWindowAndRenderer(title, width, height, sdl.WindowResizable, &p.window, &p.renderer) {
-		err := fmt.Errorf("sdl3: create window and renderer: %w", errors.New(sdl.GetError()))
-		return nil, errors.Join(err, p.Close())
+	if backend != BackendRenderer {
+		if err := p.startGPU(title, width, height); err == nil {
+			p.backend = BackendGPU
+		} else if backend == BackendGPU {
+			return nil, errors.Join(err, p.Close())
+		} else {
+			p.fallback = err
+		}
 	}
-	p.windowID = sdl.GetWindowID(p.window)
-	if p.windowID == 0 {
-		err := fmt.Errorf("sdl3: get window ID: %w", errors.New(sdl.GetError()))
-		return nil, errors.Join(err, p.Close())
+	if p.backend != BackendGPU {
+		if err := p.startRenderer(title, width, height); err != nil {
+			return nil, errors.Join(p.fallback, err, p.Close())
+		}
+		p.backend = BackendRenderer
 	}
 	p.windowFocused = sdl.GetKeyboardFocus() == p.window
 	p.textInput = textInputSession{
@@ -50,6 +72,17 @@ func NewPlatform(title string, width, height int32) (*Platform, error) {
 		stop: p.stopTextInput, discard: p.discardTextEvents,
 	}
 	return p, nil
+}
+
+func (p *Platform) startRenderer(title string, width, height int32) error {
+	if !sdl.CreateWindowAndRenderer(title, width, height, sdl.WindowResizable, &p.window, &p.renderer) {
+		return fmt.Errorf("sdl3: create window and renderer: %w", errors.New(sdl.GetError()))
+	}
+	p.windowID = sdl.GetWindowID(p.window)
+	if p.windowID == 0 {
+		return fmt.Errorf("sdl3: get window ID: %w", errors.New(sdl.GetError()))
+	}
+	return nil
 }
 
 // Close ends text entry and shuts down SDL even if text input cleanup fails.
@@ -68,6 +101,10 @@ func (p *Platform) Close() error {
 	if p.renderer != nil {
 		sdl.DestroyRenderer(p.renderer)
 		p.renderer = nil
+	}
+	if p.gpu != nil {
+		err = errors.Join(err, p.gpu.close())
+		p.gpu = nil
 	}
 	if p.window != nil {
 		sdl.DestroyWindow(p.window)
