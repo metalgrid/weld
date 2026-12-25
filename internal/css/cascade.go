@@ -222,6 +222,32 @@ type ruleRank struct {
 	matched bool
 }
 
+// consider uses only matching selectors to rank a rule's selector list.
+func (r *ruleRank) consider(sel selector, subject Subject, lookupID func() string) bool {
+	if !sel.match(subject, lookupID) || r.matched && sel.specificity.compare(r.specificity) <= 0 {
+		return false
+	}
+	*r = ruleRank{sel.specificity, true}
+	return true
+}
+
+// wins reports whether a declaration visited in source order replaces the previous winner.
+func (s specificity) wins(previous specificity, found bool) bool {
+	return !found || s.compare(previous) >= 0
+}
+
+// declarationRanks tracks which declarations to keep as they arrive in source order.
+type declarationRanks[K comparable] map[K]specificity
+
+func (r declarationRanks[K]) accept(key K, candidate specificity) bool {
+	previous, found := r[key]
+	if !candidate.wins(previous, found) {
+		return false
+	}
+	r[key] = candidate
+	return true
+}
+
 func (c *cascadeCompiler) charge(cost int, source Source, span Span) error {
 	if cost > c.work {
 		return source.diagnostic(span, "cascade work limit exceeded")
@@ -296,8 +322,7 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 			if err := c.charge(cost, source, tokens.Span()); err != nil {
 				return err
 			}
-			if sel.match(target.Subject) && (!ranks[i].matched || sel.specificity.compare(ranks[i].specificity) > 0) {
-				ranks[i] = ruleRank{sel.specificity, true}
+			if ranks[i].consider(sel, target.Subject, nil) {
 				matched = true
 			}
 		}
@@ -371,7 +396,7 @@ func (c *cascadeCompiler) resolveScope(rules []matchedRule, parent variableScope
 				continue
 			}
 			old, found := winners[d.name]
-			if !found || rule.rank.compare(old.rank) >= 0 {
+			if rule.rank.wins(old.rank, found) {
 				if winners == nil {
 					winners = make(map[string]rankedVariable)
 				}
@@ -427,7 +452,7 @@ func (c *cascadeCompiler) resolveScope(rules []matchedRule, parent variableScope
 
 func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope) (Style, error) {
 	var style Style
-	var ranks map[propertySlot]specificity
+	var ranks declarationRanks[propertySlot]
 	for _, rule := range rules {
 		for _, d := range rule.declarations {
 			if d.custom {
@@ -446,11 +471,10 @@ func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope)
 			}
 			if style.values == nil {
 				style.values = make(map[propertySlot]propertyValue)
-				ranks = make(map[propertySlot]specificity)
+				ranks = make(declarationRanks[propertySlot])
 			}
 			for _, a := range assignments {
-				if old, found := ranks[a.slot]; !found || rule.rank.compare(old) >= 0 {
-					ranks[a.slot] = rule.rank
+				if ranks.accept(a.slot, rule.rank) {
 					style.values[a.slot] = a.value
 				}
 			}
