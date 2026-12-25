@@ -82,8 +82,10 @@ func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints) (
 // must precede painting to provide valid dimensions.
 func (b *Button) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(b.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: b.width, Height: b.height})
-	b.style.paintBackground(contentContext, ui.Rect{Width: b.width, Height: b.height})
+	borderBox := ui.Rect{Width: b.width, Height: b.height}
+	contentContext.ReportAccessibilityBounds(b.id, borderBox)
+	contentContext.SetClip(borderBox)
+	b.style.paintBackground(contentContext, borderBox)
 	textContext := contentContext.Child(ui.Point{
 		X: (b.width - b.textSize.Width) / 2,
 		Y: (b.height - b.textSize.Height) / 2,

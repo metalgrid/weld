@@ -130,7 +130,9 @@ func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints,
 // checked state to select the indicator color.
 func (c *Checkbox) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(c.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: c.width, Height: c.height})
+	borderBox := ui.Rect{Width: c.width, Height: c.height}
+	contentContext.ReportAccessibilityBounds(c.id, borderBox)
+	contentContext.SetClip(borderBox)
 	indicator := c.indicatorSize()
 	indicatorContext := contentContext.Child(ui.Point{
 		X: c.style.Padding,

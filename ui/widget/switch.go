@@ -199,7 +199,9 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		return
 	}
 	contentContext := context.Child(s.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: s.width, Height: s.height})
+	borderBox := ui.Rect{Width: s.width, Height: s.height}
+	contentContext.ReportAccessibilityBounds(s.id, borderBox)
+	contentContext.SetClip(borderBox)
 	track := s.track
 	trackContext := contentContext.Child(ui.Point{
 		X: s.style.Padding,
