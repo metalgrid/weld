@@ -49,16 +49,6 @@ func newHostCSSBinding(bindings *presentation.Bindings, key, typeName string) (*
 	return &binding, nil
 }
 
-// attachHostCSS replaces the attachment only after validating the new host.
-func (m *styleMetadata) attachHostCSS(bindings *presentation.Bindings, key string) error {
-	binding, err := newHostCSSBinding(bindings, key, m.typeName)
-	if err != nil {
-		return err
-	}
-	m.hostBinding = binding
-	return nil
-}
-
 func (b *hostCSSBinding) defaultStyle(fallback Style) Style {
 	if b.defaults != nil {
 		return *b.defaults
