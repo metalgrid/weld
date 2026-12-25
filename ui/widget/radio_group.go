@@ -63,23 +63,48 @@ func (g *RadioGroup) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 // Layout requires group state and lays out each radio within the remaining
 // constraints, returning child failures with the group ID.
 func (g *RadioGroup) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return g.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the radio group with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+// Child radios use the same style, with margin applied only to the group.
+func (g *RadioGroup) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return g.layout(context, constraints, &style)
+}
+
+func (g *RadioGroup) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if g.state == nil {
 		return ui.Size{}, errors.New("widget: radio group state is required")
 	}
-	if err := g.resolveStyle(context, g, &g.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := g.style.validate(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := g.resolveStyle(context, g, &g.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := g.style.validate(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		g.style = style
 	}
 	contentConstraints := g.style.contentConstraints(constraints)
 	g.rowRects = make([]ui.Rect, len(g.radios))
+	var childStyle *Style
+	if resolved != nil {
+		style := g.style
+		style.Margin = ui.Edges{}
+		childStyle = &style
+	}
 	var width float32
 	var offset float32
 	for i, radio := range g.radios {
 		radioConstraints := contentConstraints
 		radioConstraints.Max.Height = max(0, contentConstraints.Max.Height-offset)
-		size, err := radio.Layout(g.childContext(context), radioConstraints)
+		size, err := radio.layout(g.childContext(context), radioConstraints, childStyle)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout radio group %q: %w", g.id, err)
 		}
