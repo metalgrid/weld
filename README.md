@@ -134,9 +134,10 @@ selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no row, cell, or tab selectors, child or descendant
 selectors, or automatic reflow. Custom properties can be defined at `:root` and
 used with `var()`. Fields the compiler accepts but the widget does not consume
-have no effect. CSS does not set font paths, images, gradients, or shadows here;
-existing constructor style defaults still apply. Layout can still fail, for
-example if text measurement makes a Switch track too tall.
+have no effect. For widgets that paint these effects, CSS supports
+[gradients and shadows](docs/css-effects.md) on the host. CSS does not set font
+paths or images; those still come from constructor styles. Layout can still
+fail, for example if text measurement makes a Switch track too tall.
 
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
 ordinary layout. A Dropdown's owned search field uses the dropdown's resolved
