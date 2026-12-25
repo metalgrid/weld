@@ -59,6 +59,7 @@ func (c *LayoutContext) ResolveStyle(element Element, defaults StyleDeclarations
 // the element directly.
 type EventContext struct {
 	router *Router
+	press  *pointerPress // The press path for this dispatch, not a later reentrant gesture.
 }
 
 // Focus returns an error when the router is absent or the ID is not registered,
@@ -82,6 +83,13 @@ func (c *EventContext) IsDisabled(element Element) bool {
 	return isElementDisabled(element)
 }
 
+// CanActivatePointerRelease reports whether a release may activate id. A
+// container that also handles releases itself must check this after trying to
+// forward the event. Standalone releases have no press owner to match.
+func (c *EventContext) CanActivatePointerRelease(id ID) bool {
+	return c == nil || c.press == nil || c.press.owner.ID() == id
+}
+
 // HandleEvent returns false for nil or disabled elements, except that pointer
 // cancellation reaches disabled elements so they can discard gesture state.
 // A router tracks ordinary pointer events across nested handlers.
@@ -94,7 +102,7 @@ func (c *EventContext) handleEvent(element Element, event Event) bool {
 		return false
 	}
 	if c != nil && c.router != nil && event.Type != EventPointerCancel {
-		return c.router.handleEvent(element, event)
+		return c.router.handleEvent(c, element, event)
 	}
 	c.updateElementInteraction(element, event)
 	if event.Type != EventPointerCancel && isElementDisabled(element) {

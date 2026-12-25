@@ -149,20 +149,33 @@ var _ = Describe("Router interaction state", func() {
 
 	It("does not cancel a fresh press started by a release callback", func() {
 		var router Router
-		first := &routingStateElement{id: "first"}
-		second := &routingStateElement{id: "second", onEvent: func(event Event) {
+		first := &routingStateElement{id: "first", onEvent: func(event Event) {
 			if event.Type == EventPointerUp {
 				Expect(router.Route(Event{Type: EventPointerDown, Target: "second"})).To(BeTrue())
 			}
 		}}
+		second := &routingStateElement{id: "second"}
 		Expect(router.Register(first)).To(Succeed())
 		Expect(router.Register(second)).To(Succeed())
 		Expect(router.Route(Event{Type: EventPointerDown, Target: first.id})).To(BeTrue())
-		Expect(router.Route(Event{Type: EventPointerUp, Target: second.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: first.id})).To(BeTrue())
 		Expect(first.metadata.Active).To(BeFalse())
 		Expect(second.metadata.Active).To(BeTrue())
 		Expect(first.events).To(HaveLen(2))
-		Expect(first.events[1].Type).To(Equal(EventPointerCancel))
+		Expect(first.events[1].Type).To(Equal(EventPointerUp))
+		Expect(router.Route(Event{Type: EventPointerUp, Target: second.id})).To(BeTrue())
+	})
+
+	It("consumes the release after a pointer down with no target", func() {
+		var router Router
+		control := &routingStateElement{id: "control"}
+		Expect(router.Register(control)).To(Succeed())
+		Expect(router.Route(Event{Type: EventPointerDown})).To(BeFalse())
+		up := Event{Type: EventPointerUp, Target: control.id}
+		Expect(router.Route(up)).To(BeFalse())
+		Expect(control.events).To(BeEmpty())
+		Expect(router.Route(up)).To(BeTrue())
+		Expect(control.events).To(Equal([]Event{up}))
 	})
 
 	It("clears direct pointer state before suppressing a disabled element", func() {

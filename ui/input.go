@@ -80,6 +80,7 @@ type Router struct {
 	focused         ID
 	hovered         Element
 	press           *pointerPress
+	pointerDown     bool // A down is pending even if no element accepted it.
 	pointerCanceled bool
 	disabled        map[ID]bool
 }
@@ -89,6 +90,15 @@ type Router struct {
 type pointerPress struct {
 	owner Element
 	via   *pointerPress
+}
+
+func (p *pointerPress) includes(id ID) bool {
+	for ; p != nil; p = p.via {
+		if p.owner.ID() == id {
+			return true
+		}
+	}
+	return false
 }
 
 // Register adds an element to the router.
@@ -196,8 +206,11 @@ func (r *Router) CancelPointer() {
 }
 
 // Route delivers an event to its target or the focused element. Preedit goes
-// only to the focused element. Pointer cancellation is router-wide.
+// only to the focused element. Pointer cancellation is router-wide. A release
+// following a press can reach only the press owner through its original route.
 func (r *Router) Route(event Event) (bool, error) {
+	context := &EventContext{router: r}
+	var rejectedRelease bool
 	switch event.Type {
 	case EventPointerCancel:
 		r.CancelPointer()
@@ -205,10 +218,14 @@ func (r *Router) Route(event Event) (bool, error) {
 	case EventPointerDown:
 		r.cancelPress(r.press)
 		r.pointerCanceled = false
+		r.pointerDown = true
 	case EventPointerMove:
 		r.cancelDisabledPress()
 	case EventPointerUp:
 		r.cancelDisabledPress()
+		rejectedRelease = r.pointerDown && r.press == nil
+		r.pointerDown = false
+		context.press = r.press
 		if press := r.press; press != nil {
 			r.setActive(press.owner, false)
 			// A hit-tested release can miss the press owner. Cancel only
@@ -230,13 +247,19 @@ func (r *Router) Route(event Event) (bool, error) {
 		}
 		return false, fmt.Errorf("ui: unknown event target %q", target)
 	}
+	if rejectedRelease {
+		return false, nil
+	}
 	event.Target = target
-	return r.handleEvent(element, event), nil
+	handled := r.handleEvent(context, element, event)
+	if event.Type == EventPointerDown && !handled {
+		r.cancelPress(context.press)
+	}
+	return handled, nil
 }
 
-func (r *Router) handleEvent(element Element, event Event) bool {
+func (r *Router) handleEvent(context *EventContext, element Element, event Event) bool {
 	id := element.ID()
-	context := &EventContext{router: r}
 	if context.IsDisabled(element) {
 		if event.Type == EventPointerMove {
 			r.setHovered(nil)
@@ -251,19 +274,22 @@ func (r *Router) handleEvent(element Element, event Event) bool {
 	case EventPointerMove:
 		r.setHovered(element)
 	case EventPointerDown:
-		if r.pointerCanceled {
+		if r.pointerCanceled || r.press != context.press {
 			return false
 		}
 		if r.press != nil {
 			r.setActive(r.press.owner, false)
 		}
 		r.press = &pointerPress{owner: element, via: r.press}
+		context.press = r.press
 		r.setActive(element, true)
 	case EventPointerUp:
-		if r.pointerCanceled {
+		// An ancestor may forward the release, but a different hit must not
+		// receive it. Retain the original path throughout nested dispatch.
+		if r.pointerCanceled || (context.press != nil && !context.press.includes(id)) {
 			return false
 		}
-		if r.press != nil && r.press.owner.ID() == id {
+		if r.press == context.press && context.CanActivatePointerRelease(id) {
 			r.press = nil
 		}
 	}
