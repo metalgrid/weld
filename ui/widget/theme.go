@@ -24,7 +24,6 @@ type Theme struct {
 	Name       string
 	Palette    Palette
 	Stylesheet *ui.StyleSheet
-	source     string
 }
 
 // NewTheme creates a theme from a stylesheet source.
@@ -41,7 +40,7 @@ func NewThemeWithPalette(name string, palette Palette, source string) (*Theme, e
 	if err != nil {
 		return nil, fmt.Errorf("widget: parse theme %q: %w", name, err)
 	}
-	theme := &Theme{Name: name, Palette: palette, Stylesheet: sheet, source: source}
+	theme := &Theme{Name: name, Palette: palette, Stylesheet: sheet}
 	if err := theme.Validate(); err != nil {
 		return nil, err
 	}
