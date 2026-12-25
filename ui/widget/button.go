@@ -10,6 +10,8 @@ import (
 // A nil callback still consumes activation events.
 type Button struct {
 	styleMetadata
+	accessibleName *string
+
 	id       ui.ID
 	text     string
 	style    Style
