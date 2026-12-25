@@ -116,6 +116,10 @@ func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, re
 
 // Paint records the radio indicator and label commands.
 func (r *Radio) Paint(context *ui.PaintContext) {
+	r.paint(context, r.style.TextColor)
+}
+
+func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
 	contentContext := context.Child(r.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: r.width, Height: r.height})
 	indicator := r.indicatorSize()
@@ -144,7 +148,7 @@ func (r *Radio) Paint(context *ui.PaintContext) {
 	labelContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
 		Rect:     ui.Rect{Width: r.textSize.Width, Height: r.textSize.Height},
-		Color:    r.style.TextColor,
+		Color:    labelColor,
 		Text:     r.label,
 		FontPath: r.style.FontPath,
 		FontSize: r.style.FontSize,

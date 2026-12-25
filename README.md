@@ -121,10 +121,10 @@ both palettes.
 
 The 4,096-widget limit is a ceiling, not a guarantee. CSS that distinguishes
 many IDs, states, or named parts can exhaust the 1,023 compiled entries
-available after reserving one for `:root`. Collection parts are shared by all
-items in the widget, so the number of rows, cells, or tabs does not affect the
-budget. A collection part counts toward the name and registry budgets only if
-an applicable rule with declarations targets it in either palette. Switch
+available after reserving one for `:root`. Optional parts are shared by all
+items in the widget, so the number of rows, cells, tabs, or options does not
+affect the budget. An optional part counts toward the name and registry budgets
+only if an applicable rule with declarations targets it in either palette. Switch
 parts still count toward the name and dense-registry limits even when unused.
 The sparse planner also bounds selector count (16,384 across the three
 files) and matching work. Registration allows at most 64 classes per widget,
@@ -154,8 +154,8 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 
 Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
 selectors. Checkbox, Radio, and Switch also support `:checked` in combination
-with these states. There are no selectors for individual rows, cells, or tabs,
-child or descendant selectors, or automatic reflow. Custom properties can be defined at `:root` and
+with these states. There are no selectors for individual rows, cells, tabs, or
+options, child or descendant selectors, or automatic reflow. Custom properties can be defined at `:root` and
 used with `var()`. Fields the compiler accepts but the widget does not consume
 have no effect. For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. CSS does not set font
@@ -164,6 +164,8 @@ fail, for example if text measurement makes a Switch track too tall.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
+Dropdown and RadioGroup expose `::part(option)` for menu rows and radio options,
+respectively. Searchable Dropdowns also expose `::part(search)`.
 For example, `list#results:focus::part(row) { color: #123; }` changes the
 text of every visible row when the List has focus. Put interaction states on
 the host, before `::part(...)`. Parts share the host's hover, focus, active,
@@ -174,11 +176,27 @@ omitted property leaves existing paint unchanged, including selection fills.
 A declared fill applies to selected and unselected items alike and replaces
 any gradient or image on the item fill. `background-color: transparent`
 reveals the host background rather than restoring the usual selection fill.
-It does not remove a shadow already painted for selection. Tree disclosure
-marks and Tabs panel styles are unchanged. Table fills cover existing cells,
-including empty ones, but not missing cells in ragged rows. Part colors are
-captured during ordinary layout and do not change geometry, hit testing, or
-text clipping.
+It does not remove an existing shadow. Tree disclosure marks, radio marks,
+and Tabs panel styles are unchanged. Table fills cover existing cells,
+including empty ones, but not missing cells in ragged rows. Dropdown option
+colors do not affect the header. Search colors affect the editor text and
+inner fill, not its outer well, caret, IME underline, or IME selection.
+Focusing the nested search field keeps editing active without matching
+`dropdown:focus` unless the dropdown host itself has focus. Part colors are
+committed by successful ordinary layout and cleared by successful
+`LayoutResolved`. They do not change geometry, hit testing, or text clipping.
+
+Slider exposes `::part(track)`, `::part(range)`, and `::part(thumb)`.
+ProgressBar exposes `::part(track)` and `::part(range)`. Use `range` for the
+filled portion; `fill` is reserved for presentation effects. For example,
+`slider:focus::part(thumb) { background-color: #abc; }` changes the thumb fill
+when the slider has focus. These parts consume only `background-color`.
+Omitting it keeps the existing fill, including any gradient or image.
+Declaring it replaces that part's fill; `transparent` skips the fill without
+removing its shadow. ProgressBar's track uses the existing full background
+rectangle, and its range stays inside the padding. These colors follow the
+same layout and state rules as the other parts and don't change slider input
+or the widths painted at the minimum and maximum values.
 
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
 ordinary layout. A Dropdown's owned search field uses the dropdown's resolved

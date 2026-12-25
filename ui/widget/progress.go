@@ -12,11 +12,13 @@ import (
 // element is constructed; use a new element to display a different value.
 type ProgressBar struct {
 	styleMetadata
-	id     ui.ID
-	value  float32
-	style  Style
-	width  float32
-	height float32
+	id          ui.ID
+	value       float32
+	style       Style
+	trackColors partColors
+	rangeColors partColors
+	width       float32
+	height      float32
 }
 
 // NewProgressBar creates a progress bar with a value normalized to [0, 1].
@@ -72,13 +74,17 @@ func (p *ProgressBar) layout(context *ui.LayoutContext, constraints ui.Constrain
 	if err := p.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
+	var trackColors, rangeColors partColors
 	if resolved == nil {
-		if err := p.resolveStyle(context, p, &p.style); err != nil {
+		binding, err := p.resolveStyleWithParts(context, p, &p.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := p.validateStyle(); err != nil {
 			return ui.Size{}, err
 		}
+		trackColors = newPartColors(binding, "track")
+		rangeColors = newPartColors(binding, "range")
 	} else {
 		style, err := resolved.resolvedCopy()
 		if err != nil {
@@ -96,6 +102,7 @@ func (p *ProgressBar) layout(context *ui.LayoutContext, constraints ui.Constrain
 	insets := p.style.layoutInsets()
 	p.width = max(0, size.Width-insets.Horizontal())
 	p.height = max(0, size.Height-insets.Vertical())
+	p.trackColors, p.rangeColors = trackColors, rangeColors
 	return size, nil
 }
 
@@ -162,7 +169,7 @@ func (p *ProgressBar) Paint(context *ui.PaintContext) {
 	}
 	contentContext := context.Child(p.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: p.width, Height: p.height})
-	p.style.paintBackground(contentContext, ui.Rect{Width: p.width, Height: p.height})
+	p.trackColors.paintFill(contentContext, ui.Rect{Width: p.width, Height: p.height}, p.style, p.style.BackgroundColor)
 
 	padding := p.style.Padding
 	trackWidth := max(0, p.width-2*padding)
@@ -171,7 +178,7 @@ func (p *ProgressBar) Paint(context *ui.PaintContext) {
 	if fillWidth > 0 && trackHeight > 0 {
 		fillContext := contentContext.Child(ui.Point{X: padding, Y: padding})
 		fillContext.SetClip(ui.Rect{Width: trackWidth, Height: trackHeight})
-		p.style.paintRect(fillContext, ui.Rect{Width: fillWidth, Height: trackHeight}, p.style.SelectionColor)
+		p.rangeColors.paintFill(fillContext, ui.Rect{Width: fillWidth, Height: trackHeight}, p.style, p.style.SelectionColor)
 		contentContext.Append(fillContext.Commands())
 	}
 	context.Append(contentContext.Commands())

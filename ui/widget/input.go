@@ -380,10 +380,10 @@ func (b *textBox) Paint(context *ui.PaintContext) {
 	if b.focused() {
 		owner = b.id
 	}
-	b.paint(context, b.preedit, owner)
+	b.paint(context, b.preedit, owner, partColors{})
 }
 
-func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
+func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, colors partColors) {
 	contentContext := context.Child(b.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: b.width, Height: b.height})
 	var wellColor ui.Color
@@ -391,12 +391,12 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
 		wellColor = b.style.SelectionColor
 	}
 	b.style.paintRect(contentContext, ui.Rect{Width: b.width, Height: b.height}, wellColor)
-	b.style.paintRect(contentContext, ui.Rect{
+	colors.paintFill(contentContext, ui.Rect{
 		X:      1,
 		Y:      1,
 		Width:  max(0, b.width-2),
 		Height: max(0, b.height-2),
-	}, b.style.BackgroundColor)
+	}, b.style, b.style.BackgroundColor)
 	display, size, caret := b.display, b.textSize, b.caret
 	// Do not paint a cached composition after it has changed or been cancelled.
 	composing := owner != "" && !b.mask && edit.text != "" && b.composition.edit == edit
@@ -419,7 +419,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
 		Rect:     ui.Rect{Width: size.Width, Height: size.Height},
-		Color:    b.style.TextColor,
+		Color:    colors.textColor(b.style.TextColor),
 		Text:     display,
 		FontPath: b.style.FontPath,
 		FontSize: b.style.FontSize,

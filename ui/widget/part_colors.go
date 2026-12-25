@@ -39,17 +39,21 @@ func (p partColors) textColor(fallback ui.Color) ui.Color {
 }
 
 func (p partColors) paintSelectableFill(context *ui.PaintContext, rect ui.Rect, style Style, selected bool) {
-	if !p.hasFill {
-		if selected {
-			style.paintRect(context, rect, style.SelectionColor)
-		}
+	if !p.hasFill && !selected {
 		return
 	}
-	// Keep the existing selected shadow, but do not paint a transparent fill
-	// or fall back to the host image, gradient, or selection color.
 	if !selected {
 		style.Shadow = nil
 	}
+	p.paintFill(context, rect, style, style.SelectionColor)
+}
+
+func (p partColors) paintFill(context *ui.PaintContext, rect ui.Rect, style Style, fallback ui.Color) {
+	if !p.hasFill {
+		style.paintRect(context, rect, fallback)
+		return
+	}
+	// Preserve any existing shadow independently of the overridden fill.
 	if p.fill.A == 0 {
 		style.paintRectShadow(context, rect)
 		return

@@ -38,17 +38,20 @@ func (s *SliderState) SetValue(value float32) {
 // dragging or keyboard input. Its range and step are fixed at construction.
 type Slider struct {
 	styleMetadata
-	id       ui.ID
-	state    *SliderState
-	style    Style
-	onChange func(float32)
-	min      float32
-	max      float32
-	step     float32
-	width    float32
-	height   float32
-	track    ui.Rect
-	dragging bool
+	id          ui.ID
+	state       *SliderState
+	style       Style
+	trackColors partColors
+	rangeColors partColors
+	thumbColors partColors
+	onChange    func(float32)
+	min         float32
+	max         float32
+	step        float32
+	width       float32
+	height      float32
+	track       ui.Rect
+	dragging    bool
 }
 
 // NewSlider creates a slider with persistent external state. The callback
@@ -150,13 +153,18 @@ func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	if err := s.validateRange(); err != nil {
 		return ui.Size{}, err
 	}
+	var trackColors, rangeColors, thumbColors partColors
 	if resolved == nil {
-		if err := s.resolveStyle(context, s, &s.style); err != nil {
+		binding, err := s.resolveStyleWithParts(context, s, &s.style)
+		if err != nil {
 			return ui.Size{}, err
 		}
 		if err := s.style.validate(); err != nil {
 			return ui.Size{}, err
 		}
+		trackColors = newPartColors(binding, "track")
+		rangeColors = newPartColors(binding, "range")
+		thumbColors = newPartColors(binding, "thumb")
 	} else {
 		style, err := resolved.resolvedCopy()
 		if err != nil {
@@ -182,6 +190,7 @@ func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		Width:  trackWidth,
 		Height: trackHeight,
 	}
+	s.trackColors, s.rangeColors, s.thumbColors = trackColors, rangeColors, thumbColors
 	return size, nil
 }
 
@@ -191,7 +200,7 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(s.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: s.width, Height: s.height})
 	trackContext := contentContext.Child(ui.Point{X: s.track.X, Y: s.track.Y})
-	s.style.paintRect(trackContext, ui.Rect{Width: s.track.Width, Height: s.track.Height}, s.style.BackgroundColor)
+	s.trackColors.paintFill(trackContext, ui.Rect{Width: s.track.Width, Height: s.track.Height}, s.style, s.style.BackgroundColor)
 	contentContext.Append(trackContext.Commands())
 
 	fraction := float64(0)
@@ -201,7 +210,7 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 	fillWidth := float32(float64(s.track.Width) * fraction)
 	if fillWidth > 0 {
 		fillContext := contentContext.Child(ui.Point{X: s.track.X, Y: s.track.Y})
-		s.style.paintRect(fillContext, ui.Rect{Width: fillWidth, Height: s.track.Height}, s.style.SelectionColor)
+		s.rangeColors.paintFill(fillContext, ui.Rect{Width: fillWidth, Height: s.track.Height}, s.style, s.style.SelectionColor)
 		contentContext.Append(fillContext.Commands())
 	}
 	thumb := max(0, s.style.IndicatorSize)
@@ -209,7 +218,7 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 		X: s.track.X + fillWidth - thumb/2,
 		Y: s.track.Y + s.track.Height/2 - thumb/2,
 	})
-	s.style.paintRect(thumbContext, ui.Rect{Width: thumb, Height: thumb}, s.style.SelectionColor)
+	s.thumbColors.paintFill(thumbContext, ui.Rect{Width: thumb, Height: thumb}, s.style, s.style.SelectionColor)
 	contentContext.Append(thumbContext.Commands())
 	context.Append(contentContext.Commands())
 }
