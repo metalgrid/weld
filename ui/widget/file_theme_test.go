@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -161,6 +162,23 @@ var _ = ginkgo.Describe("File themes", func() {
 		Expect(hostPaintCommands(control)).To(ContainElement(HaveField("Type", ui.PaintNineTile)))
 		Expect(label.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
 		Expect(hostPaintCommands(label)).To(ContainElement(HaveField("FontSize", DefaultStyle().FontSize)))
+	})
+
+	ginkgo.It("detaches frozen default paths from caller backing strings", func() {
+		const fontPath, backgroundPath = "font.ttf", "background.png"
+		style := DefaultStyle()
+		style.FontPath = strings.Repeat(fontPath, 1<<16)[:len(fontPath)]
+		style.Background = &ui.NineTile{Path: strings.Repeat(backgroundPath, 1<<16)[:len(backgroundPath)]}
+		button := NewButton("save", "Save", style, nil)
+		paths := newFileThemePaths("", "", "")
+		_, err := paths.load(button)
+		Expect(err).NotTo(HaveOccurred())
+
+		frozen := button.hostBinding.defaults
+		Expect(frozen.FontPath).To(Equal(fontPath))
+		Expect(frozen.Background.Path).To(Equal(backgroundPath))
+		Expect(unsafe.StringData(frozen.FontPath)).NotTo(BeIdenticalTo(unsafe.StringData(style.FontPath)))
+		Expect(unsafe.StringData(frozen.Background.Path)).NotTo(BeIdenticalTo(unsafe.StringData(style.Background.Path)))
 	})
 
 	ginkgo.DescribeTable("refuses theme operations before loading", func(theme *FileTheme) {

@@ -100,10 +100,16 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		return nil, fmt.Errorf("widget: file theme registration: %w", err)
 	}
 	for i, subject := range subjects {
+		defaults := attachments[i].metadata.defaultStyle.clone()
+		// A short path may retain a much larger caller string.
+		defaults.FontPath = strings.Clone(defaults.FontPath)
+		if defaults.Background != nil {
+			defaults.Background.Path = strings.Clone(defaults.Background.Path)
+		}
 		// The validator needs only the key, type, and an owned style, not the identity or states.
 		hosts[i] = compiledHostSpec{
 			subject:  presentation.SubjectSpec{Key: subject.Key, Type: subject.Type},
-			defaults: attachments[i].metadata.defaultStyle.clone(),
+			defaults: defaults,
 		}
 	}
 	if err := bindings.ReloadFiles(base, light, dark); err != nil {
