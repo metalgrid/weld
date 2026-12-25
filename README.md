@@ -151,11 +151,15 @@ the selected option still uses the group's `selection-color` for its mark.
 Tabs lays out its selected panel normally: it can use its own legacy
 style declarations or have a file theme attached explicitly.
 `LayoutResolved`, where available, bypasses the file theme for that call.
-Other containers and custom elements are not attachable. For a runnable
-example using only public packages:
+Use `theme.HostStyle(element)` on the UI thread to read an attached widget's
+current compiled host style without layout. It returns an owned snapshot, so
+you can read a CSS color or override its font before calling `LayoutResolved`.
+It uses live selector state and excludes named parts such as the Switch thumb.
+Other containers and custom elements are not attachable. For runnable
+examples using only public packages:
 
 ```sh
-go test ./ui/widget -run '^ExampleLoadFileTheme$' -v
+go test ./ui/widget -run '^Example(LoadFileTheme|FileTheme_HostStyle)$' -v
 ```
 
 ## Prism themes

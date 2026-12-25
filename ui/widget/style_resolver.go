@@ -108,15 +108,25 @@ func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Eleme
 	return m.resolveStyleWithChecked(context, element, target, false)
 }
 
+// resolveHostStyle projects the current compiled host fields for an attachment.
+func (m *styleMetadata) resolveHostStyle(element ui.Element, checked bool) (Style, error) {
+	b := m.hostBinding
+	binding, err := b.lookup(b.frame(), m.interactionState()|checkedState(checked))
+	if err != nil {
+		return Style{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
+	}
+	style, err := b.defaultStyle(m.defaultStyle).withHostSlots(binding.Slots(presentation.Host))
+	if err != nil {
+		return Style{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
+	}
+	return style, nil
+}
+
 func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, element ui.Element, target *Style, checked bool) error {
-	if b := m.hostBinding; b != nil {
-		binding, err := b.lookup(b.frame(), m.interactionState()|checkedState(checked))
+	if m.hostBinding != nil {
+		style, err := m.resolveHostStyle(element, checked)
 		if err != nil {
-			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
-		}
-		style, err := b.defaultStyle(m.defaultStyle).withHostSlots(binding.Slots(presentation.Host))
-		if err != nil {
-			return fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
+			return err
 		}
 		*target = style
 		return nil

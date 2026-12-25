@@ -77,12 +77,20 @@ func (c *Checkbox) LayoutResolved(context *ui.LayoutContext, constraints ui.Cons
 	return c.layout(context, constraints, &style)
 }
 
-func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (c *Checkbox) checkedForStyle() (bool, error) {
 	if c.state == nil {
-		return ui.Size{}, errors.New("widget: checkbox state is required")
+		return false, errors.New("widget: checkbox state is required")
+	}
+	return c.state.Checked(), nil
+}
+
+func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+	checked, err := c.checkedForStyle()
+	if err != nil {
+		return ui.Size{}, err
 	}
 	if resolved == nil {
-		if err := c.resolveStyleWithChecked(context, c, &c.style, c.state.Checked()); err != nil {
+		if err := c.resolveStyleWithChecked(context, c, &c.style, checked); err != nil {
 			return ui.Size{}, err
 		}
 		if err := c.style.validate(); err != nil {

@@ -61,7 +61,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	specs := make([]compiledHostSpec, len(elements))
 	ids := make(map[ui.ID]int, len(elements))
 	for i, element := range elements {
-		meta, states, parts, err := fileThemeRegistration(element)
+		meta, err := fileThemeMetadata(element)
 		if err != nil {
 			return nil, fmt.Errorf("widget: file theme element %d: %w", i+1, err)
 		}
@@ -78,6 +78,14 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		defaults.FontPath = strings.Clone(defaults.FontPath)
 		if defaults.Background != nil {
 			defaults.Background.Path = strings.Clone(defaults.Background.Path)
+		}
+		states := fileThemeStates[:fileThemeInteractionCount-1]
+		if _, ok := element.(fileThemeChoice); ok {
+			states = fileThemeStates[:]
+		}
+		var parts []string
+		if _, ok := element.(*Switch); ok {
+			parts = []string{"track", "thumb"}
 		}
 		specs[i] = compiledHostSpec{
 			subject: presentation.SubjectSpec{
@@ -109,34 +117,67 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	return &FileTheme{bindings: bindings, base: strings.Clone(base), light: strings.Clone(light), dark: strings.Clone(dark)}, nil
 }
 
-func fileThemeRegistration(element ui.Element) (*styleMetadata, []presentation.State, []string, error) {
+type fileThemeChoice interface {
+	checkedForStyle() (bool, error)
+}
+
+func fileThemeMetadata(element ui.Element) (*styleMetadata, error) {
 	value := reflect.ValueOf(element)
 	switch value.Kind() {
 	case reflect.Invalid:
-		return nil, nil, nil, errors.New("nil element")
+		return nil, errors.New("nil element")
 	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
 		if value.IsNil() {
-			return nil, nil, nil, fmt.Errorf("nil element (%T)", element)
+			return nil, fmt.Errorf("nil element (%T)", element)
 		}
 	}
-	states := fileThemeStates[:fileThemeInteractionCount-1]
-	var parts []string
 	switch element.(type) {
-	case *Switch:
-		parts = []string{"track", "thumb"}
-		states = fileThemeStates[:]
-	case *Checkbox, *Radio:
-		states = fileThemeStates[:]
-	case *Button, *Label, *InputBox, *PasswordBox, *Slider, *ProgressBar, *List, *Tree, *DataTable, *Tabs, *Dropdown,
-		*FontPicker, *FontSizePicker, *RadioGroup:
+	case *Button, *Label, *InputBox, *PasswordBox, *Checkbox, *Radio, *Switch, *Slider, *ProgressBar, *List, *Tree,
+		*DataTable, *Tabs, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
 	default:
-		return nil, nil, nil, fmt.Errorf("unsupported element type %T", element)
+		return nil, fmt.Errorf("unsupported element type %T", element)
 	}
 	// The supported concrete types all embed styleMetadata.
-	return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata(), states, parts, nil
+	return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata(), nil
 }
 
 func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
+
+// HostStyle returns an owned snapshot of the element's compiled host style for
+// the active palette and current selector state. It uses the ID, classes, and
+// defaults frozen by LoadFileTheme and ignores inline and legacy stylesheets.
+// The snapshot excludes named parts (including the Switch track and thumb).
+//
+// Call HostStyle on the UI thread. It does not lay out the widget, measure
+// text, or visit children. You may edit the result and pass it to LayoutResolved
+// without changing the theme or later HostStyle results.
+//
+// HostStyle returns an error if the theme is not loaded, the element is nil or
+// unsupported, the element is not currently attached to this theme, or a
+// Checkbox, Radio, or Switch is missing the state needed for its checked selector.
+func (t *FileTheme) HostStyle(element ui.Element) (Style, error) {
+	if t == nil || t.bindings == nil {
+		return Style{}, errors.New("widget: file theme is not loaded")
+	}
+	meta, err := fileThemeMetadata(element)
+	if err != nil {
+		return Style{}, fmt.Errorf("widget: file theme host style: %w", err)
+	}
+	if meta.hostBinding == nil {
+		return Style{}, fmt.Errorf("widget: file theme host %.32q is not attached", element.ID())
+	}
+	if meta.hostBinding.bindings != t.bindings {
+		return Style{}, fmt.Errorf("widget: file theme host %.32q is attached to a different theme", element.ID())
+	}
+	var checked bool
+	if choice, ok := element.(fileThemeChoice); ok {
+		checked, err = choice.checkedForStyle()
+		if err != nil {
+			return Style{}, err
+		}
+	}
+	return meta.resolveHostStyle(element, checked)
+}
 
 // Reload rereads all three paths and validates both palettes. It preserves the
 // active variant and leaves the previous palettes in place on failure.

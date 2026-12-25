@@ -81,16 +81,23 @@ func (s *Switch) LayoutResolved(context *ui.LayoutContext, constraints ui.Constr
 	return s.layout(context, constraints, &style)
 }
 
-func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (s *Switch) checkedForStyle() (bool, error) {
 	if s.state == nil {
-		return ui.Size{}, errors.New("widget: switch state is required")
+		return false, errors.New("widget: switch state is required")
+	}
+	return s.state.Checked(), nil
+}
+
+func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+	checked, err := s.checkedForStyle()
+	if err != nil {
+		return ui.Size{}, err
 	}
 	var style Style
 	var interaction presentation.State
 	var paintBinding *hostCSSBinding
 	switch {
 	case resolved != nil:
-		var err error
 		style, err = resolved.resolvedCopy()
 		if err != nil {
 			return ui.Size{}, err
@@ -98,7 +105,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	case s.hostBinding != nil:
 		host := s.hostBinding
 		interaction = s.interactionState()
-		state := interaction | checkedState(s.state.Checked())
+		state := interaction | checkedState(checked)
 		frame := host.frame()
 		binding, err := host.lookup(frame, state)
 		if err != nil {
