@@ -140,18 +140,8 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	if !finiteDimension(contentSize.Width) || !finiteDimension(contentSize.Height) || !finiteDimension(textSize.Height) {
 		return ui.Size{}, fmt.Errorf("widget: switch %q geometry must be finite", s.id)
 	}
-	// An image replaces the rounded fill, but not a shadow that inherits its radius.
-	// Both parts use half the full track height as their radius, even when clipped.
-	radius := trackHeight / 2
-	if !style.hasBackgroundImage() {
-		if err := (ui.RoundedRect{Radius: radius}).Validate(); err != nil {
-			return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
-		}
-	}
-	if style.Shadow != nil && style.Shadow.Radius == 0 {
-		if err := style.shadowForPaint(radius).Validate(); err != nil {
-			return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
-		}
+	if err := style.validateSwitchTrackHeight(trackHeight); err != nil {
+		return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
 	}
 	size := style.outerSize(contentSize.Constrain(contentConstraints)).Constrain(constraints)
 	insets := style.layoutInsets()
@@ -165,6 +155,21 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	s.height = max(0, size.Height-insets.Vertical())
 	s.laidOut = true
 	return size, nil
+}
+
+// Both parts use half the full track height as their radius, even when clipped.
+func (s Style) validateSwitchTrackHeight(height float32) error {
+	radius := height / 2
+	// An image replaces the rounded fill, but not a shadow that inherits its radius.
+	if !s.hasBackgroundImage() {
+		if err := (ui.RoundedRect{Radius: radius}).Validate(); err != nil {
+			return err
+		}
+	}
+	if s.Shadow != nil && s.Shadow.Radius == 0 {
+		return s.shadowForPaint(radius).Validate()
+	}
+	return nil
 }
 
 func (s *Switch) paintPart(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
