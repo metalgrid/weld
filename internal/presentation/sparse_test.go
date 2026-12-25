@@ -235,7 +235,7 @@ var _ = Describe("Sparse presentation bindings", func() {
 			current, _ := bindings.Snapshot()
 			Expect(current).To(Equal(first))
 			err = bindings.Reload(nil, nil, invalid)
-			Expect(err).To(MatchError(ContainSubstring("css: sparse dark")))
+			Expect(err).To(MatchError(HavePrefix("css: reload dark: ")))
 			Expect(errors.Is(err, css.ErrSparseLimit)).To(BeFalse())
 			Expect(err.Error()).NotTo(ContainSubstring("dense fallback"))
 		}

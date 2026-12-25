@@ -152,7 +152,7 @@ func CompileSparse(hosts []SparseHost, base, light, dark []Source) (*SparsePlan,
 	for theme, variant := range [2][]Source{light, dark} {
 		styles, err := Compile(registry, base, variant)
 		if err != nil {
-			return nil, fmt.Errorf("css: sparse %s: %w", [...]string{"light", "dark"}[theme], err)
+			return nil, fmt.Errorf("css: reload %s: %w", [...]string{"light", "dark"}[theme], err)
 		}
 		plan.styles[theme] = styles
 	}
@@ -179,21 +179,31 @@ type sparseSeed struct {
 func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 	// Apply the dense source count and text caps before parsing. These are
 	// shared limits, so errors from those checks do not allow a dense retry.
+	// Dense reload compiles base with light first. Use the source's role,
+	// not its filename, to give diagnostics the same palette context.
+	groups := [...]struct {
+		sources []Source
+		palette string
+	}{{base, "light"}, {light, "light"}, {dark, "dark"}}
 	baseBytes := 0
-	for i, sources := range [3][]Source{base, light, dark} {
+	for i, group := range groups {
 		count, total := 0, 0
 		if i != 0 {
 			count, total = len(base), baseBytes
 		}
-		if len(sources) > MaxSources-count {
-			return fmt.Errorf("css: sparse source count limit exceeded (%d per palette)", MaxSources)
+		if len(group.sources) > MaxSources-count {
+			return fmt.Errorf("css: reload %s: css: cascade source count limit exceeded (%d)", group.palette, MaxSources)
 		}
-		for _, source := range sources {
+		for _, source := range group.sources {
 			if len(source.Name) > maxSubjectNameBytes {
 				return sparseLimitError{errors.New("css: sparse source name size limit exceeded")}
 			}
 			if limit := min(MaxSourceBytes, maxCascadeSourceBytes-total); len(source.Text) > limit {
-				return source.diagnostic(Span{limit, len(source.Text)}, "sparse source byte limit exceeded")
+				message := "cascade aggregate source byte limit exceeded"
+				if limit == MaxSourceBytes {
+					message = "source byte limit exceeded"
+				}
+				return fmt.Errorf("css: reload %s: %w", group.palette, source.diagnostic(Span{limit, len(source.Text)}, message))
 			}
 			total += len(source.Text)
 		}
@@ -202,11 +212,11 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 		}
 	}
 	count := 0
-	for _, sources := range [3][]Source{base, light, dark} {
-		for _, source := range sources {
+	for _, group := range groups {
+		for _, source := range group.sources {
 			sheet, err := Parse(source.Name, source.Text)
 			if err != nil {
-				return err
+				return fmt.Errorf("css: reload %s: %w", group.palette, err)
 			}
 			for _, rule := range sheet.rules {
 				count += len(rule.selectors)
@@ -216,7 +226,7 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 				for _, tokens := range rule.selectors {
 					sel, err := compileSelector(tokens)
 					if err != nil {
-						return source.locate(err, nil)
+						return fmt.Errorf("css: reload %s: %w", group.palette, source.locate(err, nil))
 					}
 					// Empty rules have no cascade or validation scope to preserve.
 					if len(rule.declarations) != 0 {
