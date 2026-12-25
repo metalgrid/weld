@@ -61,7 +61,7 @@ func (g *RadioGroup) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if parent == nil {
 		parent = &ui.LayoutContext{}
 	}
-	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape, StyleSheet: parent.StyleSheet}
+	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape}
 }
 
 // Layout requires group state and lays out each radio within the remaining
