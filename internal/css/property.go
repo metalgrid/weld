@@ -15,7 +15,7 @@ type propertySlot string
 // A geometry change may also require repainting.
 func (s propertySlot) affectsGeometry() bool {
 	switch s {
-	case "color", "background-color", "selection-color", "border-color", "border-radius":
+	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color":
 		return false
 	default:
 		return true
@@ -53,6 +53,8 @@ const (
 	factorSyntax
 	alignItemsSyntax
 	justifyContentSyntax
+	gradientSyntax
+	shadowSyntax
 )
 
 // lookupProperty checks names without requiring a value or variable scope.
@@ -61,11 +63,15 @@ func lookupProperty(name string) (propertySlot, propertySyntax, [4]propertySlot)
 	var syntax propertySyntax
 	var sides [4]propertySlot
 	switch slot {
-	case "text-color", "color", "background-color", "selection-color", "border-color":
+	case "text-color", "color", "background-color", "selection-color", "border-color", "shadow-color":
 		if slot == "text-color" {
 			slot = "color"
 		}
 		syntax = colorSyntax
+	case "gradient":
+		syntax = gradientSyntax
+	case "shadow":
+		syntax = shadowSyntax
 	case "padding":
 		syntax = lengthSyntax
 		sides = [4]propertySlot{"padding-top", "padding-right", "padding-bottom", "padding-left"}
@@ -100,6 +106,10 @@ func compileProperty(name string, value TokenRange) ([]assignment, error) {
 	slot, syntax, sides := lookupProperty(name)
 	if slot == "" {
 		return nil, &Diagnostic{value.Span(), fmt.Sprintf("unknown property %q", name)}
+	}
+
+	if syntax == gradientSyntax || syntax == shadowSyntax {
+		return syntax.compileEffect(value)
 	}
 
 	limit := 1
@@ -165,21 +175,12 @@ func (syntax propertySyntax) parse(kind Kind, raw string) propertyValue {
 		if syntax == sizeSyntax && kind == Ident && propertyLowerASCII(raw) == "auto" {
 			return lengthValue{auto: true}
 		}
-		if kind == Dimension {
-			var ok bool
-			raw, ok = strings.CutSuffix(propertyLowerASCII(raw), "px")
-			if !ok {
-				return nil
-			}
-		} else if kind != Number {
-			return nil
-		}
-		if n, ok := parsePropertyNumber(raw); ok {
+		if n, ok := parsePropertyLength(kind, raw, false); ok {
 			return lengthValue{px: n}
 		}
 	case factorSyntax:
 		if kind == Number {
-			if n, ok := parsePropertyNumber(raw); ok {
+			if n, ok := parsePropertyNumber(raw, false); ok {
 				return factorValue(n)
 			}
 		}
@@ -238,18 +239,33 @@ func parseHexPropertyColor(raw string) (rgbaValue, bool) {
 	}
 }
 
+func parsePropertyLength(kind Kind, raw string, signed bool) (float32, bool) {
+	switch kind {
+	case Number:
+	case Dimension:
+		var ok bool
+		raw, ok = strings.CutSuffix(propertyLowerASCII(raw), "px")
+		if !ok {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return parsePropertyNumber(raw, signed)
+}
+
 // Checking CSS decimal syntax first prevents Go-only spellings (such as hex
 // floats and digit separators) from slipping through a Dimension with a px suffix.
 var propertyDecimal = regexp.MustCompile(`^([+-]?(?:[0-9]*\.)?[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
 
-func parsePropertyNumber(raw string) (float32, bool) {
+func parsePropertyNumber(raw string, signed bool) (float32, bool) {
 	parts := propertyDecimal.FindStringSubmatch(raw)
 	if parts == nil {
 		return 0, false
 	}
 	// Reject negatives even if they would underflow to signed zero. An actual
 	// signed zero, on the other hand, is equivalent to zero pixels or factor.
-	if raw[0] == '-' && strings.ContainsAny(parts[1], "123456789") {
+	if !signed && raw[0] == '-' && strings.ContainsAny(parts[1], "123456789") {
 		return 0, false
 	}
 	// The eventual layout and paint values are float32. Reject overflow here,
