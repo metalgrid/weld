@@ -18,10 +18,6 @@ import (
 type hostCSSBinding struct {
 	bindings *presentation.Bindings
 	key      string
-
-	// A Switch can paint live only after this attachment has laid out a pair.
-	paintInteraction presentation.State
-	paintReady       bool
 }
 
 func newHostCSSBinding(bindings *presentation.Bindings, key, typeName string) (*hostCSSBinding, error) {

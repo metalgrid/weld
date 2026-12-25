@@ -50,8 +50,12 @@ type Switch struct {
 	height   float32
 	textSize ui.Size
 	track    ui.Size
-	resolved bool
 	laidOut  bool
+
+	// Paint uses the binding and interaction from the last successful layout,
+	// even if a different host is now attached.
+	paintBinding     *hostCSSBinding
+	paintInteraction presentation.State
 }
 
 // NewSwitch retains shared state so reconstructed switches observe the same
@@ -83,7 +87,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	}
 	var style Style
 	var interaction presentation.State
-	host := s.hostBinding
+	var paintBinding *hostCSSBinding
 	switch {
 	case resolved != nil:
 		var err error
@@ -91,7 +95,8 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		if err != nil {
 			return ui.Size{}, err
 		}
-	case host != nil:
+	case s.hostBinding != nil:
+		host := s.hostBinding
 		interaction = s.interactionState()
 		state := interaction | checkedState(s.state.Checked())
 		frame := host.frame()
@@ -112,6 +117,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		style.TextColor = s.defaultStyle.TextColor
 		style.BackgroundColor = s.defaultStyle.BackgroundColor
 		style.SelectionColor = s.defaultStyle.SelectionColor
+		paintBinding = host
 	default:
 		if err := s.resolveStyle(context, s, &style); err != nil {
 			return ui.Size{}, err
@@ -150,12 +156,9 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	size := style.outerSize(contentSize.Constrain(contentConstraints)).Constrain(constraints)
 	insets := style.layoutInsets()
 
-	if host != nil && resolved == nil {
-		host.paintInteraction = interaction
-		host.paintReady = true
-	}
+	s.paintBinding = paintBinding
+	s.paintInteraction = interaction
 	s.style = style
-	s.resolved = resolved != nil
 	s.textSize = textSize
 	s.track = track
 	s.width = max(0, size.Width-insets.Horizontal())
@@ -190,9 +193,9 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		trackColor = s.style.SelectionColor
 	}
 	thumbColor, textColor := s.style.TextColor, s.style.TextColor
-	if b := s.hostBinding; b != nil && b.paintReady && !s.resolved {
+	if b := s.paintBinding; b != nil {
 		// Layout checked both states, and the registry is fixed across publications.
-		binding, _ := b.frame().Lookup(b.key, b.paintInteraction|checkedState(checked))
+		binding, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
 		host := binding.Slots(presentation.Host)
 		trackStyle, _ := binding.PartSlots("track")
 		thumb, _ := binding.PartSlots("thumb")
