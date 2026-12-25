@@ -8,14 +8,25 @@ import (
 	"strings"
 )
 
+// MaxSparseHosts is the maximum number of host identities accepted by CompileSparse.
+const MaxSparseHosts = 4096
+
 const (
-	maxSparseHosts      = 4096
 	maxSparseParts      = 64 // Per host.
 	maxSparseTotalParts = 32 << 10
 	maxSparseNameBytes  = 4 << 20  // Across host identities and supported parts.
 	maxSparseSelectors  = 16 << 10 // Across base and both variants.
 	maxSparseMatchWork  = 32 << 20
 )
+
+// ErrSparseLimit identifies planner-specific resource limits via errors.Is.
+// It does not identify invalid input or limits shared with dense compilation.
+var ErrSparseLimit = errors.New("css: sparse planner limit exceeded")
+
+type sparseLimitError struct{ error }
+
+func (e sparseLimitError) Is(target error) bool { return target == ErrSparseLimit }
+func (e sparseLimitError) Unwrap() error        { return e.error }
 
 // State is the exact set of active interaction flags for a sparse host or part.
 type State uint8
@@ -113,12 +124,18 @@ func (p *SparsePlan) Styles(theme Theme) *Styles {
 // even selectors and declarations that do not match any host. Do not modify the
 // input slices during the call; the plan does not retain them.
 //
-// At most 4096 hosts are accepted. The projected family slots, including the
-// root, must fit in MaxSubjects before coincident targets are deduplicated.
+// At most MaxSparseHosts are accepted. The projected family slots, including
+// the root, must fit in MaxSubjects before coincident targets are deduplicated.
 // Dense source and compile limits still apply to each palette.
+//
+// If errors.Is(err, ErrSparseLimit), a caller may retry using its existing
+// full dense registry only if that registry fits the dense limits. The retry
+// must use the same captured source bytes in the same order and complete full
+// validation of both palettes before publishing. A sparse limit error can
+// occur before validation finishes; it does not establish that the CSS is valid.
 func CompileSparse(hosts []SparseHost, base, light, dark []Source) (*SparsePlan, error) {
-	if len(hosts) > maxSparseHosts {
-		return nil, fmt.Errorf("css: sparse host limit exceeded (%d)", maxSparseHosts)
+	if len(hosts) > MaxSparseHosts {
+		return nil, sparseLimitError{fmt.Errorf("css: sparse host limit exceeded (%d)", MaxSparseHosts)}
 	}
 	planner := sparsePlanner{remaining: maxSparseMatchWork, slots: 1}
 	if err := planner.readSelectors(base, light, dark); err != nil {
@@ -160,8 +177,8 @@ type sparseSeed struct {
 }
 
 func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
-	// Apply the dense source caps separately to base+light and base+dark
-	// before parsing. Together they bound the planner's source input as well.
+	// Apply the dense source count and text caps before parsing. These are
+	// shared limits, so errors from those checks do not allow a dense retry.
 	baseBytes := 0
 	for i, sources := range [3][]Source{base, light, dark} {
 		count, total := 0, 0
@@ -173,7 +190,7 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 		}
 		for _, source := range sources {
 			if len(source.Name) > maxSubjectNameBytes {
-				return errors.New("css: sparse source name size limit exceeded")
+				return sparseLimitError{errors.New("css: sparse source name size limit exceeded")}
 			}
 			if limit := min(MaxSourceBytes, maxCascadeSourceBytes-total); len(source.Text) > limit {
 				return source.diagnostic(Span{limit, len(source.Text)}, "sparse source byte limit exceeded")
@@ -194,7 +211,7 @@ func (p *sparsePlanner) readSelectors(base, light, dark []Source) error {
 			for _, rule := range sheet.rules {
 				count += len(rule.selectors)
 				if count > maxSparseSelectors {
-					return source.diagnostic(rule.Span(), "sparse selector count limit exceeded")
+					return sparseLimitError{source.diagnostic(rule.Span(), "sparse selector count limit exceeded")}
 				}
 				for _, tokens := range rule.selectors {
 					sel, err := compileSelector(tokens)
@@ -232,7 +249,7 @@ func (p *sparsePlanner) bind(plan *SparsePlan, hosts []SparseHost) error {
 		// New families can scan the matches again to construct part offsets.
 		cost += int64(len(p.selectors)+len(membership)) + p.selectorParts
 		if cost > p.remaining {
-			return fmt.Errorf("css: sparse matching work limit exceeded at host %d", i)
+			return sparseLimitError{fmt.Errorf("css: sparse matching work limit exceeded at host %d", i)}
 		}
 		p.remaining -= cost
 		clear(membership)
@@ -270,7 +287,7 @@ func (p *sparsePlanner) bind(plan *SparsePlan, hosts []SparseHost) error {
 			// allocating or generating any state products.
 			p.slots += stride * (1 << bits.OnesCount8(uint8(mask)))
 			if p.slots > MaxSubjects {
-				return fmt.Errorf("css: sparse representative subject limit exceeded (%d)", MaxSubjects)
+				return sparseLimitError{fmt.Errorf("css: sparse representative subject limit exceeded (%d)", MaxSubjects)}
 			}
 			// An actual host preserves ID matching in the dense cascade. Each
 			// member has the same feasible selectors, and projection preserves
@@ -314,7 +331,7 @@ func (p *sparsePlanner) validate(host SparseHost) (map[string]int, int, error) {
 		return nil, 0, errors.New("host name size limit exceeded")
 	}
 	if len(host.Parts) > maxSparseParts || len(host.Parts) > maxSparseTotalParts-p.parts {
-		return nil, 0, errors.New("supported part count limit exceeded")
+		return nil, 0, sparseLimitError{errors.New("supported part count limit exceeded")}
 	}
 	p.parts += len(host.Parts)
 	p.names += identityBytes
@@ -328,7 +345,7 @@ func (p *sparsePlanner) validate(host SparseHost) (map[string]int, int, error) {
 		}
 		p.names += len(part)
 		if p.names > maxSparseNameBytes {
-			return nil, 0, errors.New("aggregate host name size limit exceeded")
+			return nil, 0, sparseLimitError{errors.New("aggregate host name size limit exceeded")}
 		}
 		if part == "" || strings.ContainsRune(part, 0) {
 			return nil, 0, errors.New("invalid part name")
@@ -339,7 +356,7 @@ func (p *sparsePlanner) validate(host SparseHost) (map[string]int, int, error) {
 		legal[strings.Clone(part)] = 0
 	}
 	if p.names > maxSparseNameBytes {
-		return nil, 0, errors.New("aggregate host name size limit exceeded")
+		return nil, 0, sparseLimitError{errors.New("aggregate host name size limit exceeded")}
 	}
 	return legal, classBytes, nil
 }

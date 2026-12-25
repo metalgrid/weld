@@ -1,6 +1,7 @@
 package css
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -143,6 +144,9 @@ func TestSparsePreservesValidation(t *testing.T) {
 			if plan != nil || err == nil || denseErr == nil || !strings.Contains(denseErr.Error(), tc.message) || !strings.HasSuffix(err.Error(), denseErr.Error()) {
 				t.Fatalf("sparse: %v, dense: %v; want matching %q diagnostic", err, denseErr, tc.message)
 			}
+			if errors.Is(err, ErrSparseLimit) {
+				t.Fatalf("validation error classified as sparse limit: %v", err)
+			}
 		})
 	}
 }
@@ -192,19 +196,56 @@ func TestSparseScale(t *testing.T) {
 	}
 }
 
+func TestSparseLimitCanBeDenseValid(t *testing.T) {
+	const rule = "a,b,c,d,e {}\n"
+	const path = "themes/shared.css"
+	base := []Source{{path, strings.Repeat(rule, MaxRules)}}
+	dense, err := NewRegistry([]Subject{{Root: true}, {Type: "a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Compile(dense, base, nil); err != nil {
+		t.Fatalf("the captured sources must compile with the dense registry: %v", err)
+	}
+	plan, err := CompileSparse([]SparseHost{{Subject: Subject{Type: "a"}}}, base, nil, nil)
+	if plan != nil || !errors.Is(err, ErrSparseLimit) {
+		t.Fatalf("got plan=%v, error=%v; want only a sparse limit error", plan != nil, err)
+	}
+	line := maxSparseSelectors/5 + 1
+	want := fmt.Sprintf("%s:%d:1: sparse selector count limit exceeded", path, line)
+	diagnostic, ok := errors.AsType[*ParseDiagnostic](err)
+	if !ok || diagnostic.Name != path || diagnostic.Line != line || diagnostic.Column != 1 || err.Error() != want {
+		t.Fatalf("got diagnostic %v, want %s", err, want)
+	}
+}
+
+func TestSparseDoesNotClassifyDenseWorkLimit(t *testing.T) {
+	var css strings.Builder
+	hosts := make([]SparseHost, 640)
+	for i := range hosts {
+		id := fmt.Sprintf("id%d", i)
+		hosts[i].Subject = Subject{Type: "knob", ID: id}
+		// Each ID forces a separate representative without costly projection.
+		fmt.Fprintf(&css, "#%s { width: 1px; }\n", id)
+	}
+	css.WriteString("knob {")
+	css.WriteString(strings.Repeat("width:1px;", 1024))
+	css.WriteByte('}')
+	plan, err := CompileSparse(hosts, []Source{{"work.css", css.String()}}, nil, nil)
+	if plan != nil || err == nil || !strings.Contains(err.Error(), "cascade work limit exceeded") || errors.Is(err, ErrSparseLimit) {
+		t.Fatalf("got plan=%v, error=%v; want a non-sparse cascade work error", plan != nil, err)
+	}
+}
+
 func TestSparseBounds(t *testing.T) {
 	var byID strings.Builder
-	var manySelectors strings.Builder
 	var exhaustive []SparseHost
 	for i := range 17 {
 		fmt.Fprintf(&byID, "#id%d { color: #f00; }\n", i)
 		exhaustive = append(exhaustive, SparseHost{Subject: Subject{ID: fmt.Sprintf("id%d", i)}, Allowed: allSparseStates})
 	}
-	for range MaxRules {
-		manySelectors.WriteString("a,b,c,d,e {}\n")
-	}
-	class := strings.Repeat("q", maxSparseNameBytes/maxSparseHosts)
-	expensive := make([]SparseHost, maxSparseHosts)
+	class := strings.Repeat("q", maxSparseNameBytes/MaxSparseHosts)
+	expensive := make([]SparseHost, MaxSparseHosts)
 	for i := range expensive {
 		expensive[i].Subject.Classes = []string{class}
 	}
@@ -223,25 +264,28 @@ func TestSparseBounds(t *testing.T) {
 		manyParts[i].Parts = parts
 	}
 	for _, tc := range []struct {
-		name       string
-		hosts      []SparseHost
-		base, dark []Source
-		message    string
+		name        string
+		hosts       []SparseHost
+		base, dark  []Source
+		message     string
+		sparseLimit bool
 	}{
-		{"hosts", make([]SparseHost, maxSparseHosts+1), nil, nil, "host limit"},
-		{"bits", []SparseHost{{Allowed: 0x80}}, nil, nil, "unknown allowed state"},
-		{"identity", []SparseHost{{Subject: Subject{Focus: true}}}, nil, nil, "without root, part or state"},
-		{"duplicate parts", []SparseHost{{Parts: []string{"x", "x"}}}, nil, nil, "duplicate supported part"},
-		{"empty part", []SparseHost{{Parts: []string{""}}}, nil, nil, "invalid part name"},
-		{"part count", manyParts, nil, nil, "part count limit"},
-		{"names at cap", expensive, nil, nil, ""},
-		{"names over cap", tooManyNames, nil, nil, "aggregate host name size limit"},
-		{"sources", nil, make([]Source, MaxSources), []Source{{}}, "source count limit"},
-		{"bytes", nil, []Source{{"large.css", fullSource.Text + " "}}, nil, "source byte limit"},
-		{"aggregate source bytes", nil, fullBase, []Source{{"dark.css", " "}}, "source byte limit"},
-		{"selectors", nil, []Source{{"many.css", manySelectors.String()}}, nil, "selector count limit"},
-		{"work", expensive, work, nil, "matching work limit"},
-		{"expansion", exhaustive, []Source{{"ids.css", byID.String()}}, allStates, "representative subject limit"},
+		{"hosts", make([]SparseHost, MaxSparseHosts+1), nil, nil, "host limit", true},
+		{"bits", []SparseHost{{Allowed: 0x80}}, nil, nil, "unknown allowed state", false},
+		{"identity", []SparseHost{{Subject: Subject{Focus: true}}}, nil, nil, "without root, part or state", false},
+		{"oversized identity", []SparseHost{{Subject: Subject{ID: strings.Repeat("x", maxSubjectNameBytes+1)}}}, nil, nil, "class or name size limit", false},
+		{"oversized part", []SparseHost{{Parts: []string{strings.Repeat("x", maxSubjectNameBytes+1)}}}, nil, nil, "part name size limit", false},
+		{"duplicate parts", []SparseHost{{Parts: []string{"x", "x"}}}, nil, nil, "duplicate supported part", false},
+		{"empty part", []SparseHost{{Parts: []string{""}}}, nil, nil, "invalid part name", false},
+		{"part count", manyParts, nil, nil, "part count limit", true},
+		{"names at cap", expensive, nil, nil, "", false},
+		{"names over cap", tooManyNames, nil, nil, "aggregate host name size limit", true},
+		{"source name", nil, []Source{{Name: strings.Repeat("x", maxSubjectNameBytes+1)}}, nil, "source name size limit", true},
+		{"sources", nil, make([]Source, MaxSources), []Source{{}}, "source count limit", false},
+		{"bytes", nil, []Source{{"large.css", fullSource.Text + " "}}, nil, "source byte limit", false},
+		{"aggregate source bytes", nil, fullBase, []Source{{"dark.css", " "}}, "source byte limit", false},
+		{"work", expensive, work, nil, "matching work limit", true},
+		{"expansion", exhaustive, []Source{{"ids.css", byID.String()}}, allStates, "representative subject limit", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := CompileSparse(tc.hosts, tc.base, nil, tc.dark)
@@ -253,6 +297,9 @@ func TestSparseBounds(t *testing.T) {
 			}
 			if plan != nil || err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("got %v, want %q", err, tc.message)
+			}
+			if errors.Is(err, ErrSparseLimit) != tc.sparseLimit {
+				t.Fatalf("errors.Is(%v, ErrSparseLimit) should be %t", err, tc.sparseLimit)
 			}
 		})
 	}
