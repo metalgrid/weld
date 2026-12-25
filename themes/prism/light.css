@@ -1,27 +1,27 @@
 /* Prism light: ice-blue glass over ink-violet linework. */
 
-.window { color: #292d4b; background-color: #cfe5fa; border-color: #a9c5e5; }
+.window { color: #292d4b; background-color: #d7eafa; border-color: #a9c5e5; }
 .window::part(top) { background-color: #eef8ff; }
 .window::part(highlight) { background-color: #ffffffd0; }
-.window::part(shadow) { background-color: #29466b40; }
-.window::part(glow) { background-color: #4f82e838; }
+.window::part(shadow) { background-color: #29466b24; }
+.window::part(glow) { background-color: #4f82e810; }
 
 .header { color: #292d4b; background-color: #dceefd; border-color: #b8cfe8; }
 .header::part(top) { background-color: #f5fbff; }
 .header::part(highlight) { background-color: #ffffffd8; }
-.header::part(shadow) { background-color: #29466b2e; }
+.header::part(shadow) { background-color: #29466b15; }
 .toolbar { color: #3b4160; background-color: #e2f1fd; border-color: #b8cfe8; }
 .toolbar::part(top) { background-color: #f5fbff; }
 .toolbar::part(highlight) { background-color: #ffffffc8; }
-.toolbar::part(shadow) { background-color: #29466b2e; }
+.toolbar::part(shadow) { background-color: #29466b15; }
 .sidebar { color: #3b4160; background-color: #d8ebfc; border-color: #b8cfe8; }
 .sidebar::part(top) { background-color: #edf8ff; }
 .sidebar::part(highlight) { background-color: #ffffffb8; }
-.sidebar::part(shadow) { background-color: #29466b2e; }
+.sidebar::part(shadow) { background-color: #29466b12; }
 .panel { color: #292d4b; background-color: #e3f1fe; border-color: #b8cfe8; }
 .panel::part(top) { background-color: #f7fcff; }
 .panel::part(highlight) { background-color: #ffffffc8; }
-.panel::part(shadow) { background-color: #29466b36; }
+.panel::part(shadow) { background-color: #29466b1b; }
 
 .tab { color: #586585; background-color: transparent; }
 .tab::part(top) { background-color: transparent; }
@@ -29,10 +29,10 @@
 .tab::part(mark) { background-color: transparent; }
 .tab:hover { color: #263b68; background-color: #d8e9fb; }
 .tab:active { color: #263b68; background-color: #c6dff8; }
-.tab:focus { color: #263b68; border-color: #4f82e8; }
-.tab:checked { color: #263b68; background-color: #d8e9fb; border-color: #4f82e8; }
+.tab:focus { color: #263b68; }
+.tab:checked { color: #263b68; background-color: #d8e9fb; }
 .tab:checked::part(top) { background-color: #eaf4ff; }
-.tab:checked::part(fill) { background-color: #4f82e8; }
+.tab:checked::part(fill) { background-color: #426fcd; }
 .tab:checked::part(mark) { background-color: #4f82e8; }
 .tab:disabled { color: #9aa7ba; background-color: transparent; border-color: #c9d9ec; }
 
@@ -42,36 +42,32 @@
 .nav::part(mark) { background-color: transparent; }
 .nav:hover { color: #263b68; background-color: #d8e9fb; }
 .nav:active { color: #263b68; background-color: #bedbf8; }
-.nav:focus { color: #263b68; border-color: #2162e8; }
-.nav:checked { color: #263b68; background-color: #d8e9fb; border-color: #4f82e8; }
+.nav:focus { color: #263b68; }
+.nav:checked { color: #263b68; background-color: #d8e9fb; border-color: #466bc9; }
 .nav:checked::part(top) { background-color: #eaf4ff; }
 .nav:checked::part(fill) { background-color: #4f82e8; }
 .nav:checked::part(mark) { background-color: #4f82e8; }
 .nav:disabled { color: #9aa7ba; background-color: transparent; border-color: #c9d9ec; }
 
-.primary { color: #f7fbff; background-color: #2162e8; border-color: #2162e8; }
-.primary::part(top) { background-color: #5b91f3; }
-.primary::part(highlight) { background-color: #ffffff85; }
+.primary { color: #f7fbff; background-color: #214fb9; border-color: #214bb0; }
+.primary::part(top) { background-color: #3267d6; }
+.primary::part(highlight) { background-color: #ffffff55; }
 .primary::part(fill) { background-color: #2162e8; }
-.primary:hover { background-color: #2f6fe9; }
-.primary:hover::part(top) { background-color: #6b9ef5; }
-.primary:active { background-color: #174fc5; }
-.primary:focus { border-color: #174fc5; }
-.primary:focus::part(glow) { background-color: #2162e855; }
+.primary:hover { background-color: #2756c0; }
+.primary:hover::part(top) { background-color: #356bd5; }
+.primary:active { background-color: #1c439c; }
 .primary:disabled { color: #a0a5b5; background-color: #e6e8ef; border-color: #d4d7e1; }
 .primary:disabled::part(top) { background-color: #f0f1f5; }
 .primary:disabled::part(fill) { background-color: #e6e8ef; }
 
-.button { color: #343a58; background-color: #f1f3f9; border-color: #c6cddd; }
+.button { color: #343a58; background-color: #f1f3f9; border-color: #7785a0; }
 .button::part(top) { background-color: #ffffff; }
 .button::part(highlight) { background-color: #ffffffb0; }
 .button::part(fill) { background-color: #d8e9fb; }
 .button:hover { background-color: #e9edf8; }
 .button:hover::part(top) { background-color: #f8f9ff; }
 .button:active { background-color: #d8e9fb; }
-.button:focus { border-color: #2162e8; }
-.button:focus::part(glow) { background-color: #2162e84d; }
-.button:checked { color: #263b68; background-color: #d8e9fb; border-color: #4f82e8; }
+.button:checked { color: #263b68; background-color: #d8e9fb; border-color: #466bc9; }
 .button:checked::part(top) { background-color: #eaf4ff; }
 .button:checked::part(fill) { background-color: #4f82e8; }
 .button:checked::part(mark) { background-color: #4f82e8; }
@@ -79,25 +75,22 @@
 .button:disabled::part(top) { background-color: #f0f1f5; }
 .button:disabled::part(fill) { background-color: #e6e8ef; }
 
-.input { color: #292d4b; background-color: #fbfcfe; border-color: #c6cddd; }
+.input { color: #292d4b; background-color: #fbfcfe; border-color: #7785a0; }
 .input::part(top) { background-color: #ffffff; }
 .input::part(highlight) { background-color: #ffffffc0; }
 .input::part(fill) { background-color: #ffffff; }
-.input:hover { border-color: #aab6d2; }
-.input:focus { color: #263b68; border-color: #2162e8; }
-.input:focus::part(glow) { background-color: #2162e85c; }
+.input:hover { border-color: #657698; }
+.input:focus { color: #263b68; }
 .input:disabled { color: #a0a5b5; background-color: #e6e8ef; border-color: #d4d7e1; }
 .input:disabled::part(top) { background-color: #f0f1f5; }
 
-.check { color: #292d4b; background-color: #f8f9fd; border-color: #b9c2d4; }
+.check { color: #292d4b; background-color: #f8f9fd; border-color: #7785a0; }
 .check::part(top) { background-color: #ffffff; }
 .check::part(fill) { background-color: #7488e9; }
 .check::part(mark) { background-color: #ffffff; }
-.check:hover { border-color: #8799e8; }
-.check:focus { border-color: #4f82e8; }
-.check:focus::part(glow) { background-color: #4f82e848; }
-.check:checked { background-color: #4f82e8; border-color: #3f70d2; }
-.check:checked::part(top) { background-color: #79a5f4; }
+.check:hover { border-color: #6175a3; }
+.check:checked { background-color: #3363c8; border-color: #375fb9; }
+.check:checked::part(top) { background-color: #527fdb; }
 .check:checked::part(fill) { background-color: #4f82e8; }
 .check:checked::part(mark) { background-color: #ffffff; }
 .check:active { border-color: #3f70d2; }
@@ -106,15 +99,13 @@
 .check:disabled::part(fill) { background-color: #c5c9d4; }
 .check:disabled::part(mark) { background-color: #f7f8fb; }
 
-.radio { color: #292d4b; background-color: #f8f9fd; border-color: #b9c2d4; }
+.radio { color: #292d4b; background-color: #f8f9fd; border-color: #7785a0; }
 .radio::part(top) { background-color: #ffffff; }
 .radio::part(fill) { background-color: #7488e9; }
 .radio::part(mark) { background-color: #ffffff; }
-.radio:hover { border-color: #8799e8; }
-.radio:focus { border-color: #4f82e8; }
-.radio:focus::part(glow) { background-color: #4f82e848; }
-.radio:checked { background-color: #4f82e8; border-color: #3f70d2; }
-.radio:checked::part(top) { background-color: #79a5f4; }
+.radio:hover { border-color: #6175a3; }
+.radio:checked { background-color: #3363c8; border-color: #375fb9; }
+.radio:checked::part(top) { background-color: #527fdb; }
 .radio:checked::part(fill) { background-color: #4f82e8; }
 .radio:checked::part(mark) { background-color: #ffffff; }
 .radio:disabled { color: #a0a5b5; background-color: #e6e8ef; border-color: #d4d7e1; }
@@ -122,15 +113,13 @@
 .radio:disabled::part(fill) { background-color: #c5c9d4; }
 .radio:disabled::part(mark) { background-color: #f7f8fb; }
 
-.switch { color: #3b4160; background-color: #cbd9eb; border-color: #aebfd6; }
+.switch { color: #3b4160; background-color: #cbd9eb; border-color: #7785a0; }
 .switch::part(top) { background-color: #e4eef9; }
 .switch::part(fill) { background-color: #2162e8; }
-.switch::part(mark) { background-color: #ffffff; }
-.switch:hover { border-color: #9aa8df; }
-.switch:focus { border-color: #2162e8; }
-.switch:focus::part(glow) { background-color: #2162e85c; }
-.switch:checked { background-color: #2162e8; border-color: #174fc5; }
-.switch:checked::part(top) { background-color: #5b91f3; }
+.switch::part(mark) { background-color: #506992; }
+.switch:hover { border-color: #6175a3; }
+.switch:checked { background-color: #2859c4; border-color: #174fc5; }
+.switch:checked::part(top) { background-color: #527fdb; }
 .switch:checked::part(fill) { background-color: #2162e8; }
 .switch:active { border-color: #174fc5; }
 .switch:checked::part(mark) { background-color: #ffffff; }
@@ -139,27 +128,23 @@
 .switch:disabled::part(fill) { background-color: #c5c9d4; }
 .switch:disabled::part(mark) { background-color: #f7f8fb; }
 
-.track { color: #2162e8; background-color: #c6d9ed; border-color: #a9bfd8; }
+.track { color: #2162e8; background-color: #c6d9ed; border-color: #7284a1; }
 .track::part(top) { background-color: #c6d9ed; }
 .track::part(fill) { color: #2162e8; background-color: #174fc5; }
-.track:hover { border-color: #6f8fb9; }
-.track:focus { border-color: #2162e8; }
-.track:focus::part(glow) { background-color: #2162e85c; }
+.track:hover { border-color: #5e7397; }
 .track:disabled { background-color: #e6e8ef; border-color: #d4d7e1; }
 .track:disabled::part(top) { background-color: #e6e8ef; }
 .track:disabled::part(fill) { color: #c5c9d4; background-color: #aeb5c4; }
-.progress { color: #2162e8; background-color: #c6d9ed; border-color: #a9bfd8; }
+.progress { color: #2162e8; background-color: #c6d9ed; border-color: #7284a1; }
 .progress::part(top) { background-color: #c6d9ed; }
 .progress::part(fill) { color: #2162e8; background-color: #174fc5; }
 .progress:disabled { background-color: #e6e8ef; border-color: #d4d7e1; }
 .progress:disabled::part(top) { background-color: #e6e8ef; }
 .progress:disabled::part(fill) { color: #c5c9d4; background-color: #aeb5c4; }
-.thumb { background-color: #ffffff; border-color: #2162e8; }
+.thumb { background-color: #ffffff; border-color: #2456bb; }
 .thumb::part(top) { background-color: #ffffff; }
 .thumb::part(fill) { background-color: #2162e8; }
-.thumb:hover { border-color: #174fc5; }
-.thumb:focus { border-color: #174fc5; }
-.thumb:focus::part(glow) { background-color: #2162e85c; }
+.thumb:hover { border-color: #20479a; }
 .thumb:disabled { background-color: #e6e8ef; border-color: #c5c9d4; }
 .thumb:disabled::part(top) { background-color: #f0f1f5; }
 .thumb:disabled::part(fill) { background-color: #c5c9d4; }
@@ -179,8 +164,7 @@
 .row:hover { background-color: #edf0f8; }
 .row:hover::part(top) { background-color: #f8f9ff; }
 .row:active { background-color: #c6dff8; }
-.row:focus { border-color: #4f82e8; }
-.row:checked { background-color: #e4e9f8; }
+.row:checked { background-color: #e4e9f8; border-color: #566cae; }
 .row:checked::part(top) { background-color: #f0f3fc; }
 .row:checked::part(fill) { background-color: #dfe5f7; }
 .row:checked::part(mark) { background-color: #6379d9; }
@@ -189,34 +173,47 @@
 .row:disabled::part(fill) { background-color: #e6e8ef; }
 .row:disabled::part(mark) { background-color: #c5c9d4; }
 
-.statusbar { color: #526789; background-color: #d5e8f9; border-color: #b8cfe8; }
+.statusbar { color: #4d6283; background-color: #d5e8f9; border-color: #b8cfe8; }
 .statusbar::part(top) { background-color: #f1f9ff; }
 .statusbar::part(highlight) { background-color: #ffffffc0; }
-.statusbar::part(shadow) { background-color: #29466b2e; }
-.statusbar::part(glow) { background-color: #2162e81c; }
+.statusbar::part(shadow) { background-color: #29466b15; }
+.statusbar::part(glow) { background-color: #2162e80a; }
 .line { background-color: #b8cfe8; }
-.muted { color: #858ba3; }
+.muted { color: #55617f; }
 .title { color: #292d4b; }
-.caption { color: #858ba3; }
+.caption { color: #55617f; }
 .icon { color: #526789; }
 .prism { color: #2162e8; background-color: #e0efff; border-color: #a9c5e5; }
 .prism::part(top) { background-color: #f4faff; }
 .prism::part(highlight) { background-color: #ffffffc0; }
-.prism::part(shadow) { background-color: #29466b26; }
-.prism::part(glow) { background-color: #2162e82b; }
+.prism::part(shadow) { background-color: #29466b16; }
+.prism::part(glow) { background-color: #2162e812; }
 .prism::part(fill) { background-color: #2162e8; }
 .prism::part(mark) { background-color: #5b91f3; }
-.ready { color: #4d9a7d; }
-.ready::part(mark) { background-color: #4d9a7d; }
-.syncing { color: #2162e8; }
-.syncing::part(mark) { background-color: #2162e8; }
+.ready { color: #2b6957; }
+.ready::part(mark) { background-color: #2b6957; }
+.syncing { color: #2858bd; }
+.syncing::part(mark) { background-color: #2858bd; }
 .syncing:active { color: #174fc5; }
 .syncing:active::part(mark) { background-color: #174fc5; }
-.paused { color: #b18a43; }
-.paused::part(mark) { background-color: #b18a43; }
-.paused:active { color: #977132; }
-.paused:active::part(mark) { background-color: #977132; }
-.error { color: #c76572; }
-.error::part(mark) { background-color: #c76572; }
-.error:active { color: #a94b5b; }
-.error:active::part(mark) { background-color: #a94b5b; }
+.paused { color: #72531e; }
+.paused::part(mark) { background-color: #72531e; }
+.paused:active { color: #694819; }
+.paused:active::part(mark) { background-color: #694819; }
+.error { color: #963950; }
+.error::part(mark) { background-color: #963950; }
+.error:active { color: #873048; }
+.error:active::part(mark) { background-color: #873048; }
+
+/* Focus uses a solid rim; the glow is only decoration. A focused tab or
+   sidebar item needs an opaque well because the rim is painted underneath it. */
+.tab:focus { background-color: #e0edfc; }
+.tab:focus::part(top) { background-color: #f2f8ff; }
+.nav:focus { background-color: #e0edfc; }
+.nav:focus::part(top) { background-color: #f2f8ff; }
+.tab:focus, .nav:focus, .primary:focus, .button:focus, .input:focus,
+.check:focus, .radio:focus, .switch:focus, .track:focus, .thumb:focus,
+.column:focus, .row:focus { border-color: #44318f; }
+.primary:focus::part(glow), .button:focus::part(glow), .input:focus::part(glow),
+.check:focus::part(glow), .radio:focus::part(glow), .switch:focus::part(glow),
+.track:focus::part(glow), .thumb:focus::part(glow) { background-color: #514bb43a; }
