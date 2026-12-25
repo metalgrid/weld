@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -117,7 +118,7 @@ func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, themeDir, screen
 	}
 	d.platform = platform
 	if screenshotPath != "" {
-		frame, err := d.waitForFrame(true, frameTimeout)
+		frame, err := d.waitForFrame(true, frameTimeout, nil)
 		if err != nil {
 			return err
 		}
@@ -440,13 +441,18 @@ func (d *demo) routeNative(result sdl3.EventResult) error {
 
 // frame requires a presentation before smoke advances to its next action.
 func (d *demo) frame() error {
-	_, err := d.waitForFrame(false, frameTimeout)
+	_, err := d.waitForFrame(false, frameTimeout, nil)
 	return err
 }
 
-func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResult, error) {
+func (d *demo) waitForFrame(capture bool, timeout time.Duration, editor *editorSmokeFrame) (sdl3.FrameResult, error) {
 	deadline := time.Now().Add(timeout)
-	loop := runloop.New(d.platform, d.routeNative)
+	loop := runloop.New(d.platform, func(result sdl3.EventResult) error {
+		if editor != nil {
+			editor.observe(result)
+		}
+		return d.routeNative(result)
+	})
 	for time.Now().Before(deadline) {
 		_, quit, err := loop.Drain(nil)
 		if err != nil {
@@ -458,7 +464,20 @@ func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResu
 		if !time.Now().Before(deadline) {
 			break
 		}
+		if editor != nil {
+			// Stage the synthetic widget fixture once, after native routing.
+			// If a later drain cancels it after a skipped frame, do not replay it.
+			if editor.attempts == 0 && editor.preedit.Type != ui.EventNone {
+				if err := d.route(editor.preedit); err != nil {
+					return sdl3.FrameResult{}, err
+				}
+			}
+			editor.attempts++
+		}
 		frame, err := d.drawFrame(capture)
+		if editor != nil {
+			editor.presented = frame.Presented
+		}
 		if err != nil {
 			return sdl3.FrameResult{}, err
 		}
@@ -594,10 +613,55 @@ func (d *demo) click(target ui.ID, pointer ui.Point) error {
 	return nil
 }
 
-// smokeEditorPaint verifies the routed fixture reaches a presented frame on
-// the selected backend. These fixtures are app events, not native typing.
-func (d *demo) smokeEditorPaint(want, forbidden string) error {
-	if err := d.frame(); err != nil {
+type editorSmokeFrame struct {
+	focus, owner                       ui.ID
+	want, forbidden                    string
+	preedit                            ui.Event // Synthetic widget proof, not live IME coverage.
+	attempts, focusLosses, blurCancels int
+	geometryChanges, hidesOrMinimizes  int
+	presented, matchingPaint           bool
+}
+
+func (f *editorSmokeFrame) observe(result sdl3.EventResult) {
+	if result.FocusLost {
+		f.focusLosses++
+		if result.Event.Type == ui.EventTextEditing {
+			f.blurCancels++
+		}
+	}
+	if result.GeometryChanged {
+		f.geometryChanges++
+	}
+	if result.CancelPointer {
+		f.hidesOrMinimizes++
+	}
+}
+
+func (f *editorSmokeFrame) diagnostic(d *demo) string {
+	var native string
+	if p, ok := d.platform.(*sdl3.Platform); ok {
+		native = fmt.Sprintf("backend=%s videoDriver=%s ", p.Backend(), sdl.GetCurrentVideoDriver())
+		// Platform owns a single SDL window. Never report handles or IDs.
+		if windows := sdl.GetWindows(); len(windows) == 1 {
+			native += fmt.Sprintf("nativeFocus=%t nativeTextInputActive=%t ",
+				sdl.GetKeyboardFocus() == windows[0], sdl.TextInputActive(windows[0]))
+		}
+	}
+	intent := d.router.TextInput()
+	return fmt.Sprintf("%sviewport=%gx%g presented=%t attempts=%d matchingPaint=%t focused=%t fixtureFocus=%t textOwner=%t fixtureOwner=%t textMode=%d focusLosses=%d blurCancels=%d geometryChanges=%d hidesOrMinimizes=%d",
+		native, d.viewport.Width, d.viewport.Height, f.presented, f.attempts, f.matchingPaint,
+		d.router.Focused() != "", d.router.Focused() == f.focus, intent.Owner != "", intent.Owner == f.owner, intent.Mode,
+		f.focusLosses, f.blurCancels, f.geometryChanges, f.hidesOrMinimizes)
+}
+
+// smokeEditorPaint checks the paint commands from the first presented frame.
+func (d *demo) smokeEditorPaint(fixture editorSmokeFrame) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w (%s)", err, fixture.diagnostic(d))
+		}
+	}()
+	if _, err := d.waitForFrame(false, frameTimeout, &fixture); err != nil {
 		return err
 	}
 	var visible bool
@@ -605,10 +669,14 @@ func (d *demo) smokeEditorPaint(want, forbidden string) error {
 		if command.Type != ui.PaintText {
 			continue
 		}
-		if forbidden != "" && strings.Contains(command.Text, forbidden) {
+		if fixture.forbidden != "" && strings.Contains(command.Text, fixture.forbidden) {
 			return errors.New("demo: private fixture text reached paint")
 		}
-		if command.Text == want && command.Clip != nil && command.Clip.Width > 0 && command.Clip.Height > 0 &&
+		if command.Text != fixture.want {
+			continue
+		}
+		fixture.matchingPaint = true
+		if command.Clip != nil && command.Clip.Width > 0 && command.Clip.Height > 0 &&
 			command.Rect.X < command.Clip.X+command.Clip.Width && command.Clip.X < command.Rect.X+command.Rect.Width &&
 			command.Rect.Y < command.Clip.Y+command.Clip.Height && command.Clip.Y < command.Rect.Y+command.Rect.Height {
 			visible = true
@@ -616,6 +684,16 @@ func (d *demo) smokeEditorPaint(want, forbidden string) error {
 	}
 	if !visible {
 		return errors.New("demo: editor display window was not visible in the presented frame")
+	}
+	return nil
+}
+
+func (d *demo) smokeLongPreedit() error {
+	if err := d.smokeEditorPaint(editorSmokeFrame{
+		focus: "input", owner: "input", want: strings.Repeat("w", 246) + "INPUTppppp",
+		preedit: ui.Event{Type: ui.EventTextEditing, Text: strings.Repeat("p", 400), EditStart: 4, EditLength: 3},
+	}); err != nil {
+		return fmt.Errorf("demo: long preedit: %w", err)
 	}
 	return nil
 }
@@ -694,14 +772,11 @@ func (d *demo) smoke() error {
 	if err := d.route(ui.Event{Type: ui.EventTextInput, Text: longInput}); err != nil {
 		return err
 	}
-	if err := d.smokeEditorPaint(strings.Repeat("w", 251)+"INPUT", ""); err != nil {
+	if err := d.smokeEditorPaint(editorSmokeFrame{focus: "input", owner: "input", want: strings.Repeat("w", 251) + "INPUT"}); err != nil {
 		return fmt.Errorf("demo: long input: %w", err)
 	}
-	if err := d.route(ui.Event{Type: ui.EventTextEditing, Text: strings.Repeat("p", 400), EditStart: 4, EditLength: 3}); err != nil {
+	if err := d.smokeLongPreedit(); err != nil {
 		return err
-	}
-	if err := d.smokeEditorPaint(strings.Repeat("w", 246)+"INPUTppppp", ""); err != nil {
-		return fmt.Errorf("demo: long preedit: %w", err)
 	}
 	if d.inputState.Text() != "ab"+longInput {
 		return errors.New("demo: long input did not preserve the committed value during preedit")
@@ -721,7 +796,7 @@ func (d *demo) smoke() error {
 	if err := d.route(ui.Event{Type: ui.EventTextInput, Text: longPassword}); err != nil {
 		return err
 	}
-	if err := d.smokeEditorPaint(strings.Repeat("•", 85), privateFixture); err != nil {
+	if err := d.smokeEditorPaint(editorSmokeFrame{focus: "password", owner: "password", want: strings.Repeat("•", 85), forbidden: privateFixture}); err != nil {
 		return fmt.Errorf("demo: long password: %w", err)
 	}
 	if d.passwordState.Text() != "secret"+longPassword {
@@ -805,7 +880,9 @@ func (d *demo) smoke() error {
 	if err := d.route(ui.Event{Type: ui.EventTextInput, Text: longQuery}); err != nil {
 		return err
 	}
-	if err := d.smokeEditorPaint(strings.Repeat("q", 251)+"QUERY", ""); err != nil {
+	if err := d.smokeEditorPaint(editorSmokeFrame{
+		focus: "searchable-dropdown-search", owner: "searchable-dropdown", want: strings.Repeat("q", 251) + "QUERY",
+	}); err != nil {
 		return fmt.Errorf("demo: long nested search: %w", err)
 	}
 	if d.searchableDropdownState.SearchText() != "Al"+longQuery {

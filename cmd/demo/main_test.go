@@ -2,6 +2,7 @@ package main
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -35,13 +36,13 @@ var _ = Describe("demo frame waiting", func() {
 		}
 
 		Expect(sdl.HideWindow(window)).To(BeTrue())
-		frame, err := d.waitForFrame(true, 2*frameDelay)
+		frame, err := d.waitForFrame(true, 2*frameDelay, nil)
 		Expect(err).To(MatchError(ContainSubstring("no frame presented within")))
 		Expect(frame).To(Equal(sdl3.FrameResult{}))
 		Expect(d.viewport).To(Equal(ui.Size{}), "a hidden window must skip layout")
 
 		Expect(sdl.ShowWindow(window)).To(BeTrue())
-		frame, err = d.waitForFrame(true, frameTimeout)
+		frame, err = d.waitForFrame(true, frameTimeout, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(frame.Presented).To(BeTrue())
 		Expect(frame.Screenshot).NotTo(BeNil())
@@ -51,9 +52,90 @@ var _ = Describe("demo frame waiting", func() {
 		var quit sdl.Event
 		(*sdl.QuitEvent)(unsafe.Pointer(&quit)).Type = sdl.EventQuit
 		Expect(sdl.PushEvent(&quit)).To(BeTrue())
-		frame, err = d.waitForFrame(false, frameTimeout)
+		frame, err = d.waitForFrame(false, frameTimeout, nil)
 		Expect(err).To(MatchError("demo: window closed while waiting for a frame"))
 		Expect(frame).To(Equal(sdl3.FrameResult{}))
+	})
+})
+
+// skipEditorDraw defers one presentation. The retry uses the real renderer.
+type skipEditorDraw struct {
+	*sdl3.Platform
+	onSkip func()
+}
+
+func (p *skipEditorDraw) DrawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (sdl3.FrameResult, error) {
+	if p.onSkip != nil {
+		p.onSkip()
+		p.onSkip = nil
+		return sdl3.FrameResult{}, nil
+	}
+	return p.Platform.DrawFrame(clear, commands, capture)
+}
+
+var _ = Describe("demo editor smoke", func() {
+	It("presents the app preedit fixture even when a native focus loss is queued", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
+		platform, err := sdl3.NewPlatform("demo editor smoke", 640, 480)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(platform.Close()).To(Succeed()) }()
+		windows := sdl.GetWindows()
+		Expect(windows).To(HaveLen(1))
+		window := windows[0]
+
+		d := &demo{platform: platform}
+		Expect(d.prepare("light", "", "inputs")).To(Succeed())
+		Expect(d.frame()).To(Succeed())
+		Expect(d.click("input", ui.Point{X: 10, Y: 10})).To(Succeed())
+		committed := strings.Repeat("w", 600) + "INPUT"
+		Expect(d.route(ui.Event{Type: ui.EventTextInput, Text: committed})).To(Succeed())
+
+		queueFocus := func(typ sdl.EventType) {
+			var raw sdl.Event
+			focus := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
+			focus.Type, focus.WindowID = typ, sdl.GetWindowID(window)
+			Expect(sdl.PushEvent(&raw)).To(BeTrue())
+		}
+		queueFocus(sdl.EventWindowFocusGained)
+		Expect(d.frame()).To(Succeed())
+		Expect(sdl.TextInputActive(window)).To(BeTrue())
+		queueFocus(sdl.EventWindowFocusLost)
+		Expect(d.smokeLongPreedit()).To(Succeed())
+		Expect(sdl.TextInputActive(window)).To(BeFalse())
+		Expect(d.inputState.Text()).To(Equal(committed))
+
+		// Blur after staging must still cancel composition. A skipped draw
+		// gives the next native drain a chance to deliver that focus loss.
+		queueFocus(sdl.EventWindowFocusGained)
+		Expect(d.frame()).To(Succeed())
+		Expect(sdl.TextInputActive(window)).To(BeTrue())
+		d.platform = &skipEditorDraw{Platform: platform, onSkip: func() { queueFocus(sdl.EventWindowFocusLost) }}
+		Expect(d.smokeLongPreedit()).To(MatchError(And(
+			ContainSubstring("editor display window was not visible in the presented frame"),
+			ContainSubstring("presented=true attempts=2 matchingPaint=false"),
+			ContainSubstring("focusLosses=1 blurCancels=1"),
+		)))
+		Expect(sdl.TextInputActive(window)).To(BeFalse())
+		Expect(d.inputState.Text()).To(Equal(committed))
+		d.platform = platform
+		Expect(d.smokeEditorPaint(editorSmokeFrame{
+			focus: "input", owner: "input", want: strings.Repeat("w", 251) + "INPUT", forbidden: "INPUTppppp",
+		})).To(Succeed())
+
+		// A failed paint check must give context without quoting any fixture data.
+		Expect(d.smokeEditorPaint(editorSmokeFrame{
+			focus: "private-focus-id", owner: "private-owner-id", want: "private-expected-text", forbidden: "INPUT",
+		})).To(MatchError(And(
+			ContainSubstring("private fixture text reached paint"),
+			ContainSubstring("backend=renderer videoDriver=dummy"),
+			ContainSubstring("nativeTextInputActive=false"),
+			ContainSubstring("viewport=640x480 presented=true attempts=1"),
+			ContainSubstring("focused=true fixtureFocus=false textOwner=true fixtureOwner=false"),
+			Not(ContainSubstring("private-focus-id")), Not(ContainSubstring("private-owner-id")),
+			Not(ContainSubstring("private-expected-text")), Not(ContainSubstring("INPUT")),
+		)))
 	})
 })
 
