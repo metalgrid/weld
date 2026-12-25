@@ -17,20 +17,33 @@ type Coordinates struct {
 // NewCoordinates constructs a transform for positive, finite logical dimensions
 // and positive physical pixel dimensions. A zero-sized viewport is an error.
 func NewCoordinates(logical Size, physical image.Point) (Coordinates, error) {
-	if !(logical.Width > 0 && logical.Width <= math.MaxFloat32 &&
-		logical.Height > 0 && logical.Height <= math.MaxFloat32) {
+	c := Coordinates{logical: logical, physical: physical}
+	if !c.hasLogicalViewport() {
 		return Coordinates{}, fmt.Errorf("ui: logical viewport must have positive finite dimensions, got %v", logical)
 	}
-	if physical.X <= 0 || physical.Y <= 0 {
+	if !c.hasPhysicalViewport() {
 		return Coordinates{}, fmt.Errorf("ui: physical viewport must have positive pixel dimensions, got %v", physical)
 	}
-	return Coordinates{logical: logical, physical: physical}, nil
+	return c, nil
+}
+
+func (c Coordinates) hasLogicalViewport() bool {
+	return c.logical.Width > 0 && c.logical.Width <= math.MaxFloat32 &&
+		c.logical.Height > 0 && c.logical.Height <= math.MaxFloat32
+}
+
+func (c Coordinates) hasPhysicalViewport() bool {
+	return c.physical.X > 0 && c.physical.Y > 0
 }
 
 // ToPhysical maps a logical point to continuous pixel coordinates, without
-// rounding to whole pixels or clipping to the viewport. It panics if the
-// transform is uninitialized or the result is outside the finite float32 range.
-func (c Coordinates) ToPhysical(p Point) Point {
+// rounding to whole pixels or clipping to the viewport. It returns a zero Point
+// and false if the transform is invalid, the input is non-finite, or the result
+// is outside the finite float32 range.
+func (c Coordinates) ToPhysical(p Point) (Point, bool) {
+	if !c.hasLogicalViewport() || !c.hasPhysicalViewport() {
+		return Point{}, false
+	}
 	return coordinatesPoint(
 		scalePixels(p.X, c.logical.Width, c.physical.X),
 		scalePixels(p.Y, c.logical.Height, c.physical.Y),
@@ -38,21 +51,24 @@ func (c Coordinates) ToPhysical(p Point) Point {
 }
 
 // ToLogical maps a continuous pixel position to logical coordinates without
-// clipping. Use the result for half-open logical hit tests with Rect.Contains.
-// It panics if the transform is uninitialized or the result is outside the
-// finite float32 range.
-func (c Coordinates) ToLogical(p Point) Point {
+// clipping. Use a successful result for half-open hit tests with Rect.Contains.
+// It returns a zero Point and false if the transform is invalid, the input is
+// non-finite, or the result is outside the finite float32 range.
+func (c Coordinates) ToLogical(p Point) (Point, bool) {
+	if !c.hasLogicalViewport() || !c.hasPhysicalViewport() {
+		return Point{}, false
+	}
 	return coordinatesPoint(
 		float64(p.X)*float64(c.logical.Width)/float64(c.physical.X),
 		float64(p.Y)*float64(c.logical.Height)/float64(c.physical.Y),
 	)
 }
 
-func coordinatesPoint(x, y float64) Point {
+func coordinatesPoint(x, y float64) (Point, bool) {
 	if !(math.Abs(x) <= math.MaxFloat32 && math.Abs(y) <= math.MaxFloat32) {
-		panic("ui: transformed point must have finite float32 coordinates")
+		return Point{}, false
 	}
-	return Point{X: float32(x), Y: float32(y)}
+	return Point{X: float32(x), Y: float32(y)}, true
 }
 
 func scalePixels(edge, logical float32, pixels int) float64 {

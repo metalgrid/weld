@@ -28,9 +28,12 @@ var _ = Describe("Coordinates", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			logicalPoint := Point{X: -3.5, Y: 101.25}
-			Expect(c.ToPhysical(Point{})).To(Equal(Point{}))
-			Expect(c.ToPhysical(logicalPoint)).To(Equal(pixelPoint))
-			Expect(c.ToLogical(pixelPoint)).To(Equal(logicalPoint))
+			mappedPixel, ok := c.ToPhysical(logicalPoint)
+			Expect(ok).To(BeTrue())
+			Expect(mappedPixel).To(Equal(pixelPoint))
+			logical, ok := c.ToLogical(pixelPoint)
+			Expect(ok).To(BeTrue())
+			Expect(logical).To(Equal(logicalPoint))
 			Expect(c.PixelClip(Rect{X: 1.25, Y: 2.5, Width: 2.5, Height: 2})).To(Equal(clip))
 		},
 		Entry("1×", image.Pt(100, 100), Point{X: -3.5, Y: 101.25}, image.Rect(1, 2, 4, 5)),
@@ -45,22 +48,54 @@ var _ = Describe("Coordinates", func() {
 		Expect(err).NotTo(HaveOccurred())
 		logical := Point{X: 41.234, Y: 71.789}
 		pixel := Point{X: 33.415, Y: 66.187}
-		backToLogical := c.ToLogical(c.ToPhysical(logical))
-		backToPhysical := c.ToPhysical(c.ToLogical(pixel))
+		mappedPixel, ok := c.ToPhysical(logical)
+		Expect(ok).To(BeTrue())
+		backToLogical, ok := c.ToLogical(mappedPixel)
+		Expect(ok).To(BeTrue())
+		mappedLogical, ok := c.ToLogical(pixel)
+		Expect(ok).To(BeTrue())
+		backToPhysical, ok := c.ToPhysical(mappedLogical)
+		Expect(ok).To(BeTrue())
 		Expect(backToLogical.X).To(BeNumerically("~", logical.X, 0.00001))
 		Expect(backToLogical.Y).To(BeNumerically("~", logical.Y, 0.00001))
 		Expect(backToPhysical.X).To(BeNumerically("~", pixel.X, 0.00001))
 		Expect(backToPhysical.Y).To(BeNumerically("~", pixel.Y, 0.00001))
 	})
 
-	It("refuses to return non-finite point coordinates", func() {
+	It("distinguishes a valid origin from a zero transform", func() {
 		c, err := NewCoordinates(Size{Width: 10, Height: 10}, image.Pt(20, 5))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(func() { c.ToPhysical(Point{X: float32(math.NaN())}) }).To(Panic())
-		Expect(func() { c.ToLogical(Point{Y: float32(math.Inf(1))}) }).To(Panic())
-		Expect(func() { c.ToPhysical(Point{X: math.MaxFloat32}) }).To(Panic())
-		Expect(func() { c.ToLogical(Point{Y: math.MaxFloat32}) }).To(Panic())
+		physical, ok := c.ToPhysical(Point{})
+		Expect(ok).To(BeTrue())
+		Expect(physical).To(BeZero())
+		logical, ok := c.ToLogical(Point{})
+		Expect(ok).To(BeTrue())
+		Expect(logical).To(BeZero())
+
+		var zero Coordinates
+		physical, ok = zero.ToPhysical(Point{})
+		Expect(ok).To(BeFalse())
+		Expect(physical).To(BeZero())
+		logical, ok = zero.ToLogical(Point{})
+		Expect(ok).To(BeFalse())
+		Expect(logical).To(BeZero())
 	})
+
+	DescribeTable("returns a zero point and false for unusable coordinates",
+		func(input Point) {
+			c, err := NewCoordinates(Size{Width: 10, Height: 10}, image.Pt(20, 5))
+			Expect(err).NotTo(HaveOccurred())
+			physical, ok := c.ToPhysical(input)
+			Expect(ok).To(BeFalse())
+			Expect(physical).To(BeZero())
+			logical, ok := c.ToLogical(input)
+			Expect(ok).To(BeFalse())
+			Expect(logical).To(BeZero())
+		},
+		Entry("NaN on X", Point{X: float32(math.NaN()), Y: 1}),
+		Entry("infinity on Y", Point{X: 1, Y: float32(math.Inf(-1))}),
+		Entry("finite input that overflows at 2×", Point{X: math.MaxFloat32, Y: -math.MaxFloat32}),
+	)
 
 	DescribeTable("clips against the logical viewport before rounding",
 		func(rect Rect, want image.Rectangle) {
@@ -126,12 +161,16 @@ var _ = Describe("Coordinates", func() {
 		right := Rect{X: 5, Y: 1, Width: 3, Height: 2}
 		Expect(c.PixelClip(left).Intersect(c.PixelClip(right))).To(Equal(image.Rect(6, 1, 7, 5)))
 
-		sharedPixel := c.ToLogical(Point{X: 6, Y: 2})
+		sharedPixel, ok := c.ToLogical(Point{X: 6, Y: 2})
+		Expect(ok).To(BeTrue())
 		Expect(left.Contains(sharedPixel)).To(BeTrue())
 		Expect(right.Contains(sharedPixel)).To(BeFalse())
-		sharedEdge := c.ToLogical(Point{X: 6.25, Y: 2})
+		sharedEdge, ok := c.ToLogical(Point{X: 6.25, Y: 2})
+		Expect(ok).To(BeTrue())
 		Expect(left.Contains(sharedEdge)).To(BeFalse())
 		Expect(right.Contains(sharedEdge)).To(BeTrue())
-		Expect(right.Contains(c.ToLogical(Point{X: 10, Y: 2}))).To(BeFalse())
+		outerEdge, ok := c.ToLogical(Point{X: 10, Y: 2})
+		Expect(ok).To(BeTrue())
+		Expect(right.Contains(outerEdge)).To(BeFalse())
 	})
 })
