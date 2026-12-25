@@ -420,6 +420,9 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 
 		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
 		removed := switchPaintCommands(control)
+		Expect(removed[0].Color).To(Equal(style.SelectionColor))
+		Expect(removed[1].Color).To(Equal(style.TextColor))
+		Expect(removed[2].Color).To(Equal(style.TextColor))
 		for i := range resized {
 			Expect(removed[i].Rect).To(Equal(resized[i].Rect))
 			Expect(removed[i].Clip).To(Equal(resized[i].Clip))
@@ -430,6 +433,35 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(defaults[1].Rect).To(Equal(ui.Rect{X: 25, Y: 7, Width: 20, Height: 20}))
 		Expect(defaults[2].Rect.X).To(Equal(float32(53)))
 		Expect(state.Checked()).To(BeTrue())
+	})
+
+	ginkgo.It("uses compiled host font, padding and margins without letting invalid padding replace successful layout", func() {
+		base := []css.Source{{Name: "base.css", Text: `
+			switch { font-size: 18px; margin: 1px 2px 3px 4px; padding: 0; gap: 5px; }
+		`}}
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		var err error
+		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
+		Expect(err).NotTo(HaveOccurred())
+		context.Measure = func(text, font string, size float32) (ui.Size, error) {
+			measurements++
+			Expect(text).To(Equal("On"))
+			Expect(font).To(Equal(style.FontPath))
+			Expect(size).To(Equal(float32(18)))
+			return ui.Size{Width: 9, Height: 18}, nil
+		}
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 60, Height: 24}))
+		want := switchPaintCommands(control)
+		Expect(want).To(HaveLen(3))
+		Expect(want[0].Rect).To(Equal(ui.Rect{X: 4, Y: 1, Width: 40, Height: 20}))
+		Expect(want[2].Rect).To(Equal(ui.Rect{X: 49, Y: 2, Width: 9, Height: 18}))
+		Expect(want[2].FontSize).To(Equal(float32(18)))
+
+		base[0].Text = `switch { padding-left: 0; }`
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("nonuniform effective padding")))
+		Expect(switchPaintCommands(control)).To(Equal(want))
+		Expect(measurements).To(Equal(1))
 	})
 
 	ginkgo.It("keeps valid geometry when a compiled reload would exceed the paint radius limit", func() {
