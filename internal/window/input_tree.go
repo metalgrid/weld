@@ -1,0 +1,103 @@
+package window
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// Leave room for normal nesting while bounding recursive discovery and layout.
+const maxInputDepth = 256
+
+type inputTree struct {
+	nodes []inputNode // Preorder, with each subtree occupying a contiguous span.
+	ids   map[ui.ID]int
+
+	yield func(ui.Element, bool) bool // Cached to avoid allocating at each provider call.
+	next  int
+	end   int
+}
+
+type inputNode struct {
+	id       ui.ID
+	children ui.InputChildrenProvider
+	end      int // One past the subtree, or zero while discovering it.
+	root     bool
+	visible  bool // The parent's answer for this pass; consumed in preorder.
+	eligible bool
+}
+
+func (t *inputTree) add(router *ui.Router, element ui.Element, root bool) error {
+	if isNil(element) {
+		return errors.New("nil element")
+	}
+	if err := router.Register(element); err != nil {
+		return err
+	}
+	id := element.ID()
+	t.ids[id] = len(t.nodes)
+	t.nodes = append(t.nodes, inputNode{id: id, root: root, end: len(t.nodes) + 1})
+	return nil
+}
+
+func (t *inputTree) discover(router *ui.Router, element ui.Element, depth int) error {
+	if depth >= maxInputDepth {
+		return fmt.Errorf("input tree exceeds maximum depth %d", maxInputDepth)
+	}
+	if isNil(element) {
+		return errors.New("nil element")
+	}
+	id := element.ID()
+	if index, exists := t.ids[id]; exists && t.nodes[index].end == 0 {
+		return fmt.Errorf("duplicate element ID %q on ancestor path (cycle or reused ID)", id)
+	}
+	index := len(t.nodes)
+	if err := t.add(router, element, depth == 0); err != nil {
+		return err
+	}
+	if provider, ok := element.(ui.InputChildrenProvider); ok {
+		t.nodes[index].end = 0
+		t.nodes[index].children = provider
+		var err error
+		provider.InputChildren(func(child ui.Element, _ bool) bool {
+			if err == nil {
+				err = t.discover(router, child, depth+1)
+			}
+			return err == nil
+		})
+		if err != nil {
+			return fmt.Errorf("children of %q: %w", id, err)
+		}
+	}
+	t.nodes[index].end = len(t.nodes)
+	return nil
+}
+
+func (t *inputTree) refresh(router *ui.Router) {
+	for i := range t.nodes {
+		node := &t.nodes[i]
+		node.eligible = (node.root || node.visible) && !router.Disabled(node.id)
+		node.visible = false
+		if node.eligible && node.children != nil && i+1 < node.end {
+			t.next, t.end = i+1, node.end
+			node.children.InputChildren(t.yield)
+		}
+	}
+}
+
+func (t *inputTree) visit(child ui.Element, visible bool) bool {
+	if t.next >= t.end {
+		return false
+	}
+	node := &t.nodes[t.next]
+	if isNil(child) || child.ID() != node.id {
+		// The provider broke its fixed-tree contract. Leave the remaining
+		// children ineligible rather than assigning visibility to the wrong ID.
+		t.next = t.end
+		return false
+	}
+	node.visible = visible
+	t.next = node.end
+	return true
+}
