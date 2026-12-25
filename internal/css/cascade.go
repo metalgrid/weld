@@ -1,0 +1,435 @@
+package css
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+const (
+	MaxSources  = 32
+	MaxSubjects = 1024
+
+	maxCascadeSourceBytes = 1 << 20
+	maxSubjectClasses     = 64
+	maxSubjectNameBytes   = 4096 // Total type, ID, part and class bytes per subject.
+	maxCascadeWork        = 4 << 20
+)
+
+// Source is a named stylesheet. Name is used in diagnostics.
+type Source struct{ Name, Text string }
+
+func (s Source) diagnostic(span Span, message string) *ParseDiagnostic {
+	p := parser{name: s.Name, input: TokenRange{source: s.Text}}
+	return p.diagnostic(span, message)
+}
+
+func (s Source) locate(err error, original *Span) error {
+	d, ok := errors.AsType[*Diagnostic](err)
+	if !ok {
+		return err
+	}
+	span := d.Span
+	if original != nil {
+		span = *original
+	}
+	located := s.diagnostic(span, d.Message)
+	if original == nil {
+		located.cause = err
+	} else {
+		// The synthetic byte offsets must not leak via Unwrap either.
+		located.cause = &Diagnostic{span, d.Message}
+	}
+	return located
+}
+
+// Registry is an immutable list of the exact targets a stylesheet can style.
+// A part uses its host's identity, classes and state as well as its own name.
+type Registry struct {
+	targets []registeredSubject
+	order   []int // Parents precede children; indices still refer to caller order.
+}
+
+type registeredSubject struct {
+	Subject
+	parent     int
+	classBytes int
+}
+
+type subjectKey struct {
+	typ, id, part, classes                                  string
+	root, hover, focus, active, disabled, checked, selected bool
+}
+
+// NewRegistry assigns stable indices in subjects order. Include one root and
+// one host for every distinct state in which a named part is registered. Class
+// order and duplicates do not distinguish otherwise identical subjects.
+func NewRegistry(subjects []Subject) (*Registry, error) {
+	if len(subjects) > MaxSubjects {
+		return nil, fmt.Errorf("css: registry subject limit exceeded (%d)", MaxSubjects)
+	}
+	r := &Registry{targets: make([]registeredSubject, len(subjects)), order: make([]int, 0, len(subjects))}
+	indices := make(map[subjectKey]int, len(subjects))
+	keys := make([]subjectKey, len(subjects))
+	root := -1
+	for i, s := range subjects {
+		if s.Root {
+			if root != -1 || s.Part != "" || s.Hover || s.Focus || s.Active || s.Disabled || s.Checked || s.Selected {
+				return nil, fmt.Errorf("css: subject %d: registry requires exactly one root without a part or interaction state", i)
+			}
+			root = i
+		}
+		if len(s.Classes) > maxSubjectClasses || max(len(s.Type), len(s.ID), len(s.Part)) > maxSubjectNameBytes {
+			return nil, fmt.Errorf("css: subject %d: registry class or name size limit exceeded", i)
+		}
+		nameBytes := len(s.Type) + len(s.ID) + len(s.Part)
+		for _, class := range s.Classes {
+			if len(class) > maxSubjectNameBytes-nameBytes {
+				return nil, fmt.Errorf("css: subject %d: registry name size limit exceeded", i)
+			}
+			if class == "" || strings.ContainsRune(class, 0) {
+				return nil, fmt.Errorf("css: subject %d: invalid registry class name", i)
+			}
+			nameBytes += len(class)
+		}
+		if nameBytes > maxSubjectNameBytes {
+			return nil, fmt.Errorf("css: subject %d: registry name size limit exceeded", i)
+		}
+		s.Classes = slices.Clone(s.Classes)
+		slices.Sort(s.Classes)
+		s.Classes = slices.Compact(s.Classes)
+		key := subjectKey{s.Type, s.ID, s.Part, strings.Join(s.Classes, "\x00"),
+			s.Root, s.Hover, s.Focus, s.Active, s.Disabled, s.Checked, s.Selected}
+		if prev, found := indices[key]; found {
+			return nil, fmt.Errorf("css: subject %d duplicates registry subject %d", i, prev)
+		}
+		indices[key], keys[i] = i, key
+		r.targets[i] = registeredSubject{Subject: s, parent: -1, classBytes: len(key.classes)}
+	}
+	if root == -1 {
+		return nil, errors.New("css: registry requires a root subject")
+	}
+	r.order = append(r.order, root)
+	for i, key := range keys {
+		if i != root && key.part == "" {
+			r.targets[i].parent = root
+			r.order = append(r.order, i)
+		}
+	}
+	for i, key := range keys {
+		if key.part == "" {
+			continue
+		}
+		key.part = ""
+		host, ok := indices[key]
+		if !ok {
+			return nil, fmt.Errorf("css: subject %d: no registered host with identical identity, classes and state", i)
+		}
+		r.targets[i].parent = host
+		r.order = append(r.order, i)
+	}
+	return r, nil
+}
+
+// Style holds only the cascaded typed longhand values. Missing slots are not
+// defaulted. Its backing map is private and is never mutated after compilation.
+type Style struct {
+	values map[propertySlot]propertyValue
+}
+
+// Styles is the immutable result of a successful compilation, safe to share
+// between readers. It does not retain the registry or stylesheet sources.
+type Styles struct{ styles []Style }
+
+// Len returns the number of registered subjects that were compiled.
+func (s *Styles) Len() int { return len(s.styles) }
+
+// Style returns the precompiled style at a registry index. An in-range style
+// may have no declarations; false means the index is outside the registry.
+func (s *Styles) Style(index int) (Style, bool) {
+	if index < 0 || index >= len(s.styles) {
+		return Style{}, false
+	}
+	return s.styles[index], true
+}
+
+// Compile cascades base sources followed by theme sources, in slice order.
+// Specificity takes precedence over source order. Only custom properties
+// inherit. A failed compile returns no styles.
+func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
+	if registry == nil || len(registry.order) == 0 {
+		return nil, errors.New("css: compile requires a valid registry")
+	}
+	if len(base) > MaxSources || len(theme) > MaxSources-len(base) {
+		return nil, fmt.Errorf("css: cascade source count limit exceeded (%d)", MaxSources)
+	}
+	c := cascadeCompiler{registry: registry, work: maxCascadeWork, rules: make([][]matchedRule, len(registry.targets))}
+	for _, sources := range [][]Source{base, theme} {
+		for _, source := range sources {
+			if err := c.addSource(source); err != nil {
+				return nil, err
+			}
+		}
+	}
+	scopes := make([]variableScope, len(registry.targets))
+	out := &Styles{styles: make([]Style, len(registry.targets))}
+	for _, i := range registry.order {
+		var scope variableScope
+		if parent := registry.targets[i].parent; parent >= 0 {
+			scope = scopes[parent]
+		}
+		var err error
+		scopes[i], err = c.resolveScope(c.rules[i], scope)
+		if err != nil {
+			return nil, err
+		}
+		out.styles[i], err = c.resolveStyle(c.rules[i], scopes[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+type cascadeCompiler struct {
+	registry    *Registry
+	rules       [][]matchedRule
+	sourceBytes int
+	work        int
+	expansion   expansionBudget
+}
+
+type matchedRule struct {
+	source       Source
+	rank         specificity
+	declarations []cascadeDeclaration
+}
+
+type cascadeDeclaration struct {
+	name    string
+	value   TokenRange
+	custom  bool
+	dynamic bool
+	literal []assignment
+}
+
+type ruleRank struct {
+	specificity
+	matched bool
+}
+
+func (c *cascadeCompiler) charge(cost int, source Source, span Span) error {
+	if cost > c.work {
+		return source.diagnostic(span, "cascade work limit exceeded")
+	}
+	c.work -= cost
+	return nil
+}
+
+func (c *cascadeCompiler) addSource(source Source) error {
+	if limit := min(MaxSourceBytes, maxCascadeSourceBytes-c.sourceBytes); len(source.Text) > limit {
+		message := "cascade aggregate source byte limit exceeded"
+		if limit == MaxSourceBytes {
+			message = "source byte limit exceeded"
+		}
+		return source.diagnostic(Span{limit, len(source.Text)}, message)
+	}
+	c.sourceBytes += len(source.Text)
+	sheet, err := Parse(source.Name, source.Text)
+	if err != nil {
+		return err
+	}
+	ranks := make([]ruleRank, len(c.registry.targets))
+	for _, rule := range sheet.rules {
+		if err := c.addRule(source, rule, ranks); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) error {
+	if len(rule.declarations) > 0 {
+		clear(ranks)
+	}
+	matched := false
+	for _, tokens := range rule.selectors {
+		sel, err := compileSelector(tokens)
+		if err != nil {
+			return source.locate(err, nil)
+		}
+		// Empty rules still validate their selector syntax, but need no matching.
+		if len(rule.declarations) == 0 {
+			continue
+		}
+		for i, target := range c.registry.targets {
+			// Charge the worst case for class searches and byte comparisons even
+			// if a selector actually short-circuits on a nonmatching field.
+			cost := 1 + len(target.Type) + len(target.ID) + len(target.Part) +
+				len(sel.classes)*(1+len(target.Classes)+target.classBytes)
+			if err := c.charge(cost, source, tokens.Span()); err != nil {
+				return err
+			}
+			if sel.match(target.Subject) && (!ranks[i].matched || sel.specificity.compare(ranks[i].specificity) > 0) {
+				ranks[i] = ruleRank{sel.specificity, true}
+				matched = true
+			}
+		}
+	}
+	if len(rule.declarations) == 0 {
+		return nil
+	}
+	declarations := make([]cascadeDeclaration, 0, len(rule.declarations))
+	// Charge the retained match and both declaration passes before queuing
+	// the rule. A small stylesheet must not build an oversized match table
+	// only to fail the budget check when resolution starts.
+	matchWork := 16
+	for _, declaration := range rule.declarations {
+		name := declaration.Name().Text()
+		matchWork += 2 + len(name)
+		d := cascadeDeclaration{name: name, value: declaration.Value(), custom: declaration.Name().Token(0).Kind == CustomProperty}
+		if d.custom {
+			if len(name) <= 2 {
+				return source.diagnostic(declaration.Name().Span(), "expected a custom property name after '--'")
+			}
+		} else {
+			if slot, _, _ := lookupProperty(name); slot == "" {
+				return source.diagnostic(declaration.Name().Span(), fmt.Sprintf("unknown property %q", name))
+			}
+			d.dynamic = slices.ContainsFunc(d.value.tokens, func(t Token) bool {
+				return t.Kind == Function && strings.EqualFold(d.value.source[t.Span.Start:t.Span.End], "var(")
+			})
+			if d.dynamic && !matched {
+				return source.diagnostic(d.value.Span(), "variable-dependent property has no registered validation scope")
+			}
+			if !d.dynamic {
+				var err error
+				d.literal, err = compileProperty(name, d.value)
+				if err != nil {
+					return source.locate(err, nil)
+				}
+			}
+		}
+		declarations = append(declarations, d)
+	}
+	for i, rank := range ranks {
+		if rank.matched {
+			if err := c.charge(matchWork, source, rule.Span()); err != nil {
+				return err
+			}
+			c.rules[i] = append(c.rules[i], matchedRule{source, rank.specificity, declarations})
+		}
+	}
+	return nil
+}
+
+type variableScope struct {
+	values map[string]TokenRange
+	weight int // Entries plus name bytes, for bounding inherited map copies.
+}
+
+type rankedVariable struct {
+	declaration *cascadeDeclaration
+	source      Source
+	rank        specificity
+}
+
+func (c *cascadeCompiler) resolveScope(rules []matchedRule, parent variableScope) (variableScope, error) {
+	var winners map[string]rankedVariable
+	var candidates []rankedVariable
+	for _, rule := range rules {
+		for i := range rule.declarations {
+			d := &rule.declarations[i]
+			if !d.custom {
+				continue
+			}
+			old, found := winners[d.name]
+			if !found || rule.rank.compare(old.rank) >= 0 {
+				if winners == nil {
+					winners = make(map[string]rankedVariable)
+				}
+				winner := rankedVariable{d, rule.source, rule.rank}
+				winners[d.name] = winner
+				candidates = append(candidates, winner)
+			}
+		}
+	}
+	if len(winners) == 0 {
+		return parent, nil
+	}
+	first := candidates[0]
+	if err := c.charge(parent.weight, first.source, first.declaration.value.Span()); err != nil {
+		return variableScope{}, err
+	}
+	scope := variableScope{maps.Clone(parent.values), parent.weight}
+	if scope.values == nil {
+		scope.values = make(map[string]TokenRange, len(winners))
+	}
+	for name, winner := range winners {
+		if _, inherited := scope.values[name]; !inherited {
+			scope.weight += 1 + len(name)
+		}
+		scope.values[name] = winner.declaration.value
+	}
+
+	// Resolve every local winner, including unused variables. Do not replace
+	// the raw local bindings until all have resolved: depth and cycle checks
+	// must not depend on which variable happens to be resolved first.
+	var resolved []TokenRange
+	for _, candidate := range candidates {
+		d := candidate.declaration
+		if winners[d.name].declaration != d {
+			continue
+		}
+		value, err := expandVariables(d.value, scope.values, &c.expansion)
+		if err != nil {
+			return variableScope{}, candidate.source.locate(err, nil)
+		}
+		resolved = append(resolved, value)
+	}
+	i := 0
+	for _, candidate := range candidates {
+		d := candidate.declaration
+		if winners[d.name].declaration == d {
+			scope.values[d.name] = resolved[i]
+			i++
+		}
+	}
+	return scope, nil
+}
+
+func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope) (Style, error) {
+	var style Style
+	var ranks map[propertySlot]specificity
+	for _, rule := range rules {
+		for _, d := range rule.declarations {
+			if d.custom {
+				continue
+			}
+			assignments := d.literal
+			if d.dynamic {
+				expanded, err := expandVariables(d.value, scope.values, &c.expansion)
+				if err != nil {
+					return Style{}, rule.source.locate(err, nil)
+				}
+				assignments, err = compileProperty(d.name, expanded)
+				if err != nil {
+					return Style{}, rule.source.locate(err, new(d.value.Span()))
+				}
+			}
+			if style.values == nil {
+				style.values = make(map[propertySlot]propertyValue)
+				ranks = make(map[propertySlot]specificity)
+			}
+			for _, a := range assignments {
+				if old, found := ranks[a.slot]; !found || rule.rank.compare(old) >= 0 {
+					ranks[a.slot] = rule.rank
+					style.values[a.slot] = a.value
+				}
+			}
+		}
+	}
+	return style, nil
+}
