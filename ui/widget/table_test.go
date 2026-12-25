@@ -77,7 +77,7 @@ var _ = ginkgo.Describe("DataTable", func() {
 		context := &ui.LayoutContext{Measure: func(_, _ string, size float32) (ui.Size, error) {
 			return ui.Size{Width: 2 * size, Height: size}, nil
 		}}
-		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 44, Height: 28}))
+		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 46, Height: 30}))
 		sheet, err := ui.ParseStyleSheet(`data-table { padding: invalid; }`)
 		Expect(err).NotTo(HaveOccurred())
 		context.StyleSheet = sheet
@@ -104,7 +104,7 @@ var _ = ginkgo.Describe("DataTable", func() {
 		}))
 
 		style.FontSize, style.Padding = 15, 3
-		Expect(table.LayoutResolved(context, constraints, style)).To(Equal(ui.Size{Width: 77, Height: 53}))
+		Expect(table.LayoutResolved(context, constraints, style)).To(Equal(ui.Size{Width: 83, Height: 59}))
 		paint = ui.NewPaintContext(ui.Point{})
 		table.Paint(paint)
 		Expect(paint.Commands()).To(HaveLen(4))
@@ -117,7 +117,7 @@ var _ = ginkgo.Describe("DataTable", func() {
 
 		Expect(table.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
 		context.StyleSheet = nil
-		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 44, Height: 28}))
+		Expect(table.Layout(context, constraints)).To(Equal(ui.Size{Width: 46, Height: 30}))
 	})
 
 	ginkgo.It("keeps constraints and schema validation for resolved layouts", func() {
@@ -127,6 +127,53 @@ var _ = ginkgo.Describe("DataTable", func() {
 		style.FontSize = float32(math.Inf(1))
 		Expect(table.LayoutResolved(nil, ui.Constraints{}, style)).Error().To(MatchError(ContainSubstring("style dimensions must be finite")))
 		Expect(table.LayoutResolved(nil, ui.Constraints{}, DefaultStyle())).Error().To(MatchError(ContainSubstring("row 0")))
+	})
+
+	ginkgo.DescribeTable("fits the last column and bottom row at natural size without changing constrained clipping",
+		func(resolved bool) {
+			style := DefaultStyle()
+			style.FontSize, style.Padding, style.IndicatorSize = 10, 2, 4
+			style.Margin = ui.Edges{Left: 4, Right: 1, Top: 3, Bottom: 2}
+			table := NewDataTable("table", []string{"A", "B"}, [][]string{{"first", "last"}}, style)
+			context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+				return ui.Size{Width: 20, Height: 16}, nil
+			}}
+			layout := func(maximum ui.Size) (ui.Size, error) {
+				constraints := ui.Constraints{Max: maximum}
+				if resolved {
+					return table.LayoutResolved(context, constraints, style)
+				}
+				return table.Layout(context, constraints)
+			}
+
+			clipped := ui.Size{Width: 39, Height: 36}
+			Expect(layout(clipped)).To(Equal(clipped))
+			paint := ui.NewPaintContext(ui.Point{})
+			table.Paint(paint)
+			Expect(paint.Commands()).To(HaveLen(5))
+			Expect(paint.Commands()[4].Text).To(Equal("last"))
+			Expect(paint.Commands()[4].Clip).To(HaveValue(Equal(ui.Rect{X: 32, Y: 27, Width: 4, Height: 5})))
+
+			size, err := layout(ui.Size{Width: 500, Height: 500})
+			Expect(err).NotTo(HaveOccurred())
+			paint = ui.NewPaintContext(ui.Point{})
+			table.Paint(paint)
+			Expect(paint.Commands()).To(HaveLen(5))
+			for _, i := range []int{4, 2} {
+				command := paint.Commands()[i]
+				Expect(command.Clip).To(HaveValue(Equal(command.Rect)), "natural clip for %q", command.Text)
+			}
+			Expect(size).To(Equal(ui.Size{Width: 57, Height: 49}))
+		},
+		ginkgo.Entry("legacy", false),
+		ginkgo.Entry("typed", true),
+	)
+
+	ginkgo.It("does not add outer padding to a table without columns", func() {
+		style := DefaultStyle()
+		style.FontSize, style.Padding = 10, 2
+		table := NewDataTable("table", nil, nil, style)
+		Expect(table.Layout(nil, ui.Constraints{Max: ui.Size{Width: 200, Height: 100}})).To(Equal(ui.Size{Height: 16}))
 	})
 
 	ginkgo.It("clips cells and paints exact outer boundaries", func() {

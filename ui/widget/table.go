@@ -69,7 +69,9 @@ func (t *DataTable) ID() ui.ID {
 }
 
 // Layout validates the schema and dimensions, measures all cells, and caches
-// the sizes needed to paint within the resulting content clip.
+// the sizes needed to paint within the resulting content clip. A table with
+// columns includes outer padding on all four sides as well as cell padding
+// in its natural size.
 func (t *DataTable) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	return t.layout(context, constraints, nil)
 }
@@ -224,6 +226,10 @@ func (t *DataTable) contentSize() ui.Size {
 	}
 	for _, height := range t.rowHeights {
 		size.Height += height
+	}
+	if len(t.columns) > 0 {
+		size.Width += 2 * t.style.Padding
+		size.Height += 2 * t.style.Padding
 	}
 	return size
 }

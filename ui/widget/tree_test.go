@@ -1,7 +1,10 @@
 package widget
 
 import (
+	"errors"
 	"fmt"
+	"strings"
+	"unsafe"
 
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -187,6 +190,152 @@ var _ = ginkgo.Describe("Tree", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(len(tree.rows)).To(Equal(1))
 		Expect(calls).To(Equal(21))
+	})
+
+	ginkgo.DescribeTable("remeasures a changed label under the same node ID",
+		func(resolved bool) {
+			child := &TreeNode{ID: "child", Label: "C"}
+			root := &TreeNode{ID: "root", Label: "R", Children: []*TreeNode{child}}
+			state := NewTreeState()
+			state.SetExpanded(root.ID, true)
+			style := DefaultStyle()
+			style.Padding = 2
+			tree := NewTree("tree", root, state, style, nil)
+			constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+			var measured []string
+			context := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+				measured = append(measured, text)
+				return ui.Size{Width: float32(4 * len(text)), Height: float32(4 + len(text))}, nil
+			}}
+			layout := func() (ui.Size, error) {
+				if resolved {
+					return tree.LayoutResolved(context, constraints, style)
+				}
+				return tree.Layout(context, constraints)
+			}
+
+			Expect(layout()).To(Equal(ui.Size{Width: 24, Height: 22}))
+			child.Label = "Wide"
+			Expect(layout()).To(Equal(ui.Size{Width: 36, Height: 25}))
+			Expect(layout()).To(Equal(ui.Size{Width: 36, Height: 25}))
+			Expect(measured).To(Equal([]string{"R", "C", "Wide"}))
+
+			paint := ui.NewPaintContext(ui.Point{})
+			tree.Paint(paint)
+			Expect(paint.Commands()).To(HaveLen(4))
+			Expect(paint.Commands()[3].Text).To(Equal("Wide"))
+			Expect(paint.Commands()[3].Rect).To(Equal(ui.Rect{X: 18, Y: 13, Width: 16, Height: 8}))
+		},
+		ginkgo.Entry("legacy", false),
+		ginkgo.Entry("typed", true),
+	)
+
+	ginkgo.It("drops measurements for removed, renamed and collapsed rows", func() {
+		child := &TreeNode{ID: "child", Label: "Child"}
+		root := &TreeNode{ID: "root", Label: "Root", Children: []*TreeNode{child}}
+		state := NewTreeState()
+		state.SetExpanded(root.ID, true)
+		tree := NewTree("tree", root, state, DefaultStyle(), nil)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		calls := 0
+		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			calls++
+			return ui.Size{Width: 20, Height: 10}, nil
+		}}
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+
+		for i := range 12 {
+			previousID := child.ID
+			if i%2 == 0 {
+				child = &TreeNode{Label: "Child"}
+				root.Children = []*TreeNode{child}
+			}
+			child.ID = ui.ID(fmt.Sprintf("child-%d", i))
+			Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+			Expect(tree.textCache).To(HaveLen(2))
+			Expect(tree.textCache).NotTo(HaveKey(previousID))
+			Expect(tree.textCache).To(HaveKey(child.ID))
+		}
+		Expect(calls).To(Equal(14))
+
+		state.SetExpanded(root.ID, false)
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(tree.textCache).To(HaveLen(1))
+		Expect(tree.textCache).To(HaveKey(root.ID))
+		Expect(tree.rows).To(HaveLen(1))
+		Expect(tree.rows[:cap(tree.rows)][1].node).To(BeNil())
+		state.SetExpanded(root.ID, true)
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(15))
+	})
+
+	ginkgo.It("drops discarded rows even when measurement fails", func() {
+		root := &TreeNode{ID: "root", Label: "Root", Children: []*TreeNode{
+			{ID: "old", Label: "Old"}, {ID: "removed", Label: "Removed"},
+		}}
+		state := NewTreeState()
+		state.SetExpanded(root.ID, true)
+		style := DefaultStyle()
+		tree := NewTree("tree", root, state, style, nil)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		measureErr := errors.New("cannot measure")
+		fail := true
+		context := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			if text == "New" && fail {
+				return ui.Size{}, measureErr
+			}
+			return ui.Size{Width: 20, Height: 10}, nil
+		}}
+		Expect(tree.LayoutResolved(context, constraints, style)).Error().NotTo(HaveOccurred())
+		root.Children = []*TreeNode{{ID: "old", Label: "New"}}
+		Expect(tree.LayoutResolved(context, constraints, style)).Error().To(MatchError(measureErr))
+		Expect(tree.rows).To(HaveLen(2))
+		Expect(tree.rows[:cap(tree.rows)][2].node).To(BeNil())
+		Expect(tree.textCache).To(HaveLen(1))
+		Expect(tree.textCache).To(HaveKey(root.ID))
+
+		fail = false
+		Expect(tree.LayoutResolved(context, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(tree.textCache).To(HaveLen(2))
+		Expect(tree.textCache["old"].label).To(Equal("New"))
+	})
+
+	ginkgo.It("does not cache the backing storage of node IDs or labels", func() {
+		const label = "Label"
+		const id = "node"
+		padding := strings.Repeat("x", 64<<10)
+		wideID := (id + padding)[:len(id)]
+		wideLabel := (label + padding)[:len(label)]
+		root := &TreeNode{ID: ui.ID(wideID), Label: wideLabel}
+		tree := NewTree("tree", root, NewTreeState(), DefaultStyle(), nil)
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		calls := 0
+		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			calls++
+			return ui.Size{Width: 20, Height: 10}, nil
+		}}
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+
+		// Use distinct large allocations with the same string values on a cache hit.
+		root.ID = ui.ID(strings.Clone(id + padding)[:len(id)])
+		root.Label = strings.Clone(label + padding)[:len(label)]
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(1))
+		Expect(tree.textCache).To(HaveLen(1))
+		for key, cached := range tree.textCache {
+			Expect(unsafe.StringData(string(key))).NotTo(BeIdenticalTo(unsafe.StringData(wideID)))
+			Expect(unsafe.StringData(string(key))).NotTo(BeIdenticalTo(unsafe.StringData(string(root.ID))))
+			Expect(unsafe.StringData(cached.label)).NotTo(BeIdenticalTo(unsafe.StringData(wideLabel)))
+			Expect(unsafe.StringData(cached.label)).NotTo(BeIdenticalTo(unsafe.StringData(root.Label)))
+		}
+
+		root.Label = ("New" + padding)[:len("New")]
+		Expect(tree.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(calls).To(Equal(2))
+		Expect(unsafe.StringData(tree.textCache[root.ID].label)).NotTo(BeIdenticalTo(unsafe.StringData(root.Label)))
+		for key := range tree.textCache {
+			Expect(unsafe.StringData(string(key))).NotTo(BeIdenticalTo(unsafe.StringData(string(root.ID))))
+		}
 	})
 
 	ginkgo.It("scrolls and collapses through input events", func() {
