@@ -8,6 +8,14 @@ import (
 type routingStateElement struct {
 	recordingElement
 	metadata StateMetadata
+	onEvent  func(Event)
+}
+
+func (e *routingStateElement) HandleEvent(context *EventContext, event Event) bool {
+	if e.onEvent != nil {
+		e.onEvent(event)
+	}
+	return e.recordingElement.HandleEvent(context, event)
 }
 
 func (e *routingStateElement) StateMetadata() StateMetadata            { return e.metadata }
@@ -41,6 +49,43 @@ var _ = Describe("Router interaction state", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(first.metadata.Hover).To(BeFalse())
 		Expect(second.metadata.Hover).To(BeTrue())
+	})
+
+	It("cancels the press and hover without clearing logical focus or delivering a release", func() {
+		var router Router
+		pressed := &routingStateElement{id: "pressed"}
+		hovered := &routingStateElement{id: "hovered"}
+		editor := &textIntentElement{mode: TextInputText}
+		editor.id = "editor"
+		for _, element := range []Element{pressed, hovered, editor} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		Expect(router.Focus(editor.id)).To(Succeed())
+		Expect(router.Route(Event{Type: EventPointerDown, Target: pressed.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerMove, Target: hovered.id})).To(BeTrue())
+		Expect(pressed.metadata.Active).To(BeTrue())
+		Expect(hovered.metadata.Hover).To(BeTrue())
+
+		Expect(router.Route(Event{Type: EventPointerCancel})).To(BeTrue())
+		router.CancelPointer()
+		Expect(pressed.metadata.Active).To(BeFalse())
+		Expect(hovered.metadata.Hover).To(BeFalse())
+		Expect(router.Focused()).To(Equal(editor.id))
+		Expect(editor.metadata.Focus).To(BeTrue())
+		Expect(router.TextInput()).To(Equal(TextInputIntent{Owner: editor.id, Mode: TextInputText}))
+		Expect(router.Route(Event{Type: EventTextInput, Text: "a"})).To(BeTrue())
+
+		Expect(router.Route(Event{Type: EventPointerMove, Target: hovered.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: pressed.id})).To(BeFalse())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: hovered.id})).To(BeFalse())
+		Expect(pressed.events).To(Equal([]Event{
+			{Type: EventPointerDown, Target: pressed.id},
+			{Type: EventPointerCancel, Target: pressed.id},
+		}))
+		Expect(hovered.events).To(HaveLen(2))
+		Expect(hovered.metadata.Hover).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerDown, Target: hovered.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: hovered.id})).To(BeTrue())
 	})
 
 	It("suppresses events while an element is disabled", func() {
@@ -89,6 +134,35 @@ var _ = Describe("Router interaction state", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(first.metadata.Active).To(BeFalse())
 		Expect(second.events).To(BeEmpty())
+	})
+
+	It("delivers direct cancellation to a disabled element and clears only pointer metadata", func() {
+		element := &routingStateElement{id: "button", metadata: StateMetadata{
+			Active: true, Hover: true, Focus: true, Disabled: true,
+		}}
+		context := &EventContext{}
+		event := Event{Type: EventPointerCancel, Target: element.id}
+		Expect(context.HandleEvent(element, event)).To(BeTrue())
+		Expect(element.metadata).To(Equal(StateMetadata{Focus: true, Disabled: true}))
+		Expect(element.events).To(Equal([]Event{event}))
+	})
+
+	It("does not cancel a fresh press started by a release callback", func() {
+		var router Router
+		first := &routingStateElement{id: "first"}
+		second := &routingStateElement{id: "second", onEvent: func(event Event) {
+			if event.Type == EventPointerUp {
+				Expect(router.Route(Event{Type: EventPointerDown, Target: "second"})).To(BeTrue())
+			}
+		}}
+		Expect(router.Register(first)).To(Succeed())
+		Expect(router.Register(second)).To(Succeed())
+		Expect(router.Route(Event{Type: EventPointerDown, Target: first.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: second.id})).To(BeTrue())
+		Expect(first.metadata.Active).To(BeFalse())
+		Expect(second.metadata.Active).To(BeTrue())
+		Expect(first.events).To(HaveLen(2))
+		Expect(first.events[1].Type).To(Equal(EventPointerCancel))
 	})
 
 	It("clears direct pointer state before suppressing a disabled element", func() {

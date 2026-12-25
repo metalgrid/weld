@@ -82,8 +82,9 @@ func (c *EventContext) IsDisabled(element Element) bool {
 	return isElementDisabled(element)
 }
 
-// HandleEvent returns false for nil or disabled elements. When a router is
-// configured, it delegates state tracking and delivery to that router.
+// HandleEvent returns false for nil or disabled elements, except that pointer
+// cancellation reaches disabled elements so they can discard gesture state.
+// A router tracks ordinary pointer events across nested handlers.
 func (c *EventContext) HandleEvent(element Element, event Event) bool {
 	return c.handleEvent(element, event)
 }
@@ -92,11 +93,11 @@ func (c *EventContext) handleEvent(element Element, event Event) bool {
 	if element == nil {
 		return false
 	}
-	if c != nil && c.router != nil {
+	if c != nil && c.router != nil && event.Type != EventPointerCancel {
 		return c.router.handleEvent(element, event)
 	}
 	c.updateElementInteraction(element, event)
-	if isElementDisabled(element) {
+	if event.Type != EventPointerCancel && isElementDisabled(element) {
 		return false
 	}
 	return element.HandleEvent(c, event)
@@ -125,6 +126,9 @@ func (c *EventContext) updateElementInteraction(element Element, event Event) {
 		metadata.Active = true
 	case EventPointerUp:
 		metadata.Active = false
+	case EventPointerCancel:
+		metadata.Active = false
+		metadata.Hover = false
 	}
 	setter.SetStateMetadata(metadata)
 }
