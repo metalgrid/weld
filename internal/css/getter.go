@@ -13,7 +13,11 @@ type Length struct {
 // or a slot of another kind returns the zero color and false.
 func (s Style) Color(slot string) (color.NRGBA, bool) {
 	v, ok := s.values[propertySlot(slot)].(rgbaValue)
-	return color.NRGBA{R: v.r, G: v.g, B: v.b, A: v.a}, ok
+	return v.nrgba(), ok
+}
+
+func (v rgbaValue) nrgba() color.NRGBA {
+	return color.NRGBA{R: v.r, G: v.g, B: v.b, A: v.a}
 }
 
 // Length returns the length or automatic size at a canonical slot. An absent

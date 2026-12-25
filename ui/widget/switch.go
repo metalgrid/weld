@@ -113,11 +113,16 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: resolve switch style %.32q: %w", s.id, err)
 		}
-		// Paint reads the host label and named part colors live. Keep the
-		// constructor fallbacks so a removed slot cannot expose an old color.
+		// Paint reads colors and gradients live. Keep their constructor
+		// fallbacks here, but retain the resolved shadow geometry for layout.
 		style.TextColor = defaults.TextColor
 		style.BackgroundColor = defaults.BackgroundColor
 		style.SelectionColor = defaults.SelectionColor
+		style.ShadowColor = defaults.ShadowColor
+		style.Gradient = nil
+		if defaults.Gradient != nil {
+			style.Gradient = new(*defaults.Gradient)
+		}
 		paintBinding = host
 	default:
 		if err := s.resolveStyle(context, s, &style); err != nil {
@@ -173,15 +178,10 @@ func (s Style) validateSwitchTrackHeight(height float32) error {
 	return nil
 }
 
-func (s *Switch) paintPart(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
-	style := s.style
-	style.BorderRadius = rect.Height / 2
-	style.paintRect(context, rect, color)
-}
-
 // Paint emits the track, thumb, and label after a successful layout. The
-// thumb position and colors reflect the external checked state. Compiled paint
-// values are live for the interaction state and geometry of the last layout.
+// thumb position, colors, and gradient reflect the external checked state.
+// Compiled paint values use the interaction state of the last layout, and
+// shadow geometry does not change until the next successful layout.
 func (s *Switch) Paint(context *ui.PaintContext) {
 	if !s.laidOut {
 		return
@@ -199,6 +199,8 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		trackColor = s.style.SelectionColor
 	}
 	thumbColor, textColor := s.style.TextColor, s.style.TextColor
+	partStyle := s.style
+	partStyle.BorderRadius = track.Height / 2
 	if b := s.paintBinding; b != nil {
 		// Layout checked both states, and the registry is fixed across publications.
 		binding, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
@@ -214,8 +216,14 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		if color, ok := thumb.Color("background-color"); ok {
 			thumbColor = color
 		}
+		if gradient, ok := host.Gradient(); ok {
+			partStyle.Gradient = gradient
+		}
+		if color, ok := host.Color("shadow-color"); ok {
+			partStyle.ShadowColor = color
+		}
 	}
-	s.paintPart(trackContext, ui.Rect{Width: track.Width, Height: track.Height}, trackColor)
+	partStyle.paintRect(trackContext, ui.Rect{Width: track.Width, Height: track.Height}, trackColor)
 	contentContext.Append(trackContext.Commands())
 
 	thumbContext := contentContext.Child(ui.Point{
@@ -228,7 +236,7 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 			Y: (s.height - track.Height) / 2,
 		})
 	}
-	s.paintPart(thumbContext, ui.Rect{Width: track.Height, Height: track.Height}, thumbColor)
+	partStyle.paintRect(thumbContext, ui.Rect{Width: track.Height, Height: track.Height}, thumbColor)
 	contentContext.Append(thumbContext.Commands())
 
 	labelContext := contentContext.Child(ui.Point{

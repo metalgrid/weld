@@ -1,0 +1,9 @@
+:root {
+  --ink: #182030;
+  --surface: #e0ebfa;
+  --selection: #2d5fd2;
+  --gradient-direction: to bottom;
+  --gradient-start: #ffffff;
+  --gradient-end: #bed7fa;
+  --shadow-ink: #1c2b4a20;
+}

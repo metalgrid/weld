@@ -1,0 +1,53 @@
+/* Match the legacy Demo theme's effects, including the shadow's layout outsets. */
+#gallery-label,
+#gallery-slider,
+#gallery-switch,
+#gallery-progress,
+#gallery-table {
+  padding: 8px;
+  gradient: linear-gradient(var(--gradient-direction), var(--gradient-start), var(--gradient-end));
+  shadow: 0 4 6 1 var(--shadow-ink);
+}
+
+#gallery-label,
+#gallery-switch,
+#gallery-table {
+  color: var(--ink);
+  font-size: 16px;
+}
+
+#gallery-slider,
+#gallery-switch,
+#gallery-progress,
+#gallery-table {
+  indicator-size: 16px;
+}
+
+#gallery-slider,
+#gallery-progress,
+#gallery-table {
+  background-color: var(--surface);
+  border-radius: 12px;
+}
+
+#gallery-slider,
+#gallery-progress {
+  selection-color: var(--selection);
+}
+
+#gallery-switch {
+  gap: 8px;
+}
+
+/* The old theme did not recolor the Switch on hover, focus, press, or disable. */
+#gallery-switch::part(track) {
+  background-color: var(--surface);
+}
+
+#gallery-switch:checked::part(track) {
+  background-color: var(--selection);
+}
+
+#gallery-switch::part(thumb) {
+  background-color: var(--ink);
+}

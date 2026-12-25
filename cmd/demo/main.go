@@ -55,6 +55,7 @@ type demo struct {
 	passwordState           *widget.TextState
 	themeState              *widget.ThemeState
 	themeErr                error
+	galleryTheme            *widget.FileTheme
 	plainDropdownState      *widget.DropdownState
 	searchableDropdownState *widget.DropdownState
 	gallerySliderState      *widget.SliderState
@@ -77,20 +78,31 @@ func main() {
 	backend := flag.String("backend", string(sdl3.BackendRenderer), "rendering backend: renderer, gpu, or auto")
 	smoke := flag.Bool("smoke-test", false, "run the integration smoke test")
 	themeName := flag.String("theme", "light", "initial theme: light or dark")
+	var themeDir string
+	flag.Func("theme-dir", "Gallery CSS directory (default: themes/demo from the repository root)", func(dir string) error {
+		if dir == "" {
+			return errors.New("theme directory must not be empty")
+		}
+		themeDir = dir
+		return nil
+	})
 	screenshotPath := flag.String("screenshot", "", "write a PNG screenshot to this path")
 	tabName := flag.String("tab", "", "initial tab identifier")
 	width := flag.Int("width", windowWidth, "window width in pixels")
 	height := flag.Int("height", windowHeight, "window height in pixels")
 	flag.Parse()
 	d := &demo{}
-	if err := d.run(sdl3.Backend(*backend), *smoke, *themeName, *screenshotPath, *tabName, *width, *height); err != nil {
+	if err := d.run(sdl3.Backend(*backend), *smoke, *themeName, themeDir, *screenshotPath, *tabName, *width, *height); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, screenshotPath, tabName string, width, height int) (runErr error) {
+func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, themeDir, screenshotPath, tabName string, width, height int) (runErr error) {
 	if err := d.validateDimensions(width, height); err != nil {
+		return err
+	}
+	if err := d.prepare(themeName, themeDir, tabName); err != nil {
 		return err
 	}
 	platform, err := sdl3.NewPlatformWithBackend("Go SDL UI Kit", int32(width), int32(height), backend)
@@ -103,23 +115,31 @@ func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, screenshotPath, 
 	if reason := platform.FallbackReason(); reason != nil {
 		fmt.Fprintf(os.Stderr, "demo: auto backend fell back to %s: %v\n", platform.Backend(), reason)
 	}
+	d.platform = platform
+	if screenshotPath != "" {
+		frame, err := d.waitForFrame(true, frameTimeout)
+		if err != nil {
+			return err
+		}
+		if err := frame.WriteScreenshot(screenshotPath); err != nil {
+			return fmt.Errorf("demo: screenshot: %w", err)
+		}
+		return nil
+	}
+	if smoke {
+		if err := d.frame(); err != nil {
+			return err
+		}
+		return d.smoke()
+	}
+	return d.runEventLoop()
+}
 
-	var initialTheme *widget.Theme
-	switch themeName {
-	case "light":
-		initialTheme = widget.PrismLight
-	case "dark":
-		initialTheme = widget.PrismDark
-	default:
+func (d *demo) prepare(themeName, themeDir, tabName string) error {
+	if themeName != "light" && themeName != "dark" {
 		return fmt.Errorf("demo: unknown theme %q", themeName)
 	}
-	themeState := widget.NewThemeState()
-	if err := themeState.SetTheme(initialTheme); err != nil {
-		return fmt.Errorf("demo: initialize theme: %w", err)
-	}
-	d.platform = platform
 	d.tabState = widget.NewTabState()
-	d.themeState = themeState
 	style := widget.DefaultStyle()
 
 	buttons := d.buttonsPanel(style)
@@ -127,7 +147,13 @@ func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, screenshotPath, 
 	inputs := d.inputsPanel(style)
 	typography := d.typographyPanel(style)
 	dropdowns := d.dropdownsPanel(style)
-	gallery := d.galleryPanel(style)
+	gallery, err := d.galleryPanel(style, themeDir)
+	if err != nil {
+		return err
+	}
+	if err := d.setTheme(themeName == "dark"); err != nil {
+		return err
+	}
 	d.tabs = widget.NewTabs(ui.ID("tabs"), []widget.TabItem{
 		{ID: ui.ID("buttons"), Label: "Buttons", Content: buttons},
 		{ID: ui.ID("collections"), Label: "Collections", Content: collections},
@@ -146,23 +172,7 @@ func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, screenshotPath, 
 			return fmt.Errorf("demo: register element: %w", err)
 		}
 	}
-	if screenshotPath != "" {
-		frame, err := d.waitForFrame(true, frameTimeout)
-		if err != nil {
-			return err
-		}
-		if err := frame.WriteScreenshot(screenshotPath); err != nil {
-			return fmt.Errorf("demo: screenshot: %w", err)
-		}
-		return nil
-	}
-	if smoke {
-		if err := d.frame(); err != nil {
-			return err
-		}
-		return d.smoke()
-	}
-	return d.runEventLoop()
+	return nil
 }
 
 func (d *demo) buttonsPanel(style widget.Style) ui.Element {
@@ -236,12 +246,7 @@ func (d *demo) dropdownsPanel(style widget.Style) ui.Element {
 	d.plainDropdownState = widget.NewDropdownState()
 	d.searchableDropdownState = widget.NewDropdownState()
 	themeSwitch := widget.NewButton(ui.ID("theme-switch"), "Switch theme", style, func() {
-		current := d.themeState.Theme()
-		next := widget.PrismDark
-		if current != nil && current.Name == widget.PrismDark.Name {
-			next = widget.PrismLight
-		}
-		d.themeErr = d.themeState.SetTheme(next)
+		d.reportThemeError(d.setTheme(d.themeState.Theme() != widget.PrismDark))
 	})
 	plainLabel := widget.NewLabel(ui.ID("plain-dropdown-label"), "Dropdown without search", style)
 	plain := widget.NewDropdown(ui.ID("plain-dropdown"), []string{"Alpha", "Beta"}, d.plainDropdownState, style, nil)
@@ -252,7 +257,7 @@ func (d *demo) dropdownsPanel(style widget.Style) ui.Element {
 	return panel
 }
 
-func (d *demo) galleryPanel(style widget.Style) ui.Element {
+func (d *demo) galleryPanel(style widget.Style, themeDir string) (ui.Element, error) {
 	d.gallerySliderState = widget.NewSliderState()
 	d.gallerySliderState.SetValue(25)
 	slider := widget.NewSlider(ui.ID("gallery-slider"), d.gallerySliderState, 0, 100, 1, style, nil)
@@ -261,10 +266,14 @@ func (d *demo) galleryPanel(style widget.Style) ui.Element {
 	d.galleryProgress = widget.NewProgressBar(ui.ID("gallery-progress"), 0.65, style)
 	d.galleryTable = widget.NewDataTable(ui.ID("gallery-table"), []string{"Name", "Status"}, [][]string{{"Alpha", "Active"}, {"Beta", "Idle"}}, style)
 	label := widget.NewLabel(ui.ID("gallery-label"), "Reference controls", style)
-	d.elements = append(d.elements, label, slider, switchControl, d.galleryProgress, d.galleryTable)
-	panel := ui.NewColumn(ui.ID("gallery-panel"), label, slider, switchControl, d.galleryProgress, d.galleryTable)
+	controls := []ui.Element{label, slider, switchControl, d.galleryProgress, d.galleryTable}
+	if err := d.loadGalleryTheme(themeDir, controls); err != nil {
+		return nil, err
+	}
+	panel := ui.NewColumn(ui.ID("gallery-panel"), controls...)
+	d.elements = append(d.elements, controls...)
 	d.elements = append(d.elements, panel)
-	return panel
+	return panel, nil
 }
 
 func (d *demo) chromeLabel(id ui.ID, text string, style widget.Style, icon bool) *widget.Label {
@@ -527,9 +536,6 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 }
 
 func (d *demo) layout(size ui.Size) error {
-	if d.themeErr != nil {
-		return fmt.Errorf("demo: set theme: %w", d.themeErr)
-	}
 	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText})
 	if _, err := d.content.Layout(layoutContext, ui.Constraints{Min: size, Max: size}); err != nil {
 		return fmt.Errorf("demo: layout: %w", err)
@@ -551,9 +557,6 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 		}
 		frameErr = errors.Join(frameErr, d.syncTextInputArea(presented))
 	}()
-	if d.themeErr != nil {
-		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
-	}
 	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
 	}
@@ -588,6 +591,10 @@ func (d *demo) syncTextInputArea(frame *ui.PaintContext) error {
 func (d *demo) route(event ui.Event) error {
 	if event.Type == ui.EventNone {
 		// SDL can update native keyboard focus without a logical input event.
+		return d.syncTextInput()
+	}
+	if event.Type == ui.EventKeyDown && event.Key == "F5" && d.galleryTheme != nil {
+		d.reportThemeError(d.reloadGalleryTheme())
 		return d.syncTextInput()
 	}
 	selected := d.tabState.Selected()
@@ -658,9 +665,8 @@ func (d *demo) smokeEditorPaint(want, forbidden string) error {
 }
 
 func (d *demo) smoke() error {
-	d.themeErr = d.themeState.SetTheme(widget.PrismLight)
-	if d.themeErr != nil {
-		return fmt.Errorf("demo: initialize smoke theme: %w", d.themeErr)
+	if err := d.setTheme(false); err != nil {
+		return fmt.Errorf("demo: initialize smoke theme: %w", err)
 	}
 	cssSheet, err := ui.ParseStyleSheet(`button { padding: 10; }`)
 	if err != nil {

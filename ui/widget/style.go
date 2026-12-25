@@ -189,6 +189,15 @@ func (s Style) withHostSlots(slots presentation.Slots) (Style, error) {
 	if color, ok := slots.Color("selection-color"); ok {
 		s.SelectionColor = color
 	}
+	if gradient, ok := slots.Gradient(); ok {
+		s.Gradient = gradient
+	}
+	if shadow, ok := slots.Shadow(); ok {
+		s.Shadow = shadow
+	}
+	if color, ok := slots.Color("shadow-color"); ok {
+		s.ShadowColor = color
+	}
 	s.FontSize = slots.Pixels("font-size", s.FontSize)
 	s.ItemGap = slots.Pixels("gap", s.ItemGap)
 	s.IndicatorSize = slots.Pixels("indicator-size", s.IndicatorSize)
