@@ -55,7 +55,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 				#save.primary:hover:focus { font-size: 24px; padding: 0; color: transparent; }
 			`}}
 			Expect(bindings.Reload(base, nil, nil)).To(Succeed())
-			meta.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
+			Expect(meta.attachHostCSS(bindings, key)).To(Succeed())
 			Expect(element.Layout(context, constraints)).To(Equal(ui.Size{Width: 20, Height: 28}))
 			Expect(hostPaintCommands(element)).To(ContainElement(And(
 				HaveField("Text", "Save"), HaveField("FontSize", float32(20)), HaveField("FontPath", defaults.FontPath),
@@ -113,7 +113,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
 		state := NewCheckboxState()
 		choice := NewCheckbox("choice", "On", state, DefaultStyle(), nil)
-		choice.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
+		Expect(choice.attachHostCSS(bindings, key)).To(Succeed())
 		context := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
 			return ui.Size{Width: 10, Height: 12}, nil
 		}}
@@ -141,17 +141,15 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		button := NewButton("save", "Save", DefaultStyle(), nil)
 		Expect(button.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
 		previous := hostPaintCommands(button)
-		button.hostBinding = &hostCSSBinding{key: key}
-		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("requires presentation bindings")))
-		button.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
-		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("published CSS snapshot")))
+		Expect(button.attachHostCSS(nil, key)).To(MatchError(ContainSubstring("requires presentation bindings")))
+		Expect(button.attachHostCSS(bindings, key)).To(MatchError(ContainSubstring("published CSS snapshot")))
+		Expect(button.hostBinding).To(BeNil())
 		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+		Expect(button.attachHostCSS(bindings, key)).To(Succeed())
+		Expect(button.attachHostCSS(bindings, "unregistered")).To(MatchError(ContainSubstring(`"unregistered" is not registered`)))
 		button.SetStateMetadata(ui.StateMetadata{Hover: true})
-		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("no registered state")))
-		button.hostBinding = &hostCSSBinding{bindings: bindings, key: "unregistered"}
-		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`"unregistered" is not registered`)))
+		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring(`"registered-host" has no registered state 0x1`)))
 		button.SetStateMetadata(ui.StateMetadata{})
-		button.hostBinding = &hostCSSBinding{bindings: bindings, key: key}
 		Expect(bindings.Reload([]css.Source{{Name: "asymmetric.css", Text: `button { padding: 1px 2px; }`}}, nil, nil)).To(Succeed())
 		Expect(button.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("nonuniform effective padding")))
 		Expect(hostPaintCommands(button)).To(Equal(previous))
@@ -177,7 +175,9 @@ func BenchmarkButtonHostLayout(b *testing.B) {
 	compiled := NewButton("save", "Save", DefaultStyle(), nil)
 	legacy.SetStyleClasses("primary")
 	compiled.SetStyleClasses("primary")
-	compiled.hostBinding = &hostCSSBinding{bindings: bindings, key: "host"}
+	if err := compiled.attachHostCSS(bindings, "host"); err != nil {
+		b.Fatal(err)
+	}
 	context := &ui.LayoutContext{StyleSheet: sheet}
 	constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 	want, err := legacy.Layout(context, constraints)
