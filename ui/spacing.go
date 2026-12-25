@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"reflect"
 )
 
 // Edges describes space on four sides of an element.
@@ -69,8 +70,15 @@ type Spaced struct {
 	childRect Rect
 }
 
-// NewSpaced creates a padding and margin wrapper.
+// NewSpaced creates a padding and margin wrapper. A typed nil is treated as
+// a missing element, just like nil.
 func NewSpaced(element Element, padding, margin Edges) *Spaced {
+	switch value := reflect.ValueOf(element); value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		if value.IsNil() {
+			element = nil
+		}
+	}
 	return &Spaced{element: element, padding: padding, margin: margin}
 }
 
@@ -80,6 +88,22 @@ func (s *Spaced) ID() ID {
 		return ""
 	}
 	return s.element.ID()
+}
+
+// InputChildren forwards traversal through the wrapper, which shares its
+// element's routing ID.
+func (s *Spaced) InputChildren(yield func(Element, bool) bool) {
+	if provider, ok := s.element.(InputChildrenProvider); ok {
+		provider.InputChildren(yield)
+	}
+}
+
+// TextInputIntent forwards the wrapped element's native text input request.
+func (s *Spaced) TextInputIntent(context *EventContext) TextInputIntent {
+	if provider, ok := s.element.(TextInputProvider); ok {
+		return provider.TextInputIntent(context)
+	}
+	return TextInputIntent{}
 }
 
 // StateMetadata returns the wrapped element's interaction state.

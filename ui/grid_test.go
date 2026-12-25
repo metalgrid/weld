@@ -6,6 +6,21 @@ import (
 )
 
 var _ = Describe("Grid", func() {
+	It("visits input children in declaration order and honors early stop", func() {
+		first := &fixedElement{id: "first"}
+		second := &fixedElement{id: "second"}
+		grid := NewGrid("grid", 2, 1,
+			GridCell{Element: first, Row: 1},
+			GridCell{Element: second, Row: 0},
+		)
+		var visited []Element
+		grid.InputChildren(func(child Element, visible bool) bool {
+			Expect(visible).To(BeTrue())
+			visited = append(visited, child)
+			return false
+		})
+		Expect(visited).To(Equal([]Element{first}))
+	})
 	It("places cells in equal tracks", func() {
 		first := &fixedElement{id: ID("first"), size: Size{Width: 10, Height: 20}}
 		second := &fixedElement{id: ID("second"), size: Size{Width: 20, Height: 10}}

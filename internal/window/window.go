@@ -29,17 +29,19 @@ var _ platform = (*sdl3.Platform)(nil)
 
 var errCloseRequested = errors.New("window: close requested")
 
+// A cleanup handler may start a new interaction, but it must eventually settle.
+const maxInputCleanupPasses = 32
+
 type window struct {
 	platform platform
 	mailbox  *mailbox.Mailbox
 	root     ui.Element
 	router   ui.Router
 
-	// eligible is an optional read-only predicate, set before run. The caller
-	// supplies effective visibility and ancestor eligibility for registered IDs.
-	// The retained tree still owns pointer hit testing.
+	// The optional predicate supports callers of the explicit registration path.
 	eligible func(ui.ID) bool
-	targets  map[ui.ID]routeTarget
+	input    inputTree
+	filter   func(ui.ID) bool
 
 	ran         bool
 	dirty       bool
@@ -48,29 +50,36 @@ type window struct {
 	pointerDown bool // An accepted native down still awaiting an up.
 }
 
-type routeTarget struct {
-	element    ui.Element
-	ineligible bool
-}
-
-// newWindow retains the caller's tree. The root owns descendant traversal for
-// layout, paint, and hit testing; descendants that need router IDs must be
-// supplied explicitly. The tree and its IDs remain fixed for this run.
+// newWindow retains the caller's tree and discovers input IDs from root.
+// A nonempty explicit list keeps the private manual registration path available
+// for callers that manage eligibility themselves. The tree and its IDs stay
+// fixed for the run, and the root still owns layout, paint, and hit testing.
 func newWindow(p platform, root ui.Element, descendants ...ui.Element) (*window, error) {
 	if isNil(p) {
 		return nil, errors.New("window: missing platform")
 	}
 	w := &window{
 		platform: p, root: root, dirty: true, layoutDirty: true,
-		targets: make(map[ui.ID]routeTarget, 1+len(descendants)),
+		input: inputTree{ids: make(map[ui.ID]int, 1+len(descendants))},
 	}
-	if err := w.register(root); err != nil {
-		return nil, fmt.Errorf("window: register root: %w", err)
-	}
-	for _, element := range descendants {
-		if err := w.register(element); err != nil {
-			return nil, fmt.Errorf("window: register descendant: %w", err)
+	if len(descendants) == 0 {
+		if err := w.input.discover(&w.router, root, 0); err != nil {
+			return nil, fmt.Errorf("window: register root: %w", err)
 		}
+	} else {
+		if err := w.input.add(&w.router, root, true); err != nil {
+			return nil, fmt.Errorf("window: register root: %w", err)
+		}
+		for _, element := range descendants {
+			if err := w.input.add(&w.router, element, true); err != nil {
+				return nil, fmt.Errorf("window: register descendant: %w", err)
+			}
+		}
+	}
+	w.input.yield = w.input.visit
+	w.filter = w.targetEligible
+	if err := w.reconcileInput(); err != nil {
+		return nil, err
 	}
 	w.mailbox = mailbox.New(p.Wake)
 	return w, nil
@@ -87,17 +96,6 @@ func isNil(value any) bool {
 	}
 }
 
-func (w *window) register(element ui.Element) error {
-	if isNil(element) {
-		return errors.New("nil element")
-	}
-	if err := w.router.Register(element); err != nil {
-		return err
-	}
-	w.targets[element.ID()] = routeTarget{element: element}
-	return nil
-}
-
 // Post schedules a mutation on the window thread. A successful callback
 // invalidates layout and paint; a callback error terminates the run.
 // Post and Close may be called concurrently, including from a callback.
@@ -110,8 +108,9 @@ func (w *window) Post(fn func() error) error {
 			return err
 		}
 		w.invalidate()
-		w.reconcileInput()
-		return nil
+		// A later callback in this wake can reopen the same editor. Stop
+		// any stale native session before the mailbox runs that callback.
+		return w.syncTextInput()
 	})
 }
 
@@ -130,12 +129,14 @@ func (w *window) run() (err error) {
 	w.ran = true
 	defer func() {
 		w.mailbox.Stop()
-		w.cancelPointer()
-		w.router.Blur()
-		err = errors.Join(err, w.syncTextInput(), w.syncTextInputArea(nil))
+		w.pointerDown = false
+		w.router.Stop()
+		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
 
-	w.reconcileInput()
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
 		Dirty: &w.dirty,
 		Size:  w.frameSize,
@@ -185,10 +186,14 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 }
 
 func (w *window) route(event ui.Event) error {
+	if event.Type == ui.EventNone {
+		return nil
+	}
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
 	positional := false
 	switch event.Type {
-	case ui.EventNone:
-		return nil
 	case ui.EventPointerCancel:
 		w.cancelPointer()
 		return nil
@@ -208,7 +213,6 @@ func (w *window) route(event ui.Event) error {
 		}
 	}
 
-	w.reconcileInput()
 	if positional {
 		viewport := ui.Rect{Width: w.viewport.Width, Height: w.viewport.Height}
 		dragMotion := event.Type == ui.EventPointerMove && w.pointerDown
@@ -247,7 +251,7 @@ func (w *window) route(event ui.Event) error {
 		}
 	}
 	w.invalidate()
-	return nil
+	return w.reconcileInput()
 }
 
 func (w *window) cancelPointer() {
@@ -256,40 +260,26 @@ func (w *window) cancelPointer() {
 	w.invalidate()
 }
 
-func (w *window) reconcileInput() {
-	lostEligibility := false
-	if w.eligible != nil {
-		for id, target := range w.targets {
-			ineligible := !w.eligible(id)
-			if ineligible != target.ineligible {
-				target.ineligible = ineligible
-				w.targets[id] = target
-				lostEligibility = lostEligibility || ineligible
-			}
+func (w *window) reconcileInput() error {
+	for range maxInputCleanupPasses {
+		w.input.refresh(&w.router)
+		changed, pointerCanceled := w.router.ReconcileInput(w.filter)
+		if pointerCanceled {
+			w.pointerDown = false
 		}
-	}
-	// The router doesn't expose its press path. Cancel conservatively on
-	// eligibility loss, not on ordinary events or a stable hidden panel.
-	if lostEligibility || (w.pointerDown && w.focusIneligible()) {
-		w.cancelPointer()
-	}
-	// Cancellation can run element handlers, so inspect the current focus
-	// after it and before publishing the native text owner.
-	if w.focusIneligible() {
-		w.router.Blur()
+		if !changed {
+			return nil
+		}
 		w.invalidate()
+		// Each step can run element code. Refresh before deciding whether
+		// the next interaction still needs to be cleared.
 	}
+	return fmt.Errorf("window: input eligibility did not settle after %d cleanup passes", maxInputCleanupPasses)
 }
 
 func (w *window) targetEligible(id ui.ID) bool {
-	_, registered := w.targets[id]
-	return !registered || w.eligible == nil || w.eligible(id)
-}
-
-func (w *window) focusIneligible() bool {
-	id := w.router.Focused()
-	metadata, hasMetadata := w.targets[id].element.(ui.StateMetadataProvider)
-	return !w.targetEligible(id) || (hasMetadata && metadata.StateMetadata().Disabled)
+	index, exists := w.input.ids[id]
+	return !exists || (w.input.nodes[index].eligible && (w.eligible == nil || w.eligible(id)))
 }
 
 func (w *window) frameSize() (ui.Size, error) {
@@ -312,7 +302,7 @@ func (w *window) layout(size ui.Size) error {
 		return fmt.Errorf("window: layout: %w", err)
 	}
 	w.viewport, w.layoutDirty = size, false
-	return nil
+	return w.reconcileInput()
 }
 
 func (w *window) draw(size ui.Size) (bool, error) {
@@ -339,8 +329,14 @@ func (w *window) draw(size ui.Size) (bool, error) {
 }
 
 func (w *window) syncTextInput() error {
-	w.reconcileInput()
-	if err := w.platform.SetTextInput(w.router.TextInput()); err != nil {
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
+	return w.setTextInput(w.router.TextInput())
+}
+
+func (w *window) setTextInput(intent ui.TextInputIntent) error {
+	if err := w.platform.SetTextInput(intent); err != nil {
 		return fmt.Errorf("window: sync text input: %w", err)
 	}
 	return nil

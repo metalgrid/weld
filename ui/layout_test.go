@@ -42,6 +42,18 @@ func (e *recordingFixedElement) HandleEvent(_ *EventContext, event Event) bool {
 }
 
 var _ = Describe("Container layout", func() {
+	It("visits direct input children in layout order through a spacing wrapper", func() {
+		branch := NewColumn("branch", &fixedElement{id: "grandchild"})
+		leaf := &fixedElement{id: "leaf"}
+		root := NewSpaced(NewRow("root", branch, leaf), Edges{}, Edges{})
+		var visited []Element
+		root.InputChildren(func(child Element, visible bool) bool {
+			Expect(visible).To(BeTrue())
+			visited = append(visited, child)
+			return true
+		})
+		Expect(visited).To(Equal([]Element{branch, leaf}))
+	})
 	It("lays out and paints a row in child order", func() {
 		first := &fixedElement{id: ID("first"), size: Size{Width: 10, Height: 20}}
 		second := &fixedElement{id: ID("second"), size: Size{Width: 30, Height: 40}}

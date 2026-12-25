@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"reflect"
 )
 
 // EventType identifies a platform-independent input event.
@@ -83,6 +84,8 @@ type Router struct {
 	pointerDown     bool // A down is pending even if no element accepted it.
 	pointerCanceled bool
 	disabled        map[ID]bool
+	inputEligible   func(ID) bool
+	stopped         bool
 }
 
 // pointerPress tracks the press owner and the elements that forwarded the down.
@@ -122,12 +125,18 @@ func (r *Router) Register(element Element) error {
 
 // Focus moves keyboard focus to a registered element.
 func (r *Router) Focus(id ID) error {
+	if r.stopped {
+		return errors.New("ui: input router stopped")
+	}
 	element, exists := r.elements[id]
 	if !exists {
 		return fmt.Errorf("ui: unknown element ID %q", id)
 	}
 	if r.disabled[id] || isElementDisabled(element) {
 		return fmt.Errorf("ui: cannot focus disabled element %q", id)
+	}
+	if r.inputEligible != nil && !r.inputEligible(id) {
+		return fmt.Errorf("ui: cannot focus ineligible element %q", id)
 	}
 	previous := r.focused
 	r.focused = id
@@ -154,15 +163,27 @@ func (r *Router) Blur() {
 
 // TextInput returns the native text input intent of the focused enabled element.
 func (r *Router) TextInput() TextInputIntent {
+	if r.stopped {
+		return TextInputIntent{}
+	}
 	element := r.elements[r.focused]
 	context := &EventContext{router: r}
 	if context.IsDisabled(element) {
 		return TextInputIntent{}
 	}
 	if provider, ok := element.(TextInputProvider); ok {
-		return provider.TextInputIntent(context)
+		intent := provider.TextInputIntent(context)
+		if r.inputEligible == nil || intent.Owner == "" || r.inputEligible(intent.Owner) {
+			return intent
+		}
 	}
 	return TextInputIntent{}
+}
+
+// Disabled reports a registered element's own disabled state, without the
+// host's additional input eligibility rule. An unknown ID is not disabled.
+func (r *Router) Disabled(id ID) bool {
+	return r.disabled[id] || isElementDisabled(r.elements[id])
 }
 
 // SetDisabled changes whether an element suppresses input events.
@@ -197,6 +218,54 @@ func (r *Router) Focused() ID {
 	return r.focused
 }
 
+// ReconcileInput applies the host's additional input eligibility rule without
+// changing element metadata such as Disabled. The predicate must be read-only,
+// accept IDs the host does not manage, and may be nil to remove the rule.
+// The rule remains in effect for focus and dispatch, including nested dispatch.
+//
+// Each call clears at most one stale interaction. If changed is true, the
+// host must refresh eligibility before calling again: cleanup can run element
+// code that changes whether other interactions are still eligible. The
+// second result reports whether a gesture was canceled without a replacement.
+func (r *Router) ReconcileInput(eligible func(ID) bool) (changed, pointerCanceled bool) {
+	r.inputEligible = eligible
+	context := &EventContext{router: r}
+	switch {
+	case r.hasDisabledPress():
+		r.pointerCanceled = true
+		r.cancelPress(r.press)
+		// A reentrant handler can replace the canceled press.
+		return true, r.press == nil || r.pointerCanceled
+	case r.hovered != nil && context.IsDisabled(r.hovered):
+		r.setHovered(nil)
+	case r.focused != "" && context.IsDisabled(r.elements[r.focused]):
+		r.Blur()
+	default:
+		return false, r.pointerCanceled
+	}
+	return true, r.pointerCanceled
+}
+
+func (r *Router) inputSuppressed(element Element, id ID) bool {
+	if r.inputEligible == nil || r.inputEligible(id) {
+		return false
+	}
+	// Spacing wrappers share the routing identity of the actual elements
+	// they wrap. Unrelated owned parts may reuse the ID, but not the identity.
+	for registered := r.elements[id]; registered != nil; {
+		if reflect.TypeOf(registered) == reflect.TypeOf(element) &&
+			(!reflect.ValueOf(element).Comparable() || !reflect.ValueOf(registered).Comparable() || registered == element) {
+			return true
+		}
+		spaced, ok := registered.(*Spaced)
+		if !ok {
+			break
+		}
+		registered = spaced.element
+	}
+	return false
+}
+
 // CancelPointer clears pointer hover and press state without changing logical
 // keyboard focus. Releases are ignored until the next pointer down.
 func (r *Router) CancelPointer() {
@@ -205,10 +274,26 @@ func (r *Router) CancelPointer() {
 	r.cancelPress(r.press)
 }
 
+// Stop ends input routing and clears pointer and keyboard state. It blocks
+// new dispatch and focus before running cleanup handlers, but those handlers
+// can still forward pointer cancellation through their EventContext.
+func (r *Router) Stop() {
+	if r.stopped {
+		return
+	}
+	r.stopped = true
+	r.pointerDown = false
+	r.CancelPointer()
+	r.Blur()
+}
+
 // Route delivers an event to its target or the focused element. Preedit goes
 // only to the focused element. Pointer cancellation is router-wide. A release
 // following a press can reach only the press owner through its original route.
 func (r *Router) Route(event Event) (bool, error) {
+	if r.stopped {
+		return false, nil
+	}
 	context := &EventContext{router: r}
 	var rejectedRelease bool
 	switch event.Type {
@@ -259,6 +344,9 @@ func (r *Router) Route(event Event) (bool, error) {
 }
 
 func (r *Router) handleEvent(context *EventContext, element Element, event Event) bool {
+	if r.stopped {
+		return false
+	}
 	id := element.ID()
 	if context.IsDisabled(element) {
 		if event.Type == EventPointerMove {
@@ -297,13 +385,19 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 }
 
 func (r *Router) cancelDisabledPress() {
+	if r.hasDisabledPress() {
+		r.CancelPointer()
+	}
+}
+
+func (r *Router) hasDisabledPress() bool {
 	context := &EventContext{router: r}
 	for press := r.press; press != nil; press = press.via {
 		if context.IsDisabled(press.owner) {
-			r.CancelPointer()
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (r *Router) cancelPress(press *pointerPress) {

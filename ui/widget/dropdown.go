@@ -189,7 +189,14 @@ func (d *Dropdown) Searchable() bool {
 	return d != nil && d.searchable
 }
 
-// SearchInput returns the optional nested search field for router registration.
+// InputChildren visits the owned search field, visible only while the menu is open.
+func (d *Dropdown) InputChildren(yield func(ui.Element, bool) bool) {
+	if d.input != nil {
+		yield(d.input, d.state.Open())
+	}
+}
+
+// SearchInput returns the optional nested search field for explicit router registration.
 func (d *Dropdown) SearchInput() ui.Element {
 	if d.input == nil {
 		return nil

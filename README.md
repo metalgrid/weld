@@ -7,6 +7,17 @@ The demo keeps application state outside elements. It creates and registers the
 element tree once in `demo.run`, then lays out and paints the retained tree in
 `demo.frame` for each frame.
 
+The internal retained window can discover input targets from just a root.
+Each discovered node needs a stable, unique, nonempty ID. A custom composite
+can implement `ui.InputChildrenProvider` to visit its direct input children
+synchronously in fixed order, including hidden children with `visible=false`,
+and stop when the callback returns false. The window rejects nil children,
+reused IDs, cycles, and excessive nesting. Visibility and disabled state carry
+through ancestors; hiding or disabling a target clears its focus and cancels
+its active gesture without restoring either when it becomes eligible again.
+Composites still own hit testing and pointer forwarding. This is not a public
+window runtime or a change to CSS registration.
+
 Future goals include a more general UI toolkit and a broader set of platforms
 and rendering backends. Those goals are not implemented by this demo.
 
