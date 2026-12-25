@@ -153,7 +153,82 @@ func TestPrivateRegistry(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	t.Log("AT_SPI_PRIVATE_PROOF_PASS")
+	t.Run("startup and disconnect", testPrivateLifecycle)
+	if !t.Failed() {
+		t.Log("AT_SPI_PRIVATE_PROOF_PASS")
+	}
+}
+
+func testPrivateLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client := proofClient{ctx: ctx, t: t}
+	b := &Bridge{name: "Lifecycle proof", dispatch: func(context.Context, ui.ID, semantics.Action) bool { return true }}
+	if err := b.connect(ctx, os.Getenv("AT_SPI_BUS_ADDRESS")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.transport.Close() })
+	bus, root := b.conn.Names()[0], string(rootPath)
+	button := string(nodeBase) + "/627574746f6e"
+	b.Publish(proofSnapshot(true, false))
+	// Reception has started and the subtree is exported, but the routing
+	// references and registry identity have not been published yet.
+	client.denied(bus, root, accessibleInterface+".GetApplication", "UnknownObject")
+	client.denied(bus, button, accessibleInterface+".GetRole", "UnknownObject")
+	client.contains(client.call(bus, button, componentInterface+".GrabFocus"), "(false,)")
+	if err := b.register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client.contains(client.call(bus, button, accessibleInterface+".GetRole"), "uint32 43")
+	client.contains(client.call(bus, button, componentInterface+".GrabFocus"), "(true,)")
+
+	t.Run("already disconnected", func(t *testing.T) {
+		// Hit the closed-send branch deterministically, without relying on
+		// a disconnect landing between Connected and the Unembed send.
+		_ = b.transport.Close()
+		_ = b.conn.Close()
+		closed := make(chan error, 1)
+		go func() { closed <- b.Close() }()
+		awaitPrivateClose(t, closed)
+	})
+
+	t.Run("disconnect races close", func(t *testing.T) {
+		b, err := Open(ctx, "Concurrent close proof", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = b.transport.Close() })
+		start := make(chan struct{})
+		closed := make(chan error, 3)
+		go func() {
+			<-start
+			_ = b.transport.Close()
+			_ = b.conn.Close()
+			closed <- nil
+		}()
+		for range 2 {
+			go func() {
+				<-start
+				closed <- b.Close()
+			}()
+		}
+		close(start)
+		awaitPrivateClose(t, closed)
+		awaitPrivateClose(t, closed)
+		awaitPrivateClose(t, closed)
+	})
+}
+
+func awaitPrivateClose(t *testing.T, closed <-chan error) {
+	t.Helper()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(4 * requestTimeout):
+		t.Fatal("Close did not return after disconnect")
+	}
 }
 
 type proofClient struct {

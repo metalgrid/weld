@@ -52,11 +52,12 @@ func (b *Bridge) view(path dbus.ObjectPath) (objectView, bool) {
 
 func (b *Bridge) messageView(msg dbus.Message) (objectView, *dbus.Error) {
 	path, _ := msg.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
-	v, ok := b.view(path)
-	if !ok {
-		return v, dbus.NewError("org.freedesktop.DBus.Error.UnknownObject", []any{string(path)})
+	if b.ready.Load() {
+		if v, ok := b.view(path); ok {
+			return v, nil
+		}
 	}
-	return v, nil
+	return objectView{}, dbus.NewError("org.freedesktop.DBus.Error.UnknownObject", []any{string(path)})
 }
 
 func (b *Bridge) ref(id ui.ID) reference {
@@ -262,8 +263,10 @@ func (a accessible) GetInterfaces(msg dbus.Message) ([]string, *dbus.Error) {
 }
 
 func (a accessible) GetApplication(msg dbus.Message) (reference, *dbus.Error) {
-	_, err := a.messageView(msg)
-	return a.self, err
+	if _, err := a.messageView(msg); err != nil {
+		return nullReference, err
+	}
+	return a.self, nil
 }
 
 func (a accessible) GetAttributes(msg dbus.Message) (map[string]string, *dbus.Error) {
@@ -370,14 +373,14 @@ func (b *Bridge) implementation(iface string) any {
 	panic("atspi: unknown export interface")
 }
 
-func (b *Bridge) export() error {
+func (b *Bridge) export(conn *dbus.Conn) error {
 	for _, iface := range []string{accessibleInterface, applicationInterface, propertiesInterface, introspectInterface} {
-		if err := b.conn.Export(b.implementation(iface), rootPath, iface); err != nil {
+		if err := conn.Export(b.implementation(iface), rootPath, iface); err != nil {
 			return err
 		}
 	}
 	for _, iface := range []string{accessibleInterface, componentInterface, actionInterface, propertiesInterface, introspectInterface} {
-		if err := b.conn.ExportSubtree(b.implementation(iface), nodeBase, iface); err != nil {
+		if err := conn.ExportSubtree(b.implementation(iface), nodeBase, iface); err != nil {
 			return err
 		}
 	}

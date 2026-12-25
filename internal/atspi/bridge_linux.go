@@ -53,6 +53,7 @@ type Bridge struct {
 	conn           *dbus.Conn
 	transport      net.Conn
 	self, registry reference
+	ready          atomic.Bool
 	id             atomic.Int32
 	snapshot       atomic.Pointer[semantics.Snapshot]
 
@@ -82,7 +83,7 @@ func Open(ctx context.Context, name string, dispatch func(context.Context, ui.ID
 
 	address := os.Getenv("AT_SPI_BUS_ADDRESS")
 	if address == "" {
-		session, transport, err := connect(ctx, os.Getenv("DBUS_SESSION_BUS_ADDRESS"))
+		session, transport, err := connect(ctx, os.Getenv("DBUS_SESSION_BUS_ADDRESS"), nil)
 		if err != nil {
 			return nil, fmt.Errorf("atspi: connect to session bus: %w", err)
 		}
@@ -95,16 +96,13 @@ func Open(ctx context.Context, name string, dispatch func(context.Context, ui.ID
 			return nil, fmt.Errorf("atspi: find accessibility bus: %w", err)
 		}
 	}
-	conn, transport, err := connect(ctx, address)
-	if err != nil {
+	b := &Bridge{name: name, dispatch: dispatch}
+	if err := b.connect(ctx, address); err != nil {
 		return nil, fmt.Errorf("atspi: connect to accessibility bus: %w", err)
 	}
 	// godbus call contexts bound replies, but not a blocked transport write.
-	stopStartup := context.AfterFunc(ctx, func() { _ = transport.Close() })
+	stopStartup := context.AfterFunc(ctx, func() { _ = b.transport.Close() })
 	defer stopStartup()
-	b := &Bridge{name: name, conn: conn, transport: transport, dispatch: dispatch}
-	b.id.Store(-1)
-	b.ctx, b.cancel = context.WithCancel(conn.Context())
 	if err := b.register(ctx); err != nil {
 		_ = b.Close()
 		return nil, err
@@ -116,8 +114,21 @@ func Open(ctx context.Context, name string, dispatch func(context.Context, ui.ID
 	return b, nil
 }
 
+func (b *Bridge) connect(ctx context.Context, address string) error {
+	conn, transport, err := connect(ctx, address, b.export)
+	if err != nil {
+		return err
+	}
+	b.conn, b.transport = conn, transport
+	b.id.Store(-1)
+	b.ctx, b.cancel = context.WithCancel(conn.Context())
+	return nil
+}
+
 // connect dials only local Unix addresses, without triggering session autolaunch.
-func connect(ctx context.Context, address string) (*dbus.Conn, net.Conn, error) {
+// prepare installs all exports before Auth starts the receiver: godbus's default
+// handler does not synchronize subtree lookups with interface changes.
+func connect(ctx context.Context, address string, prepare func(*dbus.Conn) error) (*dbus.Conn, net.Conn, error) {
 	var failures []error
 	for candidate := range strings.SplitSeq(address, ";") {
 		fields, ok := strings.CutPrefix(candidate, "unix:")
@@ -147,6 +158,9 @@ func connect(ctx context.Context, address string) (*dbus.Conn, net.Conn, error) 
 			}
 			stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 			conn, err := dbus.NewConn(raw)
+			if err == nil && prepare != nil {
+				err = prepare(conn)
+			}
 			if err == nil {
 				err = conn.Auth([]dbus.Auth{dbus.AuthExternal(fmt.Sprint(os.Geteuid()))})
 			}
@@ -192,9 +206,9 @@ func (b *Bridge) register(ctx context.Context) error {
 		return fmt.Errorf("atspi: find registry: %w", err)
 	}
 	b.registry = reference{owner, rootPath}
-	if err := b.export(); err != nil {
-		return fmt.Errorf("atspi: export objects: %w", err)
-	}
+	// Publish both references and the dispatch context before handling calls.
+	// Embed may itself trigger the registry's Application.Id write.
+	b.ready.Store(true)
 	var socket reference
 	if err := b.conn.Object(owner, rootPath).CallWithContext(ctx, socketInterface+".Embed", 0, b.self).Store(&socket); err != nil {
 		return fmt.Errorf("atspi: embed application: %w", err)
@@ -220,8 +234,9 @@ func (b *Bridge) Close() error {
 		defer cancel()
 		stop := context.AfterFunc(ctx, func() { _ = b.transport.Close() })
 		defer stop()
-		if b.registry.Bus != "" && b.conn.Connected() {
-			b.conn.Object(b.registry.Bus, rootPath).CallWithContext(ctx, socketInterface+".Unembed", dbus.FlagNoReplyExpected, b.self)
+		if b.registry.Bus != "" {
+			// A send racing disconnect can return a Call with no Done channel.
+			b.conn.Object(b.registry.Bus, rootPath).GoWithContext(ctx, socketInterface+".Unembed", dbus.FlagNoReplyExpected, nil, b.self)
 		}
 		// Close the socket first to release any D-Bus writer blocked on it.
 		_ = b.transport.Close()
@@ -234,7 +249,7 @@ func (b *Bridge) Close() error {
 }
 
 func (b *Bridge) forward(path dbus.ObjectPath, action semantics.Action) bool {
-	if b.dispatch == nil || b.ctx.Err() != nil || !b.busy.CompareAndSwap(false, true) {
+	if !b.ready.Load() || b.dispatch == nil || b.ctx.Err() != nil || !b.busy.CompareAndSwap(false, true) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, requestTimeout)

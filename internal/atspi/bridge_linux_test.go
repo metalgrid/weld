@@ -62,6 +62,7 @@ var _ = ginkgo.Describe("Snapshot bridge", func() {
 			calls = append(calls, operation)
 			return operation == semantics.ActionFocus
 		}}
+		b.ready.Store(true)
 		n := semantics.Node{ID: "button", Role: semantics.RoleButton, Actions: semantics.ActionFocus | semantics.ActionActivate}
 		valid, err := semantics.NewSnapshot([]semantics.Node{n})
 		Expect(err).NotTo(HaveOccurred())
@@ -93,6 +94,7 @@ var _ = ginkgo.Describe("Snapshot bridge", func() {
 			<-release
 			return true
 		}}
+		b.ready.Store(true)
 		b.Publish(proofSnapshot(true, false))
 		result := make(chan bool, 1)
 		path := b.ref("button").Path
