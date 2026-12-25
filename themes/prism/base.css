@@ -3,10 +3,11 @@
 
 .window { border-width: 1px; border-radius: 12px; }
 .header { height: 47px; padding: 0 14px; }
-.toolbar { height: 44px; padding: 0 12px; gap: 8px; }
+.toolbar { height: 41px; padding: 0 12px; gap: 8px; }
 .sidebar { width: 192px; padding: 10px; gap: 6px; }
 .panel { padding: 13px; gap: 12px; border-width: 1px; border-radius: 9px; }
 .tab { width: 102px; height: 37px; padding: 0 12px; border-radius: 7px; }
+.tab:focus { border-width: 2px; }
 .nav { height: 34px; padding: 0 10px; gap: 8px; border-width: 1px; border-radius: 6px; }
 .primary { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
 .button { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
@@ -20,6 +21,10 @@
 .table { border-width: 1px; border-radius: 7px; }
 .column { height: 29px; padding: 0 8px; }
 .row { height: 29px; padding: 0 8px; }
+.row:checked { border-width: 1px; }
+.nav:focus, .primary:focus, .button:focus, .input:focus, .check:focus,
+.radio:focus, .switch:focus, .track:focus, .thumb:focus,
+.column:focus, .row:focus { border-width: 2px; }
 .statusbar { height: 34px; padding: 0 12px; }
 .line { height: 1px; }
 .icon { width: 18px; height: 18px; }
@@ -42,7 +47,7 @@
 
 .window::part(shadow), .header::part(shadow), .toolbar::part(shadow),
 .sidebar::part(shadow), .panel::part(shadow), .tab::part(shadow),
-.nav::part(shadow), .table::part(shadow), .statusbar::part(shadow) { height: 12px; margin-top: 3px; }
+.nav::part(shadow), .table::part(shadow), .statusbar::part(shadow) { height: 8px; margin-top: 2px; }
 .primary::part(shadow), .button::part(shadow), .input::part(shadow),
 .check::part(shadow), .radio::part(shadow), .switch::part(shadow),
 .track::part(shadow), .progress::part(shadow), .thumb::part(shadow),
@@ -54,4 +59,4 @@
 .input::part(glow), .check::part(glow), .radio::part(glow),
 .switch::part(glow), .track::part(glow), .progress::part(glow),
 .thumb::part(glow), .table::part(glow), .column::part(glow),
-.row::part(glow), .statusbar::part(glow), .prism::part(glow) { height: 6px; }
+.row::part(glow), .statusbar::part(glow), .prism::part(glow) { height: 4px; }

@@ -1,0 +1,196 @@
+package main
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Prism palette contrast", func() {
+	for _, variant := range []struct {
+		name  string
+		theme css.Theme
+	}{{"light", css.ThemeLight}, {"dark", css.ThemeDark}} {
+		Context(variant.name, func() {
+			var palette contrastPalette
+			BeforeEach(func() {
+				theme, err := newThemeStyles(testThemeDir, variant.theme)
+				Expect(err).NotTo(HaveOccurred())
+				palette = contrastPalette{theme.current()}
+			})
+
+			It("keeps enabled text readable at both gradient stops", func() {
+				check := contrastCheck{minimum: 4.5}
+				primary := contrastCheck{minimum: 4.5}
+				for _, pair := range []struct{ ink, surface string }{
+					{"title", "header"}, {"caption", "header"}, {"muted", "toolbar"},
+					{"caption", "sidebar"}, {"muted", "sidebar"}, {"caption", "panel"},
+					{"muted", "panel"}, {"title", "panel"}, {"statusbar", "statusbar"},
+					{"caption", "statusbar"}, {"error", "statusbar"}, {"muted", "column"},
+				} {
+					check.against(pair.ink+" on "+pair.surface, palette.style(pair.ink, "", 0).rgba("color"), palette.stops(pair.surface, 0))
+				}
+				for _, control := range []struct{ class, parent string }{
+					{"tab", "panel"}, {"nav", "sidebar"}, {"primary", "panel"},
+					{"button", "panel"}, {"button", "toolbar"}, {"input", "panel"},
+					{"check", "panel"}, {"radio", "panel"}, {"switch", "panel"},
+					{"row", "table"}, {"column", "table"},
+				} {
+					for _, state := range palette.enabledStates(control.class) {
+						surrounding := palette.stops(control.parent, 0)
+						stops := surrounding
+						// These controls paint their text beside, not inside, the indicator.
+						if control.class != "check" && control.class != "radio" && control.class != "switch" {
+							stops = palette.stops(control.class, state, surrounding...)
+						}
+						name := fmt.Sprintf("%s on %s (state %05b)", control.class, control.parent, state)
+						check.against(name, palette.style(control.class, "", state).rgba("color"), stops)
+						if control.class == "primary" {
+							primary.against(name, palette.style("primary", "", state).rgba("color"), stops)
+						}
+						if control.class == "row" {
+							for _, status := range []string{"ready", "syncing", "paused", "error"} {
+								check.against(status+" in "+name, palette.style(status, "", 0).rgba("color"), stops)
+							}
+						}
+					}
+				}
+				check.report("enabled text")
+				primary.report("primary text")
+			})
+
+			It("distinguishes control boundaries and state indicators without relying on glow", func() {
+				boundaries := contrastCheck{minimum: 3}
+				marks := contrastCheck{minimum: 3}
+				focus := contrastCheck{minimum: 3}
+				for _, control := range []struct {
+					class, parent string
+					boundary      bool
+				}{
+					{"primary", "panel", true}, {"button", "panel", true}, {"button", "toolbar", true},
+					{"input", "panel", true}, {"check", "panel", true}, {"radio", "panel", true}, {"switch", "panel", true},
+					{"track", "panel", true}, {"progress", "panel", true}, {"thumb", "panel", true},
+					{"tab", "panel", false}, {"nav", "sidebar", false}, {"row", "table", false}, {"column", "table", false},
+				} {
+					for _, state := range palette.enabledStates(control.class) {
+						name := fmt.Sprintf("%s on %s (state %05b)", control.class, control.parent, state)
+						style := palette.style(control.class, "", state)
+						outside := palette.stops(control.parent, 0)
+						inside := palette.stops(control.class, state, outside...)
+						border := style.rgba("border-color")
+						if control.boundary || state&checked != 0 && (control.class == "nav" || control.class == "row") {
+							Expect(style.px("border-width", 0)).To(BeNumerically(">=", 1), name)
+							boundaries.against(name, border, outside)
+						}
+						if state&focused != 0 {
+							Expect(style.px("border-width", 0)).To(BeNumerically(">", palette.style(control.class, "", state&^focused).px("border-width", 0)), name)
+							focus.against(name, border, outside)
+							// Our painter fills the entire border rect before the inner surface.
+							Expect(style.rgba("background-color").A).To(Equal(uint8(255)), name)
+							Expect(palette.style(control.class, "top", state).rgba("background-color").A).To(Equal(uint8(255)), name)
+						}
+						switch control.class {
+						case "check", "radio", "switch":
+							if state&checked != 0 || control.class == "switch" {
+								marks.against(name, palette.style(control.class, "mark", state).rgba("background-color"), inside)
+							}
+						case "button", "nav", "row":
+							if state&checked != 0 {
+								marks.against(name+" selected rim", border, inside)
+							}
+						case "tab":
+							if state&checked != 0 {
+								marks.against(name, palette.style("tab", "fill", state).rgba("background-color"), inside)
+							}
+						case "track", "progress":
+							fill := palette.style(control.class, "fill", state)
+							for _, prop := range []string{"color", "background-color"} {
+								marks.against(name+" fill "+prop, fill.rgba(prop), inside)
+							}
+						}
+					}
+				}
+				boundaries.report("boundaries")
+				marks.report("marks and fills")
+				focus.report("focus indicators")
+			})
+		})
+	}
+})
+
+type contrastPalette struct{ styledFrame }
+
+func (p contrastPalette) enabledStates(class string) []visualState {
+	var states []visualState
+	for state := visualState(0); state < disabled; state++ {
+		if _, ok := p.theme.indices[selector{class: class, state: state}]; ok {
+			states = append(states, state)
+		}
+	}
+	Expect(states).NotTo(BeEmpty(), class)
+	return states
+}
+
+func (p contrastPalette) stops(class string, state visualState, backdrop ...ui.Color) []ui.Color {
+	bottom := p.style(class, "", state).rgba("background-color")
+	top := bottom
+	if color, ok := p.style(class, "top", state).Color("background-color"); ok {
+		top = ui.Color(color)
+	}
+	var stops []ui.Color
+	for _, stop := range []ui.Color{top, bottom} {
+		if stop.A == 255 {
+			stops = append(stops, stop)
+			continue
+		}
+		Expect(backdrop).NotTo(BeEmpty(), "transparent gradient on %s needs a backdrop", class)
+		for _, bg := range backdrop {
+			stops = append(stops, compositeContrastColor(stop, bg))
+		}
+	}
+	return stops
+}
+
+type contrastCheck struct {
+	minimum, lowest float64
+	label           string
+}
+
+func (c *contrastCheck) against(label string, ink ui.Color, stops []ui.Color) {
+	GinkgoHelper()
+	for _, stop := range stops {
+		inkL := contrastLuminance(compositeContrastColor(ink, stop))
+		stopL := contrastLuminance(stop)
+		ratio := (max(inkL, stopL) + .05) / (min(inkL, stopL) + .05)
+		if c.label == "" || ratio < c.lowest {
+			c.lowest, c.label = ratio, label
+		}
+		Expect(ratio).To(BeNumerically(">=", c.minimum), "%s: %.3f:1, ink %v on %v", label, ratio, ink, stop)
+	}
+}
+
+func (c contrastCheck) report(group string) {
+	GinkgoWriter.Printf("%s minimum %.3f:1 (%s)\n", group, c.lowest, c.label)
+}
+
+func compositeContrastColor(ink, bg ui.Color) ui.Color {
+	a := float64(ink.A) / 255
+	mix := func(source, dest uint8) uint8 { return uint8(math.Round(a*float64(source) + (1-a)*float64(dest))) }
+	return ui.Color{R: mix(ink.R, bg.R), G: mix(ink.G, bg.G), B: mix(ink.B, bg.B), A: 255}
+}
+
+// WCAG 2.2 uses linear-light sRGB for relative luminance.
+func contrastLuminance(color ui.Color) float64 {
+	linear := func(channel uint8) float64 {
+		srgb := float64(channel) / 255
+		if srgb <= .04045 {
+			return srgb / 12.92
+		}
+		return math.Pow((srgb+.055)/1.055, 2.4)
+	}
+	return .2126*linear(color.R) + .7152*linear(color.G) + .0722*linear(color.B)
+}
