@@ -183,10 +183,12 @@ type textInputAreaCollector struct {
 
 // PaintContext collects paint operations for one frame.
 type PaintContext struct {
-	origin    Point
-	commands  []PaintCommand
-	clip      *Rect
-	textInput *textInputAreaCollector
+	origin              Point
+	commands            []PaintCommand
+	clip                *Rect
+	boundsClipInvalid   bool
+	textInput           *textInputAreaCollector
+	accessibilityBounds map[ID]Rect
 }
 
 // NewPaintContext creates a paint context at an origin.
@@ -196,10 +198,16 @@ func NewPaintContext(origin Point) *PaintContext {
 
 // Child creates a context relative to a parent origin.
 func (c *PaintContext) Child(origin Point) *PaintContext {
-	return &PaintContext{origin: Point{
-		X: c.origin.X + origin.X,
-		Y: c.origin.Y + origin.Y,
-	}, clip: c.clip, textInput: c.textInputCollector()}
+	return &PaintContext{
+		origin: Point{
+			X: c.origin.X + origin.X,
+			Y: c.origin.Y + origin.Y,
+		},
+		clip:                c.clip,
+		boundsClipInvalid:   c.boundsClipInvalid,
+		textInput:           c.textInputCollector(),
+		accessibilityBounds: c.accessibilityBounds,
+	}
 }
 
 func (c *PaintContext) textInputCollector() *textInputAreaCollector {
@@ -256,10 +264,58 @@ func (c *PaintContext) TextInputArea(owner ID) (TextInputArea, bool) {
 	return area, ok
 }
 
+// EnableAccessibilityBounds opts the frame into collecting widget bounds.
+// Call on a fresh frame's root before creating child contexts or painting.
+func (c *PaintContext) EnableAccessibilityBounds() {
+	if c.accessibilityBounds == nil {
+		c.accessibilityBounds = make(map[ID]Rect)
+	}
+}
+
+// ReportAccessibilityBounds records an element's local border box. It applies
+// the context origin and effective clip. An invalid, empty, or fully clipped
+// box removes any previous report for the ID. Empty IDs are ignored, and
+// reporting is a no-op unless collection was enabled for this context.
+func (c *PaintContext) ReportAccessibilityBounds(id ID, bounds Rect) {
+	if c.accessibilityBounds == nil || id == "" {
+		return
+	}
+	bounds.X += c.origin.X
+	bounds.Y += c.origin.Y
+	if c.boundsClipInvalid || !bounds.hasFiniteArea() {
+		delete(c.accessibilityBounds, id)
+		return
+	}
+	if c.clip != nil {
+		bounds = c.intersect(bounds, *c.clip)
+		if !bounds.hasFiniteArea() {
+			delete(c.accessibilityBounds, id)
+			return
+		}
+	}
+	c.accessibilityBounds[id] = bounds
+}
+
+// AccessibilityBounds returns an element's clipped border box in logical
+// window coordinates. Descendants created via Child share their frame's
+// collection; a fresh NewPaintContext starts with no reports.
+func (c *PaintContext) AccessibilityBounds(id ID) (Rect, bool) {
+	bounds, ok := c.accessibilityBounds[id]
+	return bounds, ok
+}
+
+func (r Rect) hasFiniteArea() bool {
+	right, bottom := r.X+r.Width, r.Y+r.Height
+	return right > r.X && right <= math.MaxFloat32 && bottom > r.Y && bottom <= math.MaxFloat32
+}
+
 // SetClip sets a local clip rectangle for subsequent commands and reports.
 func (c *PaintContext) SetClip(rect Rect) {
 	rect.X += c.origin.X
 	rect.Y += c.origin.Y
+	// Intersecting with a finite clip can hide an invalid edge (such as +Inf).
+	// Keep that information for bounds reports without changing command clips.
+	c.boundsClipInvalid = c.boundsClipInvalid || !rect.hasFiniteArea()
 	if c.clip != nil {
 		rect = c.intersect(*c.clip, rect)
 	}
