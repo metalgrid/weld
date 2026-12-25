@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
@@ -73,17 +74,17 @@ func newSwitchCSSBinding(bindings *presentation.Bindings, key string) (*switchCS
 		binding, ok := frame.Lookup(key, state)
 		if !ok {
 			if state == 0 {
-				return nil, fmt.Errorf("widget: compiled switch key %q is not registered", key)
+				return nil, fmt.Errorf("widget: compiled switch key %.32q is not registered (%d bytes)", key, len(key))
 			}
-			return nil, fmt.Errorf("widget: compiled switch key %q is missing the checked state", key)
+			return nil, fmt.Errorf("widget: compiled switch key %.32q is missing the checked state", key)
 		}
 		for _, part := range [...]string{"track", "thumb"} {
 			if _, ok := binding.PartSlots(part); !ok {
-				return nil, fmt.Errorf("widget: compiled switch key %q is missing part %q (checked=%t)", key, part, state == presentation.Checked)
+				return nil, fmt.Errorf("widget: compiled switch key %.32q is missing part %q (checked=%t)", key, part, state == presentation.Checked)
 			}
 		}
 	}
-	return &switchCSSBinding{bindings: bindings, key: key}, nil
+	return &switchCSSBinding{bindings: bindings, key: strings.Clone(key)}, nil
 }
 
 // snapshot selects the host and parts from one publication for a whole operation.

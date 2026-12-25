@@ -2,8 +2,10 @@ package widget
 
 import (
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/presentation"
@@ -179,6 +181,27 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		for _, key := range []string{"", "switch"} {
 			Expect(newSwitchCSSBinding(bindings, key)).Error().To(MatchError(ContainSubstring("is not registered")))
 		}
+	})
+
+	ginkgo.It("copies a registered key out of the caller's backing string", func() {
+		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+		backing := strings.Repeat("x", 1<<20) + switchTestKey
+		key := backing[len(backing)-len(switchTestKey):]
+		binding, err := newSwitchCSSBinding(bindings, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(binding.key).To(Equal(switchTestKey))
+		Expect(unsafe.StringData(binding.key) == unsafe.StringData(key)).To(BeFalse(), "the binding still points into the caller's backing string")
+	})
+
+	ginkgo.It("keeps errors for oversized keys bounded", func() {
+		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+		key := strings.Repeat("\xff", 1<<20)
+		_, err := newSwitchCSSBinding(bindings, key)
+		Expect(err).To(HaveOccurred())
+		message := err.Error()
+		Expect(len(message)).To(BeNumerically("<", 256))
+		Expect(message).To(ContainSubstring("is not registered"))
+		Expect(message).To(ContainSubstring("1048576 bytes"))
 	})
 
 	ginkgo.DescribeTable("rejects incomplete published subjects",
