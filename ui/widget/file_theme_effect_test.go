@@ -111,6 +111,56 @@ var _ = ginkgo.Describe("File theme effects", func() {
 		Expect(button.style.ShadowColor).To(Equal(style.ShadowColor))
 	})
 
+	ginkgo.It("keeps typed shadow outsets and gradient under CSS border and glow", func() {
+		style := DefaultStyle()
+		style.Margin = ui.Edges{Top: 1, Left: 3}
+		style.BorderRadius = 6
+		style.Gradient = &ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor, Direction: ui.GradientToRight}
+		style.Shadow = &ui.Shadow{Offset: ui.Point{Y: 1}, Blur: 2}
+		style.ShadowColor = ui.Color{A: 40}
+		button := NewButton("save", "X", style, nil)
+		_, err := newFileThemePaths(`
+			button { width: 48px; height: 24px; border-width: 2px; border-color: #abc; }
+			button::part(shadow) { background-color: #abc; height: 1px; }
+			button::part(glow) { background-color: #def; }
+		`, "", "").load(button)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(button.Layout(nil, constraints)).To(Equal(ui.Size{Width: 55, Height: 29}))
+		commands := effectPaintCommands(button)
+		Expect(commands).To(HaveLen(7))
+		Expect(commands[0]).To(And(
+			HaveField("Type", ui.PaintShadow), HaveField("Color", style.ShadowColor),
+			HaveField("Rect", ui.Rect{X: 5, Y: 2, Width: 48, Height: 24}),
+			HaveField("Clip", new(ui.Rect{X: 3, Y: 1, Width: 52, Height: 28})),
+		))
+		Expect(commands[1]).To(And(HaveField("Type", ui.PaintShadow), HaveField("Shadow.Blur", float32(1))))
+		Expect(commands[2]).To(And(HaveField("Type", ui.PaintShadow), HaveField("Shadow.Blur", float32(4))))
+		Expect(commands[5]).To(And(
+			HaveField("Type", ui.PaintGradient), HaveField("Gradient", *style.Gradient),
+			HaveField("Rect", ui.Rect{X: 7, Y: 4, Width: 44, Height: 20}),
+			HaveField("RoundedRect.Radius", float32(4)),
+		))
+
+		viewport := ui.Rect{X: 4, Y: 1, Width: 50, Height: 26}
+		ctx := ui.NewPaintContext(ui.Point{})
+		ctx.SetClip(viewport)
+		button.Paint(ctx)
+		clipped := ctx.Commands()
+		Expect(clipped).To(HaveLen(6))
+		// The typed host shadow retains its outset even though it crosses the viewport.
+		Expect(clipped[0]).To(Equal(commands[0]))
+		// The part shadow fits exactly; only the larger glow is omitted.
+		part := commands[1]
+		Expect(part.Bounds()).To(Equal(viewport))
+		part.Clip = new(viewport)
+		Expect(clipped[1]).To(Equal(part))
+		Expect(clipped[1].RenderClip()).To(Equal(new(viewport)))
+		Expect(clipped[2:]).To(HaveExactElements(
+			HaveField("Type", ui.PaintRoundedRect), HaveField("Type", ui.PaintRoundedRect),
+			HaveField("Type", ui.PaintGradient), HaveField("Type", ui.PaintText),
+		))
+	})
+
 	ginkgo.DescribeTable("refuses an invalid effect in either inactive palette without replacing either palette",
 		func(activeDark bool, badCSS, badProperty, badPalette string) {
 			button := NewButton("save", "Save", DefaultStyle(), nil)

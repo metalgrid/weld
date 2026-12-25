@@ -67,6 +67,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	dropdownParts := []string{"option", "search"}
 	radioGroupParts := []string{"option"}
 	rangeParts := []string{"track", "range", "thumb"}
+	buttonParts := []string{"label"}
 	for i, element := range elements {
 		meta, err := fileThemeMetadata(element)
 		if err != nil {
@@ -91,7 +92,10 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 			states = fileThemeStates[:]
 		}
 		var parts, optionalParts []string
+		var decorations bool
 		switch widget := element.(type) {
+		case *Button:
+			optionalParts, decorations = buttonParts, true
 		case *Switch:
 			parts = switchParts
 		case *List, *Tree:
@@ -114,7 +118,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
-			States: states, Parts: parts, OptionalParts: optionalParts, OmitDecorations: true,
+			States: states, Parts: parts, OptionalParts: optionalParts, OmitDecorations: true, OptionalDecorations: decorations,
 		}
 	}
 
@@ -183,7 +187,10 @@ func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
 // HostStyle returns an owned snapshot of the element's compiled host style for
 // the active palette and current selector state. It uses the ID, classes, and
 // defaults frozen by LoadFileTheme.
-// The snapshot excludes named parts (including the Switch track and thumb).
+// The snapshot excludes named parts and host properties not represented by
+// Style, such as Button width, height, and border width/color. When Button's
+// effective padding is unequal, Padding retains the constructor value; normal
+// Layout still uses the four resolved CSS edges.
 //
 // Call HostStyle on the UI thread. It does not lay out the widget, measure
 // text, or visit children. You may edit the result and pass it to LayoutResolved

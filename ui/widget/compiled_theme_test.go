@@ -81,7 +81,8 @@ var _ = ginkgo.Describe("Compiled widget theme validation", func() {
 			Expect(ok).To(BeFalse())
 		},
 		ginkgo.Entry("partial padding matching the constructor default", "button", "padding-left: 3px;", false, nil, ""),
-		ginkgo.Entry("partial padding disagreeing with the constructor default", "button", "padding-left: 8px;", false, nil, "widget: nonuniform effective padding"),
+		ginkgo.Entry("Button accepts unequal effective padding", "button", "padding-left: 8px;", false, nil, ""),
+		ginkgo.Entry("Label rejects unequal effective padding", "label", "padding-left: 8px;", false, nil, "widget: nonuniform effective padding"),
 		ginkgo.Entry("zero font size", "button", "font-size: 0px;", false, nil, "widget: font size must be positive"),
 		ginkgo.Entry("explicit radius above the paint limit", "button", "border-radius: 65px;", false, nil, "widget: invalid border radius"),
 		ginkgo.Entry("Switch radius at the paint limit", "switch", "indicator-size: 128px;", false, nil, ""),

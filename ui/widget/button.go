@@ -19,6 +19,7 @@ type Button struct {
 	width    float32
 	height   float32
 	textSize ui.Size
+	cssPaint *buttonCSSPaint
 }
 
 // NewButton retains the supplied style and callback; a nil callback makes the
@@ -39,13 +40,18 @@ func (*Button) TabStop() bool { return true }
 // Measurement errors are returned with the button ID so callers can identify
 // the failing widget.
 func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	if err := b.resolveStyle(b, &b.style); err != nil {
+	if b.hostBinding != nil {
+		style, binding, err := b.resolveHostAndParts(b, false)
+		if err != nil {
+			return ui.Size{}, err
+		}
+		return b.layoutCSS(context, constraints, style, binding)
+	}
+	style := b.defaultStyle.clone()
+	if err := style.validate(); err != nil {
 		return ui.Size{}, err
 	}
-	if err := b.style.validate(); err != nil {
-		return ui.Size{}, err
-	}
-	return b.layout(context, constraints)
+	return b.layout(context, constraints, style, nil)
 }
 
 // LayoutResolved lays out the button with a complete style for this call.
@@ -55,34 +61,51 @@ func (b *Button) LayoutResolved(context *ui.LayoutContext, constraints ui.Constr
 	if err != nil {
 		return ui.Size{}, err
 	}
-	b.style = resolved
-	return b.layout(context, constraints)
+	return b.layout(context, constraints, resolved, nil)
 }
 
-func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	contentConstraints := b.style.contentConstraints(constraints)
-	textSize, err := context.MeasureText(b.text, b.style.FontPath, b.style.FontSize)
+func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style, css *buttonCSSBox) (ui.Size, error) {
+	textSize, err := context.MeasureText(b.text, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure button %q: %w", b.id, err)
 	}
-	b.textSize = textSize
-	contentSize := ui.Size{
-		Width:  textSize.Width + 2*b.style.Padding,
-		Height: textSize.Height + 2*b.style.Padding,
-	}.Constrain(contentConstraints)
-	size := b.style.outerSize(contentSize).Constrain(constraints)
-	insets := b.style.layoutInsets()
-	b.width = max(0, size.Width-insets.Horizontal())
-	b.height = max(0, size.Height-insets.Vertical())
+	padding := uniformPadding(style.Padding)
+	if css != nil {
+		padding = css.padding
+	}
+	preferred := ui.Size{Width: textSize.Width + padding.Horizontal(), Height: textSize.Height + padding.Vertical()}
+	if css != nil {
+		if css.width >= 0 {
+			preferred.Width = css.width
+		}
+		if css.height >= 0 {
+			preferred.Height = css.height
+		}
+	}
+	size := style.outerSize(preferred.Constrain(style.contentConstraints(constraints))).Constrain(constraints)
+	insets := style.layoutInsets()
+	width := max(0, size.Width-insets.Horizontal())
+	height := max(0, size.Height-insets.Vertical())
+	if css == nil {
+		b.cssPaint = nil
+	} else if err := b.fitLabel(context, style, css, width, height, textSize); err != nil {
+		return ui.Size{}, err
+	}
+	b.style, b.textSize, b.width, b.height = style, textSize, width, height
 	return size, nil
 }
 
-// Paint emits the background and centered label within the content clip. Layout
-// must precede painting to provide valid dimensions.
+// Paint emits the button surface and its clipped, centered label. Layout must
+// precede painting to provide valid dimensions.
 func (b *Button) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(b.style.contentOrigin())
 	borderBox := ui.Rect{Width: b.width, Height: b.height}
 	contentContext.ReportAccessibilityBounds(b.id, borderBox)
+	if b.cssPaint != nil {
+		b.paintCSS(contentContext, borderBox)
+		context.Append(contentContext.Commands())
+		return
+	}
 	contentContext.SetClip(borderBox)
 	b.style.paintBackground(contentContext, borderBox)
 	textContext := contentContext.Child(ui.Point{

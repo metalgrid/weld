@@ -40,7 +40,7 @@ func (host compiledHostSpec) validateState(frame presentation.Frame, state prese
 	if !ok {
 		return errors.New("widget: missing compiled host state")
 	}
-	style, err := host.defaults.withHostSlots(binding.Slots(presentation.Host))
+	style, err := host.defaults.withHostSlotsFor(binding.Slots(presentation.Host), host.subject.Type)
 	if err != nil {
 		return err
 	}
