@@ -3,7 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
+	"unsafe"
 
+	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -102,7 +106,15 @@ var _ = Describe("Demo Gallery file theme", func() {
 		)))
 	})
 
-	It("keeps controls live through a rejected reload and applies a fixed external edit", func() {
+	It("translates SDL F5 to reload and keeps controls live through a rejected edit", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
+		platform, err := sdl3.NewPlatform("Gallery F5 reload", 1024, 720)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(platform.Close()).To(Succeed()) }()
+		windows := sdl.GetWindows()
+		Expect(windows).To(HaveLen(1))
 		dir := GinkgoT().TempDir()
 		write(dir, "base", `label#gallery-label { color: var(--ink); }`)
 		write(dir, "light", `:root { --ink: #123456; }`)
@@ -110,7 +122,7 @@ var _ = Describe("Demo Gallery file theme", func() {
 		light := ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 255}
 		dark := ui.Color{R: 0xab, G: 0xcd, B: 0xef, A: 255}
 		updated := ui.Color{R: 0x21, G: 0x43, B: 0x65, A: 255}
-		d := newDemo()
+		d := &demo{platform: platform}
 		Expect(d.prepare("dark", dir, "gallery")).To(Succeed())
 		Expect(paintedLabel(d)).To(Equal(dark))
 		Expect(d.router.Focus("gallery-slider")).To(Succeed())
@@ -128,8 +140,28 @@ var _ = Describe("Demo Gallery file theme", func() {
 		}
 		reload := func() {
 			GinkgoHelper()
-			Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F5"}})).To(Succeed())
-			Expect(d.dirty).To(BeTrue())
+			var raw sdl.Event
+			key := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
+			key.Type, key.WindowID = sdl.EventKeyDown, sdl.GetWindowID(windows[0])
+			key.Key, key.Scancode, key.Down = sdl.KeycodeF5, sdl.ScancodeF5, true
+			Expect(sdl.PushEvent(&raw)).To(BeTrue())
+			d.dirty = false
+			deadline := time.Now().Add(time.Second)
+			for remaining := time.Until(deadline); remaining > 0; remaining = time.Until(deadline) {
+				result, ok, err := platform.WaitEventTimeout(remaining)
+				Expect(err).NotTo(HaveOccurred())
+				if !ok {
+					break
+				}
+				if result.Event.Type == ui.EventKeyDown {
+					Expect(result.Event.Key).To(Equal(ui.Key("F5")))
+					Expect(d.routeNative(result)).To(Succeed())
+					Expect(d.dirty).To(BeTrue())
+					return
+				}
+				Expect(d.routeNative(result)).To(Succeed())
+			}
+			Fail("SDL did not deliver the queued F5 key-down")
 		}
 
 		// A bad inactive palette must prevent publication of either edit.
@@ -156,7 +188,7 @@ var _ = Describe("Demo Gallery file theme", func() {
 		// Switch theme in Dropdowns without rereading (now missing) CSS files.
 		Expect(os.Remove(filepath.Join(dir, "dark.css"))).To(Succeed())
 		d.tabState.Select("dropdowns")
-		_, err := d.drawFrame(false)
+		_, err = d.drawFrame(false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(d.click("theme-switch", ui.Point{X: 10, Y: 10})).To(Succeed())
 		Expect(d.themeErr).NotTo(HaveOccurred())
