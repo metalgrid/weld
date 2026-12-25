@@ -8,16 +8,21 @@ and hardware acceleration; there is no software or renderer fallback.
 From the repository root:
 
 ```sh
-WELD_GPU_TEST=1 WELD_GPU_PNG=/tmp/weld-rounded.png \
+gpu_dir=$(mktemp -d)
+WELD_GPU_TEST=1 WELD_GPU_PNG="$gpu_dir/weld-rounded.png" \
   go test -v ./internal/sdl3 -run '^TestGPUOffscreen$' -count=1 -timeout=40s
 ```
 
 `WELD_GPU_PNG` is optional and saves the real readback only after the pixel
-checks pass. Unrequested runs skip the hardware test. With `WELD_GPU_TEST=1`,
-unsupported paths fail with an SDL diagnostic. Use a Vulkan-capable video
-session (Wayland was used below), not `SDL_VIDEODRIVER=dummy`. The hardware
-test runs in a child test process, on its locked main OS thread, with a
-20-second parent deadline for native initialization, work and teardown.
+checks pass. Use a fresh, unique destination in a directory you control.
+The file is created exclusively with mode 0600; existing files and symlinks
+are refused. Unrequested runs skip the hardware test. With `WELD_GPU_TEST=1`,
+unsupported platforms fail with a Go test diagnostic (or a Go build diagnostic
+if the SDL binding does not build). Native SDL failures include SDL error
+details when available. Use a Vulkan-capable video session (Wayland was used
+below), not `SDL_VIDEODRIVER=dummy`. The hardware test runs in a child test
+process, on its locked main OS thread, with a 20-second parent deadline for
+native initialization, work and teardown.
 
 The vertex stage draws one full-target triangle; the fragment stage leaves clear
 pixels outside a rounded 40×24 control. Each of two submissions creates a 64×48
@@ -42,8 +47,9 @@ go test ./internal/sdl3 -run '^TestGPUReadbackABI$' -count=1
 
 The regular SDL test suite injects native-stage failures and checks reverse
 cleanup order, cancellation only before submission, and no mapping after a
-failed fence wait. The probe treats a native failure as terminal and tears
-its device down; `VK_ERROR_DEVICE_LOST` is identified in the diagnostic.
+failed fence wait. A failed wait leaves the pixels unverified; the probe does
+not map or validate them. The probe treats a native failure as terminal and
+tears its device down; `VK_ERROR_DEVICE_LOST` is identified in the diagnostic.
 Actual hardware loss was not induced, and there is no device recreation logic.
 An opt-in `SDL_VIDEODRIVER=dummy` run was also checked: it failed at Vulkan
 device creation, with `SDL_HINT_GPU_DRIVER vulkan unsupported!`. The same

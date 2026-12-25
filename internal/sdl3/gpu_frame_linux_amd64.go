@@ -107,8 +107,8 @@ func (api gpuFrameAPI) render(device *sdl.GPUDevice, pipeline *sdl.GPUGraphicsPi
 	}
 	defer api.releaseFence(device, fence)
 	if !api.wait(device, true, &fence, 1) {
-		// With no successful fence wait, no pixels are valid. Return to
-		// the device owner for teardown; do not map, wait again or retry.
+		// A failed fence wait leaves the pixels unverified. Return to the
+		// device owner for teardown; do not map, wait again or retry.
 		return nil, gpuFailure("wait for offscreen readback fence", api.lastError())
 	}
 
