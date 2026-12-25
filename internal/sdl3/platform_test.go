@@ -22,4 +22,22 @@ var _ = Describe("Platform", func() {
 		})).To(Succeed())
 		Expect(platform.Present()).To(Succeed())
 	})
+
+	It("keeps SDL with the first owner until close", func() {
+		first, err := NewPlatform("first", 32, 24)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(first.Close)
+
+		second, err := NewPlatform("second", 32, 24)
+		Expect(err).To(MatchError(ContainSubstring("already owns SDL")))
+		Expect(second).To(BeNil())
+		Expect(first.Present()).To(Succeed())
+
+		Expect(first.Close()).To(Succeed())
+		second, err = NewPlatform("second", 32, 24)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(second.Close)
+		Expect(first.Close()).To(Succeed())
+		Expect(second.Present()).To(Succeed())
+	})
 })

@@ -4,13 +4,18 @@ package sdl3
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
 )
 
-// Platform owns one SDL window and its renderer.
+// SDL_Quit is process-wide; only one Platform may own it at a time.
+var platformInUse atomic.Bool
+
+// Platform owns one SDL window and its renderer. Use it serially on the SDL main thread.
 type Platform struct {
+	ownsSDL       bool
 	window        *sdl.Window
 	windowID      sdl.WindowID
 	windowFocused bool
@@ -22,31 +27,24 @@ type Platform struct {
 
 // NewPlatform initializes SDL video and creates a resizable window and renderer.
 func NewPlatform(title string, width, height int32) (*Platform, error) {
+	if !platformInUse.CompareAndSwap(false, true) {
+		return nil, errors.New("sdl3: a Platform already owns SDL")
+	}
+	p := &Platform{ownsSDL: true}
 	if !sdl.Init(sdl.InitVideo) {
-		return nil, fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
+		err := fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
+		return nil, errors.Join(err, p.Close())
 	}
-
-	var window *sdl.Window
-	var renderer *sdl.Renderer
-	if !sdl.CreateWindowAndRenderer(title, width, height, sdl.WindowResizable, &window, &renderer) {
-		message := sdl.GetError()
-		if renderer != nil {
-			sdl.DestroyRenderer(renderer)
-		}
-		if window != nil {
-			sdl.DestroyWindow(window)
-		}
-		sdl.Quit()
-		return nil, fmt.Errorf("sdl3: create window and renderer: %w", errors.New(message))
+	if !sdl.CreateWindowAndRenderer(title, width, height, sdl.WindowResizable, &p.window, &p.renderer) {
+		err := fmt.Errorf("sdl3: create window and renderer: %w", errors.New(sdl.GetError()))
+		return nil, errors.Join(err, p.Close())
 	}
-
-	p := &Platform{window: window, renderer: renderer}
-	p.windowID = sdl.GetWindowID(window)
+	p.windowID = sdl.GetWindowID(p.window)
 	if p.windowID == 0 {
 		err := fmt.Errorf("sdl3: get window ID: %w", errors.New(sdl.GetError()))
 		return nil, errors.Join(err, p.Close())
 	}
-	p.windowFocused = sdl.GetKeyboardFocus() == window
+	p.windowFocused = sdl.GetKeyboardFocus() == p.window
 	p.textInput = textInputSession{
 		start: p.startTextInput, clear: p.clearComposition,
 		stop: p.stopTextInput, discard: p.discardTextEvents,
@@ -55,16 +53,31 @@ func NewPlatform(title string, width, height int32) (*Platform, error) {
 }
 
 // Close ends text entry and shuts down SDL even if text input cleanup fails.
+// Closing an already closed Platform has no effect.
 func (p *Platform) Close() error {
+	if !p.ownsSDL {
+		return nil
+	}
 	err := p.textInput.sync(ui.TextInputIntent{})
+	p.textInput = textInputSession{}
 	p.closeImages()
 	if p.text != nil {
 		p.text.close()
 		p.text = nil
 	}
-	sdl.DestroyRenderer(p.renderer)
-	sdl.DestroyWindow(p.window)
+	if p.renderer != nil {
+		sdl.DestroyRenderer(p.renderer)
+		p.renderer = nil
+	}
+	if p.window != nil {
+		sdl.DestroyWindow(p.window)
+		p.window = nil
+	}
+	p.windowID = 0
+	p.windowFocused = false
 	sdl.Quit()
+	p.ownsSDL = false
+	platformInUse.Store(false)
 	return err
 }
 
