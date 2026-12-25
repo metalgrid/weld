@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/metalgrid/weld/internal/icons"
@@ -18,6 +19,8 @@ const (
 	windowWidth  = 1024
 	windowHeight = 720
 	maxDimension = 1920
+	frameDelay   = 16 * time.Millisecond
+	frameTimeout = 5 * time.Second
 )
 
 type demo struct {
@@ -53,6 +56,7 @@ func init() {
 
 func main() {
 	defer runtime.UnlockOSThread()
+	backend := flag.String("backend", string(sdl3.BackendRenderer), "rendering backend: renderer, gpu, or auto")
 	smoke := flag.Bool("smoke-test", false, "run the integration smoke test")
 	themeName := flag.String("theme", "light", "initial theme: light or dark")
 	screenshotPath := flag.String("screenshot", "", "write a PNG screenshot to this path")
@@ -61,23 +65,26 @@ func main() {
 	height := flag.Int("height", windowHeight, "window height in pixels")
 	flag.Parse()
 	d := &demo{}
-	if err := d.run(*smoke, *themeName, *screenshotPath, *tabName, *width, *height); err != nil {
+	if err := d.run(sdl3.Backend(*backend), *smoke, *themeName, *screenshotPath, *tabName, *width, *height); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width, height int) (runErr error) {
+func (d *demo) run(backend sdl3.Backend, smoke bool, themeName, screenshotPath, tabName string, width, height int) (runErr error) {
 	if err := d.validateDimensions(width, height); err != nil {
 		return err
 	}
-	platform, err := sdl3.NewPlatform("Go SDL UI Kit", int32(width), int32(height))
+	platform, err := sdl3.NewPlatformWithBackend("Go SDL UI Kit", int32(width), int32(height), backend)
 	if err != nil {
 		return fmt.Errorf("demo: create platform: %w", err)
 	}
 	defer func() {
 		runErr = errors.Join(runErr, platform.Close())
 	}()
+	if reason := platform.FallbackReason(); reason != nil {
+		fmt.Fprintf(os.Stderr, "demo: auto backend fell back to %s: %v\n", platform.Backend(), reason)
+	}
 
 	var initialTheme *widget.Theme
 	switch themeName {
@@ -122,8 +129,7 @@ func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width,
 		}
 	}
 	if screenshotPath != "" {
-		time.Sleep(2 * time.Second)
-		frame, err := d.drawFrame(true)
+		frame, err := d.waitForFrame(true, frameTimeout)
 		if err != nil {
 			return err
 		}
@@ -132,7 +138,13 @@ func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width,
 		}
 		return nil
 	}
-	return d.runEventLoop(smoke)
+	if smoke {
+		if err := d.frame(); err != nil {
+			return err
+		}
+		return d.smoke()
+	}
+	return d.runEventLoop()
 }
 
 func (d *demo) buttonsPanel(style widget.Style) ui.Element {
@@ -325,47 +337,81 @@ func (d *demo) validateDimensions(width, height int) error {
 	return errors.Join(errs...)
 }
 
-func (d *demo) runEventLoop(smoke bool) error {
+func (d *demo) runEventLoop() error {
 	for {
-		if err := d.frame(); err != nil {
+		if _, err := d.drawFrame(false); err != nil {
 			return err
-		}
-		if smoke {
-			return d.smoke()
 		}
 		if err := d.syncTextInput(); err != nil {
 			return err
 		}
-		for {
-			event, ok := d.platform.PollEvent()
-			if !ok {
-				break
-			}
-			if event.Type == ui.EventQuit {
-				return nil
-			}
-			if err := d.route(event); err != nil {
-				return err
-			}
+		if quit, err := d.pumpEvents(); quit || err != nil {
+			return err
 		}
-		time.Sleep(16 * time.Millisecond)
+		time.Sleep(frameDelay)
 	}
 }
 
+func (d *demo) pumpEvents() (quit bool, err error) {
+	// Use a bounded batch so continuous input cannot starve the next frame.
+	for range 256 {
+		event, ok := d.platform.PollEvent()
+		if !ok {
+			break
+		}
+		if event.Type == ui.EventQuit {
+			return true, nil
+		}
+		if err := d.route(event); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// frame requires a presentation before smoke advances to its next action.
 func (d *demo) frame() error {
-	_, err := d.drawFrame(false)
+	_, err := d.waitForFrame(false, frameTimeout)
 	return err
+}
+
+func (d *demo) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResult, error) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		quit, err := d.pumpEvents()
+		if err != nil {
+			return sdl3.FrameResult{}, err
+		}
+		if quit {
+			return sdl3.FrameResult{}, errors.New("demo: window closed while waiting for a frame")
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		frame, err := d.drawFrame(capture)
+		if err != nil {
+			return sdl3.FrameResult{}, err
+		}
+		if err := d.syncTextInput(); err != nil {
+			return sdl3.FrameResult{}, err
+		}
+		if frame.Presented {
+			return frame, nil
+		}
+		time.Sleep(min(frameDelay, time.Until(deadline)))
+	}
+	return sdl3.FrameResult{}, fmt.Errorf("demo: no frame presented within %s", timeout)
 }
 
 func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 	if d.themeErr != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: set theme: %w", d.themeErr)
 	}
-	size, err := d.platform.WindowSize()
+	size, err := d.platform.FrameSize()
 	if err != nil {
-		return sdl3.FrameResult{}, fmt.Errorf("demo: window size: %w", err)
+		return sdl3.FrameResult{}, fmt.Errorf("demo: frame size: %w", err)
 	}
-	if size.Width <= 0 || size.Height <= 0 {
+	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
 	}
 	d.viewport = size
@@ -552,6 +598,15 @@ func (d *demo) smoke() error {
 		if err := d.click(target, ui.Point{}); err != nil {
 			return err
 		}
+	}
+	if err := d.frame(); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(d.paintCommands, func(command ui.PaintCommand) bool {
+		return command.Type == ui.PaintText && command.Text == "Live preview" &&
+			command.FontPath == sdl3.GoMonoFontIdentifier && command.FontSize == 24
+	}) {
+		return errors.New("demo: typography did not paint the resized Go Mono preview")
 	}
 	if err := d.route(ui.Event{Type: ui.EventKeyDown, Target: d.tabs.ID(), Key: ui.Key("ArrowRight")}); err != nil {
 		return err
