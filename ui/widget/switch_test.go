@@ -1,6 +1,10 @@
 package widget
 
 import (
+	"reflect"
+	"testing"
+
+	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -111,3 +115,214 @@ var _ = ginkgo.Describe("Switch", func() {
 		}
 	})
 })
+
+func newSwitchTestReloader() (*css.Reloader, error) {
+	registry, err := css.NewRegistry([]css.Subject{
+		{Root: true},
+		{Type: "switch"},
+		{Type: "switch", Checked: true},
+		{Type: "switch", Part: "track"},
+		{Type: "switch", Part: "track", Checked: true},
+		{Type: "switch", Part: "thumb"},
+		{Type: "switch", Part: "thumb", Checked: true},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return css.NewReloader(registry, css.ThemeLight)
+}
+
+func bindTestSwitchCSS(reloader *css.Reloader) (*switchCSSBinding, error) {
+	return newSwitchCSSBinding(reloader, switchCSSIndices{host: 1, track: 3, thumb: 5}, switchCSSIndices{host: 2, track: 4, thumb: 6})
+}
+
+func switchPaintCommands(control *Switch) []ui.PaintCommand {
+	context := ui.NewPaintContext(ui.Point{})
+	control.Paint(context)
+	return context.Commands()
+}
+
+var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
+	var reloader *css.Reloader
+	var state *SwitchState
+	var control *Switch
+	var style Style
+	var changes []bool
+	var context *ui.LayoutContext
+	var measurements int
+	constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
+
+	ginkgo.BeforeEach(func() {
+		var err error
+		reloader, err = newSwitchTestReloader()
+		Expect(err).NotTo(HaveOccurred())
+		state = NewSwitchState()
+		style = DefaultStyle()
+		style.FontPath, style.FontSize = "switch-font", 10
+		style.Padding, style.IndicatorSize = 3, 20
+		style.Margin = ui.Edges{Left: 2, Top: 4, Right: 5, Bottom: 6}
+		changes, measurements = nil, 0
+		control = NewSwitch("switch", "On", state, style, func(checked bool) { changes = append(changes, checked) })
+		// These legacy inputs would fail widget validation if Layout used them.
+		control.SetInlineStyle("font-size: invalid")
+		legacy, err := ui.ParseStyleSheet(`label { padding: invalid; }`)
+		Expect(err).NotTo(HaveOccurred())
+		context = &ui.LayoutContext{StyleSheet: legacy, Measure: func(text, font string, size float32) (ui.Size, error) {
+			measurements++
+			Expect(text).To(Equal("On"))
+			Expect(font).To(Equal(style.FontPath))
+			Expect(size).To(Equal(style.FontSize))
+			return ui.Size{Width: 12, Height: 12}, nil
+		}}
+	})
+
+	ginkgo.It("rejects missing publications and out-of-range indices", func() {
+		Expect(bindTestSwitchCSS(nil)).Error().To(MatchError(ContainSubstring("requires a CSS reloader")))
+		Expect(bindTestSwitchCSS(reloader)).Error().To(MatchError(ContainSubstring("published CSS snapshot")))
+		Expect(reloader.Reload(nil, nil, nil)).To(Succeed())
+		Expect(newSwitchCSSBinding(reloader, switchCSSIndices{host: 1, track: 3, thumb: 5}, switchCSSIndices{host: 2, track: 4, thumb: 7})).Error().To(MatchError(ContainSubstring("CSS index 7 out of range")))
+	})
+
+	ginkgo.It("paints independent host and part colors and uses the selected host gap on layout", func() {
+		base := []css.Source{{Name: "base.css", Text: `
+			switch { color: #123; gap: 5px; }
+			switch::part(track) { background-color: #456; }
+			switch::part(thumb) { background-color: transparent; }
+			switch:checked { color: #abc; gap: 0; }
+			switch:checked::part(track) { background-color: transparent; }
+			switch:checked::part(thumb) { background-color: #def8; }
+		`}}
+		Expect(reloader.Reload(base, nil, nil)).To(Succeed())
+		var err error
+		control.compiled, err = bindTestSwitchCSS(reloader)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
+		clip := ui.Rect{X: 2, Y: 4, Width: 63, Height: 26}
+		want := []ui.PaintCommand{
+			{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 5, Y: 7, Width: 40, Height: 20}, Color: ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}, RoundedRect: ui.RoundedRect{Radius: 10}, Clip: &clip},
+			{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 5, Y: 7, Width: 20, Height: 20}, RoundedRect: ui.RoundedRect{Radius: 10}, Clip: &clip},
+			{Type: ui.PaintText, Rect: ui.Rect{X: 50, Y: 11, Width: 12, Height: 12}, Color: ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}, Text: "On", FontPath: "switch-font", FontSize: 10, Clip: &clip},
+		}
+		Expect(switchPaintCommands(control)).To(Equal(want))
+
+		router := ui.Router{}
+		Expect(router.Register(control)).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Space", Target: control.ID()})).To(BeTrue())
+		Expect(changes).To(Equal([]bool{true}))
+		want[0].Color = ui.Color{}
+		want[1].Rect.X = 25
+		want[1].Color = ui.Color{R: 0xdd, G: 0xee, B: 0xff, A: 0x88}
+		want[2].Color = ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 255}
+		Expect(switchPaintCommands(control)).To(Equal(want))
+		Expect(measurements).To(Equal(1))
+
+		rebuilt := NewSwitch(control.ID(), "On", state, style, nil)
+		rebuilt.compiled = control.compiled
+		Expect(rebuilt.Layout(context, constraints)).To(Equal(ui.Size{Width: 65, Height: 36}))
+		clip.Width = 58
+		want[2].Rect.X = 45
+		Expect(switchPaintCommands(rebuilt)).To(Equal(want))
+		Expect(state.Checked()).To(BeTrue())
+	})
+
+	ginkgo.It("repaints after publication, rolls back a failed reload, and switches themes without measuring", func() {
+		base := []css.Source{{Name: "base.css", Text: `switch { gap: 5px; }`}}
+		light := []css.Source{{Name: "light.css", Text: `switch:checked::part(track) { background-color: #123; }`}}
+		dark := []css.Source{{Name: "dark.css", Text: `switch:checked::part(thumb) { background-color: #456; }`}}
+		Expect(reloader.Reload(base, light, dark)).To(Succeed())
+		var err error
+		control.compiled, err = bindTestSwitchCSS(reloader)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 70, Height: 36}))
+		initial := switchPaintCommands(control)
+		Expect(initial[0].Color).To(Equal(style.BackgroundColor))
+		Expect(initial[1].Color).To(Equal(style.TextColor))
+		Expect(initial[2].Color).To(Equal(style.TextColor))
+		state.SetChecked(true)
+		checked := switchPaintCommands(control)
+		Expect(checked[0].Color).To(Equal(ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}))
+
+		light[0].Text = `switch:checked { color: #789; }`
+		Expect(reloader.Reload(base, light, dark)).To(Succeed())
+		checked[0].Color = style.SelectionColor
+		checked[2].Color = ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}
+		Expect(switchPaintCommands(control)).To(Equal(checked))
+
+		light[0].Text = `switch:checked { color: #abc; gap: 42px; }`
+		badDark := []css.Source{{Name: "bad-dark.css", Text: `switch { color: var(--missing); }`}}
+		Expect(reloader.Reload(base, light, badDark)).To(MatchError(ContainSubstring("reload dark: bad-dark.css")))
+		Expect(switchPaintCommands(control)).To(Equal(checked))
+
+		Expect(reloader.SwitchTheme(css.ThemeDark)).To(Succeed())
+		darkCommands := append([]ui.PaintCommand(nil), checked...)
+		darkCommands[1].Color = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+		darkCommands[2].Color = style.TextColor
+		Expect(switchPaintCommands(control)).To(Equal(darkCommands))
+		Expect(reloader.SwitchTheme(css.ThemeLight)).To(Succeed())
+		Expect(switchPaintCommands(control)).To(Equal(checked))
+		Expect(state.Checked()).To(BeTrue())
+		Expect(changes).To(BeEmpty())
+		Expect(measurements).To(Equal(1))
+
+		Expect(reloader.Reload(nil, nil, nil)).To(Succeed())
+		Expect(switchPaintCommands(control)[2].Rect).To(Equal(checked[2].Rect))
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 73, Height: 36}))
+		Expect(switchPaintCommands(control)[2].Rect.X).To(Equal(float32(53)))
+		Expect(state.Checked()).To(BeTrue())
+	})
+})
+
+func BenchmarkSwitchLayout(b *testing.B) {
+	const declarations = `switch { color: #123; item-gap: 5px; }`
+	legacySheet, err := ui.ParseStyleSheet(declarations)
+	if err != nil {
+		b.Fatal(err)
+	}
+	reloader, err := newSwitchTestReloader()
+	if err != nil {
+		b.Fatal(err)
+	}
+	// Legacy Switch uses the label's resolved color for the thumb as well.
+	const compiledDeclarations = declarations + ` switch::part(thumb) { background-color: #123; }`
+	if err := reloader.Reload([]css.Source{{Name: "base.css", Text: compiledDeclarations}}, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	binding, err := bindTestSwitchCSS(reloader)
+	if err != nil {
+		b.Fatal(err)
+	}
+	style := DefaultStyle()
+	legacy := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+	compiled := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+	compiled.compiled = binding
+	legacyContext := &ui.LayoutContext{StyleSheet: legacySheet}
+	constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
+	want, err := legacy.Layout(legacyContext, constraints)
+	if err != nil {
+		b.Fatal(err)
+	}
+	got, err := compiled.Layout(nil, constraints)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if got != want || !reflect.DeepEqual(switchPaintCommands(compiled), switchPaintCommands(legacy)) {
+		b.Fatal("compiled and legacy paths produce different geometry or commands")
+	}
+	for _, tc := range []struct {
+		name    string
+		control *Switch
+		context *ui.LayoutContext
+	}{
+		{"LegacyStylesheet", legacy, legacyContext},
+		{"CompiledSnapshot", compiled, nil},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := tc.control.Layout(tc.context, constraints); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

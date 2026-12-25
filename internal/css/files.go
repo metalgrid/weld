@@ -1,0 +1,72 @@
+package css
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+)
+
+// ReloadFiles reads one trusted local regular file for base and for each theme,
+// then compiles and publishes both variants as Reload does. Each call rereads
+// all three paths. Reads are serialized with other Reloader writers, but not
+// with edits to the files themselves. Failure leaves the snapshot unchanged.
+func (r *Reloader) ReloadFiles(base, light, dark string) error {
+	r.writers.Lock()
+	defer r.writers.Unlock()
+
+	var sources [3]Source
+	for i, input := range [...]struct {
+		role string
+		path stylesheetPath
+	}{
+		{"base", stylesheetPath(base)},
+		{"light", stylesheetPath(light)},
+		{"dark", stylesheetPath(dark)},
+	} {
+		source, err := input.path.read()
+		if err != nil {
+			return fmt.Errorf("css: reload %s file: %w", input.role, err)
+		}
+		sources[i] = source
+	}
+	return r.reloadLocked(sources[:1], sources[1:2], sources[2:])
+}
+
+type stylesheetPath string
+
+func (path stylesheetPath) read() (_ Source, err error) {
+	// Reject special files before opening: opening a named pipe can block.
+	info, err := os.Stat(string(path))
+	if err != nil {
+		return Source{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Source{}, fmt.Errorf("%q is not a regular file", path)
+	}
+	file, err := os.Open(string(path))
+	if err != nil {
+		return Source{}, err
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+
+	info, err = file.Stat()
+	if err != nil {
+		return Source{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Source{}, fmt.Errorf("%q is not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, MaxSourceBytes+1))
+	if err != nil {
+		return Source{}, err
+	}
+	if len(data) > MaxSourceBytes {
+		return Source{}, fmt.Errorf("%q exceeds the %d-byte source limit", path, MaxSourceBytes)
+	}
+	return Source{Name: string(path), Text: string(data)}, nil
+}
