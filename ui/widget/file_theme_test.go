@@ -178,6 +178,8 @@ var _ = ginkgo.Describe("File themes", func() {
 	},
 		ginkgo.Entry("Tabs", new(Tabs), "tab state is required"),
 		ginkgo.Entry("Dropdown", new(Dropdown), "dropdown state is required"),
+		ginkgo.Entry("FontPicker", new(FontPicker), "selection state is required"),
+		ginkgo.Entry("FontSizePicker", new(FontSizePicker), "selection state is required"),
 	)
 
 	ginkgo.DescribeTable("rejects bad registrations before reading files", func(elements []ui.Element, reason string) {

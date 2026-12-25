@@ -42,8 +42,8 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // attachments are left intact.
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
-// Switch, Slider, ProgressBar, List, Tree, DataTable, Tabs, and Dropdown. Use
-// ordinary Layout; attached elements ignore LayoutContext.StyleSheet and inline
+// Switch, Slider, ProgressBar, List, Tree, DataTable, Tabs, Dropdown, FontPicker,
+// and FontSizePicker. Use ordinary Layout; attached elements ignore LayoutContext.StyleSheet and inline
 // declarations. A Dropdown's owned search field uses the dropdown's resolved
 // style without its margin, and is not a separate selector target.
 func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
@@ -126,7 +126,8 @@ func fileThemeRegistration(element ui.Element) (*styleMetadata, []presentation.S
 		states = fileThemeStates[:]
 	case *Checkbox, *Radio:
 		states = fileThemeStates[:]
-	case *Button, *Label, *InputBox, *PasswordBox, *Slider, *ProgressBar, *List, *Tree, *DataTable, *Tabs, *Dropdown:
+	case *Button, *Label, *InputBox, *PasswordBox, *Slider, *ProgressBar, *List, *Tree, *DataTable, *Tabs, *Dropdown,
+		*FontPicker, *FontSizePicker:
 	default:
 		return nil, nil, nil, fmt.Errorf("unsupported element type %T", element)
 	}
