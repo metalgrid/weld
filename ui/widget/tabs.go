@@ -247,6 +247,9 @@ func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventPointerDown:
 		return context.Focus(t.id) == nil
 	case ui.EventPointerUp:
+		if !context.CanActivatePointerRelease(t.id) {
+			return false
+		}
 		pointer := event.Pointer
 		origin := t.style.contentOrigin()
 		pointer.X -= origin.X

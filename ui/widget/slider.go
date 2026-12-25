@@ -216,10 +216,18 @@ func (s *Slider) updateFromPointer(pointer ui.Point) {
 }
 
 // HandleEvent focuses and updates on pointer down, continues dragging through
-// pointer move and up, and supports arrows, Home, and End. Disabled elements
-// are suppressed by EventContext before this method is called.
+// pointer move and up, and supports arrows, Home, and End. Cancellation ends
+// the drag without updating the value, even if the slider has been disabled.
 func (s *Slider) HandleEvent(context *ui.EventContext, event ui.Event) bool {
-	if event.Target != s.id || s.state == nil || s.validateRange() != nil {
+	if event.Target != s.id {
+		return false
+	}
+	if event.Type == ui.EventPointerCancel {
+		wasDragging := s.dragging
+		s.dragging = false
+		return wasDragging
+	}
+	if s.state == nil || s.validateRange() != nil {
 		return false
 	}
 	switch event.Type {
@@ -240,8 +248,8 @@ func (s *Slider) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		if !s.dragging {
 			return false
 		}
-		s.updateFromPointer(event.Pointer)
 		s.dragging = false
+		s.updateFromPointer(event.Pointer)
 		return true
 	case ui.EventKeyDown:
 		current := s.state.Value()
