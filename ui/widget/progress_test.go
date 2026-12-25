@@ -100,6 +100,59 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		Expect(paint.Commands()[1].Color).To(Equal(defaults.SelectionColor))
 	})
 
+	ginkgo.It("replaces only declared file theme fills and preserves progress bounds and shadows", func() {
+		style := DefaultStyle()
+		style.Padding, style.IndicatorSize = 4, 10
+		style.Gradient = &ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor}
+		style.Shadow = &ui.Shadow{Blur: 2}
+		empty := NewProgressBar("empty", 0, style)
+		full := NewProgressBar("full", 1, style)
+		paths := newFileThemePaths("", `
+			progress-bar::part(track) { background-color: #123; }
+			progress-bar#full:hover:disabled::part(range) { background-color: #456; }
+		`, `
+			progress-bar::part(range) { background-color: transparent; }
+		`)
+		theme, err := paths.load(empty, full)
+		Expect(err).NotTo(HaveOccurred())
+		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		size, err := full.LayoutResolved(nil, constraints, style)
+		Expect(err).NotTo(HaveOccurred())
+		defaults := hostPaintCommands(full)
+		Expect(defaults).To(HaveLen(4))
+		Expect(defaults[0].Type).To(Equal(ui.PaintShadow))
+		Expect(defaults[1].Type).To(Equal(ui.PaintGradient))
+		Expect(defaults[2].Type).To(Equal(ui.PaintShadow))
+		Expect(defaults[3].Type).To(Equal(ui.PaintGradient))
+		Expect(defaults[3].Rect).To(Equal(*defaults[3].Clip))
+		Expect(defaults[3].Rect.Width).To(Equal(float32(120)))
+
+		track, fill := defaults[1], defaults[3]
+		track.Type, track.Gradient = ui.PaintRect, ui.Gradient{}
+		track.Color = ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+		Expect(empty.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(empty)).To(Equal([]ui.PaintCommand{defaults[0], track}))
+		Expect(full.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(full)).To(Equal([]ui.PaintCommand{defaults[0], track, defaults[2], defaults[3]}))
+
+		full.SetStateMetadata(ui.StateMetadata{Hover: true, Disabled: true})
+		Expect(full.Layout(nil, constraints)).To(Equal(size))
+		fill.Type, fill.Gradient = ui.PaintRect, ui.Gradient{}
+		fill.Color = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+		light := []ui.PaintCommand{defaults[0], track, defaults[2], fill}
+		Expect(hostPaintCommands(full)).To(Equal(light))
+
+		Expect(theme.SetDark(true)).To(Succeed())
+		badBounds := constraints
+		badBounds.Max.Width = -1
+		Expect(full.Layout(nil, badBounds)).Error().To(HaveOccurred())
+		Expect(hostPaintCommands(full)).To(Equal(light))
+		Expect(full.Layout(nil, constraints)).To(Equal(size))
+		Expect(hostPaintCommands(full)).To(Equal(defaults[:3]))
+		Expect(full.LayoutResolved(nil, constraints, style)).To(Equal(size))
+		Expect(hostPaintCommands(full)).To(Equal(defaults))
+	})
+
 	ginkgo.It("validates resolved dimensions and preserves progress-specific constraints", func() {
 		style := DefaultStyle()
 		progress := NewProgressBar("progress", 0.5, style)

@@ -109,6 +109,8 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 			optionalParts = radioGroupParts
 		case *Slider:
 			optionalParts = rangeParts
+		case *ProgressBar:
+			optionalParts = rangeParts[:2]
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
