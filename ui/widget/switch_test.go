@@ -2,6 +2,7 @@ package widget
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -135,6 +136,71 @@ var _ = ginkgo.Describe("Switch", func() {
 			context.Measure = func(string, string, float32) (ui.Size, error) { return ui.Size{Width: 12, Height: height}, nil }
 			return control.Layout(context, constraints)
 		}),
+	)
+
+	ginkgo.DescribeTable("paints oversized image parts without validating a suppressed rounded fill",
+		func(shadow *ui.Shadow, expectedTypes []ui.PaintCommandType) {
+			style := DefaultStyle()
+			style.IndicatorSize = 130
+			style.Background = &ui.NineTile{Path: "switch.png"}
+			style.Gradient = &ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor}
+			style.Shadow = shadow
+			control := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+			constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+			Expect(control.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+			commands := switchPaintCommands(control)
+			Expect(commands).To(HaveLen(len(expectedTypes)))
+			var images []ui.Size
+			for i, command := range commands {
+				Expect(command.Type).To(Equal(expectedTypes[i]))
+				switch command.Type {
+				case ui.PaintNineTile:
+					Expect(command.NineTile).To(HaveValue(Equal(*style.Background)))
+					images = append(images, ui.Size{Width: command.Rect.Width, Height: command.Rect.Height})
+				case ui.PaintShadow:
+					Expect(command.Shadow).To(Equal(*shadow))
+				}
+			}
+			Expect(images).To(Equal([]ui.Size{{Width: 260, Height: 130}, {Width: 130, Height: 130}}))
+		},
+		ginkgo.Entry("without a shadow", nil, []ui.PaintCommandType{ui.PaintNineTile, ui.PaintNineTile, ui.PaintText}),
+		ginkgo.Entry("with an explicit shadow radius", &ui.Shadow{Blur: 2, Radius: 7},
+			[]ui.PaintCommandType{ui.PaintShadow, ui.PaintNineTile, ui.PaintShadow, ui.PaintNineTile, ui.PaintText}),
+	)
+
+	ginkgo.It("retains image geometry when an inherited shadow radius exceeds the paint limit", func() {
+		style := DefaultStyle()
+		style.IndicatorSize = 128
+		style.Background = &ui.NineTile{Path: "switch.png"}
+		style.Shadow = &ui.Shadow{Blur: 2}
+		control := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+		Expect(control.LayoutResolved(nil, constraints, style)).Error().NotTo(HaveOccurred())
+		want := switchPaintCommands(control)
+		Expect(want).To(HaveLen(5))
+		for _, i := range []int{0, 2} {
+			Expect(want[i].Type).To(Equal(ui.PaintShadow))
+			Expect(want[i].Shadow.Radius).To(Equal(float32(64)))
+		}
+		Expect(style.Shadow.Radius).To(BeZero())
+
+		style.IndicatorSize = 130
+		Expect(control.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("shadow radius must be between 0 and 64")))
+		Expect(switchPaintCommands(control)).To(Equal(want))
+	})
+
+	ginkgo.DescribeTable("rejects nonfinite geometry even for image parts", func(measured ui.Size) {
+		style := DefaultStyle()
+		style.Background = &ui.NineTile{Path: "switch.png"}
+		control := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+		context := &ui.LayoutContext{Measure: func(string, string, float32) (ui.Size, error) { return measured, nil }}
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+		Expect(control.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("geometry must be finite")))
+		Expect(switchPaintCommands(control)).To(BeEmpty())
+	},
+		ginkgo.Entry("NaN label height", ui.Size{Width: 12, Height: float32(math.NaN())}),
+		ginkgo.Entry("infinite label width", ui.Size{Width: float32(math.Inf(1)), Height: 12}),
+		ginkgo.Entry("track width overflow", ui.Size{Width: 12, Height: math.MaxFloat32}),
 	)
 
 	ginkgo.It("does not paint when its first layout rejects the track radius", func() {

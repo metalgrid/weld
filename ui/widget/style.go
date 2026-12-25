@@ -130,17 +130,26 @@ func (s Style) paintBackground(context *ui.PaintContext, rect ui.Rect) {
 	s.paintRect(context, rect, s.BackgroundColor)
 }
 
+func (s Style) hasBackgroundImage() bool {
+	return s.Background != nil && s.Background.Path != ""
+}
+
+// shadowForPaint returns the shadow payload, inheriting the fill radius when unset.
+func (s Style) shadowForPaint(radius float32) ui.Shadow {
+	shadow := *s.Shadow
+	if shadow.Radius == 0 {
+		shadow.Radius = radius
+	}
+	return shadow
+}
+
 // paintRect emits the background primitives shared by surfaces and direct
 // rectangle paint paths. Nine-slice images take precedence over gradients.
 func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
 	if s.Shadow != nil {
-		shadow := *s.Shadow
-		if shadow.Radius == 0 {
-			shadow.Radius = s.BorderRadius
-		}
-		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: shadow})
+		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: s.shadowForPaint(s.BorderRadius)})
 	}
-	if s.Background != nil {
+	if s.hasBackgroundImage() {
 		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: new(*s.Background)})
 		return
 	}
@@ -217,10 +226,15 @@ func (s Style) resolvedCopy() (Style, error) {
 
 // Typed callers do not get the legacy parser's finite-number checks.
 func (s Style) hasFiniteDimensions() bool {
-	finite := func(n float32) bool { return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0) }
-	edgesFinite := func(e ui.Edges) bool { return finite(e.Top) && finite(e.Right) && finite(e.Bottom) && finite(e.Left) }
-	return finite(s.FontSize) && finite(s.Padding) && finite(s.IndicatorSize) && finite(s.ItemGap) &&
+	edgesFinite := func(e ui.Edges) bool {
+		return finiteDimension(e.Top) && finiteDimension(e.Right) && finiteDimension(e.Bottom) && finiteDimension(e.Left)
+	}
+	return finiteDimension(s.FontSize) && finiteDimension(s.Padding) && finiteDimension(s.IndicatorSize) && finiteDimension(s.ItemGap) &&
 		edgesFinite(s.Margin) && (s.Background == nil || edgesFinite(s.Background.Slice))
+}
+
+func finiteDimension(n float32) bool {
+	return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0)
 }
 
 func (s Style) validate() error {
