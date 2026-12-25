@@ -9,11 +9,11 @@ import (
 	"github.com/metalgrid/weld/ui/widget"
 )
 
-func (d *demo) loadGalleryTheme(dir string, controls []ui.Element) error {
+func (d *demo) loadFileTheme(dir string, controls []ui.Element) error {
 	if dir == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
-			return fmt.Errorf("demo: locate default Gallery theme: %w", err)
+			return fmt.Errorf("demo: locate default file theme: %w", err)
 		}
 		dir = filepath.Join("themes", "demo")
 		// Package tests and `go run .` can both start in cmd/demo.
@@ -23,13 +23,13 @@ func (d *demo) loadGalleryTheme(dir string, controls []ui.Element) error {
 	}
 	theme, err := widget.LoadFileTheme(filepath.Join(dir, "base.css"), filepath.Join(dir, "light.css"), filepath.Join(dir, "dark.css"), controls...)
 	if err != nil {
-		return fmt.Errorf("demo: load Gallery theme from %q: %w", dir, err)
+		return fmt.Errorf("demo: load file theme from %q: %w", dir, err)
 	}
-	d.galleryTheme = theme
+	d.fileTheme = theme
 	return nil
 }
 
-// setTheme switches the Gallery and the legacy chrome together without replacing widgets.
+// setTheme switches the file theme and the legacy labels together without replacing widgets.
 func (d *demo) setTheme(dark bool) error {
 	legacy := widget.PrismLight
 	if dark {
@@ -37,19 +37,19 @@ func (d *demo) setTheme(dark bool) error {
 	}
 	state := widget.NewThemeState()
 	if err := state.SetTheme(legacy); err != nil {
-		return fmt.Errorf("demo: set chrome theme: %w", err)
+		return fmt.Errorf("demo: set legacy theme: %w", err)
 	}
-	if err := d.galleryTheme.SetDark(dark); err != nil {
-		return fmt.Errorf("demo: set Gallery theme: %w", err)
+	if err := d.fileTheme.SetDark(dark); err != nil {
+		return fmt.Errorf("demo: set file theme: %w", err)
 	}
 	d.themeState = state
 	d.dirty, d.hitLayoutDirty = true, true
 	return nil
 }
 
-func (d *demo) reloadGalleryTheme() error {
-	if err := d.galleryTheme.Reload(); err != nil {
-		return fmt.Errorf("demo: reload Gallery theme: %w", err)
+func (d *demo) reloadFileTheme() error {
+	if err := d.fileTheme.Reload(); err != nil {
+		return fmt.Errorf("demo: reload file theme: %w", err)
 	}
 	d.dirty, d.hitLayoutDirty = true, true
 	return nil

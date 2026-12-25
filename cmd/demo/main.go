@@ -55,7 +55,8 @@ type demo struct {
 	passwordState           *widget.TextState
 	themeState              *widget.ThemeState
 	themeErr                error
-	galleryTheme            *widget.FileTheme
+	fileTheme               *widget.FileTheme
+	themedElements          []ui.Element
 	plainDropdownState      *widget.DropdownState
 	searchableDropdownState *widget.DropdownState
 	gallerySliderState      *widget.SliderState
@@ -79,7 +80,7 @@ func main() {
 	smoke := flag.Bool("smoke-test", false, "run the integration smoke test")
 	themeName := flag.String("theme", "light", "initial theme: light or dark")
 	var themeDir string
-	flag.Func("theme-dir", "Gallery CSS directory (default: themes/demo from the repository root)", func(dir string) error {
+	flag.Func("theme-dir", "Demo CSS directory (default: themes/demo from the repository root)", func(dir string) error {
 		if dir == "" {
 			return errors.New("theme directory must not be empty")
 		}
@@ -147,13 +148,7 @@ func (d *demo) prepare(themeName, themeDir, tabName string) error {
 	inputs := d.inputsPanel(style)
 	typography := d.typographyPanel(style)
 	dropdowns := d.dropdownsPanel(style)
-	gallery, err := d.galleryPanel(style, themeDir)
-	if err != nil {
-		return err
-	}
-	if err := d.setTheme(themeName == "dark"); err != nil {
-		return err
-	}
+	gallery := d.galleryPanel(style)
 	d.tabs = widget.NewTabs(ui.ID("tabs"), []widget.TabItem{
 		{ID: ui.ID("buttons"), Label: "Buttons", Content: buttons},
 		{ID: ui.ID("collections"), Label: "Collections", Content: collections},
@@ -166,13 +161,27 @@ func (d *demo) prepare(themeName, themeDir, tabName string) error {
 		d.tabState.Select(ui.ID(tabName))
 	}
 	d.content = d.chromePanel(d.tabs, style)
-	d.elements = append(d.elements, d.content, d.tabs)
+	d.elements = append(d.elements, d.content)
+	d.addThemedElements(d.tabs)
+	if err := d.loadFileTheme(themeDir, d.themedElements); err != nil {
+		return err
+	}
+	if err := d.setTheme(themeName == "dark"); err != nil {
+		return err
+	}
 	for _, element := range d.elements {
 		if err := d.router.Register(element); err != nil {
 			return fmt.Errorf("demo: register element: %w", err)
 		}
 	}
 	return nil
+}
+
+// addThemedElements registers controls for routing and the shared file theme.
+// Containers and composite children that are routed separately do not use it.
+func (d *demo) addThemedElements(controls ...ui.Element) {
+	d.elements = append(d.elements, controls...)
+	d.themedElements = append(d.themedElements, controls...)
 }
 
 func (d *demo) buttonsPanel(style widget.Style) ui.Element {
@@ -188,7 +197,8 @@ func (d *demo) buttonsPanel(style widget.Style) ui.Element {
 	}, widget.NewRadioGroupState(), style, nil)
 	checkbox := widget.NewCheckbox(ui.ID("check"), "Enabled", widget.NewCheckboxState(), style, nil)
 	panel := ui.NewColumn(ui.ID("buttons-panel"), d.count, button, radio, checkbox)
-	d.elements = append(d.elements, d.count, button, radio, checkbox, panel)
+	d.addThemedElements(d.count, button, radio, checkbox)
+	d.elements = append(d.elements, panel)
 	return panel
 }
 
@@ -222,7 +232,10 @@ func (d *demo) collectionsPanel(style widget.Style) ui.Element {
 		ui.GridCell{Element: listPanel, Row: 0, Column: 0},
 		ui.GridCell{Element: treePanel, Row: 1, Column: 0},
 	)
-	d.elements = append(d.elements, listHeading, list, listPanel, treeHeading, tree, treePanel, grid)
+	d.addThemedElements(listHeading, list)
+	d.elements = append(d.elements, listPanel)
+	d.addThemedElements(treeHeading, tree)
+	d.elements = append(d.elements, treePanel, grid)
 	return grid
 }
 
@@ -238,7 +251,8 @@ func (d *demo) inputsPanel(style widget.Style) ui.Element {
 	password := widget.NewPasswordBox(ui.ID("password"), d.passwordState, inputStyle, nil)
 	password.SetPlaceholder("Password")
 	panel := ui.NewColumn(ui.ID("inputs-panel"), instruction, inputLabel, input, passwordLabel, password)
-	d.elements = append(d.elements, instruction, inputLabel, input, passwordLabel, password, panel)
+	d.addThemedElements(instruction, inputLabel, input, passwordLabel, password)
+	d.elements = append(d.elements, panel)
 	return panel
 }
 
@@ -253,11 +267,12 @@ func (d *demo) dropdownsPanel(style widget.Style) ui.Element {
 	searchLabel := widget.NewLabel(ui.ID("searchable-dropdown-label"), "Dropdown with search", style)
 	searchable := widget.NewDropdown(ui.ID("searchable-dropdown"), []string{"Alpha", "Beta", "Alpine"}, d.searchableDropdownState, style, nil, true)
 	panel := ui.NewColumn(ui.ID("dropdowns-panel"), themeSwitch, plainLabel, plain, searchLabel, searchable)
-	d.elements = append(d.elements, themeSwitch, plainLabel, plain, searchLabel, searchable, searchable.SearchInput(), panel)
+	d.addThemedElements(themeSwitch, plainLabel, plain, searchLabel, searchable)
+	d.elements = append(d.elements, searchable.SearchInput(), panel)
 	return panel
 }
 
-func (d *demo) galleryPanel(style widget.Style, themeDir string) (ui.Element, error) {
+func (d *demo) galleryPanel(style widget.Style) ui.Element {
 	d.gallerySliderState = widget.NewSliderState()
 	d.gallerySliderState.SetValue(25)
 	slider := widget.NewSlider(ui.ID("gallery-slider"), d.gallerySliderState, 0, 100, 1, style, nil)
@@ -267,13 +282,10 @@ func (d *demo) galleryPanel(style widget.Style, themeDir string) (ui.Element, er
 	d.galleryTable = widget.NewDataTable(ui.ID("gallery-table"), []string{"Name", "Status"}, [][]string{{"Alpha", "Active"}, {"Beta", "Idle"}}, style)
 	label := widget.NewLabel(ui.ID("gallery-label"), "Reference controls", style)
 	controls := []ui.Element{label, slider, switchControl, d.galleryProgress, d.galleryTable}
-	if err := d.loadGalleryTheme(themeDir, controls); err != nil {
-		return nil, err
-	}
 	panel := ui.NewColumn(ui.ID("gallery-panel"), controls...)
-	d.elements = append(d.elements, controls...)
+	d.addThemedElements(controls...)
 	d.elements = append(d.elements, panel)
-	return panel, nil
+	return panel
 }
 
 func (d *demo) chromeLabel(id ui.ID, text string, style widget.Style, icon bool) *widget.Label {
@@ -341,7 +353,8 @@ func (d *demo) typographyPanel(style widget.Style) ui.Element {
 	fontLabel := widget.NewLabel(ui.ID("font-label"), "Font family", style)
 	sizeLabel := widget.NewLabel(ui.ID("size-label"), "Font size", style)
 	panel := ui.NewColumn(ui.ID("typography-panel"), instruction, fontLabel, fontPicker, sizeLabel, sizePicker, preview)
-	d.elements = append(d.elements, instruction, fontLabel, fontPicker, sizeLabel, sizePicker, preview, panel)
+	d.addThemedElements(instruction, fontLabel, fontPicker, sizeLabel, sizePicker)
+	d.elements = append(d.elements, preview, panel)
 	return panel
 }
 
@@ -593,8 +606,8 @@ func (d *demo) route(event ui.Event) error {
 		// SDL can update native keyboard focus without a logical input event.
 		return d.syncTextInput()
 	}
-	if event.Type == ui.EventKeyDown && event.Key == "F5" && d.galleryTheme != nil {
-		d.reportThemeError(d.reloadGalleryTheme())
+	if event.Type == ui.EventKeyDown && event.Key == "F5" && d.fileTheme != nil {
+		d.reportThemeError(d.reloadFileTheme())
 		return d.syncTextInput()
 	}
 	selected := d.tabState.Selected()

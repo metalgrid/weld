@@ -15,19 +15,19 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Demo Gallery file theme", func() {
-	paintedLabel := func(d *demo) ui.Color {
+var _ = Describe("Demo file theme", func() {
+	paintedText := func(d *demo) map[string]ui.PaintCommand {
 		GinkgoHelper()
 		frame, err := d.drawFrame(false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(frame.Presented).To(BeTrue())
+		text := make(map[string]ui.PaintCommand)
 		for _, command := range d.paintCommands {
-			if command.Type == ui.PaintText && command.Text == "Reference controls" {
-				return command.Color
+			if command.Type == ui.PaintText {
+				text[command.Text] = command
 			}
 		}
-		Fail("Gallery label was not painted")
-		return ui.Color{}
+		return text
 	}
 	newDemo := func() *demo {
 		return &demo{platform: &loopPlatform{viewport: ui.Size{Width: 1024, Height: 720}}}
@@ -41,7 +41,7 @@ var _ = Describe("Demo Gallery file theme", func() {
 		func(name string, expected *widget.Theme) {
 			d := newDemo()
 			Expect(d.prepare(name, "", "gallery")).To(Succeed())
-			Expect(paintedLabel(d)).To(Equal(expected.Palette.TextColor))
+			Expect(paintedText(d)["Reference controls"].Color).To(Equal(expected.Palette.TextColor))
 			Expect(d.themeState.Theme()).To(BeIdenticalTo(expected))
 		},
 		Entry("light", "light", widget.PrismLight),
@@ -106,17 +106,23 @@ var _ = Describe("Demo Gallery file theme", func() {
 		)))
 	})
 
-	It("translates SDL F5 to reload and keeps controls live through a rejected edit", func() {
+	It("reloads CSS across all tabs on SDL F5 and rejects a bad inactive palette", func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
-		platform, err := sdl3.NewPlatform("Gallery F5 reload", 1024, 720)
+		platform, err := sdl3.NewPlatform("Demo F5 reload", 1024, 900)
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { Expect(platform.Close()).To(Succeed()) }()
 		windows := sdl.GetWindows()
 		Expect(windows).To(HaveLen(1))
 		dir := GinkgoT().TempDir()
-		write(dir, "base", `label#gallery-label { color: var(--ink); }`)
+		write(dir, "base", `
+button.primary, #radios, #list, #tree, #input, #font, #size, #theme-switch,
+#plain-dropdown, #searchable-dropdown, #gallery-label, #tabs {
+  color: var(--ink);
+}
+#preview, #chrome-title, #searchable-dropdown-search { color: #ff0000; }
+`)
 		write(dir, "light", `:root { --ink: #123456; }`)
 		write(dir, "dark", `:root { --ink: #abcdef; }`)
 		light := ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 255}
@@ -124,17 +130,54 @@ var _ = Describe("Demo Gallery file theme", func() {
 		updated := ui.Color{R: 0x21, G: 0x43, B: 0x65, A: 255}
 		d := &demo{platform: platform}
 		Expect(d.prepare("dark", dir, "gallery")).To(Succeed())
-		Expect(paintedLabel(d)).To(Equal(dark))
+		d.inputState.SetText("preserved input")
+		d.plainDropdownState.Select(1)
+		d.searchableDropdownState.Select(2)
+		d.searchableDropdownState.SetOpen(true)
+		d.searchableDropdownState.SetSearchText("Alp")
+		expectTabs := func(color ui.Color) {
+			GinkgoHelper()
+			selected := d.tabState.Selected()
+			defer d.tabState.Select(selected)
+			for _, tab := range []struct {
+				id   ui.ID
+				text []string
+			}{
+				{"buttons", []string{"Increment", "One", "Two"}},
+				{"collections", []string{"Item 1", "Root"}},
+				{"inputs", []string{"preserved input"}},
+				{"typography", []string{"Go Regular", "16 pt"}},
+				{"dropdowns", []string{"Switch theme", "Beta", "Alpine", "Alp"}},
+				{"gallery", []string{"Reference controls"}},
+			} {
+				d.tabState.Select(tab.id)
+				painted := paintedText(d)
+				for _, label := range append(tab.text, "Buttons") {
+					Expect(painted).To(HaveKey(label), "tab %s", tab.id)
+					Expect(painted[label].Color).To(Equal(color), "tab %s, text %q", tab.id, label)
+				}
+				legacyInk := d.themeState.Theme().Palette.TextColor
+				Expect(painted["Prism — Widget gallery"].Color).To(Equal(legacyInk))
+				if tab.id == "typography" {
+					preview := painted["Live preview"]
+					Expect(preview.Color).To(Equal(legacyInk))
+					Expect(preview.FontPath).To(Equal(sdl3.GoRegularFontIdentifier))
+					Expect(preview.FontSize).To(BeNumerically("==", 16))
+				}
+			}
+		}
+		expectTabs(dark)
 		Expect(d.router.Focus("gallery-slider")).To(Succeed())
 		Expect(d.route(ui.Event{Type: ui.EventKeyDown, Key: "End"})).To(Succeed())
 		Expect(d.router.Focus("gallery-switch")).To(Succeed())
 		Expect(d.route(ui.Event{Type: ui.EventKeyDown, Key: "Space"})).To(Succeed())
-		d.inputState.SetText("preserved input")
 		expectState := func() {
 			GinkgoHelper()
 			Expect(d.gallerySliderState.Value()).To(BeNumerically("==", 100))
 			Expect(d.gallerySwitchState.Checked()).To(BeTrue())
 			Expect(d.inputState.Text()).To(Equal("preserved input"))
+			Expect(d.searchableDropdownState.Open()).To(BeTrue())
+			Expect(d.searchableDropdownState.SearchText()).To(Equal("Alp"))
 			Expect(d.tabState.Selected()).To(Equal(ui.ID("gallery")))
 			Expect(d.router.Focused()).To(Equal(ui.ID("gallery-switch")))
 		}
@@ -164,24 +207,43 @@ var _ = Describe("Demo Gallery file theme", func() {
 			Fail("SDL did not deliver the queued F5 key-down")
 		}
 
+		reloadWithPreedit := func(color ui.Color) {
+			GinkgoHelper()
+			d.tabState.Select("inputs")
+			Expect(d.router.Focus("input")).To(Succeed())
+			Expect(d.route(ui.Event{Type: ui.EventTextEditing, Text: "preedit"})).To(Succeed())
+			intent := d.router.TextInput()
+			Expect(intent.Owner).To(Equal(ui.ID("input")))
+			reload()
+			Expect(d.tabState.Selected()).To(Equal(ui.ID("inputs")))
+			Expect(d.router.Focused()).To(Equal(ui.ID("input")))
+			Expect(d.router.TextInput()).To(Equal(intent))
+			painted := paintedText(d)
+			Expect(painted).To(HaveKey("preserved inputpreedit"))
+			Expect(painted["preserved inputpreedit"].Color).To(Equal(color))
+			Expect(d.route(ui.Event{Type: ui.EventTextEditing})).To(Succeed())
+			d.tabState.Select("gallery")
+			Expect(d.router.Focus("gallery-switch")).To(Succeed())
+		}
+
 		// A bad inactive palette must prevent publication of either edit.
 		write(dir, "dark", `:root { --ink: #214365; }`)
 		write(dir, "light", `:root { --ink: not-a-color; }`)
-		reload()
-		Expect(d.themeErr).To(MatchError(And(ContainSubstring("reload Gallery theme"), ContainSubstring("light"))))
-		Expect(paintedLabel(d)).To(Equal(dark))
+		reloadWithPreedit(dark)
+		Expect(d.themeErr).To(MatchError(And(ContainSubstring("reload file theme"), ContainSubstring("light"))))
+		expectTabs(dark)
 		expectState()
 
 		write(dir, "light", `:root { --ink: #123456; }`)
-		reload()
+		reloadWithPreedit(updated)
 		Expect(d.themeErr).NotTo(HaveOccurred())
-		Expect(paintedLabel(d)).To(Equal(updated))
+		expectTabs(updated)
 		Expect(d.themeState.Theme()).To(BeIdenticalTo(widget.PrismDark))
 		expectState()
 
 		// The smoke reset uses the same palette switch as the interactive toggle.
 		Expect(d.setTheme(false)).To(Succeed())
-		Expect(paintedLabel(d)).To(Equal(light))
+		expectTabs(light)
 		Expect(d.themeState.Theme()).To(BeIdenticalTo(widget.PrismLight))
 		expectState()
 
@@ -196,7 +258,19 @@ var _ = Describe("Demo Gallery file theme", func() {
 		Expect(d.themeState.Theme()).To(BeIdenticalTo(widget.PrismDark))
 		d.tabState.Select("gallery")
 		Expect(d.router.Focus("gallery-switch")).To(Succeed())
-		Expect(paintedLabel(d)).To(Equal(updated))
+		expectTabs(updated)
 		expectState()
+
+		d.tabState.Select("typography")
+		for _, picker := range []ui.ID{"font", "size"} {
+			Expect(d.route(ui.Event{Type: ui.EventKeyDown, Target: picker, Key: "ArrowDown"})).To(Succeed())
+		}
+		painted := paintedText(d)
+		Expect(painted["Go Mono"].Color).To(Equal(updated))
+		Expect(painted["24 pt"].Color).To(Equal(updated))
+		preview := painted["Live preview"]
+		Expect(preview.FontPath).To(Equal(sdl3.GoMonoFontIdentifier))
+		Expect(preview.FontSize).To(BeNumerically("==", 24))
+		Expect(preview.Color).To(Equal(widget.PrismDark.Palette.TextColor))
 	})
 })
