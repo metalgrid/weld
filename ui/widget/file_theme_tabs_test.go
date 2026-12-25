@@ -58,8 +58,11 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 		Expect(state.Selected()).To(Equal(ui.ID("second")))
 		Expect(selections).To(Equal([]ui.ID{"first", "second"}))
 		Expect(tabs.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring(`layout tab content "second"`)))
-		Expect(hostPaintCommands(tabs)).To(ContainElement(textColor("Two", 0x44)))
-		Expect(hostPaintCommands(tabs)).NotTo(ContainElement(partFill))
+		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 0x55), partFill))
+		explicit := DefaultStyle()
+		explicit.TextColor = ui.Color{R: 99, A: 255}
+		Expect(tabs.LayoutResolved(layout, constraints, explicit)).Error().To(MatchError(ContainSubstring(`layout tab content "second"`)))
+		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 0x55), partFill))
 
 		secondTheme := newFileThemePaths(`label { color: #abc; }`, "", "")
 		Expect(secondTheme.load(second)).Error().NotTo(HaveOccurred())
@@ -67,8 +70,6 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 		Expect(hostPaintCommands(tabs)).To(ContainElement(textColor("Second panel", 0xaa)))
 		Expect(hostPaintCommands(tabs)).NotTo(ContainElement(HaveField("Text", "First panel")))
 
-		explicit := DefaultStyle()
-		explicit.TextColor = ui.Color{R: 99, A: 255}
 		Expect(tabs.LayoutResolved(layout, constraints, explicit)).Error().NotTo(HaveOccurred())
 		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 99), textColor("Second panel", 0xaa)))
 		Expect(hostPaintCommands(tabs)).NotTo(ContainElement(partFill))

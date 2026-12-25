@@ -103,7 +103,6 @@ func (t *Tabs) LayoutResolved(context *ui.LayoutContext, constraints ui.Constrai
 }
 
 func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
-	t.tabColors = partColors{}
 	if t.state == nil {
 		return ui.Size{}, errors.New("widget: tab state is required")
 	}
