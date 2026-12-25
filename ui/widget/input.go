@@ -109,6 +109,8 @@ type preeditDisplay struct {
 
 type textBox struct {
 	styleMetadata
+	accessibleName string
+
 	id          ui.ID
 	state       *TextState
 	style       Style
