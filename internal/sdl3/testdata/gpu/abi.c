@@ -6,6 +6,9 @@
     _Static_assert(_Generic(&(fn), type: 1, default: 0), #fn " signature")
 #define CHECK_OFFSET(type, member, offset) \
     _Static_assert(offsetof(type, member) == (offset), #type "." #member " offset")
+#define CHECK_MEMBER(type, member, offset, size) \
+    CHECK_OFFSET(type, member, offset); \
+    _Static_assert(sizeof(((type *)0)->member) == (size), #type "." #member " size")
 
 typedef SDL_GPUDevice *(SDLCALL *Create)(SDL_PropertiesID);
 typedef bool (SDLCALL *Cancel)(SDL_GPUCommandBuffer *);
@@ -41,3 +44,36 @@ CHECK_OFFSET(SDL_GPUTextureTransferInfo, transfer_buffer, 0);
 CHECK_OFFSET(SDL_GPUTextureTransferInfo, offset, 8);
 CHECK_OFFSET(SDL_GPUTextureTransferInfo, pixels_per_row, 12);
 CHECK_OFFSET(SDL_GPUTextureTransferInfo, rows_per_layer, 16);
+
+typedef void (SDLCALL *Blit)(SDL_GPUCommandBuffer *, const SDL_GPUBlitInfo *);
+CHECK_SIGNATURE(SDL_BlitGPUTexture, Blit);
+
+_Static_assert(sizeof(SDL_GPUBlitRegion) == 32, "blit region size");
+_Static_assert(_Alignof(SDL_GPUBlitRegion) == 8, "blit region alignment");
+CHECK_MEMBER(SDL_GPUBlitRegion, texture, 0, 8);
+CHECK_MEMBER(SDL_GPUBlitRegion, mip_level, 8, 4);
+CHECK_MEMBER(SDL_GPUBlitRegion, layer_or_depth_plane, 12, 4);
+CHECK_MEMBER(SDL_GPUBlitRegion, x, 16, 4);
+CHECK_MEMBER(SDL_GPUBlitRegion, y, 20, 4);
+CHECK_MEMBER(SDL_GPUBlitRegion, w, 24, 4);
+CHECK_MEMBER(SDL_GPUBlitRegion, h, 28, 4);
+
+_Static_assert(sizeof(SDL_GPUBlitInfo) == 96, "blit info size");
+_Static_assert(_Alignof(SDL_GPUBlitInfo) == 8, "blit info alignment");
+CHECK_MEMBER(SDL_GPUBlitInfo, source, 0, 32);
+CHECK_MEMBER(SDL_GPUBlitInfo, destination, 32, 32);
+CHECK_MEMBER(SDL_GPUBlitInfo, load_op, 64, 4);
+CHECK_MEMBER(SDL_GPUBlitInfo, clear_color, 68, 16);
+CHECK_MEMBER(SDL_GPUBlitInfo, flip_mode, 84, 4);
+CHECK_MEMBER(SDL_GPUBlitInfo, filter, 88, 4);
+CHECK_MEMBER(SDL_GPUBlitInfo, cycle, 92, 1);
+CHECK_MEMBER(SDL_GPUBlitInfo, padding1, 93, 1);
+CHECK_MEMBER(SDL_GPUBlitInfo, padding2, 94, 1);
+CHECK_MEMBER(SDL_GPUBlitInfo, padding3, 95, 1);
+
+_Static_assert(sizeof(SDL_FColor) == 16, "float color size");
+_Static_assert(_Alignof(SDL_FColor) == 4, "float color alignment");
+CHECK_MEMBER(SDL_FColor, r, 0, 4);
+CHECK_MEMBER(SDL_FColor, g, 4, 4);
+CHECK_MEMBER(SDL_FColor, b, 8, 4);
+CHECK_MEMBER(SDL_FColor, a, 12, 4);
