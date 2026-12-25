@@ -37,29 +37,42 @@ func (measure Measurer) FitMeasured(text, font string, size, width float32, full
 	}
 	m := full
 	if m.Width > width && font == "" {
-		// Search complete runes, then trim trailing ASCII spaces before the
-		// final measurement so alignment uses the actual run to be drawn.
 		const ellipsis = "…"
+		measureRun := func(run string) (ui.Size, error) {
+			if run == text {
+				return full, nil
+			}
+			return measure(run, font, size)
+		}
+
+		// Search complete runes and keep the last fitting probe's metrics.
 		prefix := []rune(text)
 		lo, hi := 0, len(prefix)
+		var fitted string
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
-			candidate, err := measure(string(prefix[:mid])+ellipsis, font, size)
+			run := string(prefix[:mid]) + ellipsis
+			candidate, err := measureRun(run)
 			if err != nil {
 				return "", ui.Size{}, err
 			}
 			if candidate.Width <= width {
-				lo = mid
+				lo, fitted, m = mid, run, candidate
 			} else {
 				hi = mid - 1
 			}
 		}
-		text = strings.TrimRight(string(prefix[:lo]), " ") + ellipsis
-		var err error
-		m, err = measure(text, font, size)
-		if err != nil {
-			return "", ui.Size{}, err
+		// Measure the final run only if there was no winning probe or trimming
+		// changes its text. Alignment needs the size of the run we actually draw.
+		if lo == 0 || prefix[lo-1] == ' ' {
+			fitted = strings.TrimRight(string(prefix[:lo]), " ") + ellipsis
+			var err error
+			m, err = measureRun(fitted)
+			if err != nil {
+				return "", ui.Size{}, err
+			}
 		}
+		text = fitted
 	}
 	if m.Width <= 0 || m.Width > width {
 		return "", ui.Size{}, nil
