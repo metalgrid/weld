@@ -105,12 +105,11 @@ func probeRoundedGPU() (result gpuProbeResult, err error) {
 	}
 	defer sdl.ReleaseGPUGraphicsPipeline(device, pipeline)
 
-	frame := abi.frameAPI()
-	first, err := frame.render(device, pipeline)
+	first, err := abi.renderRoundedProbe(device, pipeline)
 	if err != nil {
 		return result, err
 	}
-	second, err := frame.render(device, pipeline)
+	second, err := abi.renderRoundedProbe(device, pipeline)
 	if err != nil {
 		return result, err
 	}
