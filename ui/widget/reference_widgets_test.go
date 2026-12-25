@@ -16,17 +16,26 @@ var _ = ginkgo.Describe("Reference widget themes", func() {
 		switchControl := NewSwitch(ui.ID("switch"), "Enabled", switchState, DefaultStyle(), nil)
 		progress := NewProgressBar(ui.ID("progress"), 0.5, DefaultStyle())
 		table := NewDataTable(ui.ID("table"), []string{"Name"}, [][]string{{"Alpha"}}, DefaultStyle())
-		state := NewThemeState()
-		context := &ui.LayoutContext{}
+		controls := []ui.Element{slider, switchControl, progress, table}
+		theme, err := newFileThemePaths("", testPrismLightCSS, testPrismDarkCSS).load(controls...)
+		Expect(err).NotTo(HaveOccurred())
 		constraints := ui.Constraints{Max: ui.Size{Width: 1000, Height: 1000}}
 
-		for _, theme := range []*Theme{PrismLightTheme(), PrismDarkTheme()} {
-			Expect(state.SetTheme(theme)).To(Succeed())
-			for _, element := range []ui.Element{slider, switchControl, progress, table} {
-				_, err := element.Layout(state.LayoutContext(context), constraints)
+		for _, variant := range []struct {
+			dark bool
+			ink  ui.Color
+		}{
+			{false, ui.Color{R: 24, G: 32, B: 48, A: 255}},
+			{true, ui.Color{R: 238, G: 242, B: 255, A: 255}},
+			{false, ui.Color{R: 24, G: 32, B: 48, A: 255}},
+		} {
+			Expect(theme.SetDark(variant.dark)).To(Succeed())
+			for _, element := range controls {
+				Expect(element.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+				style, err := theme.HostStyle(element)
 				Expect(err).NotTo(HaveOccurred())
+				Expect(style.TextColor).To(Equal(variant.ink), "%s host ink (dark=%t)", element.ID(), variant.dark)
 			}
-			Expect(context.StyleSheet).To(BeIdenticalTo(theme.Stylesheet))
 		}
 
 		Expect(sliderState.Value()).To(Equal(float32(0.5)))
