@@ -22,6 +22,11 @@ type windowAccessibility struct {
 	stopped   atomic.Bool
 	transport accessibilityTransport
 	frame     accessibilityFrame
+
+	// Hit testing can relayout before repainting. Keep invalidation separate
+	// from layoutDirty so that only presentation can refresh action geometry.
+	frameDirty  bool
+	actionRetry semantics.PendingAction
 }
 
 func (a *windowAccessibility) start() {
@@ -85,12 +90,22 @@ func (w *window) refreshAccessibility() (semantics.Snapshot, error) {
 
 func (w *window) drainAccessibility(pending semantics.PendingAction) error {
 	a := w.a11y
+	if a.frameDirty && a.frame.viewport != (ui.Rect{}) {
+		// Let the bounded event batch finish before repainting, then use a new
+		// wake so callbacks still get priority over the deferred action.
+		a.actionRetry = pending
+		return nil
+	}
 	var current semantics.Snapshot
 	var actionErr error
 	// Keep the window-side error even if the request times out while the
 	// snapshot is being built. Such an error still ends the window loop.
 	_ = a.handoff.DrainPending(pending, func() (semantics.Snapshot, error) {
 		current, actionErr = w.refreshAccessibility()
+		if a.frameDirty {
+			// Reconciliation itself can invalidate geometry.
+			return semantics.Snapshot{}, actionErr
+		}
 		return current, actionErr
 	}, func(id ui.ID, action semantics.Action) bool {
 		node, _ := current.Node(id) // The handoff checked this fresh node's permission.
@@ -129,7 +144,8 @@ func (w *window) applyAccessibilityAction(node semantics.Node, action semantics.
 		return false, fmt.Errorf("window: route accessibility action: %w", err)
 	}
 	// A handler may mutate even if it returns false. Reconcile native input
-	// and publish the resulting live state before releasing the waiter.
+	// and publish the resulting live state before releasing the waiter. The
+	// last presented bounds are not a basis for another action until repaint.
 	w.invalidate()
 	_, err = w.refreshAccessibility()
 	return handled, err

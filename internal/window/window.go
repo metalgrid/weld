@@ -181,6 +181,9 @@ func (w *window) run() (err error) {
 
 func (w *window) invalidate() {
 	w.dirty, w.layoutDirty = true, true
+	if w.a11y != nil {
+		w.a11y.frameDirty = true
+	}
 }
 
 func (w *window) routeNative(result sdl3.EventResult) error {
@@ -432,10 +435,19 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		return false, err
 	}
 	if collectBounds {
-		a.frame = w.input.captureAccessibilityFrame(frame, size)
+		// Input cleanup during layout or after painting can invalidate the
+		// frame. In that case, as with a skipped draw, expose no action bounds.
+		if w.layoutDirty {
+			a.frame = accessibilityFrame{}
+		} else {
+			a.frame = w.input.captureAccessibilityFrame(frame, size)
+		}
+		a.frameDirty = false
 		if _, err := w.publishAccessibility(); err != nil {
 			return false, err
 		}
+		a.handoff.WakePending(a.actionRetry)
+		a.actionRetry = semantics.PendingAction{}
 	}
 	return frame != nil, nil
 }

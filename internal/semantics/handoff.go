@@ -87,6 +87,21 @@ func (h *ActionHandoff) CapturePending() PendingAction {
 	return PendingAction{request: h.pending}
 }
 
+// WakePending requests another wake for a captured request whose first wake
+// could not service it. If waking fails, only that request is refused.
+func (h *ActionHandoff) WakePending(pending PendingAction) {
+	r := pending.request
+	if r == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pending == r && !r.started && h.wake() != nil {
+		h.pending = nil
+		r.result <- false
+	}
+}
+
 // Drain services a wake on the UI thread. Current must produce a fresh
 // snapshot from UI state. Dispatch must check the current live router or
 // action binding before applying the action and return whether it handled it.

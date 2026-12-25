@@ -29,6 +29,13 @@ func (p *accessibilityPlatform) Wake() error {
 	return err
 }
 
+func (p *accessibilityPlatform) WaitEvent() (sdl3.EventResult, error) {
+	if event, ok := p.PollEventResult(); ok {
+		return event, nil
+	}
+	return p.fakePlatform.WaitEvent()
+}
+
 func (p *accessibilityPlatform) DrawFrame(color ui.Color, commands []ui.PaintCommand, capture bool) (sdl3.FrameResult, error) {
 	if p.beforeDraw != nil {
 		p.beforeDraw()
@@ -220,6 +227,98 @@ var _ = Describe("Window accessibility runtime", func() {
 	},
 		Entry("when the wake started without an action", false),
 		Entry("when the action at wake entry was canceled and replaced", true),
+	)
+
+	DescribeTable("does not activate a button clipped by a post at the same viewport size", func(relayout bool) {
+		calls := 0
+		button := widget.NewButton("button", "Act", style, func() { calls++ })
+		var clipX float32
+		root := &inputParent{testElement: &testElement{id: "clip"}, children: []ui.Element{button}}
+		root.layout = button.Layout
+		root.paint = func(ctx *ui.PaintContext) {
+			view := ctx.Child(ui.Point{})
+			view.SetClip(ui.Rect{X: clipX, Width: p.size.Width, Height: p.size.Height})
+			button.Paint(view)
+			ctx.Append(view.Commands())
+		}
+		var handle *Handle
+		var result <-chan bool
+		p.idle = []func(){func() {
+			Expect(probe.node(button.ID()).Allows(semantics.ActionActivate)).To(BeTrue())
+			w := handle.core.Load()
+			Expect(handle.Post(func() error { clipX = p.size.Width; return nil })).To(Succeed())
+			if relayout {
+				// Consume the post's wake, then do a same-batch hit layout
+				// without dispatching the out-of-viewport wheel event.
+				wake, ok := p.PollEventResult()
+				Expect(ok && wake.Wake).To(BeTrue())
+				Expect(w.routeNative(wake)).To(Succeed())
+				Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{
+					Type: ui.EventMouseWheel, Pointer: ui.Point{X: p.size.Width},
+				}})).To(Succeed())
+				Expect(w.layoutDirty).To(BeFalse())
+				Expect(p.frames).To(Equal(1), "hit layout did not present a frame")
+			}
+			Expect(w.targetEligible(button.ID())).To(BeTrue(), "clipping does not change input eligibility")
+			result = p.request(probe.dispatch, button.ID(), semantics.ActionActivate)
+		}, func() {
+			Expect(calls).To(BeZero(), "activation used geometry from before the post")
+			Eventually(result).Should(Receive(BeFalse()))
+			Expect(probe.snapshot.Children(probe.snapshot.Root())).To(BeEmpty())
+			p.quit()
+		}}
+		Expect(runWindow(p, background, probe.options(), func(h *Handle) (ui.Element, error) {
+			handle = h
+			return root, nil
+		})).To(Succeed())
+	},
+		Entry("while layout is dirty", false),
+		Entry("after a hit-test relayout but before a fresh presentation", true),
+	)
+
+	DescribeTable("handles a sequential activation that arrives before the previous action is repainted", func(retryWakeErr error) {
+		state := widget.NewCheckboxState()
+		check := widget.NewCheckbox("check", "Enable", state, style, nil)
+		var handle *Handle
+		var second <-chan bool
+		p.idle = []func(){func() {
+			first := p.request(probe.dispatch, check.ID(), semantics.ActionActivate)
+			wake, ok := p.PollEventResult()
+			Expect(ok && wake.Wake).To(BeTrue())
+			Expect(handle.core.Load().routeNative(wake)).To(Succeed())
+			Eventually(first).Should(Receive(BeTrue()))
+			Expect(p.frames).To(Equal(1))
+			Expect(probe.node(check.ID()).Checked).To(BeTrue(), "live state must be published before the first reply")
+			second = p.request(probe.dispatch, check.ID(), semantics.ActionActivate)
+			p.beforeDraw = func() {
+				if p.frames == 1 {
+					Expect(state.Checked()).To(BeTrue(), "the second action must wait for presentation")
+					p.wakeErr = retryWakeErr
+				} else {
+					p.beforeDraw = nil
+					Eventually(second).Should(Receive(BeTrue()))
+					Expect(probe.node(check.ID()).Checked).To(BeFalse(), "the second reply must also follow live publication")
+				}
+			}
+		}, func() {
+			if retryWakeErr != nil {
+				Eventually(second).Should(Receive(BeFalse()))
+				Expect(probe.node(check.ID()).Checked).To(BeTrue())
+			}
+			p.quit()
+		}}
+		Expect(runWindow(p, background, probe.options(), func(h *Handle) (ui.Element, error) {
+			handle = h
+			return check, nil
+		})).To(Succeed())
+		if retryWakeErr != nil {
+			Expect(p.frames).To(Equal(2))
+		} else {
+			Expect(p.frames).To(Equal(3))
+		}
+	},
+		Entry("by resuming after fresh presentation", nil),
+		Entry("by refusing only the deferred action if its new wake fails", errors.New("test wake failure")),
 	)
 
 	It("withdraws previously presented bounds on a skipped frame", func() {
