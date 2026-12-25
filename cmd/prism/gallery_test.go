@@ -135,6 +135,54 @@ var _ = Describe("Prism gallery", func() {
 		paintedThumb(0x33)
 	})
 
+	It("bounds custom font sizes and shares the GPU key budget across both faces", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "base.css"), []byte(`
+			.window, .icon, .input { color: #ffffff; }
+			.icon, .input { font-size: 1px; }
+			.caption { font-size: 4000px; }
+			.input:focus { font-size: 5000px; }
+			.title { font-size: 15px; }
+			.button { font-size: 16px; }
+			.muted { font-size: 17px; }
+			.nav { font-size: 18px; }
+			.tab { font-size: 19px; }
+			.primary { font-size: 20px; }
+			.check { font-size: 21px; }
+			.radio { font-size: 22px; }
+			.switch { font-size: 23px; }
+			.column { font-size: 24px; }
+			.row { font-size: 25px; }
+			.statusbar { font-size: 26px; }
+		`), 0600)).To(Succeed())
+		for _, name := range []string{"light.css", "dark.css"} {
+			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0600)).To(Succeed())
+		}
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		commands, err := g.frame(ui.Size{Width: 1920, Height: 1080}, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(commands).To(ContainElements(
+			And(HaveField("Text", "Text input"), HaveField("FontSize", float32(6))),
+			And(HaveField("Text", "Focused input"), HaveField("FontSize", float32(64))),
+		))
+		primary, ok := g.find("primary")
+		Expect(ok).To(BeTrue())
+		Expect(primary.rect.Y - g.body.Y).To(Equal(float32(12 + 64 + 8 + 4)))
+
+		keys := make(map[fontKey]struct{})
+		for _, command := range commands {
+			if command.Type != ui.PaintText {
+				continue
+			}
+			Expect(command.FontSize).To(BeNumerically(">=", 6))
+			Expect(command.FontSize).To(BeNumerically("<=", 64))
+			keys[fontKey{command.FontPath, command.FontSize}] = struct{}{}
+		}
+		Expect(len(keys)).To(BeNumerically("<=", 16))
+		Expect(commands).To(ContainElement(And(HaveField("Text", "Modified"), Not(HaveField("FontSize", float32(24))))))
+	})
+
 	It("emits layered native paint and reports clipped geometry for the focused input", func() {
 		g, err := newGallery(testThemeDir, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
@@ -149,3 +197,20 @@ var _ = Describe("Prism gallery", func() {
 		Expect(area.Cursor).To(BeNumerically(">", area.Bounds.X))
 	})
 })
+
+func BenchmarkGalleryFrame(b *testing.B) {
+	g, err := newGallery(testThemeDir, css.ThemeLight)
+	if err != nil {
+		b.Fatal(err)
+	}
+	size := ui.Size{Width: defaultWidth, Height: defaultHeight}
+	if _, err := g.frame(size, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := g.frame(size, nil, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

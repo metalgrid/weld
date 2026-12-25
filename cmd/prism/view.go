@@ -33,6 +33,7 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 	v := galleryView{painter: p, g: g}
 	if v.draw(size) {
 		p.ctx = ui.NewPaintContext(ui.Point{})
+		p.fontCount = 0
 		v.draw(size)
 	}
 	g.paintContext = p.ctx
@@ -328,7 +329,7 @@ func (v *galleryView) footer(r ui.Rect) {
 	if g.problem {
 		statusClass, symbol = "error", icons.IconError
 	}
-	statusW := min(end-infoW, 28+v.measure(g.message, "", min(80, max(1, v.style(statusClass, "", 0).px("font-size", 14)))).Width)
+	statusW := min(end-infoW, 28+v.measure(g.message, "", v.textSize(v.style(statusClass, "", 0), 14)).Width)
 	if statusW >= 30 && end-infoW >= 84 {
 		x := end - statusW
 		v.glyph(rect(x+4, r.Y, 18, r.Height), symbol, statusClass, 0)
@@ -365,7 +366,7 @@ func (v *galleryView) page(r ui.Rect, gap float32) float32 {
 }
 
 func (v *galleryView) section(r ui.Rect, label, detail string) float32 {
-	h := max(20, v.style("caption", "", 0).px("font-size", 11)+8)
+	h := max(20, v.textSize(v.style("caption", "", 0), 14)+8)
 	v.text(rect(r.X+1, r.Y, r.Width*.58, h), label, "caption", 0, left)
 	if r.Width > 360 {
 		v.text(rect(r.X+r.Width*.50, r.Y, r.Width*.5-1, h), detail, "muted", 0, right)
@@ -416,7 +417,7 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 	ed := g.editors[id]
 	// The reusable input owns composition, grapheme edits, shaping, and the
 	// platform caret area; the surrounding well is painted from Prism CSS.
-	font := min(80, max(1, style.px("font-size", 14)))
+	font := v.textSize(style, 14)
 	in := widget.Style{TextColor: style.rgba("color"), FontSize: font,
 		Padding: min(r.Width/3, style.px("padding-left", 9), max(0, (r.Height-font*1.35)/2))}
 	if ed.box == nil {

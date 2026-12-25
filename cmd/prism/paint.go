@@ -22,7 +22,14 @@ type painter struct {
 	effectsClip *ui.Rect
 	layout      ui.LayoutContext
 	measured    map[textKey]ui.Size
+	fonts       [16]fontKey
+	fontCount   int
 	err         error
+}
+
+type fontKey struct {
+	font string
+	size float32
 }
 
 type textKey struct {
@@ -117,13 +124,50 @@ func (p *painter) measure(text, font string, size float32) ui.Size {
 	return m
 }
 
+// fontSize keeps physical text in the GPU's 6–128px range at 1–2x.
+// A mixed frame can contain at most 16 face/size pairs. Keep exact sizes
+// until that budget fills, then reuse the nearest size of the same face.
+func (p *painter) fontSize(font string, size float32) float32 {
+	size = min(64, max(6, size))
+	if p.fontCount == 0 {
+		// Reserve a fallback for both faces, even if one is only used late.
+		p.fonts[0] = fontKey{"", 14}
+		p.fonts[1] = fontKey{icons.FontIdentifier, 13}
+		p.fontCount = 2
+	}
+	var nearest float32
+	distance := float32(65)
+	for _, key := range p.fonts[:p.fontCount] {
+		if key.font != font {
+			continue
+		}
+		delta := max(size-key.size, key.size-size)
+		if delta == 0 {
+			return size
+		}
+		if delta < distance {
+			nearest, distance = key.size, delta
+		}
+	}
+	if p.fontCount < len(p.fonts) {
+		p.fonts[p.fontCount] = fontKey{font, size}
+		p.fontCount++
+		return size
+	}
+	return nearest
+}
+
+func (p *painter) textSize(s skin, fallback float32) float32 {
+	return p.fontSize("", s.px("font-size", fallback))
+}
+
 func (p *painter) text(r ui.Rect, text, class string, state visualState, a align) {
 	s := p.style(class, "", state)
 	c, ok := s.Color("color")
 	if !ok {
 		c, _ = p.style("window", "", 0).Color("color")
 	}
-	p.label(r, text, "", min(80, max(1, s.px("font-size", 14))), ui.Color(c), a)
+	p.label(r, text, "", p.textSize(s, 14), ui.Color(c), a)
 }
 
 func (p *painter) glyph(r ui.Rect, glyph rune, class string, state visualState) {
@@ -132,11 +176,11 @@ func (p *painter) glyph(r ui.Rect, glyph rune, class string, state visualState) 
 	if !ok {
 		c, _ = p.style("icon", "", 0).Color("color")
 	}
-	p.symbol(r, glyph, min(48, max(1, p.style("icon", "", 0).px("font-size", 13))), ui.Color(c))
+	p.symbol(r, glyph, p.style("icon", "", 0).px("font-size", 13), ui.Color(c))
 }
 
 func (p *painter) symbol(r ui.Rect, glyph rune, size float32, c ui.Color) {
-	p.label(r, string(glyph), icons.FontIdentifier, size, c, center)
+	p.label(r, string(glyph), icons.FontIdentifier, p.fontSize(icons.FontIdentifier, size), c, center)
 }
 
 func (p *painter) label(r ui.Rect, text, font string, size float32, c ui.Color, a align) {
