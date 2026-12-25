@@ -1,0 +1,295 @@
+package widget
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// DataTable displays construction-time columns and rows. It has no selection
+// or scrolling state; callers provide a new element for a different data set.
+type DataTable struct {
+	styleMetadata
+	id           ui.ID
+	columns      []string
+	rows         [][]string
+	style        Style
+	width        float32
+	height       float32
+	columnWidths []float32
+	rowHeights   []float32
+	headerHeight float32
+	headerSizes  []ui.Size
+	cellSizes    [][]ui.Size
+}
+
+// NewDataTable creates a display-only table. Column and row slices are copied,
+// including each row, so later caller mutations do not change the table.
+func NewDataTable(id ui.ID, columns []string, rows [][]string, style Style) *DataTable {
+	return &DataTable{
+		id:           id,
+		columns:      slices.Clone(columns),
+		rows:         cloneDataTableRows(rows),
+		style:        style,
+		typeName:     "data-table",
+		defaultStyle: style,
+	}
+}
+
+func cloneDataTableRows(rows [][]string) [][]string {
+	cloned := make([][]string, len(rows))
+	for i := range rows {
+		cloned[i] = slices.Clone(rows[i])
+	}
+	return cloned
+}
+
+// Columns returns a copy of the table schema.
+func (t *DataTable) Columns() []string {
+	if t == nil {
+		return nil
+	}
+	return slices.Clone(t.columns)
+}
+
+// Rows returns a deep copy of the table data.
+func (t *DataTable) Rows() [][]string {
+	if t == nil {
+		return nil
+	}
+	return cloneDataTableRows(t.rows)
+}
+
+// ID provides the stable routing key used for event targets and focus.
+func (t *DataTable) ID() ui.ID {
+	return t.id
+}
+
+// Layout validates the schema and dimensions, measures all cells, and caches
+// the sizes needed to paint within the resulting content clip.
+func (t *DataTable) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if err := t.validateConstraints(constraints); err != nil {
+		return ui.Size{}, err
+	}
+	if err := t.resolveStyle(context, t, &t.style); err != nil {
+		return ui.Size{}, err
+	}
+	if err := t.validateStyle(); err != nil {
+		return ui.Size{}, err
+	}
+	if err := t.validateSchema(); err != nil {
+		return ui.Size{}, err
+	}
+	if err := t.measure(context); err != nil {
+		return ui.Size{}, err
+	}
+
+	contentSize := t.contentSize()
+	if err := t.validateContentSize(contentSize); err != nil {
+		return ui.Size{}, err
+	}
+	contentConstraints := t.style.contentConstraints(constraints)
+	contentSize = contentSize.Constrain(contentConstraints)
+	size := t.style.outerSize(contentSize).Constrain(constraints)
+	insets := t.style.layoutInsets()
+	t.width = max(0, size.Width-insets.Horizontal())
+	t.height = max(0, size.Height-insets.Vertical())
+	return size, nil
+}
+
+func (t *DataTable) validateConstraints(constraints ui.Constraints) error {
+	var errs []error
+	dimensions := []struct {
+		name  string
+		value float32
+	}{
+		{name: "minimum width", value: constraints.Min.Width},
+		{name: "minimum height", value: constraints.Min.Height},
+		{name: "maximum width", value: constraints.Max.Width},
+		{name: "maximum height", value: constraints.Max.Height},
+	}
+	valid := true
+	for _, dimension := range dimensions {
+		if math.IsNaN(float64(dimension.value)) || math.IsInf(float64(dimension.value), 0) {
+			errs = append(errs, fmt.Errorf("widget: data table %s must be finite", dimension.name))
+			valid = false
+			continue
+		}
+		if dimension.value < 0 {
+			errs = append(errs, fmt.Errorf("widget: data table %s must not be negative", dimension.name))
+			valid = false
+		}
+	}
+	if valid && (constraints.Min.Width > constraints.Max.Width || constraints.Min.Height > constraints.Max.Height) {
+		errs = append(errs, errors.New("widget: data table minimum dimensions must not exceed maximum dimensions"))
+	}
+	return errors.Join(errs...)
+}
+
+func (t *DataTable) validateStyle() error {
+	var errs []error
+	if err := t.style.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	dimensions := []struct {
+		name  string
+		value float32
+	}{
+		{name: "font size", value: t.style.FontSize},
+		{name: "padding", value: t.style.Padding},
+		{name: "indicator size", value: t.style.IndicatorSize},
+		{name: "item gap", value: t.style.ItemGap},
+		{name: "margin top", value: t.style.Margin.Top},
+		{name: "margin right", value: t.style.Margin.Right},
+		{name: "margin bottom", value: t.style.Margin.Bottom},
+		{name: "margin left", value: t.style.Margin.Left},
+	}
+	for _, dimension := range dimensions {
+		if math.IsNaN(float64(dimension.value)) || math.IsInf(float64(dimension.value), 0) {
+			errs = append(errs, fmt.Errorf("widget: data table style %s must be finite", dimension.name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (t *DataTable) validateSchema() error {
+	for i, row := range t.rows {
+		if len(row) > len(t.columns) {
+			return fmt.Errorf("widget: data table row %d has %d cells; schema has %d columns", i, len(row), len(t.columns))
+		}
+	}
+	return nil
+}
+
+func (t *DataTable) measure(context *ui.LayoutContext) error {
+	t.columnWidths = make([]float32, len(t.columns))
+	t.rowHeights = make([]float32, len(t.rows))
+	t.headerSizes = make([]ui.Size, len(t.columns))
+	t.cellSizes = make([][]ui.Size, len(t.rows))
+	minimumColumnWidth := t.style.IndicatorSize + 2*t.style.Padding
+	defaultRowHeight := t.style.FontSize*1.2 + 2*t.style.Padding
+	t.headerHeight = defaultRowHeight
+
+	for i, column := range t.columns {
+		size, err := context.MeasureText(column, t.style.FontPath, t.style.FontSize)
+		if err != nil {
+			return fmt.Errorf("widget: measure data table %q header %d: %w", t.id, i, err)
+		}
+		t.headerSizes[i] = size
+		t.headerHeight = max(t.headerHeight, size.Height+2*t.style.Padding)
+		t.columnWidths[i] = max(minimumColumnWidth, size.Width+2*t.style.Padding)
+	}
+	for i, row := range t.rows {
+		t.cellSizes[i] = make([]ui.Size, len(row))
+		rowHeight := defaultRowHeight
+		for j, cell := range row {
+			size, err := context.MeasureText(cell, t.style.FontPath, t.style.FontSize)
+			if err != nil {
+				return fmt.Errorf("widget: measure data table %q row %d cell %d: %w", t.id, i, j, err)
+			}
+			t.cellSizes[i][j] = size
+			t.columnWidths[j] = max(t.columnWidths[j], size.Width+2*t.style.Padding)
+			rowHeight = max(rowHeight, size.Height+2*t.style.Padding)
+		}
+		t.rowHeights[i] = rowHeight
+	}
+	return nil
+}
+
+func (t *DataTable) contentSize() ui.Size {
+	size := ui.Size{Height: t.headerHeight}
+	for _, width := range t.columnWidths {
+		size.Width += width
+	}
+	for _, height := range t.rowHeights {
+		size.Height += height
+	}
+	return size
+}
+
+func (t *DataTable) validateContentSize(size ui.Size) error {
+	if math.IsNaN(float64(size.Width)) || math.IsInf(float64(size.Width), 0) ||
+		math.IsNaN(float64(size.Height)) || math.IsInf(float64(size.Height), 0) {
+		return errors.New("widget: data table content dimensions must be finite")
+	}
+	if size.Width < 0 || size.Height < 0 {
+		return errors.New("widget: data table content dimensions must not be negative")
+	}
+	return nil
+}
+
+// Paint emits the table background and clipped text cells. Missing cells in
+// ragged rows and cells beyond the current clip produce no paint commands.
+func (t *DataTable) Paint(context *ui.PaintContext) {
+	if context == nil || t.width <= 0 || t.height <= 0 {
+		return
+	}
+	contentContext := context.Child(t.style.contentOrigin())
+	contentContext.SetClip(ui.Rect{Width: t.width, Height: t.height})
+	t.style.paintBackground(contentContext, ui.Rect{Width: t.width, Height: t.height})
+
+	padding := t.style.Padding
+	viewport := ui.Size{
+		Width:  max(0, t.width-2*padding),
+		Height: max(0, t.height-2*padding),
+	}
+	if viewport.Width > 0 && viewport.Height > 0 {
+		tableContext := contentContext.Child(ui.Point{X: padding, Y: padding})
+		tableContext.SetClip(ui.Rect{Width: viewport.Width, Height: viewport.Height})
+		y := float32(0)
+		t.paintRow(tableContext, y, t.headerHeight, t.columns, t.headerSizes, viewport)
+		y += t.headerHeight
+		for i := range t.rows {
+			if y >= viewport.Height {
+				break
+			}
+			t.paintRow(tableContext, y, t.rowHeights[i], t.rows[i], t.cellSizes[i], viewport)
+			y += t.rowHeights[i]
+		}
+		contentContext.Append(tableContext.Commands())
+	}
+	context.Append(contentContext.Commands())
+}
+
+func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, texts []string, sizes []ui.Size, viewport ui.Size) {
+	if rowHeight <= 0 || y >= viewport.Height {
+		return
+	}
+	x := float32(0)
+	for column, columnWidth := range t.columnWidths {
+		if x >= viewport.Width {
+			break
+		}
+		if columnWidth > 0 && column < len(sizes) && column < len(texts) {
+			textSize := sizes[column]
+			if textSize.Width > 0 && textSize.Height > 0 {
+				cellContext := context.Child(ui.Point{
+					X: x + t.style.Padding,
+					Y: y + t.style.Padding,
+				})
+				cellContext.SetClip(ui.Rect{
+					Width:  max(0, columnWidth-2*t.style.Padding),
+					Height: max(0, rowHeight-2*t.style.Padding),
+				})
+				cellContext.Add(ui.PaintCommand{
+					Type:     ui.PaintText,
+					Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
+					Color:    t.style.TextColor,
+					Text:     texts[column],
+					FontPath: t.style.FontPath,
+					FontSize: t.style.FontSize,
+				})
+				context.Append(cellContext.Commands())
+			}
+		}
+		x += columnWidth
+	}
+}
+
+// HandleEvent ignores all input because a data table is display-only.
+func (t *DataTable) HandleEvent(*ui.EventContext, ui.Event) bool {
+	return false
+}

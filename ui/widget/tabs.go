@@ -1,0 +1,277 @@
+package widget
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// TabItem describes one tab and its optional content.
+type TabItem struct {
+	ID      ui.ID
+	Label   string
+	Content ui.Element
+}
+
+// TabState stores the selected tab identifier.
+type TabState struct {
+	selected ui.ID
+}
+
+// NewTabState creates an empty tab state.
+func NewTabState() *TabState {
+	return &TabState{}
+}
+
+// Selected returns the selected tab identifier.
+func (s *TabState) Selected() ui.ID {
+	if s == nil {
+		return ""
+	}
+	return s.selected
+}
+
+// Select changes the selected tab identifier.
+func (s *TabState) Select(id ui.ID) {
+	if s != nil {
+		s.selected = id
+	}
+}
+
+// Tabs is an element that routes input between a tab bar and the selected
+// content panel.
+type Tabs struct {
+	styleMetadata
+	id           ui.ID
+	items        []TabItem
+	state        *TabState
+	style        Style
+	onSelect     func(ui.ID)
+	width        float32
+	height       float32
+	tabRects     []ui.Rect
+	tabTextSizes []ui.Size
+	tabBarHeight float32
+	contentRect  ui.Rect
+}
+
+// NewTabs creates a tabbed element with persistent selection state.
+func NewTabs(id ui.ID, items []TabItem, state *TabState, style Style, onSelect func(ui.ID)) *Tabs {
+	return &Tabs{id: id, items: slices.Clone(items), state: state, style: style, onSelect: onSelect, typeName: "tabs", defaultStyle: style}
+}
+
+// ID provides the stable routing key used for event targets and focus.
+func (t *Tabs) ID() ui.ID {
+	return t.id
+}
+
+func (t *Tabs) selectedIndex() int {
+	if t.state == nil || len(t.items) == 0 {
+		return -1
+	}
+	selected := t.state.Selected()
+	for i, item := range t.items {
+		if item.ID == selected {
+			return i
+		}
+	}
+	return 0
+}
+
+func (t *Tabs) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
+	if parent == nil {
+		parent = &ui.LayoutContext{}
+	}
+	return &ui.LayoutContext{Measure: parent.Measure, StyleSheet: parent.StyleSheet}
+}
+
+// Layout requires tab state and lays out only the selected panel, returning
+// measurement or child layout failures to the caller.
+func (t *Tabs) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if t.state == nil {
+		return ui.Size{}, errors.New("widget: tab state is required")
+	}
+	if err := t.resolveStyle(context, t, &t.style); err != nil {
+		return ui.Size{}, err
+	}
+	if err := t.style.validate(); err != nil {
+		return ui.Size{}, err
+	}
+	contentConstraints := t.style.contentConstraints(constraints)
+	t.tabRects = make([]ui.Rect, len(t.items))
+	t.tabTextSizes = make([]ui.Size, len(t.items))
+	var tabBarWidth float32
+	t.tabBarHeight = 0
+	for i, item := range t.items {
+		textSize, err := context.MeasureText(item.Label, t.style.FontPath, t.style.FontSize)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: measure tab %q: %w", item.ID, err)
+		}
+		t.tabTextSizes[i] = textSize
+		t.tabRects[i] = ui.Rect{
+			Y:      t.style.Padding,
+			Width:  textSize.Width + 2*t.style.Padding,
+			Height: textSize.Height + 2*t.style.Padding,
+		}
+	}
+	tabBarWidth = t.layoutTabBar(contentConstraints.Max.Width)
+
+	var contentSize ui.Size
+	if index := t.selectedIndex(); index >= 0 && t.items[index].Content != nil {
+		remaining := contentConstraints
+		remaining.Max.Height = max(0, remaining.Max.Height-t.tabBarHeight)
+		remaining.Min.Height = max(0, remaining.Min.Height-t.tabBarHeight)
+		var err error
+		contentSize, err = t.items[index].Content.Layout(t.childContext(context), remaining)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: layout tab content %q: %w", t.items[index].ID, err)
+		}
+		contentSize = contentSize.Constrain(remaining)
+	}
+	viewport := ui.Size{
+		Width:  max(tabBarWidth, contentSize.Width),
+		Height: t.tabBarHeight + contentSize.Height,
+	}.Constrain(contentConstraints)
+	size := t.style.outerSize(viewport).Constrain(constraints)
+	insets := t.style.layoutInsets()
+	t.width = max(0, size.Width-insets.Horizontal())
+	t.height = max(0, size.Height-insets.Vertical())
+	t.contentRect = ui.Rect{
+		X:      0,
+		Y:      t.tabBarHeight,
+		Width:  max(0, t.width),
+		Height: max(0, t.height-t.tabBarHeight),
+	}
+	return size, nil
+}
+
+// layoutTabBar wraps whole tab rectangles into the available content width.
+func (t *Tabs) layoutTabBar(maxWidth float32) float32 {
+	var rowX float32
+	var rowY float32
+	var rowHeight float32
+	var widestRow float32
+	for i := range t.tabRects {
+		rect := t.tabRects[i]
+		if rowX > 0 && rowX+rect.Width > maxWidth {
+			rowX = 0
+			rowY += rowHeight
+			rowHeight = 0
+		}
+		rect.X = rowX
+		rect.Y += rowY
+		t.tabRects[i] = rect
+		rowX += rect.Width
+		widestRow = max(widestRow, rowX)
+		rowHeight = max(rowHeight, rect.Height)
+	}
+	if len(t.tabRects) > 0 {
+		t.tabBarHeight = rowY + rowHeight + t.style.Padding
+	}
+	return widestRow
+}
+
+// Paint emits the tab bar and selected panel within the cached content clip.
+func (t *Tabs) Paint(context *ui.PaintContext) {
+	contentContext := context.Child(t.style.contentOrigin())
+	contentContext.SetClip(ui.Rect{Width: t.width, Height: t.height})
+	t.style.paintBackground(contentContext, ui.Rect{Width: t.width, Height: t.height})
+	selected := t.selectedIndex()
+	for i, item := range t.items {
+		rect := t.tabRects[i]
+		tabContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
+		if i == selected {
+			t.style.paintRect(tabContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style.SelectionColor)
+		}
+		textContext := tabContext.Child(ui.Point{X: t.style.Padding, Y: t.style.Padding})
+		textContext.Add(ui.PaintCommand{
+			Type:     ui.PaintText,
+			Rect:     ui.Rect{Width: t.tabTextSizes[i].Width, Height: t.tabTextSizes[i].Height},
+			Color:    t.style.TextColor,
+			Text:     item.Label,
+			FontPath: t.style.FontPath,
+			FontSize: t.style.FontSize,
+		})
+		tabContext.Append(textContext.Commands())
+		contentContext.Append(tabContext.Commands())
+	}
+	if selected >= 0 && t.items[selected].Content != nil {
+		panelContext := contentContext.Child(ui.Point{X: t.contentRect.X, Y: t.contentRect.Y})
+		panelContext.SetClip(ui.Rect{Width: t.contentRect.Width, Height: t.contentRect.Height})
+		t.items[selected].Content.Paint(panelContext)
+		contentContext.Append(panelContext.Commands())
+	}
+	context.Append(contentContext.Commands())
+}
+
+func (t *Tabs) selectTab(index int) {
+	if index < 0 || index >= len(t.items) {
+		return
+	}
+	t.state.Select(t.items[index].ID)
+	if t.onSelect != nil {
+		t.onSelect(t.items[index].ID)
+	}
+}
+
+// HandleEvent routes pointer input to the selected panel and supports tab
+// selection through pointer and arrow-key events.
+func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
+	if event.Target != t.id || t.state == nil {
+		return false
+	}
+	if event.Type == ui.EventPointerMove || event.Type == ui.EventPointerDown || event.Type == ui.EventPointerUp || event.Type == ui.EventMouseWheel {
+		if index := t.selectedIndex(); index >= 0 && t.items[index].Content != nil {
+			content := t.items[index].Content
+			rect := t.contentRect
+			pointer := event.Pointer
+			origin := t.style.contentOrigin()
+			pointer.X -= origin.X
+			pointer.Y -= origin.Y
+			local := pointer
+			local.X -= rect.X
+			local.Y -= rect.Y
+			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
+				event.Pointer = local
+				event.Target = content.ID()
+				if event.Type == ui.EventPointerDown && !context.IsDisabled(content) {
+					_ = context.Focus(t.id)
+				}
+				return context.HandleEvent(content, event)
+			}
+		}
+	}
+	switch event.Type {
+	case ui.EventPointerDown:
+		return context.Focus(t.id) == nil
+	case ui.EventPointerUp:
+		pointer := event.Pointer
+		origin := t.style.contentOrigin()
+		pointer.X -= origin.X
+		pointer.Y -= origin.Y
+		for i, rect := range t.tabRects {
+			local := pointer
+			local.X -= rect.X
+			local.Y -= rect.Y
+			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
+				t.selectTab(i)
+				return true
+			}
+		}
+	case ui.EventKeyDown:
+		if event.Key != "ArrowLeft" && event.Key != "ArrowRight" || len(t.items) == 0 {
+			return false
+		}
+		current := t.selectedIndex()
+		if event.Key == "ArrowLeft" {
+			current = (current - 1 + len(t.items)) % len(t.items)
+		} else {
+			current = (current + 1) % len(t.items)
+		}
+		t.selectTab(current)
+		return true
+	}
+	return false
+}

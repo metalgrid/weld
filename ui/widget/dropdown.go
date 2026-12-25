@@ -1,0 +1,560 @@
+package widget
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// DropdownState stores selection, open, highlight, and search state outside a dropdown element.
+type DropdownState struct {
+	selected int
+	active   int
+	open     bool
+	search   TextState
+}
+
+// NewDropdownState creates a dropdown state with no selection or highlight.
+func NewDropdownState() *DropdownState {
+	return &DropdownState{selected: -1, active: -1}
+}
+
+// Selected returns the selected option index.
+func (s *DropdownState) Selected() int {
+	if s == nil {
+		return -1
+	}
+	return s.selected
+}
+
+// Select changes the selected option index.
+func (s *DropdownState) Select(index int) {
+	if s != nil {
+		s.selected = index
+	}
+}
+
+// Open reports whether the dropdown menu is open.
+func (s *DropdownState) Open() bool {
+	return s != nil && s.open
+}
+
+// SetOpen changes whether the dropdown menu is open.
+func (s *DropdownState) SetOpen(open bool) {
+	if s != nil {
+		s.open = open
+	}
+}
+
+// SearchText returns the current search query.
+func (s *DropdownState) SearchText() string {
+	if s == nil {
+		return ""
+	}
+	return s.search.Text()
+}
+
+// SetSearchText replaces the current search query.
+func (s *DropdownState) SetSearchText(text string) {
+	if s != nil {
+		s.search.SetText(text)
+	}
+}
+
+func (s *DropdownState) activeIndex() int {
+	if s == nil {
+		return -1
+	}
+	return s.active
+}
+
+func (s *DropdownState) setActive(index int) {
+	if s != nil {
+		s.active = index
+	}
+}
+
+// Dropdown is an element that selects from external state and optionally
+// filters options through a search input.
+type Dropdown struct {
+	styleMetadata
+	id             ui.ID
+	options        []string
+	state          *DropdownState
+	style          Style
+	onSelect       func(int)
+	searchable     bool
+	input          *dropdownInput
+	width          float32
+	height         float32
+	headerRect     ui.Rect
+	inputRect      ui.Rect
+	menuRect       ui.Rect
+	rowRects       []ui.Rect
+	visible        []int
+	filtered       []int
+	textSizes      []ui.Size
+	headerTextSize ui.Size
+}
+
+// NewDropdown creates a dropdown with persistent external state.
+// The callback receives the selected option index.
+// Search is disabled unless any optional searchable flag is true.
+func NewDropdown(id ui.ID, options []string, state *DropdownState, style Style, onSelect func(int), searchable ...bool) *Dropdown {
+	d := &Dropdown{
+		typeName:     "dropdown",
+		defaultStyle: style,
+		id:           id,
+		options:      slices.Clone(options),
+		state:        state,
+		style:        style,
+		onSelect:     onSelect,
+		searchable:   slices.Contains(searchable, true),
+	}
+	if d.searchable && state != nil {
+		inputStyle := style
+		inputStyle.Margin = ui.Edges{}
+		d.input = &dropdownInput{
+			InputBox: NewInputBox(ui.ID(string(id)+"-search"), &state.search, inputStyle, d.searchChanged),
+			dropdown: d,
+		}
+	}
+	return d
+}
+
+// dropdownInput keeps directly routed search events connected to the dropdown.
+type dropdownInput struct {
+	*InputBox
+	dropdown *Dropdown
+}
+
+func (i *dropdownInput) HandleEvent(context *ui.EventContext, event ui.Event) bool {
+	if i.dropdown.state == nil || !i.dropdown.state.Open() {
+		return false
+	}
+	if event.Type == ui.EventTextInput || event.Type == ui.EventKeyDown && event.Key == "Backspace" {
+		return i.InputBox.HandleEvent(context, event)
+	}
+	event.Target = i.dropdown.id
+	return i.dropdown.HandleEvent(context, event)
+}
+
+// ID provides the stable routing key used for event targets and focus.
+func (d *Dropdown) ID() ui.ID {
+	return d.id
+}
+
+// Searchable reports the search configuration fixed at construction.
+func (d *Dropdown) Searchable() bool {
+	return d != nil && d.searchable
+}
+
+func (d *Dropdown) searchChanged(string) {
+	d.filterOptions(true)
+}
+
+func (d *Dropdown) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
+	if parent == nil {
+		parent = &ui.LayoutContext{}
+	}
+	children := make([]ui.Element, 0, 1)
+	if d.input != nil {
+		children = append(children, d.input)
+	}
+	return &ui.LayoutContext{Children: children, Measure: parent.Measure, StyleSheet: parent.StyleSheet}
+}
+
+// filterOptions updates the matching option indexes and keeps a valid highlight.
+func (d *Dropdown) filterOptions(reset bool) {
+	d.filtered = d.filtered[:0]
+	query := strings.ToLower(d.state.SearchText())
+	for i, option := range d.options {
+		if strings.Contains(strings.ToLower(option), query) {
+			d.filtered = append(d.filtered, i)
+		}
+	}
+	if len(d.filtered) == 0 {
+		d.state.setActive(-1)
+		return
+	}
+	if reset || !slices.Contains(d.filtered, d.state.activeIndex()) {
+		d.state.setActive(d.filtered[0])
+	}
+}
+
+// openMenu opens the menu and places the highlight on the current selection.
+func (d *Dropdown) openMenu(key ui.Key) {
+	d.state.SetOpen(true)
+	d.filterOptions(false)
+	if len(d.filtered) == 0 {
+		return
+	}
+	selected := d.state.Selected()
+	if slices.Contains(d.filtered, selected) {
+		d.state.setActive(selected)
+		return
+	}
+	if key == "ArrowUp" {
+		d.state.setActive(d.filtered[len(d.filtered)-1])
+		return
+	}
+	d.state.setActive(d.filtered[0])
+}
+
+func (d *Dropdown) closeMenu() {
+	d.state.SetOpen(false)
+}
+
+// moveActive moves the highlight through the filtered options.
+func (d *Dropdown) moveActive(direction int) {
+	if len(d.filtered) == 0 {
+		d.state.setActive(-1)
+		return
+	}
+	current := slices.Index(d.filtered, d.state.activeIndex())
+	if current < 0 {
+		if direction < 0 {
+			current = len(d.filtered) - 1
+		} else {
+			current = 0
+		}
+	} else {
+		current = (current + direction + len(d.filtered)) % len(d.filtered)
+	}
+	d.state.setActive(d.filtered[current])
+}
+
+func (d *Dropdown) selectOption(index int) {
+	if index < 0 || index >= len(d.options) {
+		return
+	}
+	d.state.Select(index)
+	d.state.setActive(index)
+	d.closeMenu()
+	if d.onSelect != nil {
+		d.onSelect(index)
+	}
+}
+
+// Layout requires dropdown state and caches only the header, search field,
+// and menu rows that fit the current constraints.
+func (d *Dropdown) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if d.state == nil {
+		return ui.Size{}, errors.New("widget: dropdown state is required")
+	}
+	if err := d.resolveStyle(context, d, &d.style); err != nil {
+		return ui.Size{}, err
+	}
+	if err := d.style.validate(); err != nil {
+		return ui.Size{}, err
+	}
+
+	d.textSizes = make([]ui.Size, len(d.options))
+	var maxText ui.Size
+	for i, option := range d.options {
+		textSize, err := context.MeasureText(option, d.style.FontPath, d.style.FontSize)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: measure dropdown %q: %w", d.id, err)
+		}
+		d.textSizes[i] = textSize
+		maxText.Width = max(maxText.Width, textSize.Width)
+		maxText.Height = max(maxText.Height, textSize.Height)
+	}
+	if len(d.options) == 0 {
+		textSize, err := context.MeasureText(" ", d.style.FontPath, d.style.FontSize)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: measure dropdown %q: %w", d.id, err)
+		}
+		maxText = textSize
+	}
+	d.headerTextSize = maxText
+	d.filterOptions(false)
+
+	padding := d.style.Padding
+	headerSize := ui.Size{
+		Width:  max(120, maxText.Width+2*padding+8+d.style.ItemGap),
+		Height: maxText.Height + 2*padding,
+	}
+	menuWidth := headerSize.Width
+	var menuHeight float32
+	var inputSize ui.Size
+	if d.searchable {
+		display := d.state.SearchText()
+		if display == "" {
+			display = " "
+		}
+		inputTextSize, err := context.MeasureText(display, d.style.FontPath, d.style.FontSize)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: measure dropdown search %q: %w", d.id, err)
+		}
+		inputSize = ui.Size{
+			Width:  max(120, inputTextSize.Width+2*padding),
+			Height: inputTextSize.Height + 2*padding,
+		}
+		menuWidth = max(menuWidth, inputSize.Width)
+		menuHeight = inputSize.Height + d.style.ItemGap
+	}
+	for _, index := range d.filtered {
+		textSize := d.textSizes[index]
+		menuWidth = max(menuWidth, textSize.Width+2*padding)
+		menuHeight += textSize.Height + 2*padding
+	}
+
+	contentWidth := max(headerSize.Width, menuWidth) + 2*padding
+	contentHeight := headerSize.Height + 2*padding
+	if d.state.Open() {
+		contentHeight += d.style.ItemGap + menuHeight
+	}
+	contentConstraints := d.style.contentConstraints(constraints)
+	contentSize := ui.Size{Width: contentWidth, Height: contentHeight}.Constrain(contentConstraints)
+	size := d.style.outerSize(contentSize).Constrain(constraints)
+	insets := d.style.layoutInsets()
+	d.width = max(0, size.Width-insets.Horizontal())
+	d.height = max(0, size.Height-insets.Vertical())
+
+	availableWidth := max(0, d.width-2*padding)
+	availableHeight := max(0, d.height-2*padding)
+	d.headerRect = ui.Rect{
+		X:      padding,
+		Y:      padding,
+		Width:  availableWidth,
+		Height: min(headerSize.Height, availableHeight),
+	}
+	d.inputRect = ui.Rect{}
+	d.menuRect = ui.Rect{}
+	d.rowRects = d.rowRects[:0]
+	d.visible = d.visible[:0]
+	if !d.state.Open() {
+		return size, nil
+	}
+
+	menuY := d.headerRect.Y + d.headerRect.Height + d.style.ItemGap
+	menuHeight = max(0, d.height-padding-menuY)
+	d.menuRect = ui.Rect{X: padding, Y: menuY, Width: availableWidth, Height: menuHeight}
+	rowY := menuY
+	if d.searchable {
+		inputHeight := min(inputSize.Height, menuHeight)
+		d.inputRect = ui.Rect{X: padding, Y: menuY, Width: availableWidth, Height: inputHeight}
+		rowY += inputHeight + d.style.ItemGap
+		inputConstraints := ui.Constraints{
+			Min: ui.Size{Width: d.inputRect.Width, Height: d.inputRect.Height},
+			Max: ui.Size{Width: d.inputRect.Width, Height: d.inputRect.Height},
+		}
+		if _, err := d.input.Layout(d.childContext(context), inputConstraints); err != nil {
+			return ui.Size{}, fmt.Errorf("widget: layout dropdown search %q: %w", d.id, err)
+		}
+	}
+
+	menuBottom := d.height - padding
+	for _, index := range d.filtered {
+		if rowY >= menuBottom {
+			break
+		}
+		rowHeight := d.textSizes[index].Height + 2*padding
+		visibleHeight := min(rowHeight, menuBottom-rowY)
+		if visibleHeight <= 0 {
+			break
+		}
+		d.rowRects = append(d.rowRects, ui.Rect{
+			X:      padding,
+			Y:      rowY,
+			Width:  availableWidth,
+			Height: visibleHeight,
+		})
+		d.visible = append(d.visible, index)
+		rowY += rowHeight
+	}
+	return size, nil
+}
+
+func (d *Dropdown) paintHeader(contentContext *ui.PaintContext) {
+	rect := d.headerRect
+	if rect.Height <= 0 {
+		return
+	}
+	headerContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
+	if index := d.state.Selected(); index >= 0 && index < len(d.textSizes) {
+		textSize := d.textSizes[index]
+		textContext := headerContext.Child(ui.Point{
+			X: d.style.Padding,
+			Y: (rect.Height - textSize.Height) / 2,
+		})
+		textContext.Add(ui.PaintCommand{
+			Type:     ui.PaintText,
+			Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
+			Color:    d.style.TextColor,
+			Text:     d.options[index],
+			FontPath: d.style.FontPath,
+			FontSize: d.style.FontSize,
+		})
+		headerContext.Append(textContext.Commands())
+	}
+	chevron := "v"
+	if d.state.Open() {
+		chevron = "^"
+	}
+	chevronContext := headerContext.Child(ui.Point{
+		X: max(0, rect.Width-d.style.Padding-8),
+		Y: (rect.Height - d.headerTextSize.Height) / 2,
+	})
+	chevronContext.Add(ui.PaintCommand{
+		Type:     ui.PaintText,
+		Rect:     ui.Rect{Width: 8, Height: d.headerTextSize.Height},
+		Color:    d.style.TextColor,
+		Text:     chevron,
+		FontPath: d.style.FontPath,
+		FontSize: d.style.FontSize,
+	})
+	headerContext.Append(chevronContext.Commands())
+	contentContext.Append(headerContext.Commands())
+}
+
+func (d *Dropdown) paintMenu(contentContext *ui.PaintContext) {
+	if d.menuRect.Height <= 0 {
+		return
+	}
+	if d.searchable && d.inputRect.Height > 0 {
+		inputContext := contentContext.Child(ui.Point{X: d.inputRect.X, Y: d.inputRect.Y})
+		d.input.Paint(inputContext)
+		contentContext.Append(inputContext.Commands())
+	}
+	for i, rect := range d.rowRects {
+		index := d.visible[i]
+		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
+		if d.state.activeIndex() == index {
+			d.style.paintRect(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, d.style.SelectionColor)
+		}
+		textSize := d.textSizes[index]
+		textContext := rowContext.Child(ui.Point{
+			X: d.style.Padding,
+			Y: (rect.Height - textSize.Height) / 2,
+		})
+		textContext.Add(ui.PaintCommand{
+			Type:     ui.PaintText,
+			Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
+			Color:    d.style.TextColor,
+			Text:     d.options[index],
+			FontPath: d.style.FontPath,
+			FontSize: d.style.FontSize,
+		})
+		rowContext.Append(textContext.Commands())
+		contentContext.Append(rowContext.Commands())
+	}
+}
+
+// Paint emits the header and, while open, the search field and visible menu
+// rows within the content clip.
+func (d *Dropdown) Paint(context *ui.PaintContext) {
+	contentContext := context.Child(d.style.contentOrigin())
+	contentContext.SetClip(ui.Rect{Width: d.width, Height: d.height})
+	d.style.paintBackground(contentContext, ui.Rect{Width: d.width, Height: d.height})
+	d.paintHeader(contentContext)
+	if d.state.Open() {
+		d.paintMenu(contentContext)
+	}
+	context.Append(contentContext.Commands())
+}
+
+func (d *Dropdown) handlePointer(context *ui.EventContext, event ui.Event) bool {
+	pointer := event.Pointer
+	origin := d.style.contentOrigin()
+	pointer.X -= origin.X
+	pointer.Y -= origin.Y
+	if d.headerRect.Contains(pointer) {
+		if d.state.Open() {
+			d.closeMenu()
+		} else {
+			d.openMenu("")
+		}
+		return true
+	}
+	if !d.state.Open() {
+		return false
+	}
+	if d.searchable && d.inputRect.Contains(pointer) {
+		return context.Focus(d.id) == nil
+	}
+	for i, rect := range d.rowRects {
+		if rect.Contains(pointer) {
+			d.selectOption(d.visible[i])
+			return true
+		}
+	}
+	if d.menuRect.Contains(pointer) {
+		return true
+	}
+	d.closeMenu()
+	return true
+}
+
+func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
+	if !d.state.Open() {
+		switch event.Key {
+		case "Enter", " ", "Space", "ArrowDown", "ArrowUp":
+			d.openMenu(event.Key)
+			return true
+		}
+		return false
+	}
+	switch event.Key {
+	case "Escape":
+		d.closeMenu()
+		return true
+	case "ArrowDown":
+		d.moveActive(1)
+		return true
+	case "ArrowUp":
+		d.moveActive(-1)
+		return true
+	case "Enter", " ", "Space":
+		if index := d.state.activeIndex(); index >= 0 {
+			d.selectOption(index)
+		}
+		return true
+	case "Backspace":
+		if d.searchable {
+			event.Target = d.input.ID()
+			return d.input.HandleEvent(context, event)
+		}
+	}
+	return false
+}
+
+// HandleEvent accepts events for the dropdown or its search input and ignores
+// text input when search is disabled or the menu is closed.
+func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
+	if d.state == nil {
+		return false
+	}
+	fromInput := d.input != nil && event.Target == d.input.ID()
+	if event.Target != d.id && !fromInput {
+		return false
+	}
+	if fromInput {
+		if !d.state.Open() {
+			return false
+		}
+		if event.Type == ui.EventTextInput || event.Type == ui.EventKeyDown && event.Key == "Backspace" {
+			return d.input.HandleEvent(context, event)
+		}
+		event.Target = d.id
+	}
+	switch event.Type {
+	case ui.EventPointerDown:
+		return context.Focus(d.id) == nil
+	case ui.EventPointerUp:
+		return d.handlePointer(context, event)
+	case ui.EventTextInput:
+		if !d.state.Open() || !d.searchable {
+			return false
+		}
+		event.Target = d.input.ID()
+		return d.input.HandleEvent(context, event)
+	case ui.EventKeyDown:
+		return d.handleKey(context, event)
+	}
+	return false
+}

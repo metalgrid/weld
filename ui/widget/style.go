@@ -1,0 +1,204 @@
+// Package widget provides reusable desktop UI controls.
+package widget
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// Style describes the visual and text properties of a widget.
+type Style struct {
+	TextColor       ui.Color
+	BackgroundColor ui.Color
+	SelectionColor  ui.Color
+	FontPath        string
+	FontSize        float32
+	Padding         float32
+	Margin          ui.Edges
+	IndicatorSize   float32
+	ItemGap         float32
+	Background      *ui.NineTile
+	BorderRadius    float32
+	Gradient        *ui.Gradient
+	Shadow          *ui.Shadow
+	ShadowColor     ui.Color
+}
+
+// styleMetadata supplies optional selector and state metadata to every widget.
+type styleMetadata struct {
+	typeName     string
+	classes      []string
+	inline       string
+	defaultStyle Style
+	state        ui.StateMetadata
+}
+
+// StyleMetadata returns the widget's selector metadata.
+func (m *styleMetadata) StyleMetadata() ui.StyleMetadata {
+	return ui.StyleMetadata{Type: m.typeName, Classes: slices.Clone(m.classes)}
+}
+
+// StateMetadata returns the widget's current interaction state.
+func (m *styleMetadata) StateMetadata() ui.StateMetadata {
+	return m.state
+}
+
+// SetStateMetadata updates the widget's interaction state.
+func (m *styleMetadata) SetStateMetadata(state ui.StateMetadata) {
+	m.state = state
+}
+
+// InlineStyle returns the widget's inline declarations.
+func (m *styleMetadata) InlineStyle() string {
+	return m.inline
+}
+
+// SetStyleClasses replaces the widget's selector classes.
+func (m *styleMetadata) SetStyleClasses(classes ...string) {
+	m.classes = slices.Clone(classes)
+}
+
+// SetInlineStyle replaces the widget's inline declarations.
+func (m *styleMetadata) SetInlineStyle(declarations string) {
+	m.inline = declarations
+}
+
+// DefaultStyle returns the initial widget style.
+func DefaultStyle() Style {
+	return Style{
+		TextColor:       ui.Color{R: 245, G: 245, B: 245, A: 255},
+		BackgroundColor: ui.Color{R: 70, G: 90, B: 140, A: 255},
+		SelectionColor:  ui.Color{R: 100, G: 130, B: 190, A: 255},
+		FontSize:        16,
+		Padding:         8,
+		IndicatorSize:   16,
+		ItemGap:         8,
+	}
+}
+
+// layoutInsets returns the margin and outward shadow space around content.
+// Shadow.Bounds includes the original rectangle, so a zero-sized input
+// rectangle exposes each outward extension without duplicating shadow math.
+func (s Style) layoutInsets() ui.Edges {
+	if s.Shadow == nil {
+		return s.Margin
+	}
+	bounds := s.Shadow.Bounds(ui.Rect{})
+	shadow := ui.Edges{
+		Top:    -bounds.Y,
+		Right:  bounds.Width + bounds.X,
+		Bottom: bounds.Height + bounds.Y,
+		Left:   -bounds.X,
+	}
+	return s.Margin.Add(shadow)
+}
+
+func (s Style) contentConstraints(constraints ui.Constraints) ui.Constraints {
+	insets := s.layoutInsets()
+	return ui.Constraints{
+		Min: ui.Size{
+			Width:  max(0, constraints.Min.Width-insets.Horizontal()),
+			Height: max(0, constraints.Min.Height-insets.Vertical()),
+		},
+		Max: ui.Size{
+			Width:  max(0, constraints.Max.Width-insets.Horizontal()),
+			Height: max(0, constraints.Max.Height-insets.Vertical()),
+		},
+	}
+}
+
+func (s Style) outerSize(size ui.Size) ui.Size {
+	insets := s.layoutInsets()
+	return ui.Size{
+		Width:  size.Width + insets.Horizontal(),
+		Height: size.Height + insets.Vertical(),
+	}
+}
+
+func (s Style) contentOrigin() ui.Point {
+	insets := s.layoutInsets()
+	return ui.Point{X: insets.Left, Y: insets.Top}
+}
+
+func (s Style) paintBackground(context *ui.PaintContext, rect ui.Rect) {
+	s.paintRect(context, rect, s.BackgroundColor)
+}
+
+// paintRect emits the background primitives shared by surfaces and direct
+// rectangle paint paths. Nine-slice images take precedence over gradients.
+func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color) {
+	if s.Shadow != nil {
+		shadow := *s.Shadow
+		if shadow.Radius == 0 {
+			shadow.Radius = s.BorderRadius
+		}
+		context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: rect, Color: s.ShadowColor, Shadow: shadow})
+	}
+	if s.Background != nil {
+		context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: rect, NineTile: s.Background})
+		return
+	}
+	if s.BorderRadius > 0 {
+		context.Add(ui.PaintCommand{
+			Type:        ui.PaintRoundedRect,
+			Rect:        rect,
+			Color:       color,
+			RoundedRect: ui.RoundedRect{Radius: s.BorderRadius},
+		})
+	}
+	if s.Gradient != nil {
+		context.Add(ui.PaintCommand{
+			Type:        ui.PaintGradient,
+			Rect:        rect,
+			Color:       color,
+			RoundedRect: ui.RoundedRect{Radius: s.BorderRadius},
+			Gradient:    *s.Gradient,
+		})
+		return
+	}
+	if s.BorderRadius > 0 {
+		return
+	}
+	context.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: rect, Color: color})
+}
+
+func (s Style) validate() error {
+	var errs []error
+	if s.FontSize <= 0 {
+		errs = append(errs, errors.New("widget: font size must be positive"))
+	}
+	if s.Padding < 0 {
+		errs = append(errs, errors.New("widget: padding must not be negative"))
+	}
+	if s.IndicatorSize < 0 {
+		errs = append(errs, errors.New("widget: indicator size must not be negative"))
+	}
+	if s.ItemGap < 0 {
+		errs = append(errs, errors.New("widget: item gap must not be negative"))
+	}
+	if err := s.Margin.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("widget: invalid margin: %w", err))
+	}
+	if s.Background != nil {
+		if err := s.Background.Slice.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("widget: invalid background: %w", err))
+		}
+	}
+	if err := (ui.RoundedRect{Radius: s.BorderRadius}).Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("widget: invalid border radius: %w", err))
+	}
+	if s.Gradient != nil {
+		if err := s.Gradient.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("widget: invalid gradient: %w", err))
+		}
+	}
+	if s.Shadow != nil {
+		if err := s.Shadow.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("widget: invalid shadow: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}

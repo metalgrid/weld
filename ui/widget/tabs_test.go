@@ -1,0 +1,154 @@
+package widget
+
+import (
+	"github.com/metalgrid/weld/ui"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = ginkgo.Describe("Tabs", func() {
+	ginkgo.It("selects tabs and preserves state", func() {
+		state := NewTabState()
+		var selected ui.ID
+		tabs := NewTabs(ui.ID("tabs"), []TabItem{
+			{ID: ui.ID("one"), Label: "One"},
+			{ID: ui.ID("two"), Label: "Two"},
+		}, state, DefaultStyle(), func(id ui.ID) { selected = id })
+		router := ui.Router{}
+		Expect(router.Register(tabs)).To(Succeed())
+		_, err := tabs.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 200}})
+		Expect(err).NotTo(HaveOccurred())
+		context := ui.NewPaintContext(ui.Point{})
+		tabs.Paint(context)
+		Expect(context.Commands()).NotTo(BeEmpty())
+
+		rect := tabs.tabRects[1]
+		pointer := ui.Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}
+		handled, err := router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		handled, err = router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: pointer})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(selected).To(Equal(ui.ID("two")))
+		Expect(state.Selected()).To(Equal(ui.ID("two")))
+
+		_, err = tabs.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 200}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.Selected()).To(Equal(ui.ID("two")))
+	})
+
+	ginkgo.It("keeps all wrapped tabs pointer reachable", func() {
+		labels := []string{"Buttons", "Collections", "Inputs", "Typography", "Dropdowns", "Gallery"}
+		items := make([]TabItem, len(labels))
+		ids := make([]ui.ID, len(labels))
+		for i, label := range labels {
+			ids[i] = ui.ID(label)
+			items[i] = TabItem{ID: ids[i], Label: label}
+		}
+		state := NewTabState()
+		style := DefaultStyle()
+		style.Padding = 4
+		tabs := NewTabs(ui.ID("tabs"), items, state, style, nil)
+		router := ui.Router{}
+		Expect(router.Register(tabs)).To(Succeed())
+		context := &ui.LayoutContext{Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
+			return ui.Size{Width: 100, Height: 20}, nil
+		}}
+		_, err := tabs.Layout(context, ui.Constraints{Max: ui.Size{Width: 640, Height: 480}})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(tabs.tabBarHeight).To(Equal(float32(60)))
+		Expect(tabs.contentRect.Y).To(Equal(tabs.tabBarHeight))
+		Expect(tabs.tabRects[5].Y).To(BeNumerically(">", tabs.tabRects[0].Y))
+		for i, rect := range tabs.tabRects {
+			Expect(rect.X + rect.Width).To(BeNumerically("<=", 640))
+			Expect(rect.Y + rect.Height).To(BeNumerically("<=", tabs.tabBarHeight))
+			pointer := ui.Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}
+			handled, err := router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: pointer})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(handled).To(BeTrue())
+			Expect(state.Selected()).To(Equal(ids[i]))
+		}
+	})
+
+	ginkgo.It("preserves selection and keyboard navigation across a wrapping resize", func() {
+		state := NewTabState()
+		state.Select(ui.ID("five"))
+		tabs := NewTabs(ui.ID("tabs"), []TabItem{
+			{ID: ui.ID("one"), Label: "One"},
+			{ID: ui.ID("two"), Label: "Two"},
+			{ID: ui.ID("three"), Label: "Three"},
+			{ID: ui.ID("four"), Label: "Four"},
+			{ID: ui.ID("five"), Label: "Five"},
+			{ID: ui.ID("six"), Label: "Six"},
+		}, state, DefaultStyle(), nil)
+		context := &ui.LayoutContext{Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
+			return ui.Size{Width: 50, Height: 20}, nil
+		}}
+		wide := ui.Constraints{Max: ui.Size{Width: 400, Height: 480}}
+		_, err := tabs.Layout(context, wide)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tabs.tabBarHeight).To(Equal(float32(44)))
+
+		narrow := ui.Constraints{Max: ui.Size{Width: 200, Height: 480}}
+		_, err = tabs.Layout(context, narrow)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tabs.tabBarHeight).To(Equal(float32(80)))
+		Expect(state.Selected()).To(Equal(ui.ID("five")))
+		Expect(tabs.tabRects[4].Y).To(Equal(float32(44)))
+		Expect(tabs.contentRect.Y).To(Equal(tabs.tabBarHeight))
+
+		for _, key := range []ui.Key{"ArrowRight", "ArrowLeft"} {
+			handled := tabs.HandleEvent(nil, ui.Event{Type: ui.EventKeyDown, Target: tabs.ID(), Key: key})
+			Expect(handled).To(BeTrue())
+		}
+		Expect(state.Selected()).To(Equal(ui.ID("five")))
+		_, err = tabs.Layout(context, wide)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.Selected()).To(Equal(ui.ID("five")))
+		Expect(tabs.tabBarHeight).To(Equal(float32(44)))
+	})
+
+	ginkgo.It("routes header and content pointers using their painted boundaries", func() {
+		content := NewLabel(ui.ID("content"), "panel", DefaultStyle())
+		state := NewTabState()
+		style := DefaultStyle()
+		style.Padding = 4
+		tabs := NewTabs(ui.ID("tabs"), []TabItem{
+			{ID: ui.ID("one"), Label: "One", Content: content},
+			{ID: ui.ID("two"), Label: "Two"},
+		}, state, style, nil)
+		router := ui.Router{}
+		Expect(router.Register(tabs)).To(Succeed())
+		Expect(router.Register(content)).To(Succeed())
+		context := &ui.LayoutContext{Measure: func(text, fontPath string, fontSize float32) (ui.Size, error) {
+			return ui.Size{Width: 50, Height: 20}, nil
+		}}
+		_, err := tabs.Layout(context, ui.Constraints{Max: ui.Size{Width: 100, Height: 480}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tabs.tabBarHeight).To(Equal(float32(60)))
+
+		header := tabs.tabRects[1]
+		headerPointer := ui.Point{X: header.X + 1, Y: header.Y + header.Height - 1}
+		handled, err := router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: headerPointer})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(state.Selected()).To(Equal(ui.ID("two")))
+
+		state.Select(ui.ID("one"))
+		_, err = tabs.Layout(context, ui.Constraints{Max: ui.Size{Width: 100, Height: 480}})
+		Expect(err).NotTo(HaveOccurred())
+		panel := tabs.contentRect
+		contentPointer := ui.Point{X: panel.X + 1, Y: panel.Y + 1}
+		handled, err = router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: contentPointer})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeFalse())
+		Expect(router.Focused()).To(Equal(tabs.ID()))
+		boundary := ui.Point{X: header.X + header.Width + 1, Y: panel.Y - 1}
+		handled, err = router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: boundary})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeFalse())
+		Expect(state.Selected()).To(Equal(ui.ID("one")))
+	})
+})

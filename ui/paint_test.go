@@ -1,0 +1,118 @@
+package ui
+
+import (
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("PaintContext", func() {
+	It("attaches absolute clip rectangles to commands", func() {
+		context := NewPaintContext(Point{X: 10, Y: 20})
+		context.SetClip(Rect{X: 1, Y: 2, Width: 30, Height: 40})
+		child := context.Child(Point{X: 5, Y: 5})
+		child.Add(PaintCommand{
+			Type: PaintRect,
+			Rect: Rect{X: 1, Y: 1, Width: 10, Height: 10},
+		})
+		commands := child.Commands()
+		Expect(commands).To(HaveLen(1))
+		Expect(commands[0].Rect.X).To(Equal(float32(16)))
+		Expect(commands[0].Rect.Y).To(Equal(float32(26)))
+		Expect(commands[0].Clip).NotTo(BeNil())
+		Expect(*commands[0].Clip).To(Equal(Rect{X: 11, Y: 22, Width: 30, Height: 40}))
+	})
+})
+
+var _ = Describe("Paint command payloads", func() {
+	It("preserves existing command values and generation", func() {
+		Expect([]PaintCommandType{PaintRect, PaintText, PaintNineTile}).To(Equal([]PaintCommandType{0, 1, 2}))
+
+		tile := &NineTile{Path: "panel.png", Slice: Edges{Left: 3, Right: 3, Top: 3, Bottom: 3}}
+		context := NewPaintContext(Point{X: 10, Y: 20})
+		context.Add(PaintCommand{Type: PaintRect, Rect: Rect{X: 1, Y: 2, Width: 3, Height: 4}})
+		context.Add(PaintCommand{Type: PaintText, Rect: Rect{X: 2, Y: 3, Width: 20, Height: 10}, Text: "Hello", FontSize: 16})
+		context.Add(PaintCommand{Type: PaintNineTile, Rect: Rect{Width: 30, Height: 30}, NineTile: tile})
+
+		commands := context.Commands()
+		Expect(commands).To(HaveLen(3))
+		Expect(commands[0].Rect).To(Equal(Rect{X: 11, Y: 22, Width: 3, Height: 4}))
+		Expect(commands[1].Rect.X).To(Equal(float32(12)))
+		Expect(commands[1].Text).To(Equal("Hello"))
+		Expect(commands[2].Rect.X).To(Equal(float32(10)))
+		Expect(commands[2].NineTile).To(BeIdenticalTo(tile))
+	})
+
+	It("generates rounded rectangle and gradient commands with translated coordinates", func() {
+		context := NewPaintContext(Point{X: 5, Y: 7})
+		context.Add(PaintCommand{
+			Type:        PaintRoundedRect,
+			Rect:        Rect{X: 1, Y: 2, Width: 20, Height: 10},
+			RoundedRect: RoundedRect{Radius: 4},
+		})
+		context.Add(PaintCommand{
+			Type: PaintGradient,
+			Rect: Rect{X: 3, Y: 4, Width: 30, Height: 20},
+			Gradient: Gradient{
+				From: Color{R: 255, A: 255}, To: Color{B: 255, A: 255}, Direction: GradientToRight,
+			},
+		})
+		context.Add(PaintCommand{
+			Type:   PaintShadow,
+			Rect:   Rect{X: 5, Y: 6, Width: 7, Height: 8},
+			Shadow: Shadow{Offset: Point{X: 1, Y: 2}, Blur: 3},
+		})
+
+		commands := context.Commands()
+		Expect(commands).To(HaveLen(3))
+		Expect(commands[0].Type).To(Equal(PaintRoundedRect))
+		Expect(commands[0].Rect).To(Equal(Rect{X: 6, Y: 9, Width: 20, Height: 10}))
+		Expect(commands[0].RoundedRect.Radius).To(Equal(float32(4)))
+		Expect(commands[1].Type).To(Equal(PaintGradient))
+		Expect(commands[1].Rect).To(Equal(Rect{X: 8, Y: 11, Width: 30, Height: 20}))
+		Expect(commands[1].Gradient.Direction).To(Equal(GradientToRight))
+		Expect(commands[2].Type).To(Equal(PaintShadow))
+		Expect(commands[2].Rect).To(Equal(Rect{X: 10, Y: 13, Width: 7, Height: 8}))
+		Expect(commands[2].Shadow.Blur).To(Equal(float32(3)))
+	})
+
+	It("validates new payloads and accepts their zero values", func() {
+		Expect((RoundedRect{}).Validate()).To(Succeed())
+		Expect((RoundedRect{Radius: 64}).Validate()).To(Succeed())
+		Expect((Gradient{}).Validate()).To(Succeed())
+		Expect((Gradient{Direction: GradientToRight}).Validate()).To(Succeed())
+		Expect((Shadow{}).Validate()).To(Succeed())
+		Expect((Shadow{Offset: Point{X: -128, Y: 128}, Blur: 64, Spread: 64, Radius: 64}).Validate()).To(Succeed())
+		Expect((RoundedRect{Radius: -1}).Validate()).To(MatchError(ContainSubstring("between 0 and 64")))
+		Expect((RoundedRect{Radius: 65}).Validate()).To(HaveOccurred())
+		Expect((Gradient{Direction: GradientDirection(9)}).Validate()).To(MatchError(ContainSubstring("unknown gradient direction")))
+
+		err := (Shadow{Offset: Point{X: 129, Y: -129}, Blur: 65, Spread: -1, Radius: 65}).Validate()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("x offset"))
+		Expect(err.Error()).To(ContainSubstring("y offset"))
+		Expect(err.Error()).To(ContainSubstring("blur"))
+		Expect(err.Error()).To(ContainSubstring("spread"))
+		Expect(err.Error()).To(ContainSubstring("radius"))
+	})
+
+	It("expands outward shadow bounds and clips", func() {
+		command := PaintCommand{
+			Type:   PaintShadow,
+			Rect:   Rect{X: 10, Y: 20, Width: 30, Height: 40},
+			Shadow: Shadow{Offset: Point{X: 5, Y: -7}, Blur: 4, Spread: 3},
+		}
+		Expect(command.Bounds()).To(Equal(Rect{X: 8, Y: 6, Width: 44, Height: 54}))
+
+		context := NewPaintContext(Point{})
+		context.SetClip(Rect{Width: 20, Height: 20})
+		context.Add(PaintCommand{
+			Type:   PaintShadow,
+			Rect:   Rect{Width: 20, Height: 20},
+			Shadow: Shadow{Blur: 2, Spread: 1},
+		})
+		commands := context.Commands()
+		Expect(commands).To(HaveLen(1))
+		Expect(commands[0].Clip).NotTo(BeNil())
+		Expect(*commands[0].Clip).To(Equal(Rect{X: -3, Y: -3, Width: 26, Height: 26}))
+	})
+})

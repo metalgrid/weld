@@ -1,0 +1,248 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+)
+
+// Color is an RGBA color.
+type Color struct {
+	R uint8
+	G uint8
+	B uint8
+	A uint8
+}
+
+// PaintCommandType identifies a headless paint operation.
+type PaintCommandType uint8
+
+const (
+	// PaintRect marks a rectangle command.
+	PaintRect PaintCommandType = iota
+	// PaintText marks a text command.
+	PaintText
+	// PaintNineTile marks a nine-slice background command.
+	PaintNineTile
+	// PaintRoundedRect marks a rounded rectangle command.
+	PaintRoundedRect
+	// PaintGradient marks a two-stop linear gradient command.
+	PaintGradient
+	// PaintShadow marks an outward soft shadow command.
+	PaintShadow
+)
+
+// NineTile describes a nine-slice background image.
+type NineTile struct {
+	Path  string
+	Slice Edges
+}
+
+// RoundedRect describes a rounded rectangle payload.
+type RoundedRect struct {
+	Radius float32
+}
+
+// Validate rejects radii outside the supported 0 to 64 range.
+func (r RoundedRect) Validate() error {
+	if math.IsNaN(float64(r.Radius)) || math.IsInf(float64(r.Radius), 0) || r.Radius < 0 || r.Radius > 64 {
+		return errors.New("ui: rounded rectangle radius must be between 0 and 64")
+	}
+	return nil
+}
+
+// GradientDirection identifies a two-stop linear gradient direction.
+type GradientDirection uint8
+
+const (
+	// GradientToBottom interpolates from the top edge to the bottom edge.
+	GradientToBottom GradientDirection = iota
+	// GradientToRight interpolates from the left edge to the right edge.
+	GradientToRight
+)
+
+// Gradient describes a two-stop linear gradient payload.
+type Gradient struct {
+	From      Color
+	To        Color
+	Direction GradientDirection
+}
+
+// Validate rejects unknown gradient directions.
+func (g Gradient) Validate() error {
+	if g.Direction != GradientToBottom && g.Direction != GradientToRight {
+		return fmt.Errorf("ui: unknown gradient direction %d", g.Direction)
+	}
+	return nil
+}
+
+// Shadow describes an outward soft shadow payload. Color comes from PaintCommand.
+type Shadow struct {
+	Offset Point
+	Blur   float32
+	Spread float32
+	Radius float32
+}
+
+// Validate rejects values outside the supported shadow ranges.
+func (s Shadow) Validate() error {
+	valid := func(value, minimum, maximum float32) bool {
+		return !math.IsNaN(float64(value)) && !math.IsInf(float64(value), 0) && value >= minimum && value <= maximum
+	}
+	var errs []error
+	if !valid(s.Offset.X, -128, 128) {
+		errs = append(errs, errors.New("ui: shadow x offset must be between -128 and 128"))
+	}
+	if !valid(s.Offset.Y, -128, 128) {
+		errs = append(errs, errors.New("ui: shadow y offset must be between -128 and 128"))
+	}
+	if !valid(s.Blur, 0, 64) {
+		errs = append(errs, errors.New("ui: shadow blur must be between 0 and 64"))
+	}
+	if !valid(s.Spread, 0, 64) {
+		errs = append(errs, errors.New("ui: shadow spread must be between 0 and 64"))
+	}
+	if !valid(s.Radius, 0, 64) {
+		errs = append(errs, errors.New("ui: shadow radius must be between 0 and 64"))
+	}
+	return errors.Join(errs...)
+}
+
+// Bounds returns the rectangle occupied by the shadow, including its original
+// rectangle so layout can reserve both the element and its outward shadow.
+func (s Shadow) Bounds(rect Rect) Rect {
+	outset := s.Blur + s.Spread
+	shadow := Rect{
+		X:      rect.X + s.Offset.X - outset,
+		Y:      rect.Y + s.Offset.Y - outset,
+		Width:  rect.Width + 2*outset,
+		Height: rect.Height + 2*outset,
+	}
+	return rect.union(shadow)
+}
+
+// PaintCommand describes one paint operation.
+//
+// The new payloads are values so their zero values are valid. Existing
+// PaintCommandType values and field order are preserved. Unkeyed PaintCommand
+// literals must add values for RoundedRect, Gradient, and Shadow, or use keyed
+// fields; existing keyed literals remain source-compatible.
+type PaintCommand struct {
+	Type        PaintCommandType
+	Rect        Rect
+	Color       Color
+	Text        string
+	FontPath    string
+	FontSize    float32
+	NineTile    *NineTile
+	Clip        *Rect
+	RoundedRect RoundedRect
+	Gradient    Gradient
+	Shadow      Shadow
+}
+
+// Bounds returns the layout bounds occupied by the command.
+func (c PaintCommand) Bounds() Rect {
+	if c.Type != PaintShadow {
+		return c.Rect
+	}
+	return c.Shadow.Bounds(c.Rect)
+}
+
+// RenderClip returns the clip used for drawing. Shadow clips are expanded to
+// include the complete outward shadow instead of cutting it off at the element.
+func (c PaintCommand) RenderClip() *Rect {
+	if c.Type != PaintShadow || c.Clip == nil {
+		return c.Clip
+	}
+	expanded := c.Clip.union(c.Bounds())
+	return &expanded
+}
+
+func (r Rect) union(other Rect) Rect {
+	left := min(r.X, other.X)
+	top := min(r.Y, other.Y)
+	right := max(r.X+r.Width, other.X+other.Width)
+	bottom := max(r.Y+r.Height, other.Y+other.Height)
+	return Rect{X: left, Y: top, Width: right - left, Height: bottom - top}
+}
+
+// PaintContext collects paint operations for one frame.
+type PaintContext struct {
+	origin   Point
+	commands []PaintCommand
+	clip     *Rect
+}
+
+// NewPaintContext creates a paint context at an origin.
+func NewPaintContext(origin Point) *PaintContext {
+	return &PaintContext{origin: origin}
+}
+
+// Child creates a context relative to a parent origin.
+func (c *PaintContext) Child(origin Point) *PaintContext {
+	return &PaintContext{origin: Point{
+		X: c.origin.X + origin.X,
+		Y: c.origin.Y + origin.Y,
+	}, clip: c.clip}
+}
+
+// SetClip sets an absolute clip rectangle for subsequent commands.
+func (c *PaintContext) SetClip(rect Rect) {
+	rect.X += c.origin.X
+	rect.Y += c.origin.Y
+	if c.clip != nil {
+		rect = c.intersect(*c.clip, rect)
+	}
+	c.clip = &rect
+}
+
+func (c *PaintContext) intersect(a, b Rect) Rect {
+	left := max(a.X, b.X)
+	top := max(a.Y, b.Y)
+	right := min(a.X+a.Width, b.X+b.Width)
+	bottom := min(a.Y+a.Height, b.Y+b.Height)
+	if right < left {
+		right = left
+	}
+	if bottom < top {
+		bottom = top
+	}
+	return Rect{X: left, Y: top, Width: right - left, Height: bottom - top}
+}
+
+func (c *PaintContext) constrainClip(clip *Rect) *Rect {
+	if c.clip == nil {
+		return clip
+	}
+	if clip == nil {
+		return c.clip
+	}
+	intersection := c.intersect(*c.clip, *clip)
+	return &intersection
+}
+
+// Add translates and appends one paint command.
+func (c *PaintContext) Add(command PaintCommand) {
+	command.Rect.X += c.origin.X
+	command.Rect.Y += c.origin.Y
+	command.Clip = c.constrainClip(command.Clip)
+	command.Clip = command.RenderClip()
+	c.commands = append(c.commands, command)
+}
+
+// Append adds commands that already have absolute coordinates.
+func (c *PaintContext) Append(commands []PaintCommand) {
+	commands = slices.Clone(commands)
+	for i := range commands {
+		commands[i].Clip = c.constrainClip(commands[i].Clip)
+		commands[i].Clip = commands[i].RenderClip()
+	}
+	c.commands = append(c.commands, commands...)
+}
+
+// Commands returns the recorded paint commands.
+func (c *PaintContext) Commands() []PaintCommand {
+	return slices.Clone(c.commands)
+}

@@ -1,0 +1,207 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+)
+
+// EventType identifies a platform-independent input event.
+type EventType uint8
+
+const (
+	// EventNone marks an empty event.
+	EventNone EventType = iota
+	// EventPointerMove marks pointer movement.
+	EventPointerMove
+	// EventPointerDown marks a pointer button press.
+	EventPointerDown
+	// EventPointerUp marks a pointer button release.
+	EventPointerUp
+	// EventKeyDown marks a key press.
+	EventKeyDown
+	// EventKeyUp marks a key release.
+	EventKeyUp
+	// EventQuit marks a request to close the application.
+	EventQuit
+	// EventMouseWheel marks a mouse-wheel event.
+	EventMouseWheel
+	// EventTextInput marks a text-input event.
+	EventTextInput
+)
+
+// Key identifies a logical key.
+type Key string
+
+// Event is a platform-independent input event.
+type Event struct {
+	Type    EventType
+	Target  ID
+	Pointer Point
+	Wheel   Point
+	Text    string
+	Key     Key
+}
+
+// Router registers elements and routes events by stable ID.
+type Router struct {
+	elements map[ID]Element
+	focused  ID
+	hovered  Element
+	active   Element
+	disabled map[ID]bool
+}
+
+// Register adds an element to the router.
+func (r *Router) Register(element Element) error {
+	if element == nil {
+		return errors.New("ui: cannot register a nil element")
+	}
+	id := element.ID()
+	if id == "" {
+		return errors.New("ui: element ID must not be empty")
+	}
+	if r.elements == nil {
+		r.elements = make(map[ID]Element)
+	}
+	if _, exists := r.elements[id]; exists {
+		return fmt.Errorf("ui: duplicate element ID %q", id)
+	}
+	r.elements[id] = element
+	return nil
+}
+
+// Focus moves keyboard focus to a registered element.
+func (r *Router) Focus(id ID) error {
+	element, exists := r.elements[id]
+	if !exists {
+		return fmt.Errorf("ui: unknown element ID %q", id)
+	}
+	if r.disabled[id] || isElementDisabled(element) {
+		return fmt.Errorf("ui: cannot focus disabled element %q", id)
+	}
+	r.updateState(r.focused, func(metadata *StateMetadata) {
+		metadata.Focus = false
+	})
+	r.focused = id
+	r.updateState(id, func(metadata *StateMetadata) {
+		metadata.Focus = true
+	})
+	return nil
+}
+
+// SetDisabled changes whether an element suppresses input events.
+func (r *Router) SetDisabled(id ID, disabled bool) error {
+	if _, exists := r.elements[id]; !exists {
+		return fmt.Errorf("ui: unknown element ID %q", id)
+	}
+	if r.disabled == nil {
+		r.disabled = make(map[ID]bool)
+	}
+	r.disabled[id] = disabled
+	r.updateState(id, func(metadata *StateMetadata) {
+		metadata.Disabled = disabled
+		if disabled {
+			metadata.Focus = false
+		}
+	})
+	if disabled && r.focused == id {
+		r.focused = ""
+	}
+	return nil
+}
+
+// Focused returns the currently focused element ID.
+func (r *Router) Focused() ID {
+	return r.focused
+}
+
+// Route delivers an event to its target or the focused element.
+func (r *Router) Route(event Event) (bool, error) {
+	target := event.Target
+	if target == "" {
+		target = r.focused
+	}
+	if target == "" {
+		r.trackUnroutedPointerEvent(event)
+		return false, nil
+	}
+	element, exists := r.elements[target]
+	if !exists {
+		r.trackUnroutedPointerEvent(event)
+		return false, fmt.Errorf("ui: unknown event target %q", target)
+	}
+	event.Target = target
+	return r.handleEvent(element, event), nil
+}
+
+func (r *Router) trackUnroutedPointerEvent(event Event) {
+	switch event.Type {
+	case EventPointerMove:
+		r.setHovered(nil)
+	case EventPointerDown, EventPointerUp:
+		r.setActive(nil)
+	}
+}
+
+func (r *Router) handleEvent(element Element, event Event) bool {
+	id := element.ID()
+	switch event.Type {
+	case EventPointerMove:
+		r.setHovered(element)
+	case EventPointerDown:
+		r.setActive(element)
+	case EventPointerUp:
+		r.setActive(nil)
+	}
+	if r.disabled[id] || isElementDisabled(element) {
+		return false
+	}
+	return element.HandleEvent(&EventContext{router: r}, event)
+}
+
+func (r *Router) setHovered(element Element) {
+	r.updateElementState(r.hovered, func(metadata *StateMetadata) {
+		metadata.Hover = false
+	})
+	r.hovered = element
+	r.updateElementState(element, func(metadata *StateMetadata) {
+		metadata.Hover = true
+	})
+}
+
+func (r *Router) setActive(element Element) {
+	r.updateElementState(r.active, func(metadata *StateMetadata) {
+		metadata.Active = false
+	})
+	r.active = element
+	if element != nil {
+		r.updateElementState(element, func(metadata *StateMetadata) {
+			metadata.Active = true
+		})
+	}
+}
+
+func (r *Router) updateState(id ID, update func(*StateMetadata)) {
+	element, exists := r.elements[id]
+	if !exists {
+		return
+	}
+	r.updateElementState(element, update)
+}
+
+func (r *Router) updateElementState(element Element, update func(*StateMetadata)) {
+	if element == nil {
+		return
+	}
+	provider, ok := element.(StateMetadataProvider)
+	if !ok {
+		return
+	}
+	setter, ok := element.(StateMetadataSetter)
+	if !ok {
+		return
+	}
+	metadata := provider.StateMetadata()
+	update(&metadata)
+	setter.SetStateMetadata(metadata)
+}

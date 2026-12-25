@@ -1,0 +1,175 @@
+package widget
+
+import (
+	"math"
+
+	"github.com/metalgrid/weld/ui"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = ginkgo.Describe("Slider", func() {
+	var route func(*ui.Router, ui.Event) bool
+
+	ginkgo.BeforeEach(func() {
+		route = func(router *ui.Router, event ui.Event) bool {
+			handled, err := router.Route(event)
+			Expect(err).NotTo(HaveOccurred())
+			return handled
+		}
+	})
+
+	ginkgo.DescribeTable("rejects an invalid range or step",
+		func(min, max, step float32, message string) {
+			slider := NewSlider(ui.ID("slider"), NewSliderState(), min, max, step, DefaultStyle(), nil)
+			_, err := slider.Layout(nil, ui.Constraints{Max: ui.Size{Width: 300, Height: 100}})
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		},
+		ginkgo.Entry("NaN minimum", float32(math.NaN()), float32(10), float32(1), "minimum must be finite"),
+		ginkgo.Entry("infinite maximum", float32(0), float32(math.Inf(1)), float32(1), "maximum must be finite"),
+		ginkgo.Entry("NaN step", float32(0), float32(10), float32(math.NaN()), "step must be positive and finite"),
+		ginkgo.Entry("infinite step", float32(0), float32(10), float32(math.Inf(1)), "step must be positive and finite"),
+		ginkgo.Entry("reversed range", float32(10), float32(0), float32(1), "minimum must be less than maximum"),
+		ginkgo.Entry("empty range", float32(1), float32(1), float32(1), "minimum must be less than maximum"),
+		ginkgo.Entry("zero step", float32(0), float32(10), float32(0), "step must be positive and finite"),
+		ginkgo.Entry("negative step", float32(0), float32(10), float32(-1), "step must be positive and finite"),
+	)
+
+	ginkgo.It("requires external state", func() {
+		slider := NewSlider(ui.ID("slider"), nil, 0, 10, 1, DefaultStyle(), nil)
+		_, err := slider.Layout(nil, ui.Constraints{Max: ui.Size{Width: 300, Height: 100}})
+		Expect(err).To(MatchError(ContainSubstring("slider state is required")))
+	})
+
+	ginkgo.It("supports arrows, Home, and End with change callbacks", func() {
+		state := NewSliderState()
+		state.SetValue(4)
+		var changes []float32
+		slider := NewSlider(ui.ID("slider"), state, 0, 10, 2, DefaultStyle(), func(value float32) {
+			changes = append(changes, value)
+		})
+		router := ui.Router{}
+		Expect(router.Register(slider)).To(Succeed())
+
+		for _, step := range []struct {
+			key   ui.Key
+			value float32
+		}{
+			{key: "ArrowRight", value: 6},
+			{key: "ArrowUp", value: 8},
+			{key: "ArrowLeft", value: 6},
+			{key: "ArrowDown", value: 4},
+			{key: "End", value: 10},
+			{key: "Home", value: 0},
+		} {
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Target: slider.ID(), Key: step.key})).To(BeTrue())
+			Expect(state.Value()).To(Equal(step.value))
+		}
+		Expect(changes).To(Equal([]float32{6, 8, 6, 4, 10, 0}))
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Target: slider.ID(), Key: "Enter"})).To(BeFalse())
+	})
+
+	ginkgo.It("drags, snaps to steps, clamps, and focuses the slider", func() {
+		state := NewSliderState()
+		var changes []float32
+		slider := NewSlider(ui.ID("slider"), state, 0, 10, 3, DefaultStyle(), func(value float32) {
+			changes = append(changes, value)
+		})
+		_, err := slider.Layout(nil, ui.Constraints{Max: ui.Size{Width: 500, Height: 100}})
+		Expect(err).NotTo(HaveOccurred())
+		router := ui.Router{}
+		Expect(router.Register(slider)).To(Succeed())
+		pointAt := func(fraction float32) ui.Point {
+			return ui.Point{
+				X: slider.track.X + slider.track.Width*fraction,
+				Y: slider.track.Y + slider.track.Height/2,
+			}
+		}
+
+		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: slider.ID(), Pointer: pointAt(0.25)})).To(BeTrue())
+		Expect(router.Focused()).To(Equal(slider.ID()))
+		Expect(state.Value()).To(Equal(float32(3)))
+		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: slider.ID(), Pointer: pointAt(0.75)})).To(BeTrue())
+		Expect(state.Value()).To(Equal(float32(9)))
+		Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: pointAt(1.5)})).To(BeTrue())
+		Expect(state.Value()).To(Equal(float32(10)))
+		Expect(changes).To(Equal([]float32{3, 9, 10}))
+		Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: slider.ID(), Pointer: pointAt(0.5)})).To(BeFalse())
+		Expect(state.Value()).To(Equal(float32(10)))
+	})
+
+	ginkgo.It("reaches exact bounds when the step does not divide the range", func() {
+		state := NewSliderState()
+		slider := NewSlider(ui.ID("slider"), state, 0, 10, 3, DefaultStyle(), nil)
+		router := ui.Router{}
+		Expect(router.Register(slider)).To(Succeed())
+		for _, step := range []struct {
+			key   ui.Key
+			value float32
+		}{
+			{key: "End", value: 10},
+			{key: "ArrowLeft", value: 9},
+			{key: "ArrowRight", value: 10},
+			{key: "Home", value: 0},
+			{key: "ArrowRight", value: 3},
+		} {
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Target: slider.ID(), Key: step.key})).To(BeTrue())
+			Expect(state.Value()).To(Equal(step.value))
+		}
+	})
+
+	ginkgo.It("persists the external value when reconstructed", func() {
+		state := NewSliderState()
+		original := NewSlider(ui.ID("original"), state, 0, 10, 2, DefaultStyle(), nil)
+		router := ui.Router{}
+		Expect(router.Register(original)).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Target: original.ID(), Key: "End"})).To(BeTrue())
+
+		reconstructed := NewSlider(ui.ID("reconstructed"), state, 0, 10, 2, DefaultStyle(), nil)
+		rebuiltRouter := ui.Router{}
+		Expect(rebuiltRouter.Register(reconstructed)).To(Succeed())
+		Expect(route(&rebuiltRouter, ui.Event{Type: ui.EventKeyDown, Target: reconstructed.ID(), Key: "ArrowLeft"})).To(BeTrue())
+		Expect(state.Value()).To(Equal(float32(8)))
+	})
+
+	ginkgo.It("suppresses pointer and keyboard input while disabled", func() {
+		state := NewSliderState()
+		state.SetValue(5)
+		var changes []float32
+		slider := NewSlider(ui.ID("slider"), state, 0, 10, 1, DefaultStyle(), func(value float32) {
+			changes = append(changes, value)
+		})
+		_, err := slider.Layout(nil, ui.Constraints{Max: ui.Size{Width: 500, Height: 100}})
+		Expect(err).NotTo(HaveOccurred())
+		router := ui.Router{}
+		Expect(router.Register(slider)).To(Succeed())
+		Expect(router.SetDisabled(slider.ID(), true)).To(Succeed())
+
+		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: slider.ID(), Pointer: ui.Point{X: slider.track.X}})).To(BeFalse())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Target: slider.ID(), Key: "ArrowRight"})).To(BeFalse())
+		Expect(state.Value()).To(Equal(float32(5)))
+		Expect(changes).To(BeEmpty())
+	})
+
+	ginkgo.It("paints the track and thumb at the external value", func() {
+		state := NewSliderState()
+		slider := NewSlider(ui.ID("slider"), state, 0, 10, 1, DefaultStyle(), nil)
+		size, err := slider.Layout(nil, ui.Constraints{Max: ui.Size{Width: 500, Height: 100}})
+		Expect(err).NotTo(HaveOccurred())
+		minimumContext := ui.NewPaintContext(ui.Point{})
+		slider.Paint(minimumContext)
+		minimumCommands := minimumContext.Commands()
+		Expect(minimumCommands).NotTo(BeEmpty())
+
+		state.SetValue(10)
+		maximumContext := ui.NewPaintContext(ui.Point{})
+		slider.Paint(maximumContext)
+		maximumCommands := maximumContext.Commands()
+		Expect(maximumCommands).To(HaveLen(len(minimumCommands) + 1))
+		Expect(maximumCommands[len(maximumCommands)-1].Rect.X).To(BeNumerically(">", minimumCommands[len(minimumCommands)-1].Rect.X))
+		for _, command := range maximumCommands {
+			Expect(command.Clip).NotTo(BeNil())
+			Expect(command.Clip.Height).To(BeNumerically("<=", size.Height))
+		}
+	})
+})

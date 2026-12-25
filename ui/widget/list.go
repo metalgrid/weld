@@ -1,0 +1,264 @@
+package widget
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// ListState stores selection and scroll state.
+type ListState struct {
+	selected int
+	ui.ScrollState
+}
+
+// NewListState creates a list state with no selection.
+func NewListState() *ListState {
+	return &ListState{selected: -1}
+}
+
+// Selected returns the selected list index.
+func (s *ListState) Selected() int {
+	if s == nil {
+		return -1
+	}
+	return s.selected
+}
+
+// Select changes the selected list index.
+func (s *ListState) Select(index int) {
+	if s != nil {
+		s.selected = index
+	}
+}
+
+// List is a virtualized element that keeps selection and scrolling in external
+// state.
+type List struct {
+	styleMetadata
+	id             ui.ID
+	items          []string
+	state          *ListState
+	style          Style
+	onSelect       func(int)
+	width          float32
+	height         float32
+	contentWidth   float32
+	contentHeight  float32
+	viewportHeight float32
+	rowRects       []ui.Rect
+	rowOffsets     []float32
+	textSizes      []ui.Size
+	visible        []int
+	measured       bool
+}
+
+// NewList creates a list with persistent selection and scroll state.
+func NewList(id ui.ID, items []string, state *ListState, style Style, onSelect func(int)) *List {
+	return &List{
+		id:           id,
+		items:        slices.Clone(items),
+		state:        state,
+		style:        style,
+		typeName:     "list",
+		defaultStyle: style,
+		onSelect:     onSelect,
+		rowRects:     make([]ui.Rect, len(items)),
+		textSizes:    make([]ui.Size, len(items)),
+	}
+}
+
+// ID provides the stable routing key used for event targets and focus.
+func (l *List) ID() ui.ID {
+	return l.id
+}
+
+// SetItems replaces the list items and invalidates cached measurements.
+func (l *List) SetItems(items []string) {
+	l.items = slices.Clone(items)
+	l.rowRects = make([]ui.Rect, len(items))
+	l.textSizes = make([]ui.Size, len(items))
+	l.rowOffsets = nil
+	l.visible = nil
+	l.measured = false
+}
+
+func (l *List) measure(context *ui.LayoutContext) error {
+	if l.measured && len(l.rowOffsets) == len(l.items)+1 {
+		return nil
+	}
+	l.textSizes = make([]ui.Size, len(l.items))
+	l.rowOffsets = make([]float32, len(l.items)+1)
+	l.rowOffsets[0] = l.style.Padding
+	var width float32
+	for i, item := range l.items {
+		textSize, err := context.MeasureText(item, l.style.FontPath, l.style.FontSize)
+		if err != nil {
+			return fmt.Errorf("widget: measure list %q: %w", l.id, err)
+		}
+		l.textSizes[i] = textSize
+		rowHeight := textSize.Height + 2*l.style.Padding
+		l.rowOffsets[i+1] = l.rowOffsets[i] + rowHeight
+		width = max(width, textSize.Width)
+	}
+	l.contentWidth = width + 2*l.style.Padding
+	l.contentHeight = l.rowOffsets[len(l.items)] + l.style.Padding
+	l.measured = true
+	return nil
+}
+
+// Layout measures items and caches only rows intersecting the current viewport.
+// Missing state or measurement failures are returned to the caller.
+func (l *List) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if l.state == nil {
+		return ui.Size{}, errors.New("widget: list state is required")
+	}
+	previousStyle := l.style
+	if err := l.resolveStyle(context, l, &l.style); err != nil {
+		return ui.Size{}, err
+	}
+	if err := l.style.validate(); err != nil {
+		return ui.Size{}, err
+	}
+	if !previousStyle.equal(l.style) {
+		l.measured = false
+	}
+	if err := l.measure(context); err != nil {
+		return ui.Size{}, err
+	}
+	if len(l.rowRects) != len(l.items) {
+		l.rowRects = make([]ui.Rect, len(l.items))
+	}
+	contentConstraints := l.style.contentConstraints(constraints)
+	viewport := ui.Size{Width: l.contentWidth, Height: l.contentHeight}.Constrain(contentConstraints)
+	l.width = viewport.Width
+	l.height = viewport.Height
+	l.viewportHeight = viewport.Height
+	l.state.SetContentSize(l.contentHeight)
+	l.state.SetViewportSize(viewport.Height)
+	l.visible = l.visible[:0]
+	clear(l.rowRects)
+	first, last := l.state.VisibleRange(l.rowOffsets)
+	for i := first; i < last; i++ {
+		l.visible = append(l.visible, i)
+		l.rowRects[i] = ui.Rect{
+			X:      l.style.Padding,
+			Y:      l.rowOffsets[i] - l.state.Offset(),
+			Width:  max(0, viewport.Width-2*l.style.Padding),
+			Height: l.rowOffsets[i+1] - l.rowOffsets[i],
+		}
+	}
+	return l.style.outerSize(viewport).Constrain(constraints), nil
+}
+
+// Paint emits the background and visible rows only, keeping virtualized items
+// outside the viewport out of the command stream.
+func (l *List) Paint(context *ui.PaintContext) {
+	contentContext := context.Child(l.style.contentOrigin())
+	contentContext.SetClip(ui.Rect{Width: l.width, Height: l.height})
+	l.style.paintBackground(contentContext, ui.Rect{Width: l.width, Height: l.height})
+	for _, i := range l.visible {
+		item := l.items[i]
+		rect := l.rowRects[i]
+		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
+		if l.state.Selected() == i {
+			l.style.paintRect(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, l.style.SelectionColor)
+		}
+		textContext := rowContext.Child(ui.Point{Y: l.style.Padding})
+		textContext.Add(ui.PaintCommand{
+			Type:     ui.PaintText,
+			Rect:     ui.Rect{Width: l.textSizes[i].Width, Height: l.textSizes[i].Height},
+			Color:    l.style.TextColor,
+			Text:     item,
+			FontPath: l.style.FontPath,
+			FontSize: l.style.FontSize,
+		})
+		rowContext.Append(textContext.Commands())
+		contentContext.Append(rowContext.Commands())
+	}
+	context.Append(contentContext.Commands())
+}
+
+func (l *List) ensureVisible(index int) {
+	if index < 0 || index >= len(l.rowOffsets)-1 || l.viewportHeight <= 0 {
+		return
+	}
+	top := l.rowOffsets[index]
+	bottom := l.rowOffsets[index+1]
+	offset := l.state.Offset()
+	if top < offset {
+		l.state.SetOffset(top)
+		return
+	}
+	if bottom > offset+l.viewportHeight {
+		l.state.SetOffset(bottom - l.viewportHeight)
+	}
+}
+
+func (l *List) selectItem(index int) {
+	if index < 0 || index >= len(l.items) {
+		return
+	}
+	l.state.Select(index)
+	l.ensureVisible(index)
+	if l.onSelect != nil {
+		l.onSelect(index)
+	}
+}
+
+// HandleEvent updates selection and scrolling for supported events; unsupported
+// keys and events for other targets return false.
+func (l *List) HandleEvent(context *ui.EventContext, event ui.Event) bool {
+	if event.Target != l.id || l.state == nil {
+		return false
+	}
+	switch event.Type {
+	case ui.EventPointerDown:
+		return context.Focus(l.id) == nil
+	case ui.EventPointerUp:
+		pointer := event.Pointer
+		origin := l.style.contentOrigin()
+		pointer.X -= origin.X
+		pointer.Y -= origin.Y
+		for _, i := range l.visible {
+			rect := l.rowRects[i]
+			local := pointer
+			local.X -= rect.X
+			local.Y -= rect.Y
+			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
+				l.selectItem(i)
+				return true
+			}
+		}
+	case ui.EventMouseWheel:
+		step := max(20, l.style.FontSize*2)
+		l.state.ScrollBy(-event.Wheel.Y * step)
+		return true
+	case ui.EventKeyDown:
+		if event.Key == "PageUp" || event.Key == "PageDown" {
+			if event.Key == "PageUp" {
+				l.state.ScrollBy(-l.viewportHeight)
+			} else {
+				l.state.ScrollBy(l.viewportHeight)
+			}
+			return true
+		}
+		if len(l.items) == 0 || (event.Key != "ArrowDown" && event.Key != "ArrowUp" && event.Key != "Enter") {
+			return false
+		}
+		current := l.state.Selected()
+		switch event.Key {
+		case "ArrowDown":
+			current = (current + 1) % len(l.items)
+		case "ArrowUp":
+			current = (current - 1 + len(l.items)) % len(l.items)
+		}
+		if current >= 0 {
+			l.selectItem(current)
+		}
+		return true
+	}
+	return false
+}
