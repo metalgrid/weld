@@ -41,6 +41,8 @@ func (s *SwitchState) Toggle() {
 // A nil callback still allows the state to change.
 type Switch struct {
 	styleMetadata
+	accessibleName *string
+
 	id       ui.ID
 	label    string
 	state    *SwitchState
