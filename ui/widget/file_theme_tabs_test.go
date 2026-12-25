@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"errors"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -11,16 +13,14 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 		state := NewTabState()
 		first := NewLabel("first-panel", "First panel", DefaultStyle())
 		second := NewLabel("second-panel", "Second panel", DefaultStyle())
-		second.SetInlineStyle("color: invalid")
 		var selections []ui.ID
 		tabs := NewTabs("tabs", []TabItem{
 			{ID: "first", Label: "One", Content: first},
 			{ID: "second", Label: "Two", Content: second},
 		}, state, DefaultStyle(), func(id ui.ID) { selections = append(selections, id) })
-		tabs.SetInlineStyle("padding: invalid")
-		sheet, err := ui.ParseStyleSheet(`label { color: #789; }`)
-		Expect(err).NotTo(HaveOccurred())
-		layout := &ui.LayoutContext{StyleSheet: sheet, Measure: func(_, _ string, size float32) (ui.Size, error) {
+		firstTheme := newFileThemePaths(`label { color: #789; }`, "", "")
+		Expect(firstTheme.load(first)).Error().NotTo(HaveOccurred())
+		layout := &ui.LayoutContext{Measure: func(_, _ string, size float32) (ui.Size, error) {
 			return ui.Size{Width: size, Height: size}, nil
 		}}
 		constraints := ui.Constraints{Max: ui.Size{Width: 250, Height: 150}}
@@ -57,11 +57,20 @@ var _ = ginkgo.Describe("File themes on Tabs", func() {
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "ArrowRight"})).To(BeTrue())
 		Expect(state.Selected()).To(Equal(ui.ID("second")))
 		Expect(selections).To(Equal([]ui.ID{"first", "second"}))
-		Expect(tabs.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring(`layout tab content "second"`)))
+		measureErr := errors.New("second panel measurement failed")
+		broken := *layout
+		broken.Measure = func(text, path string, size float32) (ui.Size, error) {
+			if text == "Second panel" {
+				return ui.Size{}, measureErr
+			}
+			return layout.Measure(text, path, size)
+		}
+		panelError := And(MatchError(ContainSubstring(`layout tab content "second"`)), MatchError(measureErr))
+		Expect(tabs.Layout(&broken, constraints)).Error().To(panelError)
 		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 0x55), partFill))
 		explicit := DefaultStyle()
 		explicit.TextColor = ui.Color{R: 99, A: 255}
-		Expect(tabs.LayoutResolved(layout, constraints, explicit)).Error().To(MatchError(ContainSubstring(`layout tab content "second"`)))
+		Expect(tabs.LayoutResolved(&broken, constraints, explicit)).Error().To(panelError)
 		Expect(hostPaintCommands(tabs)).To(ContainElements(textColor("Two", 0x55), partFill))
 
 		secondTheme := newFileThemePaths(`label { color: #abc; }`, "", "")
