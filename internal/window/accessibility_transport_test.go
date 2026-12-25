@@ -83,6 +83,15 @@ var _ = Describe("Opening an accessibility transport", func() {
 		Expect(transport.Close()).To(MatchError(closeErr))
 	})
 
+	It("refuses an opener that reports success without a transport", func() {
+		opener := accessibilityTransportOpener(func(context.Context, string, accessibilityDispatch) (accessibilityTransport, error) {
+			return nil, nil
+		})
+		transport, err := opener.open("Application", nil)
+		Expect(err).To(MatchError(ContainSubstring("returned no transport")))
+		Expect(transport).To(BeNil())
+	})
+
 	It("preserves the underlying startup error without returning a transport", func() {
 		startupErr := errors.New("offline")
 		opener := accessibilityTransportOpener(func(_ context.Context, _ string, dispatch accessibilityDispatch) (accessibilityTransport, error) {
