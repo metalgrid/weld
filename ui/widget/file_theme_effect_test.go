@@ -111,6 +111,35 @@ var _ = ginkgo.Describe("File theme effects", func() {
 		Expect(button.style.ShadowColor).To(Equal(style.ShadowColor))
 	})
 
+	ginkgo.It("keeps typed shadow outsets and gradient under CSS border and glow", func() {
+		style := DefaultStyle()
+		style.Margin = ui.Edges{Top: 1, Left: 3}
+		style.BorderRadius = 6
+		style.Gradient = &ui.Gradient{From: style.BackgroundColor, To: style.SelectionColor, Direction: ui.GradientToRight}
+		style.Shadow = &ui.Shadow{Offset: ui.Point{Y: 1}, Blur: 2}
+		style.ShadowColor = ui.Color{A: 40}
+		button := NewButton("save", "X", style, nil)
+		_, err := newFileThemePaths(`
+			button { width: 48px; height: 24px; border-width: 2px; border-color: #abc; }
+			button::part(glow) { background-color: #def; }
+		`, "", "").load(button)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(button.Layout(nil, constraints)).To(Equal(ui.Size{Width: 55, Height: 29}))
+		commands := effectPaintCommands(button)
+		Expect(commands).To(HaveLen(6))
+		Expect(commands[0]).To(And(
+			HaveField("Type", ui.PaintShadow), HaveField("Color", style.ShadowColor),
+			HaveField("Rect", ui.Rect{X: 5, Y: 2, Width: 48, Height: 24}),
+			HaveField("Clip", new(ui.Rect{X: 3, Y: 1, Width: 52, Height: 28})),
+		))
+		Expect(commands[1]).To(And(HaveField("Type", ui.PaintShadow), HaveField("Shadow.Blur", float32(4))))
+		Expect(commands[4]).To(And(
+			HaveField("Type", ui.PaintGradient), HaveField("Gradient", *style.Gradient),
+			HaveField("Rect", ui.Rect{X: 7, Y: 4, Width: 44, Height: 20}),
+			HaveField("RoundedRect.Radius", float32(4)),
+		))
+	})
+
 	ginkgo.DescribeTable("refuses an invalid effect in either inactive palette without replacing either palette",
 		func(activeDark bool, badCSS, badProperty, badPalette string) {
 			button := NewButton("save", "Save", DefaultStyle(), nil)

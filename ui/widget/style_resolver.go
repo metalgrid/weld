@@ -108,7 +108,7 @@ func (m *styleMetadata) resolveHostAndParts(element ui.Element, checked bool) (S
 	if err != nil {
 		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 	}
-	style, err := b.defaultStyle(m.defaultStyle).withHostSlots(binding.Slots(presentation.Host))
+	style, err := b.defaultStyle(m.defaultStyle).withHostSlotsFor(binding.Slots(presentation.Host), m.typeName)
 	if err != nil {
 		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 	}

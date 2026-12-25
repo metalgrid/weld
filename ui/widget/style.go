@@ -11,7 +11,8 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// Style describes the visual and text properties of a widget.
+// Style describes the visual and text properties of a widget. Padding is
+// uniform; see FileTheme.HostStyle for the projection of unequal Button padding.
 type Style struct {
 	TextColor       ui.Color
 	BackgroundColor ui.Color
@@ -173,6 +174,10 @@ func (s Style) paintRect(context *ui.PaintContext, rect ui.Rect, color ui.Color)
 // withHostSlots overlays the compiled host fields that Style can represent.
 // Missing values retain defaults, including missing individual padding sides.
 func (s Style) withHostSlots(slots presentation.Slots) (Style, error) {
+	return s.withHostSlotsFor(slots, "")
+}
+
+func (s Style) withHostSlotsFor(slots presentation.Slots, typeName string) (Style, error) {
 	if color, ok := slots.Color("color"); ok {
 		s.TextColor = color
 	}
@@ -201,14 +206,38 @@ func (s Style) withHostSlots(slots presentation.Slots) (Style, error) {
 		Bottom: slots.Pixels("margin-bottom", s.Margin.Bottom),
 		Left:   slots.Pixels("margin-left", s.Margin.Left),
 	}
-	padding := slots.Pixels("padding-top", s.Padding)
-	if padding != slots.Pixels("padding-right", s.Padding) ||
-		padding != slots.Pixels("padding-bottom", s.Padding) ||
-		padding != slots.Pixels("padding-left", s.Padding) {
+	padding, _ := paddingFromSlots(slots, uniformPadding(s.Padding))
+	if padding == uniformPadding(padding.Top) {
+		s.Padding = padding.Top
+	} else if typeName != "button" {
 		return Style{}, errors.New("widget: nonuniform effective padding is not supported")
 	}
-	s.Padding = padding
 	return s.resolvedCopy()
+}
+
+func uniformPadding(px float32) ui.Edges {
+	return ui.Edges{Top: px, Right: px, Bottom: px, Left: px}
+}
+
+// paddingFromSlots reports whether any side overrode the fallback.
+func paddingFromSlots(slots presentation.Slots, fallback ui.Edges) (ui.Edges, bool) {
+	top, hasTop := slots.Length("padding-top")
+	right, hasRight := slots.Length("padding-right")
+	bottom, hasBottom := slots.Length("padding-bottom")
+	left, hasLeft := slots.Length("padding-left")
+	if hasTop {
+		fallback.Top = top.PX
+	}
+	if hasRight {
+		fallback.Right = right.PX
+	}
+	if hasBottom {
+		fallback.Bottom = bottom.PX
+	}
+	if hasLeft {
+		fallback.Left = left.PX
+	}
+	return fallback, hasTop || hasRight || hasBottom || hasLeft
 }
 
 // resolvedCopy prepares a complete typed style without changing its source.

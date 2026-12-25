@@ -133,10 +133,10 @@ func testFileThemeScaleButtons(t *testing.T, count int) {
 	// The otherwise valid dark edit must not be published either.
 	files.write(t, fileThemeScaleEditedBase, `
 		:root { --surface: #eee; }
-		button#scale-49:focus { padding-left: 99px; }
+		button#scale-49:focus { font-size: 0px; }
 	`, `:root { --surface: #444; }`)
-	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "nonuniform effective padding") {
-		t.Fatalf("Reload() = %v; want rejection of nonuniform padding", err)
+	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "font size must be positive") {
+		t.Fatalf("Reload() = %v; want rejection of zero font size", err)
 	}
 	check("dark after rejection", 0x33, editedFonts, 1, 7)
 	setDark(false)
@@ -274,6 +274,53 @@ func TestFileThemeScaleHostLimit(t *testing.T) {
 		if got, err := theme.HostStyle(label); err != nil || got.FontSize != 24 {
 			t.Fatalf("HostStyle(%s) = %+v, %v; want font size 24", label.ID(), got, err)
 		}
+	}
+}
+
+func TestFileThemeScale4096ButtonsWithOptionalParts(t *testing.T) {
+	buttons := newFileThemeScaleButtons(4096)
+	files := newFileThemeScaleFiles(t)
+	files.write(t, `
+		button.scale { padding: 1px 2px; height: 24px; }
+		button.scale::part(label) { padding: 0; }
+		button.scale:focus::part(glow) { background-color: #abc; }
+	`, "", "")
+	theme := files.load(t, buttons)
+	context, constraints := newFileThemeScaleLayout()
+	for i, button := range buttons {
+		if got, err := button.Layout(context, constraints); err != nil || got != (ui.Size{Width: 52, Height: 24}) {
+			t.Fatalf("Layout(%s) = %+v, %v; want 52x24", button.ID(), got, err)
+		}
+		if got, err := theme.HostStyle(button); err != nil || got.Padding != float32(i+1) {
+			t.Fatalf("HostStyle(%s) = %+v, %v; want constructor padding %v", button.ID(), got, err, i+1)
+		}
+	}
+	paint := ui.NewPaintContext(ui.Point{})
+	buttons[len(buttons)-1].Paint(paint)
+	if commands := paint.Commands(); len(commands) != 3 || commands[0].Type != ui.PaintShadow || commands[2].Text != "Action" {
+		t.Fatalf("Paint focused Button = %+v; want glow, background and full label", commands)
+	}
+}
+
+func TestPlainFileThemedButtonAllocations(t *testing.T) {
+	files := newFileThemeScaleFiles(t)
+	files.write(t, `button { color: #abc; padding: 2px; }`, "", "")
+	button := widget.NewButton("plain", "Action", widget.DefaultStyle(), nil)
+	context, constraints := newFileThemeScaleLayout()
+	layout := func() {
+		if _, err := button.Layout(context, constraints); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paint := func() { button.Paint(ui.NewPaintContext(ui.Point{})) }
+	layout()
+	plainPaintAllocs := testing.AllocsPerRun(100, paint)
+	files.load(t, []ui.Element{button})
+	if got := testing.AllocsPerRun(100, layout); got != 0 {
+		t.Fatalf("plain file-themed Button layout: %v allocations per run, want zero", got)
+	}
+	if got := testing.AllocsPerRun(100, paint); got != plainPaintAllocs {
+		t.Fatalf("plain file-themed Button paint: %v allocations per run, want %v", got, plainPaintAllocs)
 	}
 }
 
