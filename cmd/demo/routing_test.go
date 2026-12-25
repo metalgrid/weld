@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -413,6 +414,86 @@ var _ = Describe("Demo routing", func() {
 		},
 		Entry("at 640x480", routingSizes[0]),
 		Entry("at 1024x720", routingSizes[1]),
+	)
+
+	DescribeTable("paints and routes nested search through the real Dropdowns panel",
+		func(size ui.Size, theme string) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
+			d := &demo{}
+			Expect(d.prepare(theme, "", "dropdowns")).To(Succeed())
+			platform, err := sdl3.NewPlatform("demo dropdown routing", int32(size.Width), int32(size.Height))
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { Expect(platform.Close()).To(Succeed()) }()
+			d.platform = platform
+			Expect(d.frame()).To(Succeed())
+			Expect(d.viewport).To(Equal(size))
+
+			paintedText := func(text string) (ui.PaintCommand, ui.Point) {
+				Expect(d.frame()).To(Succeed())
+				var matches []ui.PaintCommand
+				for _, command := range d.paintCommands {
+					if command.Type == ui.PaintText && command.Text == text {
+						matches = append(matches, command)
+					}
+				}
+				Expect(matches).To(HaveLen(1), "paint commands for %q", text)
+				command := matches[0]
+				Expect(command.Clip).NotTo(BeNil())
+				clip := *command.Clip
+				left, right := max(command.Rect.X, clip.X), min(command.Rect.X+command.Rect.Width, clip.X+clip.Width)
+				top, bottom := max(command.Rect.Y, clip.Y), min(command.Rect.Y+command.Rect.Height, clip.Y+clip.Height)
+				Expect(right).To(BeNumerically(">", left), "visible text width for %q", text)
+				Expect(bottom).To(BeNumerically(">", top), "visible text height for %q", text)
+				return command, ui.Point{X: (left + right) / 2, Y: (top + bottom) / 2}
+			}
+			clickText := func(text string) {
+				_, pointer := paintedText(text)
+				Expect((ui.Rect{Width: size.Width, Height: size.Height}).Contains(pointer)).To(BeTrue())
+				for _, kind := range []ui.EventType{ui.EventPointerDown, ui.EventPointerUp} {
+					Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: kind, Pointer: pointer}})).To(Succeed())
+				}
+			}
+
+			// Use distinct selected labels to address the real headers by their paint.
+			d.plainDropdownState.Select(1)      // Beta
+			d.searchableDropdownState.Select(2) // Alpine
+			clickText("Beta")
+			Expect(d.plainDropdownState.Open()).To(BeTrue())
+			clickText("Alpha")
+			Expect(d.plainDropdownState.Selected()).To(BeZero())
+			Expect(d.plainDropdownState.Open()).To(BeFalse())
+
+			clickText("Alpine")
+			Expect(d.searchableDropdownState.Open()).To(BeTrue())
+			Expect(d.route(ui.Event{Type: ui.EventTextInput, Text: "Alp"})).To(Succeed())
+			clickText("Alp")
+			Expect(d.router.Focused()).To(Equal(ui.ID("searchable-dropdown-search")))
+			Expect(d.router.TextInput()).To(Equal(ui.TextInputIntent{Owner: "searchable-dropdown", Mode: ui.TextInputText}))
+
+			longQuery := strings.Repeat("q", 600) + "QUERY"
+			Expect(d.route(ui.Event{Type: ui.EventTextInput, Text: longQuery})).To(Succeed())
+			command, _ := paintedText(strings.Repeat("q", 251) + "QUERY")
+			Expect(command.Clip.Width).To(BeNumerically("<", command.Rect.Width))
+			Expect(d.searchableDropdownState.SearchText()).To(Equal("Alp" + longQuery))
+
+			// The production button callback must still be reachable while the menu is open.
+			clickText("Switch theme")
+			Expect(d.themeErr).NotTo(HaveOccurred())
+			Expect(d.darkTheme).To(Equal(theme == "light"))
+			Expect(d.searchableDropdownState.Open()).To(BeTrue())
+			Expect(d.searchableDropdownState.SearchText()).To(Equal("Alp" + longQuery))
+
+			d.searchableDropdownState.SetSearchText("")
+			clickText("Beta")
+			Expect(d.searchableDropdownState.Selected()).To(Equal(1))
+			Expect(d.searchableDropdownState.Open()).To(BeFalse())
+		},
+		Entry("light at 640x480", routingSizes[0], "light"),
+		Entry("dark at 640x480", routingSizes[0], "dark"),
+		Entry("light at 1024x720", routingSizes[1], "light"),
+		Entry("dark at 1024x720", routingSizes[1], "dark"),
 	)
 
 	DescribeTable("keyboard selection through normal focus routing",
