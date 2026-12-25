@@ -38,7 +38,7 @@ var _ = Describe("Sizing and placement baseline", func() {
 		Expect((Size{Width: 15, Height: 35}).Constrain(constraints)).To(Equal(Size{Width: 10, Height: 35}))
 	})
 
-	It("keeps an explicit zero maximum distinct from an unconstrained maximum", func() {
+	It("propagates a zero maximum to the child and clamps the returned size", func() {
 		child := &sizingProbeElement{id: ID("child"), size: Size{Width: 20, Height: 30}}
 		row := NewRow(ID("row"), child)
 
@@ -51,7 +51,7 @@ var _ = Describe("Sizing and placement baseline", func() {
 		Expect(child.constraints[0].Max.Height).To(Equal(float32(100)))
 	})
 
-	It("reports zero and tiny viewport sizes while retaining child rectangles", func() {
+	It("reports zero and tiny viewport sizes with constraint-ignoring probe rectangles", func() {
 		child := &sizingProbeElement{id: ID("child"), size: Size{Width: 20, Height: 30}}
 		row := NewRow(ID("row"), child)
 
@@ -89,7 +89,7 @@ var _ = Describe("Sizing and placement baseline", func() {
 		Expect(child.constraints[0].Max).To(Equal(Size{Width: 128, Height: 136}))
 	})
 
-	It("clamps disjoint paint clips to the parent bounds", func() {
+	It("produces an empty clip for disjoint paint rectangles", func() {
 		parent := NewPaintContext(Point{X: 10, Y: 20})
 		parent.SetClip(Rect{Width: 30, Height: 40})
 		child := parent.Child(Point{X: 50, Y: 60})
@@ -99,7 +99,8 @@ var _ = Describe("Sizing and placement baseline", func() {
 		commands := child.Commands()
 		Expect(commands).To(HaveLen(1))
 		Expect(commands[0].Clip).NotTo(BeNil())
-		Expect(*commands[0].Clip).To(Equal(Rect{X: 60, Y: 80}))
+		Expect(commands[0].Clip.Width).To(BeZero())
+		Expect(commands[0].Clip.Height).To(BeZero())
 	})
 
 	It("keeps layout and hit rectangles at the same clipped child edges", func() {
@@ -125,6 +126,12 @@ var _ = Describe("Sizing and placement baseline", func() {
 		child.events = nil
 		handled = row.HandleEvent(&EventContext{}, Event{
 			Type: EventPointerDown, Target: row.ID(), Pointer: Point{X: 10, Y: 9},
+		})
+		Expect(handled).To(BeFalse())
+		Expect(child.events).To(BeEmpty())
+
+		handled = row.HandleEvent(&EventContext{}, Event{
+			Type: EventPointerDown, Target: row.ID(), Pointer: Point{X: 9, Y: 10},
 		})
 		Expect(handled).To(BeFalse())
 		Expect(child.events).To(BeEmpty())

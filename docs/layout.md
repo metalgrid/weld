@@ -13,11 +13,11 @@ coordinates and clip rectangles. `HandleEvent` uses the recorded child
 rectangles and translates pointer coordinates into child-local coordinates.
 
 The current `ui` package has no DPI value or physical-pixel conversion. The SDL
-adapter converts clip coordinates to integer SDL rectangles and truncates
-floating-point paint geometry at the adapter boundary. The demo supplies window
-size directly as logical constraints. Consequently, logical layout, paint, and
-input agree in the headless `ui` tests, but display scale and physical-pixel
-rounding are not yet implemented contracts.
+adapter explicitly converts clip coordinates to integer SDL rectangles; other
+paint paths pass floating-point rectangles or vertices to SDL without a Weld
+rounding policy. The demo supplies window size directly as logical constraints.
+Consequently, logical layout, paint, and input agree in the headless `ui` tests,
+but display scale and physical-pixel rounding are not yet implemented contracts.
 
 ## Measured baseline
 
@@ -28,27 +28,28 @@ The focused specs in `ui/sizing_baseline_test.go` establish these observations:
   negative, infinite, or NaN values. With minimum width 20 and maximum width
   10, the returned width is 10; the maximum wins because it is applied last.
 - **Zero and tiny viewports.** A zero `Constraints.Max` clamps the returned
-  container size to zero while the child still receives a zero maximum and its
-  child rectangle retains its measured size. A row constrained to 5x1 returns
-  5x1 while retaining a 20x30 child rectangle. These rectangles can extend past
-  the returned bounds; overflow is clipped during painting rather than by
-  shrinking every child rectangle.
+  container size to zero while the child still receives a zero maximum. The
+  constraint-ignoring probe returns a 20x30 size in both the zero-maximum and
+  5x1 cases, so the recorded child rectangles retain 20x30 dimensions. These
+  are observations of that probe, not evidence that real elements ignore their
+  constraints. With a real element that honors its constraints, overflow may be
+  clipped during painting instead of shrinking every child rectangle.
 - **Insets.** Each `Spaced` wrapper subtracts its own margin and padding from
   the child constraints, clamps those constraints at zero, and adds them back
   to the returned outer size. With two nested wrappers, each inset is applied
   once per wrapper, not repeatedly to the leaf. The final outer size is still
   constrained by the original parent constraints.
 - **Painting and clipping.** `PaintContext` intersects nested clips in absolute
-  coordinates. Disjoint rectangles produce an empty clip. The current
-  implementation preserves the child origin for that empty rectangle instead
-  of moving it to the parent corner; the baseline records that exact result.
+  coordinates. Disjoint rectangles produce a clip with zero width and height;
+  the baseline checks emptiness rather than the origin of that empty rectangle.
   Paint commands retain their command rectangles; clipping controls rendering,
   not the stored rectangle.
-- **Layout and hit agreement.** For an overflowing row, the paint clip and the
-  container hit bounds use the constrained size, while the child rectangle
-  remains larger. Pointer routing rejects points outside the container and
-  accepts points inside the recorded child rectangle. The right and bottom
-  edges are exclusive, matching `Rect.Contains`.
+- **Layout and hit agreement.** For an overflowing row using the
+  constraint-ignoring probe, the paint clip and the container hit bounds use
+  the constrained size, while the recorded child rectangle remains larger.
+  Pointer routing rejects points outside the container and accepts points
+  inside the recorded child rectangle. The right and bottom edges are
+  exclusive, matching `Rect.Contains`.
 
 ## Proposed CSS sizing contract
 
@@ -72,16 +73,16 @@ zero border-box dimension even when content has a nonzero intrinsic size.
 `auto` is a separate value. For example, an auto width participates in intrinsic
 measurement or available-space distribution according to the layout policy; it
 does not mean numeric zero. The current `Constraints` structure has only `Min`
-and `Max` sizes, so it does not yet represent `auto`. The S6 sizing work must
-introduce that distinction explicitly rather than overloading zero.
+and `Max` sizes, so it does not yet represent `auto`. The sizing implementation
+must introduce that distinction explicitly rather than overloading zero.
 
 ### Parent bounds and overflow
 
 The parent supplies hard min/max constraints. Children may report intrinsic
 sizes larger than those bounds, but final layout must respect the parent bounds
-and define overflow behavior. The baseline's retained child rectangles and
-paint-time clipping are evidence of the current approach, not a decision to
-freeze every overflow defect.
+and define overflow behavior. Retained rectangles from the constraint-ignoring
+probe and paint-time clipping are observations of the current approach, not a
+decision to freeze every overflow defect.
 
 Clipping and hit testing must use the same final logical geometry. A point in a
 clipped-away region must not activate a child merely because its unconstrained
