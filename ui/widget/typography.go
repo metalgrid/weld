@@ -161,8 +161,8 @@ func (p *picker) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 	return p.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the typography picker with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
+// LayoutResolved lays out the typography picker with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
 func (p *picker) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return p.layout(context, constraints, &style)
 }
@@ -172,7 +172,7 @@ func (p *picker) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		return ui.Size{}, errors.New("widget: selection state is required")
 	}
 	if resolved == nil {
-		if err := p.resolveStyle(context, p, &p.style); err != nil {
+		if err := p.resolveStyle(p, &p.style); err != nil {
 			return ui.Size{}, err
 		}
 		if err := p.style.validate(); err != nil {

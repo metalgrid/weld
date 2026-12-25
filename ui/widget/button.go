@@ -39,7 +39,7 @@ func (*Button) TabStop() bool { return true }
 // Measurement errors are returned with the button ID so callers can identify
 // the failing widget.
 func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	if err := b.resolveStyle(context, b, &b.style); err != nil {
+	if err := b.resolveStyle(b, &b.style); err != nil {
 		return ui.Size{}, err
 	}
 	if err := b.style.validate(); err != nil {
@@ -49,8 +49,7 @@ func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 }
 
 // LayoutResolved lays out the button with a complete style for this call.
-// It bypasses stylesheet and inline declarations without changing them or the
-// constructor defaults.
+// It bypasses the file theme without changing the constructor defaults.
 func (b *Button) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	resolved, err := style.resolvedCopy()
 	if err != nil {

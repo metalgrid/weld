@@ -21,7 +21,7 @@ func newPartColors(binding presentation.Binding, name string) partColors {
 
 func (m *styleMetadata) resolveStyleWithParts(context *ui.LayoutContext, element ui.Element, target *Style) (presentation.Binding, error) {
 	if m.hostBinding == nil {
-		return presentation.Binding{}, m.resolveStyle(context, element, target)
+		return presentation.Binding{}, m.resolveStyle(element, target)
 	}
 	style, binding, err := m.resolveHostAndParts(element, false)
 	if err != nil {

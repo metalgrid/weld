@@ -137,9 +137,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		}
 		paintBinding = host
 	default:
-		if err := s.resolveStyle(context, s, &style); err != nil {
-			return ui.Size{}, err
-		}
+		style = s.defaultStyle.clone()
 		if err := style.validate(); err != nil {
 			return ui.Size{}, err
 		}

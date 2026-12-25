@@ -90,8 +90,8 @@ func checkedState(checked bool) presentation.State {
 	return 0
 }
 
-func (m *styleMetadata) resolveStyle(context *ui.LayoutContext, element ui.Element, target *Style) error {
-	return m.resolveStyleWithChecked(context, element, target, false)
+func (m *styleMetadata) resolveStyle(element ui.Element, target *Style) error {
+	return m.resolveStyleWithChecked(element, target, false)
 }
 
 // resolveHostStyle projects the current compiled host fields for an attachment.
@@ -115,7 +115,7 @@ func (m *styleMetadata) resolveHostAndParts(element ui.Element, checked bool) (S
 	return style, binding, nil
 }
 
-func (m *styleMetadata) resolveStyleWithChecked(context *ui.LayoutContext, element ui.Element, target *Style, checked bool) error {
+func (m *styleMetadata) resolveStyleWithChecked(element ui.Element, target *Style, checked bool) error {
 	if m.hostBinding != nil {
 		style, err := m.resolveHostStyle(element, checked)
 		if err != nil {

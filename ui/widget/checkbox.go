@@ -76,8 +76,8 @@ func (c *Checkbox) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 	return c.layout(context, constraints, nil)
 }
 
-// LayoutResolved lays out the checkbox with a complete style, bypassing legacy
-// CSS without changing the constructor defaults or selector metadata.
+// LayoutResolved lays out the checkbox with a complete style, bypassing
+// the file theme without changing constructor defaults or selector metadata.
 func (c *Checkbox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return c.layout(context, constraints, &style)
 }
@@ -95,7 +95,7 @@ func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		return ui.Size{}, err
 	}
 	if resolved == nil {
-		if err := c.resolveStyleWithChecked(context, c, &c.style, checked); err != nil {
+		if err := c.resolveStyleWithChecked(c, &c.style, checked); err != nil {
 			return ui.Size{}, err
 		}
 		if err := c.style.validate(); err != nil {
