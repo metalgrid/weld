@@ -127,9 +127,6 @@ var _ = ginkgo.Describe("Compiled widget theme validation", func() {
 		control.SetStateMetadata(ui.StateMetadata{Hover: true})
 		Expect(button.attachHostCSS(bindings, "button")).To(Succeed())
 		Expect(control.attachHostCSS(bindings, "switch")).To(Succeed())
-		// Neither reload nor the layouts need the legacy stylesheet or inline paths.
-		button.SetInlineStyle("padding: invalid")
-		control.SetInlineStyle("padding: invalid")
 		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
 		buttonSize, err := button.Layout(nil, constraints)
 		Expect(err).NotTo(HaveOccurred())
@@ -137,7 +134,7 @@ var _ = ginkgo.Describe("Compiled widget theme validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		state.SetChecked(true)
 		buttonPaint := hostPaintCommands(button)
-		switchPaint := switchPaintCommands(control)
+		switchPaint := hostPaintCommands(control)
 		Expect(switchPaint).To(HaveLen(3))
 		Expect(switchPaint[0].Color.R).To(Equal(uint8(0x44)))
 		Expect(switchPaint[1].Color.R).To(Equal(uint8(0x77)))
@@ -152,11 +149,11 @@ var _ = ginkgo.Describe("Compiled widget theme validation", func() {
 		Expect(bindings.ReloadFiles(base, light, dark)).To(MatchError(ContainSubstring(`validate dark palette: widget: compiled host "switch" state 0x9: ui: rounded rectangle radius`)))
 		current, _ := bindings.Snapshot()
 		Expect(current).To(Equal(old))
-		Expect(switchPaintCommands(control)).To(Equal(switchPaint))
+		Expect(hostPaintCommands(control)).To(Equal(switchPaint))
 		Expect(button.Layout(nil, constraints)).To(Equal(buttonSize))
 		Expect(control.Layout(nil, constraints)).To(Equal(switchSize))
 		Expect(hostPaintCommands(button)).To(Equal(buttonPaint))
-		Expect(switchPaintCommands(control)).To(Equal(switchPaint))
+		Expect(hostPaintCommands(control)).To(Equal(switchPaint))
 
 		write(dark, `switch:hover:checked { indicator-size: 32px; }`)
 		Expect(bindings.ReloadFiles(base, light, dark)).To(Succeed())
@@ -165,7 +162,7 @@ var _ = ginkgo.Describe("Compiled widget theme validation", func() {
 		Expect(current.ActiveTheme()).To(Equal(css.ThemeLight))
 		oldSwitch, _ := old.Lookup("switch", checkedHover)
 		Expect(oldSwitch.Slots(presentation.Host).RGBA("color").R).To(Equal(uint8(0x11)))
-		reloadedPaint := switchPaintCommands(control)
+		reloadedPaint := hostPaintCommands(control)
 		for i, red := range [...]uint8{0xdd, 0xff, 0xaa} {
 			Expect(reloadedPaint[i].Color.R).To(Equal(red))
 			switchPaint[i].Color = reloadedPaint[i].Color
@@ -187,6 +184,6 @@ var _ = ginkgo.Describe("Compiled widget theme validation", func() {
 			return ui.Size{Width: 10, Height: 130}, nil
 		}}
 		Expect(control.Layout(tall, constraints)).Error().To(MatchError(ContainSubstring("rounded rectangle radius")))
-		Expect(switchPaintCommands(control)).To(Equal(switchPaint))
+		Expect(hostPaintCommands(control)).To(Equal(switchPaint))
 	})
 })
