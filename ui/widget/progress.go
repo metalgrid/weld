@@ -59,14 +59,32 @@ func (p *ProgressBar) ID() ui.ID {
 // The default bar is 120 units wide; layout constraints can reduce or enlarge
 // that size within their stated bounds.
 func (p *ProgressBar) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return p.layout(context, constraints, nil)
+}
+
+// LayoutResolved lays out the progress bar with a complete style, bypassing legacy
+// CSS without changing the constructor defaults or selector metadata.
+func (p *ProgressBar) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return p.layout(context, constraints, &style)
+}
+
+func (p *ProgressBar) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
 	if err := p.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
-	if err := p.resolveStyle(context, p, &p.style); err != nil {
-		return ui.Size{}, err
-	}
-	if err := p.validateStyle(); err != nil {
-		return ui.Size{}, err
+	if resolved == nil {
+		if err := p.resolveStyle(context, p, &p.style); err != nil {
+			return ui.Size{}, err
+		}
+		if err := p.validateStyle(); err != nil {
+			return ui.Size{}, err
+		}
+	} else {
+		style, err := resolved.resolvedCopy()
+		if err != nil {
+			return ui.Size{}, err
+		}
+		p.style = style
 	}
 
 	contentConstraints := p.style.contentConstraints(constraints)
