@@ -134,26 +134,7 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 }
 
 func (v *galleryView) fill(b ui.Rect, class string, state visualState, fraction float32) {
-	if !valid(b) {
-		return
-	}
-	s := v.style(class, "fill", state)
-	r := inset(b, 1, 1)
-	r.Width *= fraction
-	if !valid(r) {
-		return
-	}
-	bottom, hasBottom := s.Color("background-color")
-	top, hasTop := s.Color("color")
-	radius := min(64, r.Width/2, r.Height/2, s.px("border-radius", r.Height/2))
-	if hasTop && hasBottom {
-		v.ctx.Add(ui.PaintCommand{Type: ui.PaintGradient, Rect: r, RoundedRect: ui.RoundedRect{Radius: radius},
-			Gradient: ui.Gradient{From: ui.Color(top), To: ui.Color(bottom), Direction: ui.GradientToBottom}})
-	} else if hasTop {
-		v.flat(r, ui.Color(top), radius)
-	} else {
-		v.flat(r, ui.Color(bottom), radius)
-	}
+	v.surfacePainter().Fill(inset(b, 1, 1), v.surfaces[v.index(class, "", state)].fill, fraction)
 }
 
 type fileSample struct {

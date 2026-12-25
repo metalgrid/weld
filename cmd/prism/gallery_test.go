@@ -58,6 +58,32 @@ var _ = Describe("Prism gallery", func() {
 		Expect(current.style("header", "", 0).px("height", 0)).To(Equal(float32(55)))
 	})
 
+	It("repaints the progress fill from the selected theme after a successful reload", func() {
+		dir := GinkgoT().TempDir()
+		write := func(name, source string) {
+			Expect(os.WriteFile(filepath.Join(dir, name), []byte(source), 0600)).To(Succeed())
+		}
+		write("base.css", `.progress::part(fill) { color: #ffffff; }`)
+		write("light.css", `.progress::part(fill) { background-color: #111111; }`)
+		write("dark.css", `.progress::part(fill) { background-color: #222222; }`)
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		paintedFill := func(shade uint8) {
+			commands, err := g.frame(ui.Size{Width: defaultWidth, Height: defaultHeight}, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(commands).To(ContainElement(And(HaveField("Type", ui.PaintGradient), HaveField("Gradient", ui.Gradient{
+				From: ui.Color{R: 255, G: 255, B: 255, A: 255}, To: ui.Color{R: shade, G: shade, B: shade, A: 255},
+			}))))
+		}
+		paintedFill(0x11)
+		g.switchTheme()
+		paintedFill(0x22)
+		write("dark.css", `.progress::part(fill) { background-color: #333333; }`)
+		g.reloadTheme()
+		Expect(g.problem).To(BeFalse())
+		paintedFill(0x33)
+	})
+
 	It("scrolls clipped content into view as keyboard focus advances on a narrow window", func() {
 		g, err := newGallery(testThemeDir, css.ThemeDark)
 		Expect(err).NotTo(HaveOccurred())

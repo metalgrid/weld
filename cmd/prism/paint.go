@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -47,63 +48,16 @@ func inset(r ui.Rect, x, y float32) ui.Rect {
 
 func valid(r ui.Rect) bool { return r.Width > 0 && r.Height > 0 }
 
+func (p *painter) surfacePainter() surface.Painter {
+	return surface.Painter{Context: p.ctx, EffectsClip: p.effectsClip}
+}
+
 func (p *painter) flat(r ui.Rect, c ui.Color, radius float32) {
-	if c.A == 0 || !valid(r) {
-		return
-	}
-	cmd := ui.PaintCommand{Type: ui.PaintRect, Rect: r, Color: c}
-	if radius > 0 {
-		cmd.Type = ui.PaintRoundedRect
-		cmd.RoundedRect.Radius = radius
-	}
-	p.ctx.Add(cmd)
+	p.surfacePainter().Solid(r, c, radius)
 }
 
 func (p *painter) surface(r ui.Rect, class string, state visualState) {
-	if !valid(r) {
-		return
-	}
-	s := p.style(class, "", state)
-	radius := min(64, s.px("border-radius", 0), r.Width/2, r.Height/2)
-	for _, part := range []string{"shadow", "glow"} {
-		a := p.style(class, part, state)
-		c := a.rgba("background-color")
-		if c.A == 0 {
-			continue
-		}
-		shadow := ui.Shadow{Radius: radius, Blur: min(64, a.px("height", 4)),
-			Spread: min(64, a.px("width", 0)), Offset: ui.Point{Y: min(128, a.px("margin-top", 0))}}
-		// The backend deliberately expands shadow clips to their full bounds.
-		// Omit shadows crossing the scroll viewport so they cannot cover chrome.
-		if clip := p.effectsClip; clip != nil {
-			b := shadow.Bounds(r)
-			if b.X < clip.X || b.Y < clip.Y || b.X+b.Width > clip.X+clip.Width || b.Y+b.Height > clip.Y+clip.Height {
-				continue
-			}
-		}
-		p.ctx.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: r, Color: c, Shadow: shadow})
-	}
-	border := s.rgba("border-color")
-	bw := min(s.px("border-width", 0), r.Width/2, r.Height/2)
-	if border.A > 0 && bw > 0 {
-		p.flat(r, border, radius)
-		r = inset(r, bw, bw)
-		radius = max(0, radius-bw)
-	}
-	if !valid(r) {
-		return
-	}
-	bottom := s.rgba("background-color")
-	if top, ok := p.style(class, "top", state).Color("background-color"); ok {
-		p.ctx.Add(ui.PaintCommand{Type: ui.PaintGradient, Rect: r, RoundedRect: ui.RoundedRect{Radius: radius},
-			Gradient: ui.Gradient{From: ui.Color(top), To: bottom, Direction: ui.GradientToBottom}})
-	} else {
-		p.flat(r, bottom, radius)
-	}
-	a := p.style(class, "highlight", state)
-	x := max(1, radius*.75)
-	h := min(a.px("height", 1), r.Height)
-	p.flat(rect(r.X+x, r.Y, r.Width-2*x, h), a.rgba("background-color"), min(h/2, 64))
+	p.surfacePainter().Surface(r, p.surfaces[p.index(class, "", state)].base)
 }
 
 func (p *painter) separator(r ui.Rect) { p.flat(r, p.style("line", "", 0).rgba("background-color"), 0) }
