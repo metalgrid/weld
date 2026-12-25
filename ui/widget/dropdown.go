@@ -527,9 +527,12 @@ func (d *Dropdown) paintMenu(contentContext *ui.PaintContext) {
 	for i, rect := range d.rowRects {
 		index := d.visible[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
+		rowBounds := ui.Rect{Width: rect.Width, Height: rect.Height}
 		if d.state.activeIndex() == index {
-			d.style.paintRect(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, d.style.SelectionColor)
+			d.style.paintRect(rowContext, rowBounds, d.style.SelectionColor)
 		}
+		// Clip the label after painting the background so its shadow can extend beyond the row.
+		rowContext.SetClip(rowBounds)
 		textSize := d.textSizes[index]
 		textContext := rowContext.Child(ui.Point{
 			X: d.style.Padding,
