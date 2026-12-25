@@ -75,6 +75,9 @@ func (s *Slider) ID() ui.ID {
 	return s.id
 }
 
+// TabStop reports that this control participates in keyboard focus traversal.
+func (*Slider) TabStop() bool { return true }
+
 func (s *Slider) validateRange() error {
 	var errs []error
 	if !finite(s.min) {
