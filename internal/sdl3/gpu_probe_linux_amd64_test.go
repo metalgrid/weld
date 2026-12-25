@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"image/color"
 	"image/png"
 	"os"
@@ -12,7 +13,10 @@ import (
 	"time"
 )
 
-const gpuProbeChild = "WELD_GPU_TEST_CHILD"
+const (
+	gpuProbeChild = "WELD_GPU_TEST_CHILD"
+	gpuProbePass  = "WELD_GPU_READBACK_VALIDATED"
+)
 
 var (
 	offscreenResult gpuProbeResult
@@ -52,6 +56,9 @@ func TestGPUOffscreen(t *testing.T) {
 		}
 		if err != nil {
 			t.Fatalf("sdl3 gpu: hardware proof failed: %v\n%s", err, output)
+		}
+		if !bytes.Contains(output, []byte("\n"+gpuProbePass+"\n")) {
+			t.Fatalf("sdl3 gpu: child exited without completing GPU readback validation\n%s", output)
 		}
 		t.Logf("%s", output)
 		return
@@ -103,4 +110,5 @@ func TestGPUOffscreen(t *testing.T) {
 		}
 		t.Logf("wrote validated GPU readback to %s", path)
 	}
+	fmt.Println(gpuProbePass)
 }

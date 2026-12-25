@@ -69,10 +69,12 @@ func probeRoundedGPU() (result gpuProbeResult, err error) {
 	}
 	defer func() { err = errors.Join(err, abi.close()) }()
 
-	if !sdl.InitSubSystem(sdl.InitVideo) {
+	// The probe child owns SDL globally. Even failed initialization
+	// requires final shutdown on the main thread.
+	defer sdl.Quit()
+	if !sdl.Init(sdl.InitVideo) {
 		return result, gpuFailure("initialize SDL video for Vulkan", sdl.GetError())
 	}
-	defer sdl.QuitSubSystem(sdl.InitVideo)
 	result.video = sdl.GetCurrentVideoDriver()
 
 	device, err := abi.createHardwareVulkanDevice()
