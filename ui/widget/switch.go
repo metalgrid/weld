@@ -108,15 +108,16 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		if _, err := host.lookup(frame, state^presentation.Checked); err != nil {
 			return ui.Size{}, fmt.Errorf("widget: resolve switch paint pair %.32q: %w", s.id, err)
 		}
-		style, err = s.defaultStyle.withHostSlots(binding.Slots(presentation.Host))
+		defaults := host.defaultStyle(s.defaultStyle)
+		style, err = defaults.withHostSlots(binding.Slots(presentation.Host))
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: resolve switch style %.32q: %w", s.id, err)
 		}
 		// Paint reads the host label and named part colors live. Keep the
 		// constructor fallbacks so a removed slot cannot expose an old color.
-		style.TextColor = s.defaultStyle.TextColor
-		style.BackgroundColor = s.defaultStyle.BackgroundColor
-		style.SelectionColor = s.defaultStyle.SelectionColor
+		style.TextColor = defaults.TextColor
+		style.BackgroundColor = defaults.BackgroundColor
+		style.SelectionColor = defaults.SelectionColor
 		paintBinding = host
 	default:
 		if err := s.resolveStyle(context, s, &style); err != nil {

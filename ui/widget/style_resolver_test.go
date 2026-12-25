@@ -101,6 +101,23 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		}),
 	)
 
+	ginkgo.It("uses attached defaults without changing the legacy defaults", func() {
+		label := NewLabel("caption", "Caption", DefaultStyle())
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: key, Type: "label"}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+		Expect(label.attachHostCSS(bindings, key)).To(Succeed())
+		label.hostBinding.defaults = new(label.defaultStyle)
+
+		label.SetFont("updated-font", 20)
+		Expect(label.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(label)).To(ContainElement(HaveField("FontSize", DefaultStyle().FontSize)))
+
+		label.hostBinding = nil
+		Expect(label.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(label)).To(ContainElement(And(HaveField("FontSize", float32(20)), HaveField("FontPath", "updated-font"))))
+	})
+
 	ginkgo.It("lays out and paints a choice indicator with compiled host values", func() {
 		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
 			Key: key, Type: "checkbox", ID: "choice", States: []presentation.State{
