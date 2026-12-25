@@ -1,6 +1,7 @@
 package sdl3
 
 import (
+	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -21,6 +22,32 @@ var _ = Describe("Platform", func() {
 			{Type: ui.PaintText, Rect: ui.Rect{X: 20, Y: 20, Width: size.Width, Height: size.Height}, Color: ui.Color{R: 255, A: 255}, Text: "Hello", FontSize: 16},
 		})).To(Succeed())
 		Expect(platform.Present()).To(Succeed())
+	})
+
+	It("returns a logical frame viewport only while the window is drawable", func() {
+		p, err := NewPlatform("frame size", 320, 240)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(p.Close)
+
+		want := ui.Size{Width: 320, Height: 240}
+		Expect(p.FrameSize()).To(Equal(want))
+
+		Expect(sdl.HideWindow(p.window)).To(BeTrue())
+		Expect(p.WindowSize()).To(Equal(want))
+		Expect(p.FrameSize()).To(Equal(ui.Size{}))
+
+		Expect(sdl.ShowWindow(p.window)).To(BeTrue())
+		Expect(p.FrameSize()).To(Equal(want))
+	})
+
+	It("refuses a frame viewport after shutdown", func() {
+		p, err := NewPlatform("closed", 32, 24)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Close()).To(Succeed())
+
+		size, err := p.FrameSize()
+		Expect(err).To(MatchError("sdl3: Platform is closed"))
+		Expect(size).To(Equal(ui.Size{}))
 	})
 
 	It("refuses renderer calls after shutdown", func() {
