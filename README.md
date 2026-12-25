@@ -268,13 +268,16 @@ enforces parsing and cascade work limits. When only a sparse planning limit
 is exceeded, a dense retry is possible if all host/state/part entries fit the
 same registry budget.
 
-All supported widgets use `margin` and uniform effective `padding` (including
-side longhands). The table lists the other CSS fields each control uses; lengths
-are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
+All supported widgets use `margin` and `padding` (including side longhands).
+Button accepts unequal padding sides; the other controls require uniform
+padding after filling in absent sides from the constructor. The table lists
+the other CSS fields each control uses; lengths are pixels. `text-color`
+aliases `color`, and `item-gap` aliases `gap`.
 
 | Widget (type selector) | Other fields used |
 | --- | --- |
-| Button (`button`), DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; DataTable also uses `indicator-size` for minimum column width. |
+| Button (`button`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
+| DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
 | Label (`label`) | `color`, `font-size` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `selection-color` (outer well and IME selection where applicable) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
@@ -291,15 +294,34 @@ selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
-imply a widget uses the property: for example, width, border, and flex slots do
-not provide sizing, borders, or flex layout to generic widgets. For widgets that
-paint these effects, CSS supports [gradients and shadows](docs/css-effects.md)
-on the host. Set font paths and nine-slice images through typed styles, not CSS.
+imply a widget uses the property: for example, Button's width and border fields
+do not configure generic widgets, and flex slots do not configure widget layout.
+For widgets that paint these effects, CSS supports
+[gradients and shadows](docs/css-effects.md) on the host. Set font paths and
+nine-slice images through typed styles, not CSS.
 Layout can still fail, for example if text measurement makes a Switch track
 too tall.
 
 `indicator-size` takes a finite, nonnegative number (unitless pixels or `px`),
 like `gap`. An explicit zero differs from an absent declaration.
+
+Button `width` and `height` prefer a fixed border box, subject to the parent's
+minimum and maximum constraints. Margin and the host `shadow`'s outward
+space are outside that box. Missing or `auto` dimensions use the measured
+label plus the host padding on both sides of that axis. Borders are painted
+inside the box when both a positive width and visible color are supplied.
+Button does not use CSS `min-*`, `max-*`, or `:checked`.
+
+Use `button::part(label) { padding: 0 3px; }` to set the label's fitting and
+alignment inset without changing its natural button size. Absent sides use the
+host padding; text color and font still come from the host. With a fixed CSS
+dimension, unequal host padding, label padding, or visible surface decorations,
+the label is centered in this inset, clipped, and aligned to whole window
+pixels. Fitting adds an ellipsis for the default font; an overlong custom-font
+label is omitted instead. Plain themes without these Button declarations keep
+the original centered, clipped label. See
+[Button surface parts](docs/css-effects.md#button-surface-parts) for optional
+paint layers.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
@@ -365,6 +387,10 @@ does not change constructor defaults or detach the theme; the next ordinary
 `theme.HostStyle(element)` returns an owned snapshot for the active palette and
 live selector state, without measuring text or including named parts. For
 example, use it to read a CSS color or adjust a font before `LayoutResolved`.
+`HostStyle` only represents fields in `widget.Style`. For Button, it reports
+uniform effective padding, or the constructor's scalar padding when the sides
+are unequal. It does not report Button width, height, border width/color, or
+any part; `LayoutResolved` will not reproduce those CSS declarations.
 
 Runnable examples using only public packages:
 
