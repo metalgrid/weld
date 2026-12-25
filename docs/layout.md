@@ -1,0 +1,111 @@
+# Layout and sizing
+
+This document separates the behavior measured in `ui` from the proposed CSS
+sizing contract. The baseline specs are executable observations, not a promise
+that every observation is desirable. No production sizing behavior changes in
+this baseline.
+
+## Coordinates and measurement
+
+`ui.Point`, `ui.Size`, and `ui.Rect` use logical UI units. `Layout` measures and
+places elements; `Paint` records paint commands with translated logical
+coordinates and clip rectangles. `HandleEvent` uses the recorded child
+rectangles and translates pointer coordinates into child-local coordinates.
+
+The current `ui` package has no DPI value or physical-pixel conversion. The SDL
+adapter converts clip coordinates to integer SDL rectangles and truncates
+floating-point paint geometry at the adapter boundary. The demo supplies window
+size directly as logical constraints. Consequently, logical layout, paint, and
+input agree in the headless `ui` tests, but display scale and physical-pixel
+rounding are not yet implemented contracts.
+
+## Measured baseline
+
+The focused specs in `ui/sizing_baseline_test.go` establish these observations:
+
+- **Constraints.** `Size.Constrain` clamps each axis with
+  `min(max(size, min), max)`. It does not validate that `Min <= Max` or reject
+  negative, infinite, or NaN values. With minimum width 20 and maximum width
+  10, the returned width is 10; the maximum wins because it is applied last.
+- **Zero and tiny viewports.** A zero `Constraints.Max` clamps the returned
+  container size to zero while the child still receives a zero maximum and its
+  child rectangle retains its measured size. A row constrained to 5x1 returns
+  5x1 while retaining a 20x30 child rectangle. These rectangles can extend past
+  the returned bounds; overflow is clipped during painting rather than by
+  shrinking every child rectangle.
+- **Insets.** Each `Spaced` wrapper subtracts its own margin and padding from
+  the child constraints, clamps those constraints at zero, and adds them back
+  to the returned outer size. With two nested wrappers, each inset is applied
+  once per wrapper, not repeatedly to the leaf. The final outer size is still
+  constrained by the original parent constraints.
+- **Painting and clipping.** `PaintContext` intersects nested clips in absolute
+  coordinates. Disjoint rectangles produce an empty clip. The current
+  implementation preserves the child origin for that empty rectangle instead
+  of moving it to the parent corner; the baseline records that exact result.
+  Paint commands retain their command rectangles; clipping controls rendering,
+  not the stored rectangle.
+- **Layout and hit agreement.** For an overflowing row, the paint clip and the
+  container hit bounds use the constrained size, while the child rectangle
+  remains larger. Pointer routing rejects points outside the container and
+  accepts points inside the recorded child rectangle. The right and bottom
+  edges are exclusive, matching `Rect.Contains`.
+
+## Proposed CSS sizing contract
+
+The proposed implementation follows CSS border-box sizing rather than treating
+the current content-plus-insets result as a complete CSS model.
+
+For a specified CSS width or height, the border box includes padding and
+borders but excludes margin. Outward shadows do not add to the CSS border box;
+they remain visual overflow unless the layout contract explicitly reserves
+space for them. Intrinsic sizing still measures content before applying the
+specified border-box size. Constraints bound the final border box after margin
+is accounted for, so a parent cannot be made larger than its hard bounds by a
+child's intrinsic content.
+
+### Explicit zero versus auto
+
+An explicit `width: 0`, `height: 0`, `min-width: 0`, or `max-width: 0` is a real
+value and must not be confused with an omitted declaration. It can produce a
+zero border-box dimension even when content has a nonzero intrinsic size.
+
+`auto` is a separate value. For example, an auto width participates in intrinsic
+measurement or available-space distribution according to the layout policy; it
+does not mean numeric zero. The current `Constraints` structure has only `Min`
+and `Max` sizes, so it does not yet represent `auto`. The S6 sizing work must
+introduce that distinction explicitly rather than overloading zero.
+
+### Parent bounds and overflow
+
+The parent supplies hard min/max constraints. Children may report intrinsic
+sizes larger than those bounds, but final layout must respect the parent bounds
+and define overflow behavior. The baseline's retained child rectangles and
+paint-time clipping are evidence of the current approach, not a decision to
+freeze every overflow defect.
+
+Clipping and hit testing must use the same final logical geometry. A point in a
+clipped-away region must not activate a child merely because its unconstrained
+rectangle contains that point. Empty and zero-sized rectangles contain no
+points.
+
+### Flex and alignment
+
+Rows and columns currently provide simple sequential placement. The proposed
+CSS work must define flex policy separately from intrinsic measurement: flex
+factors, gaps, available-space distribution, shrinking, alignment, and stack
+placement need explicit rules and tests. The existing `Grid` and `Container`
+behavior should not be assumed to provide full CSS Flexbox semantics.
+
+### DPI conversion
+
+Layout remains in logical coordinates. At the platform boundary, one consistent
+scale converts logical rectangles and points to physical pixels for clipping,
+text rendering, input, and accessibility. The conversion must define rounding
+for fractional sizes and origins and must be reapplied after display-scale
+changes. Hit testing must convert the incoming physical pointer coordinate back
+to the same logical coordinate space used by layout.
+
+The immediate acceptance target is agreement between final layout geometry,
+clip geometry, paint geometry, and hit geometry in logical units. Physical-pixel
+rounding and DPI changes remain follow-up validation rather than assumptions in
+this baseline.
