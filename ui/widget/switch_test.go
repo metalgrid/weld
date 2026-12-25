@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -95,6 +96,54 @@ var _ = ginkgo.Describe("Switch", func() {
 		switchControl := NewSwitch(ui.ID("switch"), "Notifications", nil, DefaultStyle(), nil)
 		_, err := switchControl.Layout(nil, ui.Constraints{Max: ui.Size{Width: 300, Height: 100}})
 		Expect(err).To(MatchError(ContainSubstring("switch state is required")))
+	})
+
+	ginkgo.DescribeTable("keeps valid paint after refusing an unsupported track radius",
+		func(layout func(*Switch, *ui.LayoutContext, ui.Constraints, float32) (ui.Size, error)) {
+			control := NewSwitch("switch", "On", NewSwitchState(), DefaultStyle(), nil)
+			context := &ui.LayoutContext{Measure: func(string, string, float32) (ui.Size, error) {
+				return ui.Size{Width: 12, Height: 12}, nil
+			}}
+			constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+			Expect(layout(control, context, constraints, 128)).To(Equal(ui.Size{Width: 292, Height: 144}))
+			valid := switchPaintCommands(control)
+			Expect(valid).To(HaveLen(3))
+			for _, part := range valid[:2] {
+				Expect(part.Type).To(Equal(ui.PaintRoundedRect))
+				Expect(part.Rect.Height).To(Equal(float32(128)))
+				Expect(part.RoundedRect.Radius).To(Equal(float32(64)))
+				Expect(part.RoundedRect.Validate()).To(Succeed())
+			}
+
+			size, err := layout(control, context, constraints, 128.5)
+			Expect(err).To(MatchError(ContainSubstring("rounded rectangle radius must be between 0 and 64")))
+			Expect(size).To(BeZero())
+			Expect(switchPaintCommands(control)).To(Equal(valid))
+		},
+		ginkgo.Entry("from a typed style", func(control *Switch, context *ui.LayoutContext, constraints ui.Constraints, height float32) (ui.Size, error) {
+			style := DefaultStyle()
+			style.IndicatorSize = height
+			return control.LayoutResolved(context, constraints, style)
+		}),
+		ginkgo.Entry("from a legacy stylesheet", func(control *Switch, context *ui.LayoutContext, constraints ui.Constraints, height float32) (ui.Size, error) {
+			sheet, err := ui.ParseStyleSheet(fmt.Sprintf(`switch { indicator-size: %gpx; }`, height))
+			Expect(err).NotTo(HaveOccurred())
+			context.StyleSheet = sheet
+			return control.Layout(context, constraints)
+		}),
+		ginkgo.Entry("from measured label height", func(control *Switch, context *ui.LayoutContext, constraints ui.Constraints, height float32) (ui.Size, error) {
+			context.Measure = func(string, string, float32) (ui.Size, error) { return ui.Size{Width: 12, Height: height}, nil }
+			return control.Layout(context, constraints)
+		}),
+	)
+
+	ginkgo.It("does not paint when its first layout rejects the track radius", func() {
+		style := DefaultStyle()
+		style.IndicatorSize = 130
+		control := NewSwitch("switch", "On", NewSwitchState(), style, nil)
+		constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 50}}
+		Expect(control.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("rounded rectangle radius")))
+		Expect(switchPaintCommands(control)).To(BeEmpty())
 	})
 
 	ginkgo.It("paints the checked state and label within the layout clip", func() {
@@ -381,6 +430,33 @@ var _ = ginkgo.Describe("Compiled CSS on a Switch", func() {
 		Expect(defaults[1].Rect).To(Equal(ui.Rect{X: 25, Y: 7, Width: 20, Height: 20}))
 		Expect(defaults[2].Rect.X).To(Equal(float32(53)))
 		Expect(state.Checked()).To(BeTrue())
+	})
+
+	ginkgo.It("keeps valid geometry when a compiled reload would exceed the paint radius limit", func() {
+		base := []css.Source{{Name: "base.css", Text: `switch { indicator-size: 128px; color: #123; }`}}
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		var err error
+		control.compiled, err = newSwitchCSSBinding(bindings, switchTestKey)
+		Expect(err).NotTo(HaveOccurred())
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+		Expect(control.Layout(context, constraints)).To(Equal(ui.Size{Width: 289, Height: 144}))
+		want := switchPaintCommands(control)
+		Expect(want).To(HaveLen(3))
+		Expect(want[0].Rect).To(Equal(ui.Rect{X: 5, Y: 7, Width: 256, Height: 128}))
+		Expect(want[1].Rect).To(Equal(ui.Rect{X: 5, Y: 7, Width: 128, Height: 128}))
+		for _, part := range want[:2] {
+			Expect(part.RoundedRect.Radius).To(Equal(float32(64)))
+			Expect(part.RoundedRect.Validate()).To(Succeed())
+		}
+
+		base[0].Text = `switch { indicator-size: 130px; gap: 20px; color: #456; }`
+		Expect(bindings.Reload(base, nil, nil)).To(Succeed())
+		want[2].Color = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+		Expect(switchPaintCommands(control)).To(Equal(want))
+		size, err := control.Layout(context, constraints)
+		Expect(err).To(MatchError(ContainSubstring("rounded rectangle radius must be between 0 and 64")))
+		Expect(size).To(BeZero())
+		Expect(switchPaintCommands(control)).To(Equal(want))
 	})
 
 	ginkgo.It("paints the host and both named parts from one frame during theme switches", func() {
