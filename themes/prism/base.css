@@ -1,0 +1,57 @@
+/* Prism T09: shared geometry for the typed internal/css registry.
+   Parts use ::part(name), with the host state before the part. */
+
+.window { border-width: 1px; border-radius: 12px; }
+.header { height: 47px; padding: 0 14px; }
+.toolbar { height: 44px; padding: 0 12px; gap: 8px; }
+.sidebar { width: 192px; padding: 10px; gap: 6px; }
+.panel { padding: 13px; gap: 12px; border-width: 1px; border-radius: 9px; }
+.tab { width: 102px; height: 37px; padding: 0 12px; border-radius: 7px; }
+.nav { height: 34px; padding: 0 10px; gap: 8px; border-width: 1px; border-radius: 6px; }
+.primary { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
+.button { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
+.input { height: 36px; padding: 0 10px; border-width: 1px; border-radius: 6px; }
+.check { width: 18px; height: 18px; border-width: 1px; border-radius: 4px; }
+.radio { width: 18px; height: 18px; border-width: 1px; border-radius: 9px; }
+.switch { width: 35px; height: 18px; border-width: 1px; border-radius: 9px; }
+.track { height: 6px; border-width: 1px; border-radius: 3px; }
+.progress { height: 14px; border-width: 1px; border-radius: 7px; }
+.thumb { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
+.table { border-width: 1px; border-radius: 7px; }
+.column { height: 29px; padding: 0 8px; }
+.row { height: 29px; padding: 0 8px; }
+.statusbar { height: 34px; padding: 0 12px; }
+.line { height: 1px; }
+.icon { width: 18px; height: 18px; }
+.prism { width: 24px; height: 24px; border-width: 1px; border-radius: 7px; }
+
+/* Ordinary text is 14px; the two display styles override it below. */
+.window, .header, .toolbar, .sidebar, .panel, .tab, .nav, .primary,
+.button, .input, .check, .radio, .switch, .track, .progress, .thumb,
+.table, .column, .row, .statusbar, .line, .muted, .title, .caption,
+.icon, .prism, .ready, .syncing, .paused, .error { font-size: 14px; }
+.title { font-size: 17px; }
+.caption { font-size: 11px; }
+
+/* A highlight is a one-pixel inner rim. Shadow and glow heights are blur
+   sizes because the typed CSS slot set has no separate blur property. */
+.window::part(highlight), .header::part(highlight), .toolbar::part(highlight),
+.sidebar::part(highlight), .panel::part(highlight), .tab::part(highlight),
+.nav::part(highlight), .primary::part(highlight), .button::part(highlight),
+.input::part(highlight), .table::part(highlight), .statusbar::part(highlight) { height: 1px; }
+
+.window::part(shadow), .header::part(shadow), .toolbar::part(shadow),
+.sidebar::part(shadow), .panel::part(shadow), .tab::part(shadow),
+.nav::part(shadow), .table::part(shadow), .statusbar::part(shadow) { height: 12px; margin-top: 3px; }
+.primary::part(shadow), .button::part(shadow), .input::part(shadow),
+.check::part(shadow), .radio::part(shadow), .switch::part(shadow),
+.track::part(shadow), .progress::part(shadow), .thumb::part(shadow),
+.column::part(shadow), .row::part(shadow) { height: 6px; margin-top: 2px; }
+
+.window::part(glow), .header::part(glow), .toolbar::part(glow),
+.sidebar::part(glow), .panel::part(glow), .tab::part(glow),
+.nav::part(glow), .primary::part(glow), .button::part(glow),
+.input::part(glow), .check::part(glow), .radio::part(glow),
+.switch::part(glow), .track::part(glow), .progress::part(glow),
+.thumb::part(glow), .table::part(glow), .column::part(glow),
+.row::part(glow), .statusbar::part(glow), .prism::part(glow) { height: 6px; }
