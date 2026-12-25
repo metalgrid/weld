@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/window"
 	"github.com/metalgrid/weld/ui"
 )
@@ -42,6 +43,13 @@ type Window struct {
 	backend  Backend
 	fallback error
 }
+
+var (
+	// ErrWindowClosed reports that the window no longer accepts posted callbacks.
+	ErrWindowClosed = mailbox.ErrClosed
+	// ErrQueueFull reports that all 256 pending callback slots are occupied.
+	ErrQueueFull = mailbox.ErrFull
+)
 
 var running atomic.Bool
 
@@ -109,12 +117,14 @@ func (o Options) validate(missingBuild bool) error {
 
 // Post queues a non-nil callback to run on the window thread, never inline.
 // A successful callback invalidates layout and paint; a callback error ends Run
-// and is returned by it. Post returns an error if the window is closed, the
-// bounded queue is full, or the wake fails. Close or failure discards unstarted
-// callbacks, including callbacks posted during build that never reach the loop.
+// and is returned by it. Use errors.Is to check for ErrWindowClosed (including
+// the zero Window) or ErrQueueFull. The queue holds up to 256 callbacks that
+// have not yet started. If Post returns an error, the callback was not accepted.
+// Close or failure discards unstarted callbacks, including callbacks posted
+// during build that never reach the loop.
 func (w *Window) Post(fn func() error) error {
 	if w.handle == nil {
-		return errors.New("weld: window is closed")
+		return ErrWindowClosed
 	}
 	return w.handle.Post(fn)
 }

@@ -73,7 +73,10 @@ func TestInvalidOptions(t *testing.T) {
 
 func TestZeroWindow(t *testing.T) {
 	var w weld.Window
-	if w.Backend() != "" || w.FallbackReason() != nil || w.Post(func() error { return nil }) == nil || w.Close() != nil {
+	if err := w.Post(func() error { return nil }); !errors.Is(err, weld.ErrWindowClosed) {
+		t.Fatalf("zero Window.Post = %v; want ErrWindowClosed", err)
+	}
+	if w.Backend() != "" || w.FallbackReason() != nil || w.Close() != nil {
 		t.Fatal("zero Window is not closed")
 	}
 }
@@ -119,7 +122,8 @@ func checkDummyRuntime() {
 	requireOK := func(err error) { assert(err == nil, "unexpected error", err) }
 	checkClosed := func(w *weld.Window) {
 		assert(w != nil, "build did not publish a handle", w)
-		assert(w.Post(func() error { return nil }) != nil, "closed window accepted a post", w.Backend())
+		err := w.Post(func() error { return nil })
+		assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.Post must return ErrWindowClosed", err)
 		requireOK(w.Close())
 	}
 	unusedBuild := func(*weld.Window) (ui.Element, error) { panic("unexpected build") }
@@ -146,10 +150,16 @@ func checkDummyRuntime() {
 		assert(w.Backend() == weld.BackendRenderer && w.FallbackReason() != nil, "cached auto fallback during build", w.FallbackReason())
 		err := weld.Run(opts, unusedBuild)
 		assert(err != nil && strings.Contains(err.Error(), "already active"), "reentrant Run", err)
-		requireOK(w.Post(func() error { panic("queued callback ran after build-time Close") }))
+		unstarted := func() error { panic("queued callback ran after build-time Close") }
+		for range 256 {
+			requireOK(w.Post(unstarted))
+		}
+		err = w.Post(unstarted)
+		assert(errors.Is(err, weld.ErrQueueFull), "full Window.Post must return ErrQueueFull", err)
 		result := make(chan error, 1)
 		go func() { result <- w.Close() }()
 		requireOK(<-result)
+		checkClosed(w)
 		return ui.NewColumn("root"), nil
 	}))
 	checkClosed(handle)
@@ -175,8 +185,8 @@ func checkDummyRuntime() {
 	assert(err != nil && strings.Contains(err.Error(), "nil element"), "typed nil root", err)
 	checkClosed(handle)
 
-	// Start a worker after the first real SDL frame. Its callback runs on the
-	// UI thread, updates a real widget, then returns an error to Run.
+	// Start a worker after the first Paint. Paint does not certify presentation.
+	// The posted callback updates a widget then returns an error to Run.
 	wantCallback := errors.New("test callback error")
 	var delivered bool
 	err = weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
