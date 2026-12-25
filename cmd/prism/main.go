@@ -241,7 +241,7 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 	}
 
 	if event.Type != ui.EventNone {
-		scroll, tab, theme := g.scroll, g.tabs.Selected(), g.theme.current().snapshot
+		scroll, tab, theme := g.scroll, g.tabs.Selected(), g.theme.current()
 		galleryOpen, controlsOpen := g.galleryOpen, g.controlsOpen
 		if g.event(event) {
 			p.dirty = true
@@ -249,7 +249,7 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 		// A focus change alone can use the current hit bounds. Refresh only
 		// if the event moved controls before reconciling the native owner.
 		if p.viewport != (ui.Size{}) && (g.scroll != scroll || g.tabs.Selected() != tab ||
-			g.theme.current().snapshot != theme || g.galleryOpen != galleryOpen || g.controlsOpen != controlsOpen) {
+			g.theme.current() != theme || g.galleryOpen != galleryOpen || g.controlsOpen != controlsOpen) {
 			p.layoutDirty = true
 			if err := p.layoutForInput(); err != nil {
 				return err
@@ -403,7 +403,7 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 // clearColor reads the active gallery CSS snapshot. GPU requires an opaque
 // clear color; a missing or transparent window background becomes black.
 func (p *prism) clearColor() ui.Color {
-	color := p.gallery.theme.current().style("window", "", 0).rgba("background-color")
+	color := p.gallery.theme.current().style("window", 0).RGBA("background-color")
 	if color.A == 0 {
 		return ui.Color{A: 255}
 	}

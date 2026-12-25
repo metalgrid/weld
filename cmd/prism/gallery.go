@@ -114,15 +114,15 @@ func (g *gallery) reloadTheme() {
 		fmt.Fprintf(os.Stderr, "prism: reload rejected: %q\n", err.Error())
 		return
 	}
-	g.note(fmt.Sprintf("Styles reloaded · revision %d", g.theme.current().snapshot.Generation()))
+	g.note(fmt.Sprintf("Styles reloaded · revision %d", g.theme.current().Generation()))
 }
 
 func (g *gallery) switchTheme() {
 	next, name := css.ThemeDark, "Dark"
-	if g.theme.current().snapshot.ActiveTheme() == css.ThemeDark {
+	if g.theme.current().ActiveTheme() == css.ThemeDark {
 		next, name = css.ThemeLight, "Light"
 	}
-	if err := g.theme.reload.SwitchTheme(next); err != nil {
+	if err := g.theme.SwitchTheme(next); err != nil {
 		g.message, g.problem = "Could not switch theme", true
 		return
 	}
