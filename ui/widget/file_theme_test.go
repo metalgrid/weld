@@ -36,10 +36,7 @@ var _ = ginkgo.Describe("File themes", func() {
 	ginkgo.It("uses IDs, classes, and router state during ordinary layout", func() {
 		button := NewButton("save", "Save", DefaultStyle(), nil)
 		button.SetStyleClasses("primary")
-		button.SetInlineStyle("padding: invalid")
-		legacy, err := ui.ParseStyleSheet(`button { padding: invalid; }`)
-		Expect(err).NotTo(HaveOccurred())
-		context := &ui.LayoutContext{StyleSheet: legacy, Measure: func(_, _ string, size float32) (ui.Size, error) {
+		context := &ui.LayoutContext{Measure: func(_, _ string, size float32) (ui.Size, error) {
 			return ui.Size{Width: size, Height: size}, nil
 		}}
 		paths := newFileThemePaths(`

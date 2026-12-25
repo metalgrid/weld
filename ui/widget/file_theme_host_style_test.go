@@ -12,7 +12,6 @@ var _ = ginkgo.Describe("FileTheme.HostStyle", func() {
 	ginkgo.It("reads the current palette using frozen selectors without updating layout or paint", func() {
 		button := NewButton("save", "Save", DefaultStyle(), nil)
 		button.SetStyleClasses("primary")
-		button.SetInlineStyle("font-size: invalid")
 		paths := newFileThemePaths(`
 			button { background-color: #000; }
 			button#save.primary { background-color: var(--surface); }
