@@ -27,6 +27,11 @@ interface.
 | `background-gradient`, bare comma-separated stops, or a gradient with no direction or a hyphenated direction | Use `gradient: linear-gradient(to bottom, #fff, #bed7fa)` (or `to right`), or `gradient: none`. CSS requires exactly two stops and one of those two directions, with no positions or angle. Typed `Style.Gradient` (`*ui.Gradient`) has the same two-stop, two-direction model. |
 | Named colors such as `white`, `black`, `red`, `green`, or `blue` | Use `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `transparent`. `text-color` and `item-gap` remain aliases for `color` and `gap`. |
 
+For an external font file or nine-slice paint, set `Backend: weld.BackendRenderer`
+in `weld.Options`. The GPU backend accepts only embedded font IDs (an empty path
+selects Go Regular) and rejects nine-slice commands. `BackendAuto` falls back
+only on startup failure, not on unsupported paint.
+
 Start with `widget.DefaultStyle()` for typed defaults. Set assets before attaching
 CSS, or make a one-call override with `LayoutResolved` when you control layout.
 For example, with the public `ui` and `ui/widget` packages imported, use an

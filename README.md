@@ -352,7 +352,11 @@ Start with `widget.DefaultStyle()`, modify the fields you need, and pass the
 style to the constructor. An unattached widget uses its typed defaults in
 ordinary layout. The default font is embedded Go Regular; use `Style.FontPath`
 for a custom TrueType font and `Style.Background` for a nine-slice image on
-widgets that paint one.
+widgets that paint one. For either an external font file or nine-slice paint,
+set `Backend: weld.BackendRenderer` in `weld.Options`. The GPU backend accepts
+only embedded font IDs (an empty path selects Go Regular) and rejects nine-slice
+commands. `BackendAuto` falls back only on startup failure, not on unsupported
+paint.
 
 When you own the layout call, `LayoutResolved(context, constraints, style)`
 takes a complete `widget.Style` and bypasses the attachment for that call. It
