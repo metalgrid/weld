@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -23,9 +24,10 @@ type selector struct {
 }
 
 type themeStyles struct {
-	dir     string
-	indices map[selector]int
-	reload  *css.Reloader
+	dir      string
+	indices  map[selector]int
+	reload   *css.Reloader
+	surfaces [2][]surface.Style
 }
 
 func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
@@ -73,25 +75,51 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 }
 
 func (t *themeStyles) refresh() error {
-	return t.reload.ReloadFiles(filepath.Join(t.dir, "base.css"), filepath.Join(t.dir, "light.css"), filepath.Join(t.dir, "dark.css"))
+	if err := t.reload.ReloadFiles(filepath.Join(t.dir, "base.css"), filepath.Join(t.dir, "light.css"), filepath.Join(t.dir, "dark.css")); err != nil {
+		return err
+	}
+	// Prepare both variants on the gallery thread. Selection can then reuse
+	// them without decoding CSS slots or looking up part names on every draw.
+	snapshot, _ := t.reload.Snapshot()
+	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
+		styles := make([]surface.Style, snapshot.Len())
+		for key, index := range t.indices {
+			if key.part != "" {
+				continue
+			}
+			part := func(name string) css.Style {
+				style, _ := snapshot.Style(theme, t.indices[selector{key.class, name, key.state}])
+				return style
+			}
+			styles[index] = surface.NewStyle(part(""), surface.Parts{
+				Top: part("top"), Highlight: part("highlight"), Shadow: part("shadow"), Glow: part("glow"),
+			})
+		}
+		t.surfaces[theme] = styles
+	}
+	return nil
 }
 
 type styledFrame struct {
 	theme    *themeStyles
 	snapshot css.Snapshot
+	surfaces []surface.Style
 }
 
 func (t *themeStyles) current() styledFrame {
 	snapshot, _ := t.reload.Snapshot() // A theme is constructed only after successful publication.
-	return styledFrame{t, snapshot}
+	return styledFrame{t, snapshot, t.surfaces[snapshot.ActiveTheme()]}
+}
+
+func (f styledFrame) index(class, part string, state visualState) int {
+	if index, ok := f.theme.indices[selector{class, part, state}]; ok {
+		return index
+	}
+	return f.theme.indices[selector{class, part, 0}]
 }
 
 func (f styledFrame) style(class, part string, state visualState) skin {
-	index, ok := f.theme.indices[selector{class, part, state}]
-	if !ok {
-		index = f.theme.indices[selector{class, part, 0}]
-	}
-	style, _ := f.snapshot.Style(f.snapshot.ActiveTheme(), index)
+	style, _ := f.snapshot.Style(f.snapshot.ActiveTheme(), f.index(class, part, state))
 	return skin{style}
 }
 
