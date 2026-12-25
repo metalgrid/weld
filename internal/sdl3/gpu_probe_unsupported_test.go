@@ -16,6 +16,10 @@ func TestGPUOffscreenRects(t *testing.T) {
 	unsupportedGPU(t)
 }
 
+func TestGPUOffscreenAtlas(t *testing.T) {
+	unsupportedGPU(t)
+}
+
 func unsupportedGPU(t *testing.T) {
 	t.Helper()
 	if os.Getenv("WELD_GPU_TEST") == "" {
