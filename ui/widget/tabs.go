@@ -69,6 +69,16 @@ func (t *Tabs) ID() ui.ID {
 	return t.id
 }
 
+// InputChildren visits all nonnil panels, with only the effective selection visible.
+func (t *Tabs) InputChildren(yield func(ui.Element, bool) bool) {
+	selected := t.selectedIndex()
+	for i, item := range t.items {
+		if item.Content != nil && !yield(item.Content, i == selected) {
+			return
+		}
+	}
+}
+
 func (t *Tabs) selectedIndex() int {
 	if t.state == nil || len(t.items) == 0 {
 		return -1

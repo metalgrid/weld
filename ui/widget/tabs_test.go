@@ -7,6 +7,35 @@ import (
 )
 
 var _ = ginkgo.Describe("Tabs", func() {
+	ginkgo.It("visits hidden panels in stable order before layout and stops on request", func() {
+		first := NewLabel("first-panel", "First", DefaultStyle())
+		last := NewLabel("last-panel", "Last", DefaultStyle())
+		state := NewTabState()
+		tabs := NewTabs("tabs", []TabItem{
+			{ID: "first", Content: first},
+			{ID: "empty"},
+			{ID: "last", Content: last},
+		}, state, DefaultStyle(), nil)
+		state.Select("last")
+		var visited []ui.Element
+		var visibility []bool
+		tabs.InputChildren(func(child ui.Element, visible bool) bool {
+			visited = append(visited, child)
+			visibility = append(visibility, visible)
+			return true
+		})
+		Expect(visited).To(Equal([]ui.Element{first, last}))
+		Expect(visibility).To(Equal([]bool{false, true}))
+
+		state.Select("missing")
+		visited = nil
+		tabs.InputChildren(func(child ui.Element, visible bool) bool {
+			Expect(visible).To(BeTrue())
+			visited = append(visited, child)
+			return false
+		})
+		Expect(visited).To(Equal([]ui.Element{first}))
+	})
 	ginkgo.It("selects tabs and preserves state", func() {
 		state := NewTabState()
 		var selected ui.ID
