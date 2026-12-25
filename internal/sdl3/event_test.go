@@ -3,11 +3,63 @@ package sdl3
 import (
 	"unsafe"
 
-	"github.com/metalgrid/weld/ui"
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// This test view of SDL's text events lets us set the pointer that the binding
+// keeps private. Committed input uses only the common prefix through text.
+type rawTextEvent struct {
+	sdl.CommonEvent
+	windowID sdl.WindowID
+	text     *byte
+	start    int32
+	length   int32
+}
+
+var _ = Describe("SDL text events", func() {
+	It("copies multibyte preedit and preserves the SDL character range", func() {
+		const preedit = "e\u0301日本"
+		buffer := []byte(preedit + "\x00")
+		var raw sdl.Event
+		editing := (*rawTextEvent)(unsafe.Pointer(&raw))
+		editing.Type = sdl.EventTextEditing
+		editing.text = &buffer[0]
+		editing.start, editing.length = 2, 1
+
+		event := (&Platform{}).translateEvent(&raw)
+		clear(buffer)
+		Expect(event).To(Equal(ui.Event{
+			Type: ui.EventTextEditing, Text: preedit, EditStart: 2, EditLength: 1,
+		}))
+	})
+
+	It("keeps an empty preedit cancellation and preserves unset offsets", func() {
+		var raw sdl.Event
+		editing := (*rawTextEvent)(unsafe.Pointer(&raw))
+		editing.Type = sdl.EventTextEditing
+		editing.text = new(byte)
+		editing.start, editing.length = -1, -1
+
+		Expect((&Platform{}).translateEvent(&raw)).To(Equal(ui.Event{
+			Type: ui.EventTextEditing, EditStart: -1, EditLength: -1,
+		}))
+	})
+
+	It("keeps committed text distinct from preedit", func() {
+		buffer := []byte("日本\x00")
+		var raw sdl.Event
+		input := (*rawTextEvent)(unsafe.Pointer(&raw))
+		input.Type = sdl.EventTextInput
+		input.text = &buffer[0]
+
+		Expect((&Platform{}).translateEvent(&raw)).To(Equal(ui.Event{
+			Type: ui.EventTextInput, Text: "日本",
+		}))
+	})
+})
 
 var _ = Describe("Mouse wheel events", func() {
 	It("translates wheel deltas and pointer coordinates", func() {
