@@ -19,8 +19,12 @@ or running the GPU proofs requires neither a shader compiler nor a download.
 
 The paint fragment module shares `rounded.vert.spv` with the T04 proof.
 Its disassembly should show `OriginUpperLeft`, descriptor set 3, binding 0,
-and a uniform struct containing three float `vec4`s at offsets 0, 16, and 32
-(48 bytes total). The Go uniform-layout spec checks those same offsets and size.
+and a uniform struct containing four float `vec4`s at offsets 0, 16, 32, and
+48 (64 bytes total). The Go uniform-layout spec checks those offsets and size.
+The shader applies the same rounded mask for solid fills, gradient fills, and
+individual shadow layers. It interpolates straight RGBA before source-over
+blending, and uses the original rectangle rather than the clipped scissor for
+the gradient ramp.
 
 The T07c atlas vertex input is a 32-byte interleaved record with position,
 UV and straight tint at locations 0, 1 and 2 (byte offsets 0, 8 and 16).
