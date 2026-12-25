@@ -63,11 +63,12 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 
 		sheet, err := ui.ParseStyleSheet(`input { font-size: bogus; }`)
 		Expect(err).NotTo(HaveOccurred())
-		style := Style{FontSize: 20, Padding: 4, TextColor: ui.Color{R: 220, A: 255}}
+		style := Style{FontSize: 20, Padding: 4, TextColor: ui.Color{R: 220, A: 255}, SelectionColor: ui.Color{B: 220, A: 255}}
 		Expect(input.LayoutResolved(&ui.LayoutContext{StyleSheet: sheet}, constraints, style)).Error().NotTo(HaveOccurred())
 		paint := ui.NewPaintContext(ui.Point{})
 		input.Paint(paint)
 		Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "text"), HaveField("FontSize", style.FontSize), HaveField("Color", style.TextColor))))
+		Expect(paint.Commands()[0].Color).To(Equal(ui.Color{}))
 		Expect(input.InlineStyle()).To(Equal(invalid))
 		Expect(input.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("invalid inline style")))
 
@@ -76,6 +77,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		paint = ui.NewPaintContext(ui.Point{})
 		input.Paint(paint)
 		Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "text"), HaveField("FontSize", float32(13)), HaveField("Color", DefaultStyle().TextColor))))
+		Expect(paint.Commands()[0].Color).To(Equal(DefaultStyle().SelectionColor))
 		Expect(input.LayoutResolved(nil, constraints, Style{})).Error().To(MatchError(ContainSubstring("font size must be positive")))
 		style.Padding = float32(math.NaN())
 		Expect(input.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("dimensions must be finite")))
@@ -129,21 +131,26 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		var router ui.Router
 		Expect(router.Register(input)).To(Succeed())
 		Expect(router.Focus(input.ID())).To(Succeed())
-		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1})).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "候補", EditStart: 1, EditLength: 1})).To(BeTrue())
 		layout := &ui.LayoutContext{Measure: func(text, _ string, size float32) (ui.Size, error) {
 			return ui.Size{Width: size * float32(utf8.RuneCountInString(text)), Height: size}, nil
 		}}
 		constraints := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		selectionColor := ui.Color{G: 200, A: 255}
 		for _, style := range []Style{
-			{FontSize: 12, Padding: 3, TextColor: ui.Color{R: 200, A: 255}},
-			{FontSize: 20, Padding: 6, TextColor: ui.Color{B: 200, A: 255}},
+			{FontSize: 12, Padding: 3, TextColor: ui.Color{R: 200, A: 255}, SelectionColor: selectionColor},
+			{FontSize: 20, Padding: 6, TextColor: ui.Color{B: 200, A: 255}, SelectionColor: selectionColor},
 		} {
 			size, err := input.LayoutResolved(layout, constraints, style)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(size.Height).To(Equal(style.FontSize + 2*style.Padding))
 			paint := ui.NewPaintContext(ui.Point{})
 			input.Paint(paint)
-			Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "x候"), HaveField("FontSize", style.FontSize), HaveField("Color", style.TextColor))))
+			Expect(paint.Commands()).To(ContainElement(And(HaveField("Text", "x候補"), HaveField("FontSize", style.FontSize), HaveField("Color", style.TextColor))))
+			Expect(paint.Commands()[2]).To(And(
+				HaveField("Type", ui.PaintRect), HaveField("Color", selectionColor),
+				HaveField("Rect", ui.Rect{X: style.Padding + 2*style.FontSize, Y: style.Padding, Width: style.FontSize, Height: style.FontSize}),
+			))
 			area, ok := paint.TextInputArea(input.ID())
 			Expect(ok).To(BeTrue())
 			Expect(area.Cursor).To(Equal(style.Padding + 2*style.FontSize))

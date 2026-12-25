@@ -113,6 +113,7 @@ type textBox struct {
 	id          ui.ID
 	state       *TextState
 	style       Style
+	resolved    bool
 	onChange    func(string)
 	mask        bool
 	placeholder string
@@ -206,7 +207,8 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 
 // LayoutResolved lays out the text box with a complete style for this call.
 // It bypasses stylesheet and inline declarations without changing them or the
-// constructor defaults. Focus and composition stay on the same text box.
+// constructor defaults. SelectionColor paints only the preedit selection, not
+// the outer well. Focus and composition stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	// As with legacy declarations, a slice without an image path is not a background.
 	if style.Background != nil && style.Background.Path == "" {
@@ -246,6 +248,7 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 		}
 		b.style = style.clone()
 	}
+	b.resolved = resolved != nil
 	display := b.displayText()
 	if display == "" {
 		display = " "
@@ -398,7 +401,11 @@ func (b *textBox) Paint(context *ui.PaintContext) {
 func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID) {
 	contentContext := context.Child(b.style.contentOrigin())
 	contentContext.SetClip(ui.Rect{Width: b.width, Height: b.height})
-	b.style.paintRect(contentContext, ui.Rect{Width: b.width, Height: b.height}, b.style.SelectionColor)
+	var wellColor ui.Color
+	if !b.resolved {
+		wellColor = b.style.SelectionColor
+	}
+	b.style.paintRect(contentContext, ui.Rect{Width: b.width, Height: b.height}, wellColor)
 	b.style.paintRect(contentContext, ui.Rect{
 		X:      1,
 		Y:      1,
