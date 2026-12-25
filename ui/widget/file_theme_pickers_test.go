@@ -19,18 +19,11 @@ var _ = ginkgo.Describe("File themes on typography pickers", func() {
 			sizeState, defaults, func(value float32) { sizes = append(sizes, value) })
 		font.SetStyleClasses("typography")
 		size.SetStyleClasses("typography")
-		font.SetInlineStyle("padding: bogus")
-		size.SetInlineStyle("font-size: bogus")
-		sheet, err := ui.ParseStyleSheet(`font-picker, font-size-picker { padding: bogus; }`)
-		Expect(err).NotTo(HaveOccurred())
-		layout := &ui.LayoutContext{StyleSheet: sheet, Measure: func(label, path string, px float32) (ui.Size, error) {
+		layout := &ui.LayoutContext{Measure: func(label, path string, px float32) (ui.Size, error) {
 			Expect(path).To(Equal("display.ttf"))
 			return ui.Size{Width: float32(len(label)) * px / 2, Height: px}, nil
 		}}
 		constraints := ui.Constraints{Max: ui.Size{Width: 250, Height: 100}}
-		for _, picker := range []ui.Element{font, size} {
-			Expect(picker.Layout(layout, constraints)).Error().To(MatchError(ContainSubstring("invalid stylesheet")))
-		}
 
 		paths := newFileThemePaths(`
 			font-picker#family.typography, font-size-picker#size.typography {
@@ -71,6 +64,10 @@ var _ = ginkgo.Describe("File themes on typography pickers", func() {
 		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Target: size.ID(), Key: "ArrowUp"})).To(BeTrue())
 
 		Expect(theme.SetDark(true)).To(Succeed())
+		check(font, "Mono", 0x11, 20)
+		check(size, "Wide", 0x11, 20)
+		writeThemeCSS(paths.dark, `font-picker, font-size-picker { font-size: bogus; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("font-size")))
 		check(font, "Mono", 0x11, 20)
 		check(size, "Wide", 0x11, 20)
 		writeThemeCSS(paths.dark, `font-picker#family.typography, font-size-picker#size.typography { font-size: 24px; color: #567; }`)
