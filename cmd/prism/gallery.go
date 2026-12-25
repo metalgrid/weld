@@ -88,6 +88,7 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 }
 
 func (g *gallery) reset() {
+	g.cancelPreedit()
 	g.editors["sample"].text.SetText("Text input")
 	g.editors["editor"].text.SetText("Focused input")
 	g.checks[0].SetChecked(true)
@@ -167,12 +168,25 @@ func (g *gallery) setFocus(id ui.ID, keyboard bool) {
 }
 
 func (g *gallery) intent() ui.TextInputIntent {
-	if ed := g.editors[g.focus]; ed != nil && ed.box != nil {
-		if _, ok := g.paintContext.TextInputArea(ed.box.ID()); ok {
-			return ed.box.TextInputIntent(nil)
-		}
+	ed := g.editors[g.focus]
+	if ed == nil || ed.box == nil || !valid(g.body) {
+		return ui.TextInputIntent{}
 	}
-	return ui.TextInputIntent{}
+	// Use the latest layout, not the caret report, which only exists for
+	// the editor that was focused when paint commands were generated.
+	h, ok := g.find(g.focus)
+	if !ok || max(h.rect.X, g.body.X) >= min(h.rect.X+h.rect.Width, g.body.X+g.body.Width) ||
+		max(h.rect.Y, g.body.Y) >= min(h.rect.Y+h.rect.Height, g.body.Y+g.body.Height) {
+		return ui.TextInputIntent{}
+	}
+	return ed.box.TextInputIntent(nil)
+}
+
+func (g *gallery) cancelPreedit() bool {
+	ed := g.editors[g.focus]
+	return ed != nil && ed.box != nil && ed.box.HandleEvent(nil, ui.Event{
+		Type: ui.EventTextEditing, Target: g.focus, EditStart: -1, EditLength: -1,
+	})
 }
 
 func (g *gallery) find(id ui.ID) (hit, bool) {
@@ -270,12 +284,14 @@ func (g *gallery) scrollBy(delta float32) bool {
 }
 
 func (g *gallery) edit(e ui.Event) bool {
-	ed := g.editors[g.focus]
-	if ed == nil || ed.box == nil {
+	if e.Type == ui.EventTextEditing && e.Text == "" {
+		return g.cancelPreedit()
+	}
+	if g.intent().Mode == ui.TextInputNone {
 		return false
 	}
 	e.Target = g.focus
-	return ed.box.HandleEvent(nil, e)
+	return g.editors[g.focus].box.HandleEvent(nil, e)
 }
 
 func (g *gallery) key(e ui.Event) bool {

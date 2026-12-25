@@ -226,70 +226,68 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 	if result.Redraw || result.GeometryChanged || result.FocusLost || result.CancelPointer || result.Wake {
 		p.dirty = true
 	}
-	if result.GeometryChanged || cancelPointer || result.Wake {
-		// A positional event later in this batch must hit-test the new geometry.
-		p.layoutDirty = true
+	g := p.gallery
+	// Deliver SDL's cancellation before refreshing geometry or stopping native
+	// input. It applies to the logical editor even if it is now invisible.
+	if result.FocusLost {
+		g.cancelPreedit()
+	}
+	if cancelPointer {
+		g.event(ui.Event{Type: ui.EventPointerCancel})
+	}
+	p.layoutDirty = p.layoutDirty || result.GeometryChanged || result.Wake
+	if err := p.layoutForInput(); err != nil {
+		return err
 	}
 
-	// Deliver SDL's supplied editing cancellation before synthesizing a pointer
-	// cancellation, so a focused editor receives preedit cancellation first.
 	if event.Type != ui.EventNone {
-		positional := event.Type == ui.EventPointerMove || event.Type == ui.EventPointerDown ||
-			event.Type == ui.EventPointerUp || event.Type == ui.EventMouseWheel
-		if p.layoutDirty || p.viewport == (ui.Size{}) {
-			// Refresh before every event that can depend on hit geometry. In
-			// particular, a Tab immediately after a sidebar, tab, or scroll
-			// update must traverse the newly laid-out controls.
-			size, err := p.frameSize()
-			if err != nil {
+		scroll, tab, theme := g.scroll, g.tabs.Selected(), g.theme.current().snapshot
+		galleryOpen, controlsOpen := g.galleryOpen, g.controlsOpen
+		if g.event(event) {
+			p.dirty = true
+		}
+		// A focus change alone can use the current hit bounds. Refresh only
+		// if the event moved controls before reconciling the native owner.
+		if p.viewport != (ui.Size{}) && (g.scroll != scroll || g.tabs.Selected() != tab ||
+			g.theme.current().snapshot != theme || g.galleryOpen != galleryOpen || g.controlsOpen != controlsOpen) {
+			p.layoutDirty = true
+			if err := p.layoutForInput(); err != nil {
 				return err
 			}
-			if size == (ui.Size{}) {
-				if err := p.syncTextInput(); err != nil {
-					return err
-				}
-				if err := p.syncTextInputArea(nil); err != nil {
-					return err
-				}
-				// Do not hit-test a stale layout while there is no drawable.
-				if positional {
-					return nil
-				}
-			} else {
-				if _, err := p.gallery.frame(size, p.platform.MeasureText, p.platform.ShapeText); err != nil {
-					return fmt.Errorf("prism: layout for input: %w", err)
-				}
-				p.viewport, p.layoutDirty = size, false
-			}
-		}
-		// These inputs can change focus, popup geometry, scrolling, or layout.
-		switch event.Type {
-		case ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel,
-			ui.EventKeyDown, ui.EventTextInput, ui.EventTextEditing:
-			p.layoutDirty = true
-		}
-		if p.gallery.event(event) {
-			p.dirty = true
 		}
 	}
 	if err := p.syncTextInput(); err != nil {
 		return err
 	}
-
-	if cancelPointer {
-		p.gallery.event(ui.Event{Type: ui.EventPointerCancel})
-		if err := p.syncTextInput(); err != nil {
-			return err
-		}
-		if err := p.syncTextInputArea(nil); err != nil {
-			return err
-		}
+	if cancelPointer || p.viewport == (ui.Size{}) {
+		return p.syncTextInputArea(nil)
 	}
 	return nil
 }
 
+func (p *prism) layoutForInput() error {
+	if !p.layoutDirty && p.viewport != (ui.Size{}) {
+		return nil
+	}
+	size, err := p.frameSize()
+	if err != nil || size == (ui.Size{}) {
+		return err
+	}
+	if _, err := p.gallery.frame(size, p.platform.MeasureText, p.platform.ShapeText); err != nil {
+		return fmt.Errorf("prism: layout for input: %w", err)
+	}
+	p.viewport, p.layoutDirty = size, false
+	return nil
+}
+
 func (p *prism) syncTextInput() error {
-	if err := p.platform.SetTextInput(p.gallery.intent()); err != nil {
+	intent := p.gallery.intent()
+	if intent.Mode == ui.TextInputNone {
+		// Stopping SDL's session discards native preedit; discard the logical
+		// composition too so it cannot reappear when the editor is revealed.
+		p.gallery.cancelPreedit()
+	}
+	if err := p.platform.SetTextInput(intent); err != nil {
 		return fmt.Errorf("prism: sync text input: %w", err)
 	}
 	return nil
@@ -302,6 +300,9 @@ func (p *prism) frameSize() (ui.Size, error) {
 	}
 	if size == (ui.Size{}) {
 		p.gallery.event(ui.Event{Type: ui.EventPointerCancel})
+		p.gallery.hits = p.gallery.hits[:0]
+		p.gallery.body = ui.Rect{}
+		p.gallery.maxScroll = 0
 		p.viewport, p.layoutDirty = ui.Size{}, true
 	}
 	return size, nil

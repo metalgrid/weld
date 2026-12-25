@@ -418,9 +418,16 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 	font := min(80, max(1, style.px("font-size", 14)))
 	in := widget.Style{TextColor: style.rgba("color"), FontSize: font,
 		Padding: min(r.Width/3, style.px("padding-left", 9), max(0, (r.Height-font*1.35)/2))}
-	if ed.box == nil || ed.style != in {
-		ed.box, ed.style = widget.NewInputBox(id, ed.text, in, nil), in
+	if ed.box == nil {
+		ed.box = widget.NewInputBox(id, ed.text, widget.DefaultStyle(), nil)
 		ed.box.SetPlaceholder("Type here")
+	}
+	if ed.style != in {
+		// Update the same widget so restyling cannot discard its preedit.
+		c := in.TextColor
+		ed.box.SetInlineStyle(fmt.Sprintf("color: #%02x%02x%02x%02x; font-size: %gpx; padding: %gpx; background-color: transparent; selection-color: transparent;",
+			c.R, c.G, c.B, c.A, in.FontSize, in.Padding))
+		ed.style = in
 	}
 	ed.box.SetStateMetadata(ui.StateMetadata{Focus: g.focus == id})
 	dim := ui.Size{Width: r.Width, Height: r.Height}
