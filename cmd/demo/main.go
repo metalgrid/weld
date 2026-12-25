@@ -63,7 +63,7 @@ func main() {
 	}
 }
 
-func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width, height int) error {
+func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width, height int) (runErr error) {
 	if err := d.validateDimensions(width, height); err != nil {
 		return err
 	}
@@ -71,7 +71,9 @@ func (d *demo) run(smoke bool, themeName, screenshotPath, tabName string, width,
 	if err != nil {
 		return fmt.Errorf("demo: create platform: %w", err)
 	}
-	defer platform.Close()
+	defer func() {
+		runErr = errors.Join(runErr, platform.Close())
+	}()
 
 	var initialTheme *widget.Theme
 	switch themeName {
@@ -225,7 +227,7 @@ func (d *demo) dropdownsPanel(style widget.Style) ui.Element {
 	searchLabel := widget.NewLabel(ui.ID("searchable-dropdown-label"), "Dropdown with search", style)
 	searchable := widget.NewDropdown(ui.ID("searchable-dropdown"), []string{"Alpha", "Beta", "Alpine"}, d.searchableDropdownState, style, nil, true)
 	panel := ui.NewColumn(ui.ID("dropdowns-panel"), themeSwitch, plainLabel, plain, searchLabel, searchable)
-	d.elements = append(d.elements, themeSwitch, plainLabel, plain, searchLabel, searchable, panel)
+	d.elements = append(d.elements, themeSwitch, plainLabel, plain, searchLabel, searchable, searchable.SearchInput(), panel)
 	return panel
 }
 
@@ -340,6 +342,9 @@ func (d *demo) runEventLoop(smoke bool) error {
 		if smoke {
 			return d.smoke()
 		}
+		if err := d.syncTextInput(); err != nil {
+			return err
+		}
 		for {
 			event, ok := d.platform.PollEvent()
 			if !ok {
@@ -347,9 +352,6 @@ func (d *demo) runEventLoop(smoke bool) error {
 			}
 			if event.Type == ui.EventQuit {
 				return nil
-			}
-			if event.Type == ui.EventNone {
-				continue
 			}
 			if err := d.route(event); err != nil {
 				return err
@@ -396,14 +398,34 @@ func (d *demo) frame() error {
 }
 
 func (d *demo) route(event ui.Event) error {
+	if event.Type == ui.EventNone {
+		// SDL updates keyboard-focus state while polling, not while routing.
+		return d.syncTextInput()
+	}
+	selected := d.tabState.Selected()
 	if event.Target == "" && event.Type == ui.EventMouseWheel {
 		event.Target = d.content.ID()
 	}
 	if event.Target == "" && (event.Type == ui.EventPointerMove || event.Type == ui.EventPointerDown || event.Type == ui.EventPointerUp) {
 		event.Target = d.content.ID()
 	}
-	if _, err := d.router.Route(event); err != nil {
+	handled, err := d.router.Route(event)
+	if err != nil {
 		return fmt.Errorf("demo: route event: %w", err)
+	}
+	missedClick := event.Type == ui.EventPointerDown && !handled
+	leftTextPanel := selected != d.tabState.Selected() && d.router.TextInput().Owner != ""
+	if missedClick || leftTextPanel {
+		d.router.Blur()
+	}
+	return d.syncTextInput()
+}
+
+func (d *demo) syncTextInput() error {
+	if d.platform != nil {
+		if err := d.platform.SetTextInput(d.router.TextInput()); err != nil {
+			return fmt.Errorf("demo: sync text input: %w", err)
+		}
 	}
 	return nil
 }

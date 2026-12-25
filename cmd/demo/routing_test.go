@@ -1,6 +1,11 @@
 package main
 
 import (
+	"runtime"
+	"unsafe"
+
+	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 	. "github.com/onsi/ginkgo/v2"
@@ -115,6 +120,80 @@ func (d *demo) clickThroughShell(pointer ui.Point) {
 var routingSizes = []ui.Size{{Width: 640, Height: 480}, {Width: 1024, Height: 720}}
 
 var _ = Describe("Demo routing", func() {
+	It("syncs native entry with input, password, and nested dropdown routing", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		GinkgoT().Setenv("SDL_VIDEODRIVER", "dummy")
+		d := newRoutingDemo()
+		start := len(d.elements)
+		style := widget.DefaultStyle()
+		d.inputsPanel(style)
+		d.dropdownsPanel(style)
+		for _, element := range d.elements[start:] {
+			Expect(d.router.Register(element)).To(Succeed())
+		}
+		platform, err := sdl3.NewPlatform("demo text routing", 640, 480)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(platform.Close()).To(Succeed()) }()
+		d.platform = platform
+		windows := sdl.GetWindows()
+		Expect(windows).To(HaveLen(1))
+		window := windows[0]
+		active := func(want bool) { Expect(sdl.TextInputActive(window)).To(Equal(want)) }
+		focusWindow := func(typ sdl.EventType) {
+			sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+			var raw sdl.Event
+			focus := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
+			focus.Type, focus.WindowID = typ, sdl.GetWindowID(window)
+			Expect(sdl.PushEvent(&raw)).To(BeTrue())
+			event, ok := platform.PollEvent()
+			Expect(ok).To(BeTrue())
+			Expect(d.route(event)).To(Succeed())
+		}
+		route := func(event ui.Event) { Expect(d.route(event)).To(Succeed()) }
+
+		focusWindow(sdl.EventWindowFocusGained)
+		active(false)
+		route(ui.Event{Type: ui.EventPointerDown, Target: "input"})
+		active(true)
+		route(ui.Event{Type: ui.EventTextInput, Text: "日本"})
+		route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})
+		Expect(d.inputState.Text()).To(Equal("日"))
+		focusWindow(sdl.EventWindowFocusLost)
+		active(false)
+		Expect(d.router.Focused()).To(Equal(ui.ID("input")))
+		focusWindow(sdl.EventWindowFocusGained)
+		active(true)
+		Expect(d.router.SetDisabled("input", true)).To(Succeed())
+		route(ui.Event{})
+		active(false)
+
+		route(ui.Event{Type: ui.EventPointerDown, Target: "password"})
+		active(true)
+		Expect(d.router.TextInput().Mode).To(Equal(ui.TextInputPassword))
+		route(ui.Event{Type: ui.EventTextEditing, Text: "preedit"})
+		Expect(d.passwordState.Text()).To(BeEmpty())
+		route(ui.Event{Type: ui.EventTextInput, Text: "example"})
+		Expect(d.passwordState.Text()).To(Equal("example"))
+		route(ui.Event{Type: ui.EventPointerDown, Target: "input-label"})
+		active(false)
+
+		for _, id := range []ui.ID{"plain-dropdown", "searchable-dropdown"} {
+			route(ui.Event{Type: ui.EventPointerDown, Target: id})
+			active(false)
+			route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})
+			active(id == "searchable-dropdown")
+		}
+		Expect(d.router.Focus("searchable-dropdown-search")).To(Succeed())
+		route(ui.Event{})
+		active(true)
+		route(ui.Event{Type: ui.EventTextInput, Text: "Alp"})
+		route(ui.Event{Type: ui.EventKeyDown, Key: "Backspace"})
+		route(ui.Event{Type: ui.EventKeyDown, Key: "Escape"})
+		active(false)
+		Expect(d.searchableDropdownState.SearchText()).To(Equal("Al"))
+	})
+
 	DescribeTable("keeps complete tab labels visible within the shell",
 		func(size ui.Size) {
 			d := newRoutingDemo()

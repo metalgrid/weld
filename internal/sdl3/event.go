@@ -28,7 +28,28 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 	if !sdl.PollEvent(&raw) {
 		return ui.Event{}, false
 	}
-	return p.translateEvent(&raw), true
+	intent := p.textInput.current
+	switch raw.Type() {
+	case sdl.EventWindowFocusGained, sdl.EventWindowFocusLost:
+		if raw.Window().WindowID == p.windowID {
+			p.windowFocused = raw.Type() == sdl.EventWindowFocusGained
+		}
+		return ui.Event{}, true
+	case sdl.EventTextEditing:
+		// Do not copy uncommitted password input into application events.
+		if !p.windowFocused || intent.Mode != ui.TextInputText || raw.Edit().WindowID != p.windowID {
+			return ui.Event{}, true
+		}
+	case sdl.EventTextInput:
+		if !p.windowFocused || intent.Mode == ui.TextInputNone || raw.Text().WindowID != p.windowID {
+			return ui.Event{}, true
+		}
+	default:
+		return p.translateEvent(&raw), true
+	}
+	event := p.translateEvent(&raw)
+	event.Target = intent.Owner
+	return event, true
 }
 
 func (p *Platform) translateEvent(raw *sdl.Event) ui.Event {
