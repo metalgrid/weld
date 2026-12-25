@@ -238,13 +238,20 @@ func (r *Router) inputSuppressed(element Element, id ID) bool {
 	if r.inputEligible == nil || r.inputEligible(id) {
 		return false
 	}
-	// Composites can dispatch to owned parts without registering them.
-	// An owned part can reuse a registered ID without sharing its eligibility.
-	registered := r.elements[id]
-	if reflect.TypeOf(registered) != reflect.TypeOf(element) {
-		return false
+	// Spacing wrappers share the routing identity of the actual elements
+	// they wrap. Unrelated owned parts may reuse the ID, but not the identity.
+	for registered := r.elements[id]; registered != nil; {
+		if reflect.TypeOf(registered) == reflect.TypeOf(element) &&
+			(!reflect.ValueOf(element).Comparable() || !reflect.ValueOf(registered).Comparable() || registered == element) {
+			return true
+		}
+		spaced, ok := registered.(*Spaced)
+		if !ok {
+			break
+		}
+		registered = spaced.element
 	}
-	return !reflect.ValueOf(element).Comparable() || !reflect.ValueOf(registered).Comparable() || registered == element
+	return false
 }
 
 // CancelPointer clears pointer hover and press state without changing logical

@@ -22,6 +22,26 @@ func (e *routingStateElement) StateMetadata() StateMetadata            { return 
 func (e *routingStateElement) SetStateMetadata(metadata StateMetadata) { e.metadata = metadata }
 
 var _ = Describe("Router interaction state", func() {
+	It("clears hover through nested spacing wrappers without suppressing an unrelated owned element", func() {
+		var router Router
+		button := &routingStateElement{id: "button"}
+		wrapped := NewSpaced(NewSpaced(button, Edges{}, Edges{}), Edges{}, Edges{})
+		Expect(router.Register(wrapped)).To(Succeed())
+		Expect(router.Route(Event{Type: EventPointerMove, Target: button.id})).To(BeTrue())
+		Expect(button.metadata.Hover).To(BeTrue())
+
+		eligible := func(id ID) bool { return id != button.id }
+		changed, _ := router.ReconcileInput(eligible)
+		Expect(changed).To(BeTrue())
+		Expect(button.metadata.Hover).To(BeFalse())
+
+		owned := &routingStateElement{id: button.id}
+		context := EventContext{router: &router}
+		Expect(context.HandleEvent(owned, Event{Type: EventPointerMove, Target: owned.id})).To(BeTrue())
+		changed, _ = router.ReconcileInput(eligible)
+		Expect(changed).To(BeFalse())
+		Expect(owned.metadata.Hover).To(BeTrue())
+	})
 	It("keeps an eligible gesture while clearing unrelated stale focus and hover", func() {
 		var router Router
 		button := &routingStateElement{id: "button"}
