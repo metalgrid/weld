@@ -289,7 +289,7 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(state.SearchText()).To(Equal("Al"))
 	})
 
-	ginkgo.It("ignores preedit in both the open dropdown and its focused search field", func() {
+	ginkgo.It("displays one shared preedit across dropdown and search focus without filtering until commit", func() {
 		state := NewDropdownState()
 		state.SetOpen(true)
 		state.SetSearchText("Al")
@@ -299,23 +299,78 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		router := ui.Router{}
 		Expect(router.Register(dropdown)).To(Succeed())
 		Expect(router.Register(dropdown.input)).To(Succeed())
-		_, err := dropdown.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 400}})
-		Expect(err).NotTo(HaveOccurred())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "p日", EditStart: 1, EditLength: 1})).To(BeTrue())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Alp日"))
 
-		for _, id := range []ui.ID{dropdown.ID(), dropdown.input.ID()} {
-			Expect(router.Focus(id)).To(Succeed())
-			Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "pha", EditStart: 3})).To(BeFalse())
-			Expect(state.SearchText()).To(Equal("Al"))
-			Expect(dropdown.filtered).To(Equal([]int{0, 2}))
-			Expect(state.Selected()).To(Equal(1))
-			Expect(state.Open()).To(BeTrue())
-			Expect(calls).To(BeZero())
-		}
+		Expect(router.Focus(dropdown.input.ID())).To(Succeed())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Alp日"))
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Target: dropdown.ID(), Text: "stale"})).To(BeFalse())
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "ぴね"})).To(BeTrue())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Alぴね"))
+		Expect(state.SearchText()).To(Equal("Al"))
+		Expect(dropdown.filtered).To(Equal([]int{0, 2}))
+		Expect(state.Selected()).To(Equal(1))
+		Expect(state.Open()).To(BeTrue())
+		Expect(calls).To(BeZero())
 
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Alぴね"))
 		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "pha"})).To(BeTrue())
 		Expect(state.SearchText()).To(Equal("Alpha"))
 		Expect(dropdown.filtered).To(Equal([]int{0}))
+		Expect(dropdown.input.currentPreedit()).To(BeZero())
+		Expect(calls).To(BeZero())
 	})
+
+	ginkgo.DescribeTable("drops stale search composition when ownership ends", func(endComposition func(*ui.Router, *Dropdown)) {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		state.SetSearchText("Al")
+		dropdown := NewDropdown("search", []string{"Alpha", "Beta"}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(dropdown.input)).To(Succeed())
+		Expect(router.Focus(dropdown.input.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventTextEditing, Text: "変"})).To(BeTrue())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Al変"))
+
+		endComposition(&router, dropdown)
+		state.SetOpen(true)
+		paint := ui.NewPaintContext(ui.Point{})
+		dropdown.Paint(paint)
+		Expect(paintedText(paint.Commands())).NotTo(ContainElement("Al変"))
+		Expect(router.SetDisabled(dropdown.ID(), false)).To(Succeed())
+		Expect(router.SetDisabled(dropdown.input.ID(), false)).To(Succeed())
+		Expect(router.Focus(dropdown.input.ID())).To(Succeed())
+		Expect(paintedText(paintCommandsForWidget(dropdown))).To(ContainElement("Al"))
+		Expect(dropdown.input.currentPreedit()).To(BeZero())
+		Expect(state.SearchText()).To(Equal("Al"))
+	},
+		ginkgo.Entry("cancel event", func(router *ui.Router, _ *Dropdown) {
+			Expect(route(router, ui.Event{Type: ui.EventTextEditing})).To(BeTrue())
+		}),
+		ginkgo.Entry("blur", func(router *ui.Router, dropdown *Dropdown) {
+			router.Blur()
+			Expect(route(router, ui.Event{Type: ui.EventTextEditing, Target: dropdown.input.ID(), Text: "stale"})).To(BeFalse())
+		}),
+		ginkgo.Entry("Escape closes the menu", func(router *ui.Router, _ *Dropdown) {
+			Expect(route(router, ui.Event{Type: ui.EventKeyDown, Key: "Escape"})).To(BeTrue())
+			Expect(route(router, ui.Event{Type: ui.EventTextEditing, Text: "stale"})).To(BeFalse())
+		}),
+		ginkgo.Entry("external close", func(_ *ui.Router, dropdown *Dropdown) {
+			dropdown.state.SetOpen(false)
+		}),
+		ginkgo.Entry("parent disable", func(router *ui.Router, dropdown *Dropdown) {
+			Expect(router.SetDisabled(dropdown.ID(), true)).To(Succeed())
+			Expect(route(router, ui.Event{Type: ui.EventTextEditing, Text: "stale"})).To(BeFalse())
+		}),
+		ginkgo.Entry("child disable while the parent remains focused", func(router *ui.Router, dropdown *Dropdown) {
+			Expect(router.Focus(dropdown.ID())).To(Succeed())
+			Expect(router.SetDisabled(dropdown.input.ID(), true)).To(Succeed())
+			Expect(route(router, ui.Event{Type: ui.EventTextEditing, Text: "stale"})).To(BeFalse())
+		}),
+	)
 
 	ginkgo.It("applies dropdown styles before layout", func() {
 		dropdown := NewDropdown(ui.ID("styled"), []string{"One"}, NewDropdownState(), DefaultStyle(), nil)

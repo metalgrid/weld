@@ -11,10 +11,11 @@ import (
 
 // DropdownState stores selection, open, highlight, and search state outside a dropdown element.
 type DropdownState struct {
-	selected int
-	active   int
-	open     bool
-	search   TextState
+	selected     int
+	active       int
+	open         bool
+	search       TextState
+	menuRevision uint64 // Distinguishes close/reopen even between widget updates.
 }
 
 // NewDropdownState creates a dropdown state with no selection or highlight.
@@ -44,8 +45,9 @@ func (s *DropdownState) Open() bool {
 
 // SetOpen changes whether the dropdown menu is open.
 func (s *DropdownState) SetOpen(open bool) {
-	if s != nil {
+	if s != nil && s.open != open {
 		s.open = open
+		s.menuRevision++
 	}
 }
 
@@ -128,7 +130,28 @@ func NewDropdown(id ui.ID, options []string, state *DropdownState, style Style, 
 // dropdownInput keeps directly routed search events connected to the dropdown.
 type dropdownInput struct {
 	*InputBox
-	dropdown *Dropdown
+	dropdown        *Dropdown
+	preeditRevision uint64
+}
+
+func (i *dropdownInput) SetStateMetadata(state ui.StateMetadata) {
+	i.styleMetadata.SetStateMetadata(state)
+	i.dropdown.clearInactivePreedit()
+}
+
+func (i *dropdownInput) currentPreedit() preedit {
+	if i.preeditRevision != i.dropdown.state.menuRevision || !i.dropdown.ownsPreedit() {
+		return preedit{}
+	}
+	return i.preedit
+}
+
+func (i *dropdownInput) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	return i.layout(context, constraints, i.currentPreedit())
+}
+
+func (i *dropdownInput) Paint(context *ui.PaintContext) {
+	i.paint(context, i.currentPreedit())
 }
 
 func (i *dropdownInput) TextInputIntent(context *ui.EventContext) ui.TextInputIntent {
@@ -173,6 +196,23 @@ func (d *Dropdown) TextInputIntent(context *ui.EventContext) ui.TextInputIntent 
 
 func (d *Dropdown) canSearch(context *ui.EventContext) bool {
 	return d.input != nil && d.state.Open() && !context.IsDisabled(d) && !context.IsDisabled(d.input)
+}
+
+// SetStateMetadata preserves the search composition only while the dropdown
+// or its search field still owns focus and both accept text input.
+func (d *Dropdown) SetStateMetadata(state ui.StateMetadata) {
+	d.styleMetadata.SetStateMetadata(state)
+	d.clearInactivePreedit()
+}
+
+func (d *Dropdown) ownsPreedit() bool {
+	return d.canSearch(nil) && (d.StateMetadata().Focus || d.input.StateMetadata().Focus)
+}
+
+func (d *Dropdown) clearInactivePreedit() {
+	if d.input != nil && d.input.currentPreedit().text == "" {
+		d.input.clearPreedit()
+	}
 }
 
 func (d *Dropdown) searchChanged(string) {
@@ -229,6 +269,7 @@ func (d *Dropdown) openMenu(key ui.Key) {
 
 func (d *Dropdown) closeMenu() {
 	d.state.SetOpen(false)
+	d.clearInactivePreedit()
 }
 
 // moveActive moves the highlight through the filtered options.
@@ -268,6 +309,7 @@ func (d *Dropdown) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 	if d.state == nil {
 		return ui.Size{}, errors.New("widget: dropdown state is required")
 	}
+	d.clearInactivePreedit()
 	if err := d.resolveStyle(context, d, &d.style); err != nil {
 		return ui.Size{}, err
 	}
@@ -557,6 +599,18 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	fromInput := d.input != nil && event.Target == d.input.ID()
 	if event.Target != d.id && !fromInput {
 		return false
+	}
+	if event.Type == ui.EventTextEditing {
+		focused := d.StateMetadata().Focus
+		if fromInput {
+			focused = d.input.StateMetadata().Focus
+		}
+		if !focused || !d.canSearch(context) {
+			return false
+		}
+		d.input.preeditRevision = d.state.menuRevision
+		d.input.updatePreedit(event)
+		return true
 	}
 	if fromInput {
 		if !d.state.Open() {
