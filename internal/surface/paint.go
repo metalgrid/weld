@@ -14,13 +14,16 @@ type Parts struct {
 
 // Style holds the paint values for a surface, independent of its bounds.
 type Style struct {
-	radius, borderWidth float32
-	border, background  ui.Color
-	top                 ui.Color
-	hasTop              bool
-	highlight           ui.Color
-	highlightHeight     float32
-	effects             [2]effect
+	radius, borderWidth      float32
+	border, background       ui.Color
+	hasBackground, hasRadius bool
+	top                      ui.Color
+	hasTop                   bool
+	highlight                ui.Color
+	highlightHeight          float32
+	effects                  [2]effect
+	gradient                 *ui.Gradient
+	image                    *ui.NineTile
 }
 
 type effect struct {
@@ -31,16 +34,61 @@ type effect struct {
 // NewStyle resolves paint values once so drawing needs no CSS slot lookups.
 func NewStyle(base css.Style, parts Parts) Style {
 	top, hasTop := parts.Top.Color("background-color")
+	background, hasBackground := base.Color("background-color")
+	radius, hasRadius := base.Length("border-radius")
 	return Style{
 		radius:      min(64, pixels(base, "border-radius", 0)),
+		hasRadius:   hasRadius && !radius.Auto,
 		borderWidth: pixels(base, "border-width", 0),
 		border:      paintColor(base, "border-color"),
-		background:  paintColor(base, "background-color"),
-		top:         ui.Color(top), hasTop: hasTop,
+		background:  ui.Color(background), hasBackground: hasBackground,
+		top: ui.Color(top), hasTop: hasTop,
 		highlight:       paintColor(parts.Highlight, "background-color"),
 		highlightHeight: pixels(parts.Highlight, "height", 1),
 		effects:         [2]effect{newEffect(parts.Shadow), newEffect(parts.Glow)},
 	}
+}
+
+// WithBackground supplies the resolved host background and radius. CSS values
+// already present in s take precedence; the host values fill missing slots.
+// The optional gradient and image are copied so later caller changes do not
+// alter this paint style. A nine-tile image takes precedence over all fills.
+func (s Style) WithBackground(color ui.Color, radius float32, gradient *ui.Gradient, image *ui.NineTile) Style {
+	if !s.hasBackground {
+		s.background = color
+	}
+	if !s.hasRadius {
+		s.radius = min(64, radius)
+	}
+	if gradient != nil {
+		s.gradient = new(*gradient)
+	} else {
+		s.gradient = nil
+	}
+	if image != nil {
+		s.image = new(*image)
+	} else {
+		s.image = nil
+	}
+	return s
+}
+
+// HasLayers reports whether a visible CSS border or decorative part needs the
+// surface painter. Host-only backgrounds and typed host shadows stay with the
+// widget, which can paint them without the richer surface path.
+func (s Style) HasLayers() bool {
+	if s.border.A > 0 && s.borderWidth > 0 || s.hasTop {
+		return true
+	}
+	if s.highlight.A > 0 && s.highlightHeight > 0 {
+		return true
+	}
+	for _, e := range s.effects {
+		if e.color.A > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func newEffect(s css.Style) effect {
@@ -106,9 +154,19 @@ func (p Painter) Surface(r ui.Rect, s Style) {
 	if !drawable(r) {
 		return
 	}
-	if s.hasTop {
+	switch {
+	case s.image != nil && s.image.Path != "":
+		p.Context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: r, NineTile: new(*s.image)})
+	case s.hasTop:
 		p.gradient(r, s.top, s.background, radius)
-	} else {
+	case s.gradient != nil:
+		// Match the widget's rounded base beneath a standard gradient.
+		if radius > 0 {
+			p.Solid(r, s.background, radius)
+		}
+		p.Context.Add(ui.PaintCommand{Type: ui.PaintGradient, Rect: r, Color: s.background,
+			RoundedRect: ui.RoundedRect{Radius: radius}, Gradient: *s.gradient})
+	default:
 		p.Solid(r, s.background, radius)
 	}
 	x := max(1, radius*.75)

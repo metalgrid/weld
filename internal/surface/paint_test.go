@@ -88,6 +88,67 @@ var _ = Describe("CSS surface painting", func() {
 		Expect(ctx.Commands()).To(Equal([]ui.PaintCommand{{Type: ui.PaintRect, Rect: r, Color: ui.Color{R: 255, G: 255, B: 255, A: 255}}}))
 	})
 
+	It("prioritizes nine-tile, CSS top, host gradient, and solid backgrounds", func() {
+		r := ui.Rect{Width: 40, Height: 20}
+		hostGradient := &ui.Gradient{From: ui.Color{R: 1, A: 255}, To: ui.Color{B: 255, A: 255}, Direction: ui.GradientToRight}
+		image := &ui.NineTile{Path: "button.png", Slice: ui.Edges{Left: 2}}
+		withImage := compile(`.sample { background-color: #0000ff; }
+			.sample::part(top) { background-color: #ffffff; }`).base.WithBackground(ui.Color{G: 255, A: 255}, 4, hostGradient, image)
+		withTop := compile(`.sample { background-color: #0000ff; }
+			.sample::part(top) { background-color: #ffffff; }`).base.WithBackground(ui.Color{G: 255, A: 255}, 4, hostGradient, nil)
+		withGradient := compile(`.sample {}`).base.WithBackground(ui.Color{G: 255, A: 255}, 4, hostGradient, nil)
+		withSolid := compile(`.sample {}`).base.WithBackground(ui.Color{G: 255, A: 255}, 0, nil, nil)
+		p.Surface(r, withImage)
+		p.Surface(r, withTop)
+		p.Surface(r, withGradient)
+		p.Surface(r, withSolid)
+		Expect(ctx.Commands()).To(Equal([]ui.PaintCommand{
+			{Type: ui.PaintNineTile, Rect: r, NineTile: image},
+			{Type: ui.PaintGradient, Rect: r, RoundedRect: ui.RoundedRect{Radius: 4},
+				Gradient: ui.Gradient{From: ui.Color{R: 255, G: 255, B: 255, A: 255}, To: ui.Color{B: 255, A: 255}}},
+			{Type: ui.PaintRoundedRect, Rect: r, Color: ui.Color{G: 255, A: 255}, RoundedRect: ui.RoundedRect{Radius: 4}},
+			{Type: ui.PaintGradient, Rect: r, Color: ui.Color{G: 255, A: 255}, RoundedRect: ui.RoundedRect{Radius: 4}, Gradient: *hostGradient},
+			{Type: ui.PaintRect, Rect: r, Color: ui.Color{G: 255, A: 255}},
+		}))
+	})
+
+	It("keeps resolved CSS color and radius ahead of host fallbacks and owns optional payloads", func() {
+		styles := compile(`.sample { background-color: transparent; border-radius: 0px; }`).base
+		hostGradient := &ui.Gradient{From: ui.Color{R: 1, A: 255}, To: ui.Color{B: 255, A: 255}}
+		image := &ui.NineTile{Path: "original.png", Slice: ui.Edges{Left: 2}}
+		styled := styles.WithBackground(ui.Color{G: 255, A: 255}, 8, hostGradient, image)
+		hostGradient.Direction = ui.GradientToRight
+		image.Path = "changed.png"
+		p.Surface(ui.Rect{Width: 20, Height: 10}, styled)
+		commands := ctx.Commands()
+		Expect(commands).To(HaveLen(1))
+		Expect(commands[0].Type).To(Equal(ui.PaintNineTile))
+		Expect(commands[0].NineTile).To(Equal(&ui.NineTile{Path: "original.png", Slice: ui.Edges{Left: 2}}))
+
+		ctx = ui.NewPaintContext(ui.Point{})
+		p.Context = ctx
+		styled = styles.WithBackground(ui.Color{G: 255, A: 255}, 8, hostGradient, nil)
+		p.Surface(ui.Rect{Width: 20, Height: 10}, styled)
+		Expect(ctx.Commands()).To(Equal([]ui.PaintCommand{
+			{Type: ui.PaintGradient, Rect: ui.Rect{Width: 20, Height: 10}, Color: ui.Color{},
+				Gradient: ui.Gradient{From: ui.Color{R: 1, A: 255}, To: ui.Color{B: 255, A: 255}, Direction: ui.GradientToRight}},
+		}))
+	})
+
+	It("reports only visible CSS decorations through HasLayers", func() {
+		Expect(surface.Style{}.HasLayers()).To(BeFalse())
+		Expect(compile(`.sample { background-color: #ffffff; border-radius: 4px; }`).base.HasLayers()).To(BeFalse())
+		for _, source := range []string{
+			`.sample { border-width: 1px; border-color: #ff0000; }`,
+			`.sample::part(top) { background-color: #ffffff; }`,
+			`.sample::part(highlight) { background-color: #ffffff; }`,
+			`.sample::part(shadow) { background-color: #00000080; }`,
+			`.sample::part(glow) { background-color: #0000ff40; }`,
+		} {
+			Expect(compile(source).base.HasLayers()).To(BeTrue(), source)
+		}
+	})
+
 	It("keeps explicitly transparent gradient stops and uses a lone fill color as a solid", func() {
 		styles := compile(`
 			.sample { background-color: #0000ff; }
