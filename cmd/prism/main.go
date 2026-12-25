@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 )
@@ -17,7 +18,6 @@ const (
 	defaultWidth    = 960
 	defaultHeight   = 684
 	maxDimension    = 1920
-	maxEventBatch   = 256
 	frameDelay      = 16 * time.Millisecond
 	frameTimeout    = 5 * time.Second
 	defaultThemeDir = "themes/prism"
@@ -25,9 +25,7 @@ const (
 
 // prismPlatform is the SDL window-thread API used by interactive and one-shot frames.
 type prismPlatform interface {
-	PollEventResult() (sdl3.EventResult, bool)
-	WaitEvent() (sdl3.EventResult, error)
-	WaitEventTimeout(time.Duration) (sdl3.EventResult, bool, error)
+	runloop.EventSource
 	FrameSize() (ui.Size, error)
 	MeasureText(string, string, float32) (ui.Size, error)
 	ShapeText(string, string, float32) (ui.TextGeometry, error)
@@ -144,76 +142,14 @@ func validatePrismDimensions(width, height int) error {
 
 // runEventLoop draws only when SDL reports invalidation or a GPU frame was skipped.
 func (p *prism) runEventLoop() error {
-	var first *sdl3.EventResult
-	var retryAt time.Time
-	for {
-		full, quit, err := p.pumpEvents(first)
-		if quit || err != nil {
-			return err
-		}
-		first = nil
-		if p.dirty {
-			size, err := p.frameSize()
-			if err != nil {
-				return err
-			}
-			// A hidden drawable must return to an untimed wait even while retrying.
-			if size == (ui.Size{}) || !time.Now().Before(retryAt) {
-				frame, err := p.drawFrameAt(size, false)
-				if err != nil {
-					return err
-				}
-				p.dirty = size != (ui.Size{}) && !frame.Presented
-				retryAt = time.Time{}
-				if p.dirty {
-					retryAt = time.Now().Add(frameDelay)
-				}
-			}
-		}
-		if full {
-			continue
-		}
-		if retryAt.IsZero() {
-			result, err := p.platform.WaitEvent()
-			if err != nil {
-				return fmt.Errorf("prism: wait for event: %w", err)
-			}
-			first = &result
-		} else if remaining := time.Until(retryAt); remaining > 0 {
-			result, ok, err := p.platform.WaitEventTimeout(remaining)
-			if err != nil {
-				return fmt.Errorf("prism: wait to retry frame: %w", err)
-			}
-			if ok {
-				first = &result
-			} else {
-				retryAt = time.Time{}
-			}
-		}
-	}
-}
-
-func (p *prism) pumpEvents(first *sdl3.EventResult) (full, quit bool, err error) {
-	// The event consumed by WaitEvent counts toward the same fairness bound.
-	for range maxEventBatch {
-		var result sdl3.EventResult
-		if first != nil {
-			result, first = *first, nil
-		} else {
-			var ok bool
-			result, ok = p.platform.PollEventResult()
-			if !ok {
-				return false, false, nil
-			}
-		}
-		if result.Event.Type == ui.EventQuit {
-			return false, true, nil
-		}
-		if err := p.routeNative(result); err != nil {
-			return false, false, err
-		}
-	}
-	return true, false, nil
+	return runloop.New(p.platform, p.routeNative).Run("prism", runloop.Frame{
+		Dirty: &p.dirty,
+		Size:  p.frameSize,
+		Draw: func(size ui.Size) (bool, error) {
+			frame, err := p.drawFrameAt(size, false)
+			return frame.Presented, err
+		},
+	})
 }
 
 func (p *prism) routeNative(result sdl3.EventResult) error {
@@ -331,8 +267,9 @@ func (p *prism) frame() error {
 
 func (p *prism) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResult, error) {
 	deadline := time.Now().Add(timeout)
+	loop := runloop.New(p.platform, p.routeNative)
 	for time.Now().Before(deadline) {
-		_, quit, err := p.pumpEvents(nil)
+		_, quit, err := loop.Drain(nil)
 		if err != nil {
 			return sdl3.FrameResult{}, err
 		}

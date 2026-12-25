@@ -40,6 +40,11 @@ renderer, then exit. For example:
 SDL_VIDEODRIVER=dummy go run ./cmd/demo -screenshot=/tmp/weld-demo.png
 ```
 
+In the SDL renderer, fully transparent rectangle fills leave what's underneath
+visible, and translucent fills blend with it instead of replacing it. As a
+result, Prism's light and dark screenshots no longer show an opaque black strip
+where transparent fills covered the background. Opaque fills are unchanged.
+
 The demo has six tabs:
 
 - **Buttons**: Button, RadioGroup, and Checkbox controls.
@@ -109,10 +114,22 @@ between frames and run ordinary `Layout` again after a successful change.
 Registration snapshots widget IDs (which must be nonempty and unique), classes,
 and style defaults. It does not discover children or track subsequent class or
 fallback changes (including `Label.SetFont`). A new load replaces attachments
-only on the widgets it lists; there is no detach operation. The registry has a
-shared budget of 1,023 host/state/part entries (plus one for `:root`). At most
-63 widgets fit; checked controls and named parts use more entries. The number
-of rows, cells, or tabs does not affect the budget.
+only on the widgets it lists; there is no detach operation. A file theme can
+attach up to 4,096 widgets. Widgets matched by the same selectors can share
+compiled CSS, but each widget's own defaults still apply and are validated for
+both palettes.
+
+The 4,096-widget limit is a ceiling, not a guarantee. CSS that distinguishes
+many IDs, states, or named parts can exhaust the 1,023 compiled entries
+available after reserving one for `:root`. Collection parts are shared by all
+items in the widget, so the number of rows, cells, or tabs does not affect the
+budget. The sparse planner also bounds selector count (16,384 across the three
+files) and matching work. Registration allows at most 64 classes per widget,
+4 KiB of type, ID, class and part names per subject, and 4 MiB of those names
+across the theme. Each CSS file is limited to 256 KiB; the CSS compiler also
+enforces parsing and cascade work limits. When only a sparse planning limit
+is exceeded, a dense retry is possible if all host/state/part entries fit the
+same registry budget.
 
 All supported widgets use `margin` and uniform effective `padding` (including
 side longhands). The table lists the other CSS fields each control uses; lengths

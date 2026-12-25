@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -58,8 +59,31 @@ func (hosts compiledHosts) validate(frame presentation.Frame) error {
 	return errors.Join(errs...)
 }
 
+// validateRepresentatives reports the first failure in a palette to bound diagnostics.
+// Even when hosts share a representative, their constructor defaults can differ.
+func (hosts compiledHosts) validateRepresentatives(frame presentation.Frame) error {
+	for _, host := range hosts {
+		key := host.subject.Key
+		states, ok := frame.HostStates(key)
+		if !ok || states == 0 {
+			return fmt.Errorf("widget: compiled host %.32q has no registered states", key)
+		}
+		for states != 0 {
+			state := presentation.State(bits.TrailingZeros64(states))
+			if err := host.validateState(frame, state); err != nil {
+				return fmt.Errorf("widget: compiled host %.32q state %#x: %w", key, state, err)
+			}
+			states &= states - 1
+		}
+	}
+	return nil
+}
+
 func (host compiledHostSpec) validateState(frame presentation.Frame, state presentation.State) error {
-	binding, _ := frame.Lookup(host.subject.Key, state) // The same key and state were registered at construction.
+	binding, ok := frame.Lookup(host.subject.Key, state)
+	if !ok {
+		return errors.New("widget: missing compiled host state")
+	}
 	style, err := host.defaults.withHostSlots(binding.Slots(presentation.Host))
 	if err != nil {
 		return err

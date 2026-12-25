@@ -38,8 +38,9 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // LoadFileTheme reads three trusted local CSS files, validates both palettes,
 // and attaches the light palette to elements. It snapshots IDs, classes, and
 // style defaults. Only the listed elements are attached; tab panels keep
-// their own styles unless explicitly attached. If loading fails, all previous
-// attachments are left intact.
+// their own styles unless explicitly attached. Up to 4,096 elements can be
+// registered, subject to the stylesheet compiler's resource limits. If
+// loading fails, all previous attachments are left intact.
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
 // Switch, Slider, ProgressBar, List, Tree, DataTable, Tabs, Dropdown, FontPicker,
@@ -48,9 +49,8 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // field and a RadioGroup's owned radio options use their host's resolved style
 // without its margin. They are not separate selector targets.
 func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
-	const maxElements = (css.MaxSubjects - 1) / fileThemeInteractionCount // One subject is reserved for :root.
-	if len(elements) == 0 || len(elements) > maxElements {
-		return nil, fmt.Errorf("widget: file theme requires 1 to %d elements, got %d", maxElements, len(elements))
+	if len(elements) == 0 || len(elements) > css.MaxSparseHosts {
+		return nil, fmt.Errorf("widget: file theme requires 1 to %d elements, got %d", css.MaxSparseHosts, len(elements))
 	}
 
 	type attachment struct {
@@ -58,8 +58,12 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		binding  *hostCSSBinding
 	}
 	attachments := make([]attachment, len(elements))
-	specs := make([]compiledHostSpec, len(elements))
+	subjects := make([]presentation.SubjectSpec, len(elements))
 	ids := make(map[ui.ID]int, len(elements))
+	switchParts := []string{"track", "thumb"}
+	rowParts := []string{"row"}
+	tabParts := []string{"tab"}
+	tableParts := []string{"header", "cell"}
 	for i, element := range elements {
 		meta, err := fileThemeMetadata(element)
 		if err != nil {
@@ -69,16 +73,16 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		if id == "" {
 			return nil, fmt.Errorf("widget: file theme element %d: element ID must not be empty", i+1)
 		}
+		// Bound the ID before hashing it. Presentation checks the full identity budget.
+		const maxIDBytes = 4096
+		if len(id) > maxIDBytes {
+			return nil, fmt.Errorf("widget: file theme element %d: element ID size limit exceeded (%d bytes)", i+1, maxIDBytes)
+		}
 		if previous, exists := ids[id]; exists {
 			return nil, fmt.Errorf("widget: file theme elements %d and %d: duplicate element ID %.32q", previous+1, i+1, id)
 		}
 		ids[id] = i
 		attachments[i].metadata = meta
-		defaults := meta.defaultStyle.clone()
-		defaults.FontPath = strings.Clone(defaults.FontPath)
-		if defaults.Background != nil {
-			defaults.Background.Path = strings.Clone(defaults.Background.Path)
-		}
 		states := fileThemeStates[:fileThemeInteractionCount-1]
 		if _, ok := element.(fileThemeChoice); ok {
 			states = fileThemeStates[:]
@@ -86,36 +90,48 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		var parts []string
 		switch element.(type) {
 		case *Switch:
-			parts = []string{"track", "thumb"}
+			parts = switchParts
 		case *List, *Tree:
-			parts = []string{"row"}
+			parts = rowParts
 		case *Tabs:
-			parts = []string{"tab"}
+			parts = tabParts
 		case *DataTable:
-			parts = []string{"header", "cell"}
+			parts = tableParts
 		}
-		specs[i] = compiledHostSpec{
-			subject: presentation.SubjectSpec{
-				Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
-				States: states, Parts: parts, OmitDecorations: true,
-			},
-			defaults: defaults,
+		subjects[i] = presentation.SubjectSpec{
+			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
+			States: states, Parts: parts, OmitDecorations: true,
 		}
 	}
 
-	bindings, err := newCompiledHostBindings(specs, css.ThemeLight)
+	hosts := make(compiledHosts, len(elements))
+	bindings, err := presentation.NewSparseSubjectsWithValidator(subjects, css.ThemeLight, hosts.validateRepresentatives)
 	if err != nil {
 		return nil, fmt.Errorf("widget: file theme registration: %w", err)
+	}
+	for i, subject := range subjects {
+		defaults := attachments[i].metadata.defaultStyle.clone()
+		// A short path may retain a much larger caller string.
+		defaults.FontPath = strings.Clone(defaults.FontPath)
+		if defaults.Background != nil {
+			defaults.Background.Path = strings.Clone(defaults.Background.Path)
+		}
+		// The validator needs only the key, type, and an owned style, not the identity or states.
+		hosts[i] = compiledHostSpec{
+			subject:  presentation.SubjectSpec{Key: subject.Key, Type: subject.Type},
+			defaults: defaults,
+		}
 	}
 	if err := bindings.ReloadFiles(base, light, dark); err != nil {
 		return nil, fmt.Errorf("widget: load file theme: %w", err)
 	}
-	for i, spec := range specs {
-		binding, err := newHostCSSBinding(bindings, spec.subject.Key, spec.subject.Type)
+	for i := range hosts {
+		host := &hosts[i]
+		binding, err := newHostCSSBinding(bindings, host.subject.Key, host.subject.Type)
 		if err != nil {
 			return nil, fmt.Errorf("widget: file theme attach element %d: %w", i+1, err)
 		}
-		binding.defaults = new(spec.defaults)
+		binding.defaults = &host.defaults
 		attachments[i].binding = binding
 	}
 	for _, attachment := range attachments {
