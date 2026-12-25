@@ -83,13 +83,13 @@ func (w *window) refreshAccessibility() (semantics.Snapshot, error) {
 	return w.publishAccessibility()
 }
 
-func (w *window) drainAccessibility() error {
+func (w *window) drainAccessibility(pending semantics.PendingAction) error {
 	a := w.a11y
 	var current semantics.Snapshot
 	var actionErr error
 	// Keep the window-side error even if the request times out while the
 	// snapshot is being built. Such an error still ends the window loop.
-	_ = a.handoff.Drain(func() (semantics.Snapshot, error) {
+	_ = a.handoff.DrainPending(pending, func() (semantics.Snapshot, error) {
 		current, actionErr = w.refreshAccessibility()
 		return current, actionErr
 	}, func(id ui.ID, action semantics.Action) bool {

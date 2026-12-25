@@ -9,6 +9,7 @@ import (
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -186,7 +187,13 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if result == (sdl3.EventResult{}) {
 		return nil
 	}
+	var pending semantics.PendingAction
 	if result.Wake {
+		if w.a11y != nil && w.a11y.transport != nil {
+			// A request arriving during this batch belongs to a later wake,
+			// where callbacks posted during the batch still run first.
+			pending = w.a11y.handoff.CapturePending()
+		}
 		// SDL has already removed this notification. Work posted during
 		// Drain can now enqueue another wake for the next batch.
 		quit, err := w.mailbox.Drain()
@@ -232,8 +239,8 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if err := w.syncTextInput(); err != nil {
 		return err
 	}
-	if result.Wake && w.a11y != nil && w.a11y.transport != nil {
-		return w.drainAccessibility()
+	if pending != (semantics.PendingAction{}) {
+		return w.drainAccessibility(pending)
 	}
 	return nil
 }

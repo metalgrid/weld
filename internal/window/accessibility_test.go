@@ -37,14 +37,16 @@ func (p *accessibilityPlatform) DrawFrame(color ui.Color, commands []ui.PaintCom
 }
 
 func (p *accessibilityPlatform) request(dispatch accessibilityDispatch, id ui.ID, action semantics.Action) <-chan bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	DeferCleanup(cancel)
+	return p.requestWithContext(ctx, dispatch, id, action)
+}
+
+func (p *accessibilityPlatform) requestWithContext(ctx context.Context, dispatch accessibilityDispatch, id ui.ID, action semantics.Action) <-chan bool {
 	wake := make(chan struct{})
 	p.requestWake = wake
 	result := make(chan bool, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		result <- dispatch(ctx, id, action)
-	}()
+	go func() { result <- dispatch(ctx, id, action) }()
 	// Do not touch the fake event queue until the producer has finished
 	// writing to it. The application still handles the wake on this thread.
 	Eventually(wake).Should(BeClosed())
@@ -179,6 +181,45 @@ var _ = Describe("Window accessibility runtime", func() {
 		Entry("the drawable is no longer visible", "hidden drawable"),
 		Entry("the size changed before its native event", "resized drawable"),
 		Entry("geometry changed at the same logical size", "scale change"),
+	)
+
+	DescribeTable("leaves a request queued during a mailbox callback for the next wake", func(replace bool) {
+		calls := 0
+		button := widget.NewButton("button", "Act", style, func() { calls++ })
+		var handle *Handle
+		var original, result <-chan bool
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		p.idle = []func(){func() {
+			Expect(probe.node(button.ID()).Allows(semantics.ActionActivate)).To(BeTrue())
+			Expect(handle.Post(func() error {
+				if replace {
+					cancel()
+					Eventually(original).Should(Receive(BeFalse()))
+				}
+				Expect(handle.Post(func() error {
+					Expect(calls).To(BeZero(), "activation overtook the callback that withdraws permission")
+					button.SetStateMetadata(ui.StateMetadata{Disabled: true})
+					return nil
+				})).To(Succeed())
+				result = p.request(probe.dispatch, button.ID(), semantics.ActionActivate)
+				return nil
+			})).To(Succeed())
+			if replace {
+				original = p.requestWithContext(ctx, probe.dispatch, button.ID(), semantics.ActionActivate)
+			}
+		}, func() {
+			Eventually(result).Should(Receive(BeFalse()))
+			Expect(calls).To(BeZero())
+			p.quit()
+		}}
+		Expect(runWindow(p, background, probe.options(), func(h *Handle) (ui.Element, error) {
+			handle = h
+			return button, nil
+		})).To(Succeed())
+	},
+		Entry("when the wake started without an action", false),
+		Entry("when the action at wake entry was canceled and replaced", true),
 	)
 
 	It("withdraws previously presented bounds on a skipped frame", func() {
