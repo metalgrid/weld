@@ -20,13 +20,15 @@ type inputTree struct {
 }
 
 type inputNode struct {
-	id       ui.ID
-	children ui.InputChildrenProvider
-	tabStop  ui.TabStop
-	end      int // One past the subtree, or zero while discovering it.
-	root     bool
-	visible  bool // The parent's answer for this pass; consumed in preorder.
-	eligible bool
+	id                ui.ID
+	children          ui.InputChildrenProvider
+	tabStop           ui.TabStop
+	end               int // One past the subtree, or zero while discovering it.
+	root              bool
+	visibleFromParent bool // The parent's answer for this pass; consumed in preorder.
+	eligible          bool
+	visible           bool // Effective state from the last accessibility pass.
+	disabled          bool
 }
 
 func (t *inputTree) add(router *ui.Router, element ui.Element, root bool) error {
@@ -77,11 +79,27 @@ func (t *inputTree) discover(router *ui.Router, element ui.Element, depth int) e
 }
 
 func (t *inputTree) refresh(router *ui.Router) {
+	t.refreshNodes(router, false)
+}
+
+// The accessibility pass follows visible disabled branches without changing
+// the eligibility cached for input dispatch. Neither pass follows hidden branches.
+func (t *inputTree) refreshNodes(router *ui.Router, accessibility bool) {
+	disabledEnd := 0
 	for i := range t.nodes {
 		node := &t.nodes[i]
-		node.eligible = (node.root || node.visible) && !router.Disabled(node.id)
-		node.visible = false
-		if node.eligible && node.children != nil && i+1 < node.end {
+		visible := node.root || node.visibleFromParent
+		node.visibleFromParent = false
+		disabled := i < disabledEnd || (visible && router.Disabled(node.id))
+		if accessibility {
+			node.visible, node.disabled = visible, disabled
+			if disabled {
+				disabledEnd = max(disabledEnd, node.end)
+			}
+		} else {
+			node.eligible = visible && !disabled
+		}
+		if visible && (!disabled || accessibility) && node.children != nil && i+1 < node.end {
 			t.next, t.end = i+1, node.end
 			node.children.InputChildren(t.yield)
 		}
@@ -95,11 +113,11 @@ func (t *inputTree) visit(child ui.Element, visible bool) bool {
 	node := &t.nodes[t.next]
 	if isNil(child) || child.ID() != node.id {
 		// The provider broke its fixed-tree contract. Leave the remaining
-		// children ineligible rather than assigning visibility to the wrong ID.
+		// children hidden rather than assigning visibility to the wrong ID.
 		t.next = t.end
 		return false
 	}
-	node.visible = visible
+	node.visibleFromParent = visible
 	t.next = node.end
 	return true
 }
