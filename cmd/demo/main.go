@@ -945,15 +945,12 @@ func (d *demo) smoke() error {
 	if len(d.galleryTable.Rows()) != 2 {
 		return fmt.Errorf("demo: table data mismatch")
 	}
-	iconFound := false
-	for _, command := range d.paintCommands {
-		if command.Text == string(icons.IconSearch) {
-			iconFound = true
-			break
+	for _, icon := range []rune{icons.IconMinimize, icons.IconMaximize, icons.IconClose, icons.IconSearch, icons.IconMenu, icons.IconSettings} {
+		if !slices.ContainsFunc(d.paintCommands, func(command ui.PaintCommand) bool {
+			return command.Type == ui.PaintText && command.Text == string(icon) && command.FontPath == icons.FontIdentifier
+		}) {
+			return fmt.Errorf("demo: icon %U was not painted with the embedded icon font", icon)
 		}
-	}
-	if !iconFound {
-		return fmt.Errorf("demo: icon glyph not painted")
 	}
 	return d.frame()
 }
