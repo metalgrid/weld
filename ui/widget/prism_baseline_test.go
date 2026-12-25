@@ -2,6 +2,8 @@ package widget
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -19,21 +21,16 @@ const (
 )
 
 type prismBaseline struct {
-	labels []*Label
+	labels []ui.Element
 	root   *ui.Container
-	styled ui.LayoutContext
-	// The nil stylesheet takes the existing default-style path in Label.Layout.
-	resolved ui.LayoutContext
+	theme  *FileTheme
 }
 
-func newPrismBaseline() *prismBaseline {
-	fixture := &prismBaseline{
-		labels: make([]*Label, prismBaselineLabels),
-		styled: ui.LayoutContext{StyleSheet: PrismLightTheme().Stylesheet},
-	}
+func newPrismBaseline(style Style) *prismBaseline {
+	fixture := &prismBaseline{labels: make([]ui.Element, prismBaselineLabels)}
 	cells := make([]ui.GridCell, prismBaselineLabels)
 	for i := range cells {
-		label := NewLabel(ui.ID(fmt.Sprintf("label-%03d", i)), fmt.Sprintf("L%03d", i), DefaultStyle())
+		label := NewLabel(ui.ID(fmt.Sprintf("label-%03d", i)), fmt.Sprintf("L%03d", i), style)
 		fixture.labels[i] = label
 		cells[i] = ui.GridCell{Element: label, Row: i / prismBaselineColumns, Column: i % prismBaselineColumns}
 	}
@@ -41,18 +38,43 @@ func newPrismBaseline() *prismBaseline {
 	return fixture
 }
 
-func (f *prismBaseline) resolve() error {
-	for _, label := range f.labels {
-		if err := label.resolveStyle(&f.styled, label, &label.style); err != nil {
-			return err
-		}
+func prismBaselineStyle() Style {
+	// This is the old Prism Light label style, independent of file theme resolution.
+	style := DefaultStyle()
+	style.TextColor = ui.Color{R: 24, G: 32, B: 48, A: 255}
+	style.BackgroundColor = ui.Color{R: 224, G: 235, B: 250, A: 255}
+	style.SelectionColor = ui.Color{R: 45, G: 95, B: 210, A: 255}
+	style.BorderRadius = 12
+	style.Gradient = &ui.Gradient{
+		From: ui.Color{R: 255, G: 255, B: 255, A: 255},
+		To:   ui.Color{R: 190, G: 215, B: 250, A: 255},
 	}
-	return nil
+	style.Shadow = &ui.Shadow{Offset: ui.Point{Y: 4}, Blur: 6, Spread: 1}
+	style.ShadowColor = ui.Color{R: 28, G: 43, B: 74, A: 32}
+	return style
 }
 
-func (f *prismBaseline) layout(context *ui.LayoutContext) (ui.Size, error) {
+func (f *prismBaseline) attach(tb testing.TB) {
+	tb.Helper()
+	dir := tb.TempDir()
+	base := filepath.Join(dir, "base.css")
+	light := filepath.Join(dir, "light.css")
+	dark := filepath.Join(dir, "dark.css")
+	for path, source := range map[string]string{base: "", light: testPrismLightCSS, dark: testPrismDarkCSS} {
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	theme, err := LoadFileTheme(base, light, dark, f.labels...)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	f.theme = theme
+}
+
+func (f *prismBaseline) layout() (ui.Size, error) {
 	// Use the existing deterministic text measurement fallback, without a font service.
-	return f.root.Layout(context, ui.Constraints{Max: ui.Size{
+	return f.root.Layout(nil, ui.Constraints{Max: ui.Size{
 		Width: prismBaselineWidth, Height: prismBaselineRows * prismBaselineRowSize,
 	}})
 }
@@ -67,15 +89,14 @@ func (f *prismBaseline) paint() []ui.PaintCommand {
 	return content.Commands()
 }
 
-func (f *prismBaseline) check(tb testing.TB) (ui.Size, []ui.PaintCommand) {
+func (f *prismBaseline) check(tb testing.TB) {
 	tb.Helper()
-	// Warm the pipeline once on the retained tree and use that output as the reference.
-	size, err := f.layout(&f.styled)
+	size, err := f.layout()
 	if err != nil {
 		tb.Fatal(err)
 	}
 	if want := (ui.Size{Width: 1920, Height: 2600}); size != want {
-		tb.Fatalf("styled layout size = %+v, want %+v", size, want)
+		tb.Fatalf("layout size = %+v, want %+v", size, want)
 	}
 	commands := f.paint()
 	if len(commands) != prismBaselineLabels {
@@ -97,71 +118,53 @@ func (f *prismBaseline) check(tb testing.TB) (ui.Size, []ui.PaintCommand) {
 			tb.Fatalf("paint command %d = %+v (clip %v), want %+v (clip %v)", i, command, command.Clip, want, want.Clip)
 		}
 	}
-
-	styles := make([]Style, len(f.labels))
-	for i, label := range f.labels {
-		styles[i] = label.style
-	}
-	if err := f.resolve(); err != nil {
-		tb.Fatal(err)
-	}
-	for i, label := range f.labels {
-		if !reflect.DeepEqual(label.style, styles[i]) {
-			tb.Fatalf("style changed on repeat resolution for %s", label.ID())
-		}
-	}
-	return size, commands
-}
-
-func (f *prismBaseline) checkResolvedLayout(tb testing.TB, size ui.Size, commands []ui.PaintCommand) {
-	tb.Helper()
-	for _, label := range f.labels {
-		label.defaultStyle = label.style
-	}
-	got, err := f.layout(&f.resolved)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	if got != size {
-		tb.Fatalf("resolved layout size = %+v, want %+v", got, size)
-	}
-	if !reflect.DeepEqual(f.paint(), commands) {
-		tb.Fatal("paint output changed on repeat layout with pre-resolved styles")
-	}
 }
 
 func TestPrismBaseline1000Labels(t *testing.T) {
-	fixture := newPrismBaseline()
-	size, commands := fixture.check(t)
-	fixture.checkResolvedLayout(t, size, commands)
+	compiled := newPrismBaseline(DefaultStyle())
+	compiled.attach(t)
+	compiled.check(t)
+	want := prismBaselineStyle()
+	for _, label := range compiled.labels {
+		style, err := compiled.theme.HostStyle(label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(style, want) {
+			t.Fatalf("compiled style for %s = %+v, want %+v", label.ID(), style, want)
+		}
+	}
+	newPrismBaseline(want).check(t)
 }
 
 func BenchmarkPrismBaseline1000Labels(b *testing.B) {
 	b.Run("ResolveStyles", func(b *testing.B) {
-		fixture := newPrismBaseline()
+		fixture := newPrismBaseline(DefaultStyle())
+		fixture.attach(b)
 		fixture.check(b)
 		b.ReportAllocs()
+		// Measure compiled host lookups and owned style copies, not CSS compilation.
 		for b.Loop() {
-			if err := fixture.resolve(); err != nil {
-				b.Fatal(err)
+			for _, label := range fixture.labels {
+				if _, err := fixture.theme.HostStyle(label); err != nil {
+					b.Fatal(err)
+				}
 			}
 		}
 	})
 	b.Run("LayoutPreResolved", func(b *testing.B) {
-		fixture := newPrismBaseline()
-		size, commands := fixture.check(b)
-		fixture.checkResolvedLayout(b, size, commands)
+		fixture := newPrismBaseline(prismBaselineStyle())
+		fixture.check(b)
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := fixture.layout(&fixture.resolved); err != nil {
+			if _, err := fixture.layout(); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("PaintCommands", func(b *testing.B) {
-		fixture := newPrismBaseline()
-		size, commands := fixture.check(b)
-		fixture.checkResolvedLayout(b, size, commands)
+		fixture := newPrismBaseline(prismBaselineStyle())
+		fixture.check(b)
 		b.ReportAllocs()
 		for b.Loop() {
 			fixture.paint()
