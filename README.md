@@ -89,6 +89,13 @@ if err != nil {
 context := &ui.LayoutContext{StyleSheet: sheet}
 ```
 
+In Weld's typed CSS compiler, `indicator-size` follows the same length rules as
+`gap`: a single finite, nonnegative number, either unitless (pixels) or with a
+`px` suffix. The compiler validates the value after resolving `var()`.
+The canonical length slot is `indicator-size`; an explicit zero is distinct
+from an absent declaration. Changing, adding, or removing the compiled value
+invalidates measurement, paint, and semantic bounds.
+
 ## Prism themes
 
 Use `widget.PrismLight` or `widget.PrismDark` with `widget.ThemeState`.

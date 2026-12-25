@@ -72,7 +72,7 @@ func lookupProperty(name string) (propertySlot, propertySyntax, [4]propertySlot)
 	case "margin":
 		syntax = lengthSyntax
 		sides = [4]propertySlot{"margin-top", "margin-right", "margin-bottom", "margin-left"}
-	case "item-gap", "gap", "font-size", "border-radius", "border-width",
+	case "item-gap", "gap", "indicator-size", "font-size", "border-radius", "border-width",
 		"padding-top", "padding-right", "padding-bottom", "padding-left",
 		"margin-top", "margin-right", "margin-bottom", "margin-left":
 		if slot == "item-gap" {

@@ -104,6 +104,10 @@ var _ = Describe("CSS reload", func() {
 		Entry("geometry change alongside paint", `knob { color: #000; width: auto; }`, `knob { color: #fff; width: 0; }`, DirtyAll),
 		Entry("geometry addition", ``, `knob { width: 0; }`, DirtyAll),
 		Entry("geometry removal", `knob { width: 0; }`, ``, DirtyAll),
+		Entry("indicator size typed equivalents", `knob { indicator-size: 4.5PX; }`, `knob { INDICATOR-SIZE: 4.5; }`, DirtyFlags(0)),
+		Entry("indicator size change", `knob { indicator-size: 4px; }`, `knob { indicator-size: 5px; }`, DirtyAll),
+		Entry("indicator size addition", ``, `knob { indicator-size: 0; }`, DirtyAll),
+		Entry("indicator size removal", `knob { indicator-size: 0px; }`, ``, DirtyAll),
 	)
 
 	It("ignores inactive changes until selection and compares against the previously active values", func() {
