@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
 )
 
 const (
@@ -23,8 +24,6 @@ const (
 	shellCompactStatusHeight  = 32
 	shellMinimumWidth         = 320
 	shellMinimumHeight        = 288
-
-	shellCompactSidebarStyle = "font-size: 12; padding: 4; shadow: none; gradient: none; border-radius: 0; background: none"
 )
 
 // demoShell lays out the demo chrome without adding a new toolkit widget.
@@ -108,7 +107,6 @@ func (s *demoShell) Layout(context *ui.LayoutContext, constraints ui.Constraints
 	if innerWidth <= 0 || contentHeight <= 0 {
 		return ui.Size{}, fmt.Errorf("demo: shell viewport is too small: %v", size)
 	}
-	s.setSidebarStyle()
 	s.rects = make(map[ui.ID]ui.Rect)
 	if err := s.layoutTitle(context, size); err != nil {
 		return ui.Size{}, err
@@ -136,18 +134,33 @@ func (s *demoShell) Layout(context *ui.LayoutContext, constraints ui.Constraints
 	return size, nil
 }
 
-func (s *demoShell) setSidebarStyle() {
-	for _, element := range s.sidebar {
-		setter, ok := element.(interface{ SetInlineStyle(string) })
-		if !ok {
-			continue
-		}
-		if s.compact {
-			setter.SetInlineStyle(shellCompactSidebarStyle)
-		} else {
-			setter.SetInlineStyle("")
-		}
+// sidebarLabel keeps one routing identity while selecting between two fixed CSS hosts.
+type sidebarLabel struct {
+	*widget.Label
+	compactHost *widget.Label
+	demo        *demo
+}
+
+func (d *demo) newSidebarLabel(id ui.ID, text string, style widget.Style) *sidebarLabel {
+	label := widget.NewLabel(id, text, style)
+	compactHost := widget.NewLabel(id+"-compact", "", style)
+	compactHost.SetStyleClasses("compact-sidebar")
+	sidebar := &sidebarLabel{Label: label, compactHost: compactHost, demo: d}
+	d.elements = append(d.elements, sidebar)
+	d.themedElements = append(d.themedElements, label, compactHost)
+	return sidebar
+}
+
+func (l *sidebarLabel) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if !l.demo.shell.compact {
+		return l.Label.Layout(context, constraints)
 	}
+	l.compactHost.SetStateMetadata(l.StateMetadata())
+	style, err := l.demo.fileTheme.HostStyle(l.compactHost)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	return l.LayoutResolved(context, constraints, style)
 }
 
 func (s *demoShell) layoutTitle(context *ui.LayoutContext, size ui.Size) error {

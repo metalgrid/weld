@@ -30,9 +30,8 @@ var _ = Describe("demo frame waiting", func() {
 		Expect(windows).To(HaveLen(1))
 		window := windows[0]
 		d := &demo{
-			platform:   platform,
-			themeState: widget.NewThemeState(),
-			content:    widget.NewLabel("test", "Capture", widget.DefaultStyle()),
+			platform: platform,
+			content:  widget.NewLabel("test", "Capture", widget.DefaultStyle()),
 		}
 
 		Expect(sdl.HideWindow(window)).To(BeTrue())
@@ -61,15 +60,15 @@ var _ = Describe("demo frame waiting", func() {
 var _ = Describe("demo typography", func() {
 	It("keeps its controls and previews the selected embedded face and size", func() {
 		d := &demo{}
-		panel := d.typographyPanel(widget.DefaultStyle())
+		Expect(d.prepare("light", "", "typography")).To(Succeed())
 		controls := make(map[ui.ID]ui.Element)
 		for _, element := range d.elements {
 			controls[element.ID()] = element
 		}
-		Expect(controls).To(HaveLen(7))
 		for _, id := range []ui.ID{"typography-panel", "typography-instruction", "font-label", "font", "size-label", "size", "preview"} {
 			Expect(controls).To(HaveKey(id))
 		}
+		panel := controls["typography-panel"]
 		checkPreview := func(label, sizeLabel, face string, size float32) {
 			_, err := panel.Layout(&ui.LayoutContext{}, ui.Constraints{Max: ui.Size{Width: 640, Height: 480}})
 			Expect(err).NotTo(HaveOccurred())
@@ -92,6 +91,11 @@ var _ = Describe("demo typography", func() {
 		checkPreview("Go Mono", "16 pt", sdl3.GoMonoFontIdentifier, 16)
 		Expect(controls["size"].HandleEvent(nil, ui.Event{Type: ui.EventKeyDown, Target: "size", Key: "ArrowDown"})).To(BeTrue())
 		checkPreview("Go Mono", "24 pt", sdl3.GoMonoFontIdentifier, 24)
+		preview := controls["preview"].(*previewLabel)
+		frozen, err := d.fileTheme.HostStyle(preview.Label)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(frozen.FontPath).To(Equal(sdl3.GoRegularFontIdentifier))
+		Expect(frozen.FontSize).To(Equal(float32(16)))
 	})
 })
 

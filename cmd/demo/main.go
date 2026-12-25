@@ -53,9 +53,10 @@ type demo struct {
 	treeState               *widget.TreeState
 	inputState              *widget.TextState
 	passwordState           *widget.TextState
-	themeState              *widget.ThemeState
+	darkTheme               bool
 	themeErr                error
 	fileTheme               *widget.FileTheme
+	windowStyleHost         *widget.Label
 	themedElements          []ui.Element
 	plainDropdownState      *widget.DropdownState
 	searchableDropdownState *widget.DropdownState
@@ -163,7 +164,11 @@ func (d *demo) prepare(themeName, themeDir, tabName string) error {
 	d.content = d.chromePanel(d.tabs, style)
 	d.elements = append(d.elements, d.content)
 	d.addThemedElements(d.tabs)
-	if err := d.loadFileTheme(themeDir, d.themedElements); err != nil {
+	windowStyle := style
+	windowStyle.BackgroundColor = defaultWindowClear
+	d.windowStyleHost = widget.NewLabel("demo-window", "", windowStyle)
+	d.themedElements = append(d.themedElements, d.windowStyleHost)
+	if err := d.loadFileTheme(themeDir); err != nil {
 		return err
 	}
 	if err := d.setTheme(themeName == "dark"); err != nil {
@@ -260,7 +265,7 @@ func (d *demo) dropdownsPanel(style widget.Style) ui.Element {
 	d.plainDropdownState = widget.NewDropdownState()
 	d.searchableDropdownState = widget.NewDropdownState()
 	themeSwitch := widget.NewButton(ui.ID("theme-switch"), "Switch theme", style, func() {
-		d.reportThemeError(d.setTheme(d.themeState.Theme() != widget.PrismDark))
+		d.reportThemeError(d.setTheme(!d.darkTheme))
 	})
 	plainLabel := widget.NewLabel(ui.ID("plain-dropdown-label"), "Dropdown without search", style)
 	plain := widget.NewDropdown(ui.ID("plain-dropdown"), []string{"Alpha", "Beta"}, d.plainDropdownState, style, nil)
@@ -293,7 +298,7 @@ func (d *demo) chromeLabel(id ui.ID, text string, style widget.Style, icon bool)
 		style.FontPath = icons.FontIdentifier
 	}
 	label := widget.NewLabel(id, text, style)
-	d.elements = append(d.elements, label)
+	d.addThemedElements(label)
 	return label
 }
 
@@ -310,12 +315,12 @@ func (d *demo) chromePanel(tabs *widget.Tabs, style widget.Style) ui.Element {
 		d.chromeLabel(ui.ID("chrome-settings"), string(icons.IconSettings), style, true),
 	}
 	sidebar := []ui.Element{
-		d.chromeLabel(ui.ID("chrome-gallery"), "Gallery", style, false),
-		d.chromeLabel(ui.ID("chrome-layouts"), "Layouts", style, false),
-		d.chromeLabel(ui.ID("chrome-data"), "Data", style, false),
-		d.chromeLabel(ui.ID("chrome-components"), "Components", style, false),
-		d.chromeLabel(ui.ID("chrome-resources"), "Resources", style, false),
-		d.chromeLabel(ui.ID("chrome-examples"), "Examples", style, false),
+		d.newSidebarLabel("chrome-gallery", "Gallery", style),
+		d.newSidebarLabel("chrome-layouts", "Layouts", style),
+		d.newSidebarLabel("chrome-data", "Data", style),
+		d.newSidebarLabel("chrome-components", "Components", style),
+		d.newSidebarLabel("chrome-resources", "Resources", style),
+		d.newSidebarLabel("chrome-examples", "Examples", style),
 	}
 	status := []ui.Element{
 		d.chromeLabel(ui.ID("chrome-status"), "Ready", style, false),
@@ -329,15 +334,17 @@ func (d *demo) typographyPanel(style widget.Style) ui.Element {
 	previewStyle := style
 	previewStyle.FontPath = sdl3.GoRegularFontIdentifier
 	previewStyle.FontSize = 16
-	preview := widget.NewLabel(ui.ID("preview"), "Live preview", previewStyle)
+	preview := &previewLabel{
+		Label: widget.NewLabel("preview", "Live preview", previewStyle), demo: d,
+		fontPath: previewStyle.FontPath, fontSize: previewStyle.FontSize,
+	}
 	fontState := widget.NewSelectionState()
 	fontState.Select(0)
 	fontPicker := widget.NewFontPickerWithOptions(ui.ID("font"), []widget.FontOption{
 		{Label: "Go Regular", Path: sdl3.GoRegularFontIdentifier},
 		{Label: "Go Mono", Path: sdl3.GoMonoFontIdentifier},
 	}, fontState, style, func(path string) {
-		previewStyle.FontPath = path
-		preview.SetFont(previewStyle.FontPath, previewStyle.FontSize)
+		preview.fontPath = path
 	})
 	sizeState := widget.NewSelectionState()
 	sizeState.Select(1)
@@ -346,14 +353,14 @@ func (d *demo) typographyPanel(style widget.Style) ui.Element {
 		{Label: "16 pt", Value: 16},
 		{Label: "24 pt", Value: 24},
 	}, sizeState, style, func(size float32) {
-		previewStyle.FontSize = size
-		preview.SetFont(previewStyle.FontPath, previewStyle.FontSize)
+		preview.fontSize = size
 	})
 	instruction := widget.NewLabel(ui.ID("typography-instruction"), "Click or use Up/Down and Enter.", style)
 	fontLabel := widget.NewLabel(ui.ID("font-label"), "Font family", style)
 	sizeLabel := widget.NewLabel(ui.ID("size-label"), "Font size", style)
 	panel := ui.NewColumn(ui.ID("typography-panel"), instruction, fontLabel, fontPicker, sizeLabel, sizePicker, preview)
 	d.addThemedElements(instruction, fontLabel, fontPicker, sizeLabel, sizePicker)
+	d.themedElements = append(d.themedElements, preview.Label)
 	d.elements = append(d.elements, preview, panel)
 	return panel
 }
@@ -549,7 +556,7 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 }
 
 func (d *demo) layout(size ui.Size) error {
-	layoutContext := d.themeState.LayoutContext(&ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText})
+	layoutContext := &ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText}
 	if _, err := d.content.Layout(layoutContext, ui.Constraints{Min: size, Max: size}); err != nil {
 		return fmt.Errorf("demo: layout: %w", err)
 	}
@@ -576,9 +583,9 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 	if err := d.layout(size); err != nil {
 		return sdl3.FrameResult{}, err
 	}
-	clearColor := ui.Color{R: 24, G: 28, B: 36, A: 255}
-	if d.themeState.Theme() != nil {
-		clearColor = d.themeState.Theme().Palette.BackgroundColor
+	clearColor, err := d.windowClear()
+	if err != nil {
+		return sdl3.FrameResult{}, err
 	}
 	paintContext := ui.NewPaintContext(ui.Point{})
 	paintContext.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
@@ -871,15 +878,15 @@ func (d *demo) smoke() error {
 	d.searchableDropdownState.SetSearchText("Al")
 	d.listState.Select(1)
 	clicks := d.clicks
-	for _, expected := range []string{"prism-dark", "prism-light"} {
+	for _, dark := range []bool{true, false} {
 		if err := d.click(ui.ID("theme-switch"), ui.Point{X: 10, Y: 10}); err != nil {
 			return err
 		}
 		if d.themeErr != nil {
 			return fmt.Errorf("demo: theme switch: %w", d.themeErr)
 		}
-		if d.themeState.Theme() == nil || d.themeState.Theme().Name != expected {
-			return fmt.Errorf("demo: theme did not switch to %s", expected)
+		if d.darkTheme != dark {
+			return fmt.Errorf("demo: theme did not switch (expected dark=%t)", dark)
 		}
 		if err := d.frame(); err != nil {
 			return err
