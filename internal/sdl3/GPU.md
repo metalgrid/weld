@@ -46,7 +46,14 @@ failed fence wait. The probe treats a native failure as terminal and tears
 its device down; `VK_ERROR_DEVICE_LOST` is identified in the diagnostic.
 Actual hardware loss was not induced, and there is no device recreation logic.
 An opt-in `SDL_VIDEODRIVER=dummy` run was also checked: it failed at Vulkan
-device creation, with `SDL_HINT_GPU_DRIVER vulkan unsupported!`.
+device creation, with `SDL_HINT_GPU_DRIVER vulkan unsupported!`. The same
+failure was reproduced with `VK_DRIVER_FILES` restricted to a local Lavapipe
+ICD: `vulkaninfo --summary` enumerated only `PHYSICAL_DEVICE_TYPE_CPU`,
+`llvmpipe (LLVM 21.1.8, 256 bits)`, Mesa 26.2.8. A local C control using
+`SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, "vulkan")` opened that
+same software device with the default hardware restriction disabled. To repeat
+the negative check, set `VK_DRIVER_FILES` to an available software-only manifest and use the same
+uncached hardware command above; it must fail at Vulkan device creation.
 
 ## Captured hardware evidence
 
