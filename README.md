@@ -110,8 +110,9 @@ Registration snapshots widget IDs (which must be nonempty and unique), classes,
 and style defaults. It does not discover children or track subsequent class or
 fallback changes (including `Label.SetFont`). A new load replaces attachments
 only on the widgets it lists; there is no detach operation. The registry has a
-shared budget of 1,023 host/state/part entries,
-so at most 63 widgets fit, and fewer fit with checked controls or Switch parts.
+shared budget of 1,023 host/state/part entries (plus one for `:root`). At most
+63 widgets fit; checked controls and named parts use more entries. The number
+of rows, cells, or tabs does not affect the budget.
 
 All supported widgets use `margin` and uniform effective `padding` (including
 side longhands). The table lists the other CSS fields each control uses; lengths
@@ -133,13 +134,31 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 
 Use type, `#id`, `.class`, `:hover`, `:focus`, `:active`, and `:disabled`
 selectors. Checkbox, Radio, and Switch also support `:checked` in combination
-with these states. There are no row, cell, or tab selectors, child or descendant
-selectors, or automatic reflow. Custom properties can be defined at `:root` and
+with these states. There are no selectors for individual rows, cells, or tabs,
+child or descendant selectors, or automatic reflow. Custom properties can be defined at `:root` and
 used with `var()`. Fields the compiler accepts but the widget does not consume
 have no effect. For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. CSS does not set font
 paths or images; those still come from constructor styles. Layout can still
 fail, for example if text measurement makes a Switch track too tall.
+
+List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
+exposes `::part(header)` for column headings and `::part(cell)` for body cells.
+For example, `list#results:focus::part(row) { color: #123; }` changes the
+text of every visible row when the List has focus. Put interaction states on
+the host, before `::part(...)`. Parts share the host's hover, focus, active,
+and disabled states; there is no per-item state or `:selected` selector.
+
+These parts use only `color` for text and `background-color` for fill. An
+omitted property leaves existing paint unchanged, including selection fills.
+A declared fill applies to selected and unselected items alike and replaces
+any gradient or image on the item fill. `background-color: transparent`
+reveals the host background rather than restoring the usual selection fill.
+It does not remove a shadow already painted for selection. Tree disclosure
+marks and Tabs panel styles are unchanged. Table fills cover existing cells,
+including empty ones, but not missing cells in ragged rows. Part colors are
+captured during ordinary layout and do not change geometry, hit testing, or
+text clipping.
 
 Attached widgets bypass `LayoutContext.StyleSheet` and `SetInlineStyle` during
 ordinary layout. A Dropdown's owned search field uses the dropdown's resolved
