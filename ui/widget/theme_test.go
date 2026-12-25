@@ -7,18 +7,66 @@ import (
 )
 
 var _ = ginkgo.Describe("Prism themes and external theme state", func() {
-	ginkgo.It("provides valid light and dark themes with distinct palettes", func() {
-		light := PrismLightTheme()
-		dark := PrismDarkTheme()
-		Expect(light.Validate()).To(Succeed())
-		Expect(dark.Validate()).To(Succeed())
-		Expect(light.Name).To(Equal("prism-light"))
-		Expect(dark.Name).To(Equal("prism-dark"))
-		Expect(light.Palette.TextColor).NotTo(Equal(dark.Palette.TextColor))
-		Expect(light.Palette.BackgroundColor).NotTo(Equal(dark.Palette.BackgroundColor))
-		Expect(light.Stylesheet).NotTo(BeNil())
-		Expect(dark.Stylesheet).NotTo(BeNil())
-	})
+	ginkgo.DescribeTable("preserves legacy declarations and matching public palette metadata",
+		func(shared *Theme, makeTheme func() *Theme, palette func() Palette, name string, want ui.StyleDeclarations) {
+			fresh := makeTheme()
+			Expect(fresh).NotTo(BeIdenticalTo(shared))
+			Expect(fresh.Stylesheet).NotTo(BeIdenticalTo(shared.Stylesheet))
+			another := makeTheme()
+			Expect(another).NotTo(BeIdenticalTo(fresh))
+			Expect(another.Stylesheet).NotTo(BeIdenticalTo(fresh.Stylesheet))
+
+			for _, theme := range []*Theme{shared, fresh} {
+				Expect(theme.Validate()).To(Succeed())
+				Expect(theme.Name).To(Equal(name))
+				Expect(theme.Palette).To(Equal(palette()))
+				for _, typeName := range []string{
+					"button", "checkbox", "dropdown", "font-picker", "font-size-picker", "input", "label", "list", "password",
+					"radio", "radio-group", "tabs", "tree", "slider", "switch", "progress-bar", "data-table",
+				} {
+					element := &resolverTestElement{typeName: typeName}
+					got, err := theme.Stylesheet.Resolve(element, nil, "")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(got).To(Equal(want), "declarations for %s", typeName)
+
+					style := DefaultStyle()
+					Expect(style.applyDeclarations(got)).To(Succeed())
+					Expect(style.Gradient).NotTo(BeNil())
+					Expect(theme.Palette).To(Equal(Palette{
+						TextColor:       style.TextColor,
+						BackgroundColor: style.BackgroundColor,
+						SelectionColor:  style.SelectionColor,
+						ShadowColor:     style.ShadowColor,
+						GradientFrom:    style.Gradient.From,
+						GradientTo:      style.Gradient.To,
+					}), "palette for %s", typeName)
+				}
+
+				other := &resolverTestElement{typeName: "panel"}
+				got, err := theme.Stylesheet.Resolve(other, nil, "")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got).To(BeEmpty())
+			}
+		},
+		ginkgo.Entry("light", PrismLight, PrismLightTheme, PrismLightPalette, "prism-light", ui.StyleDeclarations{
+			"text-color":       "#182030ff",
+			"background-color": "#e0ebfaff",
+			"selection-color":  "#2d5fd2ff",
+			"border-radius":    "12",
+			"gradient":         "linear-gradient(to bottom, #ffffffff, #bed7faff)",
+			"shadow":           "0 4 6 1 #1c2b4a20",
+			"shadow-color":     "#1c2b4a20",
+		}),
+		ginkgo.Entry("dark", PrismDark, PrismDarkTheme, PrismDarkPalette, "prism-dark", ui.StyleDeclarations{
+			"text-color":       "#eef2ffff",
+			"background-color": "#17202eff",
+			"selection-color":  "#294b7aff",
+			"border-radius":    "12",
+			"gradient":         "linear-gradient(to right, #2b3952ff, #17202eff)",
+			"shadow":           "0 4 6 1 #00000048",
+			"shadow-color":     "#00000048",
+		}),
+	)
 
 	ginkgo.It("uses a contrasting blue accent in the light theme", func() {
 		palette := PrismLightPalette()
