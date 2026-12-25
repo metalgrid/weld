@@ -98,6 +98,54 @@ var _ = ginkgo.Describe("Slider", func() {
 		Expect(state.Value()).To(Equal(float32(10)))
 	})
 
+	ginkgo.DescribeTable("ends a nested drag without moving the slider to the release point",
+		func(endDrag func(*ui.Router, *ui.Container, *Slider)) {
+			state := NewSliderState()
+			var changes []float32
+			slider := NewSlider("slider", state, 0, 10, 1, DefaultStyle(), func(value float32) {
+				changes = append(changes, value)
+			})
+			panel := ui.NewColumn("panel", slider)
+			_, err := panel.Layout(nil, ui.Constraints{Max: ui.Size{Width: 500, Height: 100}})
+			Expect(err).NotTo(HaveOccurred())
+			var router ui.Router
+			Expect(router.Register(panel)).To(Succeed())
+			Expect(router.Register(slider)).To(Succeed())
+			pointAt := func(fraction float32) ui.Point {
+				return ui.Point{X: slider.track.X + slider.track.Width*fraction, Y: slider.track.Y + 1}
+			}
+
+			Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: panel.ID(), Pointer: pointAt(0.2)})).To(BeTrue())
+			Expect(slider.dragging).To(BeTrue())
+			Expect(slider.StateMetadata().Active).To(BeTrue())
+			endDrag(&router, panel, slider)
+			Expect(slider.dragging).To(BeFalse())
+			Expect(slider.StateMetadata().Active).To(BeFalse())
+			Expect(route(&router, ui.Event{Type: ui.EventPointerMove, Target: panel.ID(), Pointer: pointAt(0.8)})).To(BeFalse())
+			Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: pointAt(0.8)})).To(BeFalse())
+			Expect(state.Value()).To(Equal(float32(2)))
+			Expect(changes).To(Equal([]float32{2}))
+
+			Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: panel.ID(), Pointer: pointAt(0.4)})).To(BeTrue())
+			Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: pointAt(1.5)})).To(BeTrue())
+			Expect(changes).To(Equal([]float32{2, 4, 10}))
+		},
+		ginkgo.Entry("explicit cancellation", func(router *ui.Router, _ *ui.Container, _ *Slider) {
+			router.CancelPointer()
+		}),
+		ginkgo.Entry("slider disabled and enabled again", func(router *ui.Router, _ *ui.Container, slider *Slider) {
+			Expect(router.SetDisabled(slider.ID(), true)).To(Succeed())
+			Expect(router.SetDisabled(slider.ID(), false)).To(Succeed())
+		}),
+		ginkgo.Entry("ancestor disabled and enabled again", func(router *ui.Router, panel *ui.Container, _ *Slider) {
+			Expect(router.SetDisabled(panel.ID(), true)).To(Succeed())
+			Expect(router.SetDisabled(panel.ID(), false)).To(Succeed())
+		}),
+		ginkgo.Entry("release misses the hit-tested slider", func(router *ui.Router, panel *ui.Container, _ *Slider) {
+			Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: panel.ID(), Pointer: ui.Point{X: 1000}})).To(BeFalse())
+		}),
+	)
+
 	ginkgo.It("reaches exact bounds when the step does not divide the range", func() {
 		state := NewSliderState()
 		slider := NewSlider(ui.ID("slider"), state, 0, 10, 3, DefaultStyle(), nil)
