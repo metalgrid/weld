@@ -23,6 +23,7 @@ type inputNode struct {
 	id                ui.ID
 	children          ui.InputChildrenProvider
 	tabStop           ui.TabStop
+	accessibility     ui.AccessibilityProvider
 	end               int // One past the subtree, or zero while discovering it.
 	root              bool
 	visibleFromParent bool // The parent's answer for this pass; consumed in preorder.
@@ -40,8 +41,11 @@ func (t *inputTree) add(router *ui.Router, element ui.Element, root bool) error 
 	}
 	id := element.ID()
 	stop, _ := element.(ui.TabStop)
+	accessibility, _ := element.(ui.AccessibilityProvider)
 	t.ids[id] = len(t.nodes)
-	t.nodes = append(t.nodes, inputNode{id: id, tabStop: stop, root: root, end: len(t.nodes) + 1})
+	t.nodes = append(t.nodes, inputNode{
+		id: id, tabStop: stop, accessibility: accessibility, root: root, end: len(t.nodes) + 1,
+	})
 	return nil
 }
 
