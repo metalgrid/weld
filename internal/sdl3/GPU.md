@@ -224,6 +224,7 @@ texts or acquiring its paint command buffer. The supported operations are:
 
 - `PaintRect` and `PaintRoundedRect`, with T07b's hard pixel-center geometry.
   The 1× path rejects radii outside `[0, 64]` before clamping to the box.
+- `PaintGradient` and `PaintShadow`, using the same shape pipeline (see T07m).
 - `PaintText` with `FontPath == ""` (embedded Go Regular) or
   `FontPath == "prism-icons"` (embedded Font Awesome Free Solid). Icons use
   `PaintText` with an icon glyph, not a separate paint type. Both faces accept
@@ -254,8 +255,8 @@ together in a single upload when there is text geometry; there is no vertex
 upload without it. SDL_ttf manages its own glyph texture uploads. The paint
 submission clears once to transparent black, draws in list order in one render
 pass, and downloads once. Adjacent text draws with contiguous vertex ranges
-coalesce only when their atlas texture and scissor match. A rectangle draw
-always breaks the batch; no textures or scissors are sorted. Text objects and
+coalesce only when their atlas texture and scissor match. A visible shape or
+effect draw breaks the batch; no textures or scissors are sorted. Text objects and
 their glyph slots stay alive through the render/readback fence. The result is a fresh Go-owned image of
 premultiplied RGBA8 pixels. Validation errors found in preflight do not close
 the renderer. A native preparation or frame failure is terminal: the renderer
@@ -401,3 +402,48 @@ face and size, one atlas texture, and an offscreen target; it does not prove
 multipage behavior, workload presentation, HiDPI workload behavior, or
 production performance. Text objects are still created and destroyed each
 frame; they are not cached across scroll offsets.
+
+## T07m: gradients and outward shadows
+
+Mixed paint, including the GPU `Platform` backend, uses the rectangle pipeline
+for both effects. A two-stop gradient interpolates straight RGBA at pixel
+centers from top to bottom or left to right across the original rectangle; a
+clip does not move its stops. Its optional round corners use the same hard
+pixel-center mask as a solid rounded rectangle. Blending applies source alpha
+once and accumulates premultiplied RGBA in paint-list order.
+
+An outward shadow uses the SDL renderer's nested rounded layers, outermost
+first: one spread-and-offset layer at zero blur, or `ceil(blur)+1` layers with
+shared alpha at nonzero blur. `RenderClip` expands the element clip before the
+renderer intersects it with the target. Responsive paint forms the layers in
+logical coordinates before converting their offsets, spread and blur geometry
+on each axis; radii use the smaller scale and stay circular. Explicit clips
+map outward to whole pixels after shadow expansion. Scaling changes neither
+the layer count nor its alpha, and does not bypass logical validation. The
+existing `[0, 64]` limits for radius, spread and blur and `[-128, 128]` limit
+for each offset still apply. Unsupported payloads fail preflight even when
+the command would draw no target pixels.
+
+The opt-in effects comparison runs inside the supervised `TestGPUOffscreenPaint`
+child. To run it and the other five hardware proofs under the race detector:
+
+```sh
+SDL_VIDEODRIVER=wayland WELD_GPU_TEST=1 go test -race -v ./internal/sdl3 \
+  -run '^(TestGPUOffscreen(Rects|Atlas|Paint)?|TestGPUPresent|TestGPUPlatform)$' \
+  -count=1 -timeout=90s
+```
+
+On 2026-12-25, SDL 3.4.22 and SDL_ttf 3.2.2 on Wayland/Vulkan with Intel Iris
+Xe and Mesa 26.3.3 passed all six proofs under the race detector. The effects
+child compared 32,768 pixels across four 128×64 frames (forward and reversed
+at 1× and 1.6× X / 2× Y). It used CPU corner-circle masks, interpolation and
+source-over compositing plus independent SDL_ttf CPU text rasterization. The
+coverage footprint matched exactly and the maximum channel delta was one
+RGBA8 step. The fixture detects a changed shadow radius and reversed order,
+and verifies that the effects between the two text draws break batching.
+
+The effect fixtures compare offscreen readbacks, not compositor output. The
+Platform and presenter proofs exercise the shared draw path and swapchain, but
+do not capture an effect-specific presentation screenshot. A shadow uses up to
+65 draws; this correctness check does not benchmark shadow throughput or
+establish parity with the SDL renderer's tessellated corner edges.

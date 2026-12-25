@@ -37,8 +37,15 @@ var _ = Describe("mixed offscreen paint", func() {
 		Expect(r.frame).NotTo(BeNil())
 	},
 		Entry("nine-tile", func(c *ui.PaintCommand) { c.Type = ui.PaintNineTile }, "unsupported paint type"),
-		Entry("gradient", func(c *ui.PaintCommand) { c.Type = ui.PaintGradient }, "unsupported paint type"),
-		Entry("shadow", func(c *ui.PaintCommand) { c.Type = ui.PaintShadow }, "unsupported paint type"),
+		Entry("gradient direction", func(c *ui.PaintCommand) { c.Type, c.Gradient.Direction = ui.PaintGradient, 9 }, "unknown gradient direction"),
+		Entry("gradient radius", func(c *ui.PaintCommand) { c.Type, c.RoundedRect.Radius = ui.PaintGradient, 65 }, "rounded rectangle radius"),
+		Entry("shadow blur", func(c *ui.PaintCommand) { c.Type, c.Shadow.Blur = ui.PaintShadow, 65 }, "shadow blur"),
+		Entry("shadow spread", func(c *ui.PaintCommand) { c.Type, c.Shadow.Spread = ui.PaintShadow, -1 }, "shadow spread"),
+		Entry("shadow radius", func(c *ui.PaintCommand) { c.Type, c.Shadow.Radius = ui.PaintShadow, 65 }, "shadow radius"),
+		Entry("shadow offset", func(c *ui.PaintCommand) { c.Type, c.Shadow.Offset.Y = ui.PaintShadow, 129 }, "shadow y offset"),
+		Entry("shadow clip before expansion", func(c *ui.PaintCommand) {
+			c.Type, c.Clip.Width = ui.PaintShadow, float32(math.Inf(-1))
+		}, "non-finite clip bounds"),
 		Entry("invalid rounded radius", func(c *ui.PaintCommand) { c.Type, c.RoundedRect.Radius = ui.PaintRoundedRect, -1 }, "rounded rectangle radius"),
 		Entry("external font", func(c *ui.PaintCommand) { c.FontPath = "external.ttf" }, "unsupported font"),
 		Entry("size below minimum", func(c *ui.PaintCommand) { c.FontSize = math.Nextafter32(6, 0) }, "unsupported font size"),
@@ -53,6 +60,15 @@ var _ = Describe("mixed offscreen paint", func() {
 		Entry("oversized text", func(c *ui.PaintCommand) { c.Text = strings.Repeat("a", gpuAtlasMaxUTF8+1) }, "invalid single-line UTF-8 text"),
 		Entry("non-finite clip", func(c *ui.PaintCommand) { c.Clip.Width = float32(math.Inf(1)) }, "non-finite clip bounds"),
 	)
+
+	It("does not draw a shadow for an empty caster, even when blur would give its layers area", func() {
+		draws, err := prepareGPUPaint([]ui.PaintCommand{{
+			Type: ui.PaintShadow, Rect: ui.Rect{X: 10, Y: 10, Height: 6}, Color: ui.Color{A: 255},
+			Shadow: ui.Shadow{Blur: 4, Spread: 2},
+		}}, 30, 20, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(draws).To(BeEmpty())
+	})
 
 	It("counts every text command separately from rectangles and the font cache", func() {
 		r := gpuPaintRenderer{frame: &gpuFrame{width: 30, height: 20}}
@@ -109,6 +125,7 @@ type gpuPaintTestResult struct {
 	gpuDeviceInfo
 	frames, width, height, maxDelta, orderPixels int
 	fontFrames, fontMeasurements                 int
+	effectFrames, effectMaxDelta                 int
 	repeatedRuns                                 int
 	workload                                     []gpuWorkloadEvidence
 }
@@ -127,6 +144,8 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	t.Logf("%d %dx%d frames, %d pixels matched (max delta %d); %d overlap pixels prove rect–text–rect order",
 		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
 	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
+	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1× and unequal axes",
+		r.effectFrames, r.effectFrames*r.width*r.height, r.effectMaxDelta)
 	t.Logf("%d visible repeated-font runs with interleaved rectangles; over-budget fonts and vertices rejected", r.repeatedRuns)
 	for _, frame := range r.workload {
 		t.Logf("1920×1080 1× offset %d (%s): %d ink, %d clipped ink pixels, max delta %d; %d text draw, %d vertex upload (%d vertices)",
@@ -246,6 +265,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	}
 	r.repeatedRuns = (len(many) - 1) / 2
 	if err := r.checkFontSizes(renderer); err != nil {
+		return err
+	}
+	if err := r.checkEffects(renderer); err != nil {
 		return err
 	}
 	if err := r.checkPaintVertexLimit(abi, device); err != nil {

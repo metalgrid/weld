@@ -3,6 +3,7 @@ package sdl3
 import (
 	"image"
 	"math"
+	"slices"
 
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/ui"
@@ -23,8 +24,10 @@ var _ = Describe("GPU paint scaling", func() {
 				{Type: ui.PaintText, Rect: ui.Rect{X: 1.25, Y: -1.25}, FontSize: 13, Text: "Weld", FontPath: "regular", Clip: &clip},
 			}
 			original := append([]ui.PaintCommand(nil), commands...)
-			got, err := scale.commands(commands)
-			Expect(err).NotTo(HaveOccurred())
+			got := slices.Clone(commands)
+			for i := range got {
+				Expect(scale.command(&got[i])).To(Succeed())
+			}
 			Expect(got[0].Rect).To(Equal(ui.Rect{X: rect.X * x, Y: rect.Y * y, Width: rect.Width * x, Height: rect.Height * y}))
 			Expect(got[0].RoundedRect.Radius).To(Equal(float32(2) * min(x, y)))
 			Expect(got[1].Rect).To(Equal(ui.Rect{X: wantOrigin.X, Y: wantOrigin.Y}))
@@ -70,15 +73,41 @@ var _ = Describe("GPU paint scaling", func() {
 		Entry("1.25× X and 1.5× Y", image.Pt(125, 120), [2]uint16{1692, 2052}, float32(75), ui.Size{Width: 24, Height: 10}),
 	)
 
+	It("scales shadow geometry by axis but preserves the logical layer count and circular radius", func() {
+		scale, err := newGPUPaintScale(ui.Size{Width: 200, Height: 200}, image.Pt(400, 250))
+		Expect(err).NotTo(HaveOccurred())
+		clip := ui.Rect{X: 20, Y: 20, Width: 2, Height: 2}
+		rect := ui.Rect{X: 10, Y: 10, Width: 130, Height: 150}
+		draws, err := prepareGPUPaint([]ui.PaintCommand{
+			{Type: ui.PaintShadow, Rect: rect, Clip: &clip, Color: ui.Color{A: 127},
+				Shadow: ui.Shadow{Offset: ui.Point{X: 2, Y: -3}, Blur: 1.5, Spread: 4, Radius: 63}},
+			{Type: ui.PaintGradient, Rect: rect, RoundedRect: ui.RoundedRect{Radius: 63}},
+		}, 400, 250, &scale)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(draws).To(HaveLen(4))
+		Expect(draws[0].rect.uniform.bounds).To(Equal(gpuRectBounds{13, 1.875, 295, 203.125}))
+		Expect(draws[0].rect.scissor.W).To(Equal(int32(282)))
+		Expect(draws[2].rect.uniform.bounds).To(Equal(gpuRectBounds{16, 3.75, 292, 201.25}))
+		for _, draw := range draws[:3] {
+			Expect(draw.rect.uniform.shape[0]).To(Equal(float32(80)))
+			Expect(draw.rect.uniform.rgba[3]).To(Equal(float32(42.0 / 255)))
+		}
+		Expect(draws[3].rect.uniform.shape[0]).To(Equal(float32(78.75)))
+		Expect(clip).To(Equal(ui.Rect{X: 20, Y: 20, Width: 2, Height: 2}))
+	})
+
 	DescribeTable("rejects invalid conversions including commands hidden by clipping",
 		func(command ui.PaintCommand, diagnostic string) {
 			scale, err := newGPUPaintScale(ui.Size{Width: 20, Height: 20}, image.Pt(40, 40))
 			Expect(err).NotTo(HaveOccurred())
-			got, err := scale.commands([]ui.PaintCommand{{Type: ui.PaintRect}, command})
+			got, err := prepareGPUPaint([]ui.PaintCommand{{Type: ui.PaintRect}, command}, 40, 40, &scale)
 			Expect(got).To(BeNil())
 			Expect(err).To(MatchError(ContainSubstring("command 1: " + diagnostic)))
 		},
-		Entry("unsupported type", ui.PaintCommand{Type: ui.PaintGradient}, "unsupported paint type"),
+		Entry("unsupported type", ui.PaintCommand{Type: ui.PaintNineTile}, "unsupported paint type"),
+		Entry("hidden invalid gradient direction", ui.PaintCommand{Type: ui.PaintGradient, Gradient: ui.Gradient{Direction: 9}, Clip: new(ui.Rect{})}, "ui: unknown gradient direction"),
+		Entry("hidden invalid gradient radius before scaling or clamping", ui.PaintCommand{Type: ui.PaintGradient, RoundedRect: ui.RoundedRect{Radius: 65}, Clip: new(ui.Rect{})}, "ui: rounded rectangle radius"),
+		Entry("hidden invalid shadow blur", ui.PaintCommand{Type: ui.PaintShadow, Rect: ui.Rect{X: 100, Y: 100, Width: 12, Height: 12}, Shadow: ui.Shadow{Blur: 65}, Clip: new(ui.Rect{})}, "ui: shadow blur"),
 		Entry("scaled overflow", ui.PaintCommand{Rect: ui.Rect{Width: math.MaxFloat32}}, "rectangle bounds"),
 		Entry("non-finite origin", ui.PaintCommand{Rect: ui.Rect{X: float32(math.NaN())}}, "rectangle bounds"),
 		Entry("invalid rounded radius", ui.PaintCommand{Type: ui.PaintRoundedRect, RoundedRect: ui.RoundedRect{Radius: 65}}, "ui: rounded rectangle radius"),
@@ -91,9 +120,9 @@ var _ = Describe("GPU paint scaling", func() {
 	It("rejects pixel integers that the renderer's float32 fields would silently change", func() {
 		scale, err := newGPUPaintScale(ui.Size{Width: 1 << 24, Height: 10}, image.Pt(1<<25+2, 20))
 		Expect(err).NotTo(HaveOccurred())
-		_, err = scale.commands([]ui.PaintCommand{{Type: ui.PaintText, Rect: ui.Rect{X: 1 << 23}, FontSize: 10}})
+		err = scale.command(new(ui.PaintCommand{Type: ui.PaintText, Rect: ui.Rect{X: 1 << 23}, FontSize: 10}))
 		Expect(err).To(MatchError(ContainSubstring("scaled text origin")))
-		_, err = scale.commands([]ui.PaintCommand{{Clip: new(ui.Rect{X: 1 << 23, Width: 4, Height: 1})}})
+		err = scale.command(new(ui.PaintCommand{Clip: new(ui.Rect{X: 1 << 23, Width: 4, Height: 1})}))
 		Expect(err).To(MatchError(ContainSubstring("pixel clip cannot be represented exactly")))
 	})
 
@@ -104,8 +133,8 @@ var _ = Describe("GPU paint scaling", func() {
 		Expect(err).To(MatchError(ContainSubstring("physical viewport")))
 		scale, err := newGPUPaintScale(ui.Size{Width: 10, Height: 10}, image.Pt(20, 20))
 		Expect(err).NotTo(HaveOccurred())
-		got, err := scale.commands([]ui.PaintCommand{{Clip: new(ui.Rect{X: -9, Width: 1, Height: 1})}})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(got[0].Clip).To(HaveValue(Equal(ui.Rect{})))
+		command := ui.PaintCommand{Clip: new(ui.Rect{X: -9, Width: 1, Height: 1})}
+		Expect(scale.command(&command)).To(Succeed())
+		Expect(command.Clip).To(HaveValue(Equal(ui.Rect{})))
 	})
 })
