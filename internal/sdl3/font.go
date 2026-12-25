@@ -23,10 +23,17 @@ const (
 type fontSource string
 
 func newFontSource(path string) fontSource {
-	if path == GoRegularFontIdentifier {
+	// Embedded font cache keys must not retain the caller's backing string.
+	switch path {
+	case "", GoRegularFontIdentifier:
 		return ""
+	case GoMonoFontIdentifier:
+		return GoMonoFontIdentifier
+	case icons.FontIdentifier:
+		return icons.FontIdentifier
+	default:
+		return fontSource(path)
 	}
-	return fontSource(path)
 }
 
 func (s fontSource) embeddedData() []byte {
