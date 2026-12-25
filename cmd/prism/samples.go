@@ -119,7 +119,7 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 	v.surface(track, "track", s)
 	v.fill(track, "track", s, value/100)
 	x := track.X + track.Width*value/100
-	v.surface(rect(x-thumbH/2, r.Y+(buttonH-thumbH)/2, thumbH, thumbH), "thumb", 0)
+	v.surface(rect(x-thumbH/2, r.Y+(buttonH-thumbH)/2, thumbH, thumbH), "thumb", s)
 	adjust := func(delta float32) { g.slider.SetValue(min(100, max(0, g.slider.Value()+delta))) }
 	x = r.X + r.Width - numberW
 	v.button(rect(x, r.Y, buttonW, buttonH), "level-down", "button", "", icons.IconMinus, 0, func() { adjust(-5) })

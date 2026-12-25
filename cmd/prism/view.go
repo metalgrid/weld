@@ -13,6 +13,7 @@ import (
 const (
 	gemGlyph    = '\uf3a5'
 	cubeGlyph   = '\uf1b2'
+	layersGlyph = '\uf5fd'
 	reloadGlyph = '\uf2f1'
 	resetGlyph  = '\uf2ea'
 	pauseGlyph  = '\uf28b'
@@ -266,7 +267,7 @@ func (v *galleryView) sidebar(r ui.Rect, compact bool) {
 		entry("inputs-nav", "Input controls", icons.IconSliders, 0, active == inputs, func() { g.selectTab(inputs) })
 	}
 	y += 9
-	entry("components-nav", "Components", icons.IconGrid, disclosure(g.controlsOpen), false, func() { g.controlsOpen = !g.controlsOpen })
+	entry("components-nav", "Components", layersGlyph, disclosure(g.controlsOpen), false, func() { g.controlsOpen = !g.controlsOpen })
 	if g.controlsOpen {
 		entry("files-nav", "File samples", icons.IconTable, 0, active == files, func() { g.selectTab(files) })
 		entry("states-nav", "Control states", icons.IconCircleHalf, 0, active == states, func() { g.selectTab(states) })

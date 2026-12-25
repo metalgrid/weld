@@ -40,7 +40,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		{"primary", hovered | focused | pressed}, {"button", hovered | focused | pressed | checked | disabled},
 		{"input", hovered | focused | pressed}, {"check", hovered | focused | pressed | checked | disabled},
 		{"radio", hovered | focused | pressed | checked | disabled}, {"switch", hovered | focused | pressed | checked | disabled},
-		{"track", hovered | focused | pressed}, {"progress", 0}, {"thumb", 0},
+		{"track", hovered | focused | pressed}, {"progress", 0}, {"thumb", hovered | focused | pressed},
 		{"table", 0}, {"column", hovered | focused | pressed}, {"row", hovered | focused | pressed | checked},
 		{"statusbar", 0}, {"line", 0}, {"muted", 0}, {"title", 0}, {"caption", 0}, {"icon", 0},
 		{"prism", 0}, {"ready", 0}, {"syncing", 0}, {"paused", 0}, {"error", 0},

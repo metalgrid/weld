@@ -104,6 +104,37 @@ var _ = Describe("Prism gallery", func() {
 		Expect(first.rect.Y).To(BeNumerically(">", last.rect.Y))
 	})
 
+	It("paints the slider thumb using the slider's interaction state", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "base.css"), []byte(`
+			.thumb { background-color: #111111; }
+			.thumb:hover { background-color: #222222; }
+			.thumb:focus { background-color: #333333; }
+			.thumb:active { background-color: #444444; }
+		`), 0600)).To(Succeed())
+		for _, name := range []string{"light.css", "dark.css"} {
+			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0600)).To(Succeed())
+		}
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		paintedThumb := func(shade uint8) {
+			commands, err := g.frame(ui.Size{Width: 960, Height: 730}, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(commands).To(ContainElement(HaveField("Color", ui.Color{R: shade, G: shade, B: shade, A: 255})))
+		}
+		paintedThumb(0x11)
+		h, ok := g.find(level)
+		Expect(ok).To(BeTrue())
+		pos := ui.Point{X: h.rect.X + h.rect.Width/2, Y: h.rect.Y + h.rect.Height/2}
+		g.event(ui.Event{Type: ui.EventPointerMove, Pointer: pos})
+		paintedThumb(0x22)
+		g.event(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
+		paintedThumb(0x44)
+		g.event(ui.Event{Type: ui.EventPointerCancel})
+		g.setFocus(level, true)
+		paintedThumb(0x33)
+	})
+
 	It("emits layered native paint and reports clipped geometry for the focused input", func() {
 		g, err := newGallery(testThemeDir, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
