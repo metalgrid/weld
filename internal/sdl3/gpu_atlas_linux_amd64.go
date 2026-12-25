@@ -25,6 +25,8 @@ var gpuAtlasVertexCode []byte
 var gpuAtlasFragmentCode []byte
 
 const (
+	gpuAtlasRegularSize = 20
+	gpuAtlasIconSize    = 18
 	gpuAtlasMaxRuns     = 16
 	gpuAtlasMaxUTF8     = 256
 	gpuAtlasMaxSequence = 32
@@ -47,6 +49,12 @@ type gpuAtlasRun struct {
 	tint   color.NRGBA
 }
 
+func (r gpuAtlasRun) valid() bool {
+	return r.font < gpuAtlasFontCount && len(r.text) <= gpuAtlasMaxUTF8 && utf8.ValidString(r.text) &&
+		!strings.ContainsAny(r.text, "\x00\r\n") &&
+		r.origin.X >= math.MinInt32 && r.origin.X <= math.MaxInt32 && r.origin.Y >= math.MinInt32 && r.origin.Y <= math.MaxInt32
+}
+
 type gpuAtlasVertex struct {
 	pos, uv [2]float32
 	tint    [4]float32
@@ -63,6 +71,13 @@ type gpuAtlasDraw struct {
 type gpuAtlasGeometry struct {
 	vertices []gpuAtlasVertex
 	draws    []gpuAtlasDraw
+	texts    []*ttf.Text // Keep glyph slots alive through the submission fence.
+}
+
+func (g *gpuAtlasGeometry) close() {
+	for _, text := range g.texts {
+		ttf.DestroyText(text)
+	}
 }
 
 // appendRun reads native arrays only while their TTF_Text is alive and unchanged.
@@ -143,8 +158,14 @@ func (f *gpuAtlasFont) close() {
 // gpuAtlasRenderer is a synchronous, alpha-only proof, not a paint backend.
 // It borrows the device and adapter and runs only on their owning thread.
 type gpuAtlasRenderer struct {
-	abi      *gpuABI
-	frame    *gpuFrame
+	abi   *gpuABI
+	frame *gpuFrame
+	*gpuAtlasResources
+}
+
+// gpuAtlasResources owns atlas drawing resources, not the output target.
+type gpuAtlasResources struct {
+	device   *sdl.GPUDevice
 	engine   *ttf.TextEngine
 	fonts    [gpuAtlasFontCount]gpuAtlasFont
 	pipeline *sdl.GPUGraphicsPipeline
@@ -153,16 +174,24 @@ type gpuAtlasRenderer struct {
 	upload   *sdl.GPUTransferBuffer
 }
 
-func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (_ *gpuAtlasRenderer, err error) {
+func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuAtlasRenderer, error) {
+	frame, err := abi.frameAPI().newFrame(device, width, height)
+	if err != nil {
+		return nil, err
+	}
+	atlas, err := newGPUAtlasResources(device)
+	if err != nil {
+		frame.close()
+		return nil, err
+	}
+	return &gpuAtlasRenderer{abi: abi, frame: frame, gpuAtlasResources: atlas}, nil
+}
+
+func newGPUAtlasResources(device *sdl.GPUDevice) (_ *gpuAtlasResources, err error) {
 	if !ttf.Init() {
 		return nil, gpuFailure("initialize SDL_ttf for atlas proof", sdl.GetError())
 	}
-	frame, err := abi.frameAPI().newFrame(device, width, height)
-	if err != nil {
-		ttf.Quit()
-		return nil, err
-	}
-	r := &gpuAtlasRenderer{abi: abi, frame: frame}
+	r := &gpuAtlasResources{device: device}
 	defer func() {
 		if err != nil {
 			r.close()
@@ -172,10 +201,10 @@ func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 	if r.engine == nil {
 		return nil, gpuFailure("create SDL_ttf GPU text engine", sdl.GetError())
 	}
-	if err := r.fonts[gpuAtlasRegular].open(goregular.TTF, 20); err != nil {
+	if err := r.fonts[gpuAtlasRegular].open(goregular.TTF, gpuAtlasRegularSize); err != nil {
 		return nil, err
 	}
-	if err := r.fonts[gpuAtlasIcons].open(icons.FontTTF, 18); err != nil {
+	if err := r.fonts[gpuAtlasIcons].open(icons.FontTTF, gpuAtlasIconSize); err != nil {
 		return nil, err
 	}
 	r.pipeline, err = newGPUAtlasPipeline(device)
@@ -206,7 +235,13 @@ func (r *gpuAtlasRenderer) close() {
 	if r.frame == nil {
 		return
 	}
-	device := r.frame.device
+	r.gpuAtlasResources.close()
+	r.frame.close()
+	r.frame, r.gpuAtlasResources = nil, nil
+}
+
+func (r *gpuAtlasResources) close() {
+	device := r.device
 	if r.upload != nil {
 		sdl.ReleaseGPUTransferBuffer(device, r.upload)
 	}
@@ -225,8 +260,6 @@ func (r *gpuAtlasRenderer) close() {
 	for i := range r.fonts {
 		r.fonts[i].close()
 	}
-	r.frame.close()
-	r.frame = nil
 	ttf.Quit()
 }
 
@@ -238,8 +271,7 @@ func (r *gpuAtlasRenderer) render(runs []gpuAtlasRun) (*image.RGBA, error) {
 		return nil, errors.New("sdl3 gpu: atlas run limit exceeded")
 	}
 	for i, run := range runs {
-		if run.font >= gpuAtlasFontCount || len(run.text) > gpuAtlasMaxUTF8 || !utf8.ValidString(run.text) || strings.ContainsAny(run.text, "\x00\r\n") ||
-			run.origin.X < math.MinInt32 || run.origin.X > math.MaxInt32 || run.origin.Y < math.MinInt32 || run.origin.Y > math.MaxInt32 {
+		if !run.valid() {
 			return nil, fmt.Errorf("sdl3 gpu: atlas run %d has invalid font, single-line UTF-8 text or origin", i)
 		}
 	}
@@ -254,79 +286,84 @@ func (r *gpuAtlasRenderer) render(runs []gpuAtlasRun) (*image.RGBA, error) {
 
 func (r *gpuAtlasRenderer) renderValidated(runs []gpuAtlasRun) (*image.RGBA, error) {
 	var g gpuAtlasGeometry
-	var texts []*ttf.Text
-	defer func() {
-		for _, text := range texts {
-			ttf.DestroyText(text)
-		}
-	}()
-	width, height := r.frame.width, r.frame.height
-	bounds := image.Rect(0, 0, int(width), int(height))
+	defer g.close()
 	for i, run := range runs {
-		clip := bounds
-		if run.clip != nil {
-			clip = clip.Intersect(*run.clip)
-		}
-		if run.text == "" || clip.Empty() {
-			continue
-		}
-		text := ttf.CreateText(r.engine, r.fonts[run.font].font, run.text, uint64(len(run.text)))
-		if text == nil {
-			return nil, gpuFailure("create GPU atlas text", sdl.GetError())
-		}
-		texts = append(texts, text)
-		sdl.ClearError()
-		seq := ttf.GetGPUTextDrawData(text)
-		if seq == nil {
-			return nil, gpuFailure("get draw data for nonempty GPU atlas text", sdl.GetError())
-		}
-		if err := g.appendRun(seq, run, clip, width, height); err != nil {
+		if err := r.prepareRun(&g, run, r.frame.width, r.frame.height); err != nil {
 			return nil, fmt.Errorf("atlas run %d: %w", i, err)
 		}
 	}
-
-	if len(g.vertices) != 0 {
-		mapped := sdl.MapGPUTransferBuffer(r.frame.device, r.upload, false)
-		if mapped == nil {
-			return nil, gpuFailure("map atlas vertex upload buffer", sdl.GetError())
-		}
-		copy(unsafe.Slice((*gpuAtlasVertex)(mapped), len(g.vertices)), g.vertices)
-		sdl.UnmapGPUTransferBuffer(r.frame.device, r.upload)
+	if err := r.stageVertices(g.vertices); err != nil {
+		return nil, err
 	}
-	// Keep the texts (and thus the sampled glyph slots) alive through the
-	// submission and readback fence. Do not retain native arrays across calls.
-	return r.frame.render(func(cmd *sdl.GPUCommandBuffer) error {
-		return r.record(cmd, &g)
+	return r.frame.renderPaint(r.abi, r.vertexUpload(len(g.vertices)), func(_ *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
+		if len(g.draws) != 0 {
+			r.bind(pass)
+			r.recordDraws(pass, g.draws)
+		}
 	})
 }
 
-func (r *gpuAtlasRenderer) record(cmd *sdl.GPUCommandBuffer, g *gpuAtlasGeometry) error {
-	if len(g.vertices) != 0 {
-		copyPass := sdl.BeginGPUCopyPass(cmd)
-		if copyPass == nil {
+func (r *gpuAtlasResources) prepareRun(g *gpuAtlasGeometry, run gpuAtlasRun, width, height uint32) error {
+	clip := image.Rect(0, 0, int(width), int(height))
+	if run.clip != nil {
+		clip = clip.Intersect(*run.clip)
+	}
+	if run.text == "" || clip.Empty() {
+		return nil
+	}
+	text := ttf.CreateText(r.engine, r.fonts[run.font].font, run.text, uint64(len(run.text)))
+	if text == nil {
+		return gpuFailure("create GPU atlas text", sdl.GetError())
+	}
+	g.texts = append(g.texts, text)
+	sdl.ClearError()
+	seq := ttf.GetGPUTextDrawData(text)
+	if seq == nil {
+		return gpuFailure("get draw data for nonempty GPU atlas text", sdl.GetError())
+	}
+	return g.appendRun(seq, run, clip, width, height)
+}
+
+func (r *gpuAtlasResources) stageVertices(vertices []gpuAtlasVertex) error {
+	if len(vertices) == 0 {
+		return nil
+	}
+	mapped := sdl.MapGPUTransferBuffer(r.device, r.upload, false)
+	if mapped == nil {
+		return gpuFailure("map atlas vertex upload buffer", sdl.GetError())
+	}
+	copy(unsafe.Slice((*gpuAtlasVertex)(mapped), len(vertices)), vertices)
+	sdl.UnmapGPUTransferBuffer(r.device, r.upload)
+	return nil
+}
+
+func (r *gpuAtlasResources) vertexUpload(vertexCount int) func(*sdl.GPUCommandBuffer) error {
+	if vertexCount == 0 {
+		return nil
+	}
+	return func(cmd *sdl.GPUCommandBuffer) error {
+		pass := sdl.BeginGPUCopyPass(cmd)
+		if pass == nil {
 			return gpuFailure("begin atlas vertex upload pass", sdl.GetError())
 		}
-		sdl.UploadToGPUBuffer(copyPass, new(sdl.GPUTransferBufferLocation{TransferBuffer: r.upload}),
-			new(sdl.GPUBufferRegion{Buffer: r.vertices, Size: uint32(len(g.vertices)) * gpuAtlasVertexSize}), false)
-		sdl.EndGPUCopyPass(copyPass)
+		sdl.UploadToGPUBuffer(pass, new(sdl.GPUTransferBufferLocation{TransferBuffer: r.upload}),
+			new(sdl.GPUBufferRegion{Buffer: r.vertices, Size: uint32(vertexCount) * gpuAtlasVertexSize}), false)
+		sdl.EndGPUCopyPass(pass)
+		return nil
 	}
-	pass := sdl.BeginGPURenderPass(cmd, []sdl.GPUColorTargetInfo{{
-		Texture: r.frame.target,
-		LoadOp:  sdl.GPULoadOpClear,
-		StoreOp: sdl.GPUStoreOpStore,
-	}}, nil)
-	if pass == nil {
-		return gpuFailure("begin offscreen atlas render pass", sdl.GetError())
-	}
+}
+
+func (r *gpuAtlasResources) bind(pass *sdl.GPURenderPass) {
 	sdl.BindGPUGraphicsPipeline(pass, r.pipeline)
 	sdl.BindGPUVertexBuffers(pass, 0, new(sdl.GPUBufferBinding{Buffer: r.vertices}), 1)
-	for _, draw := range g.draws {
+}
+
+func (r *gpuAtlasResources) recordDraws(pass *sdl.GPURenderPass, draws []gpuAtlasDraw) {
+	for _, draw := range draws {
 		sdl.SetGPUScissor(pass, &draw.scissor)
 		sdl.BindGPUFragmentSamplers(pass, 0, new(sdl.GPUTextureSamplerBinding{Texture: draw.texture, Sampler: r.sampler}), 1)
 		sdl.DrawGPUPrimitives(pass, draw.count, 1, draw.first, 0)
 	}
-	sdl.EndGPURenderPass(pass)
-	return r.abi.recordDownload(cmd, r.frame)
 }
 
 func newGPUAtlasPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error) {
@@ -355,13 +392,8 @@ func newGPUAtlasPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error
 		},
 		RasterizerState: sdl.GPURasterizerState{EnableDepthClip: true},
 		TargetInfo: sdl.GPUGraphicsPipelineTargetInfo{
-			ColorTargetDescriptions: new(sdl.GPUColorTargetDescription{Format: probeFormat, BlendState: sdl.GPUColorTargetBlendState{
-				SrcColorBlendFactor: sdl.GPUBlendFactorSrcAlpha, DstColorBlendFactor: sdl.GPUBlendFactorOneMinusSrcAlpha,
-				ColorBlendOp:        sdl.GPUBlendOpAdd,
-				SrcAlphaBlendFactor: sdl.GPUBlendFactorOne, DstAlphaBlendFactor: sdl.GPUBlendFactorOneMinusSrcAlpha,
-				AlphaBlendOp: sdl.GPUBlendOpAdd, EnableBlend: true,
-			}}),
-			NumColorTargets: 1,
+			ColorTargetDescriptions: new(sdl.GPUColorTargetDescription{Format: probeFormat, BlendState: gpuPaintBlendState()}),
+			NumColorTargets:         1,
 		},
 	}))
 	if pipeline == nil {
