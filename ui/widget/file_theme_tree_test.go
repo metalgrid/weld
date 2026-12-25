@@ -7,6 +7,11 @@ import (
 )
 
 var _ = ginkgo.Describe("File themes on Tree rows", func() {
+	ginkgo.It("keeps the last committed row colors when either layout mode fails", func() {
+		tree := NewTree("tree", &TreeNode{ID: "root", Label: "Root"}, NewTreeState(), DefaultStyle(), nil)
+		expectPartColorLayoutCommit(tree, func() []partColors { return []partColors{tree.rowColors} })
+	})
+
 	ginkgo.It("makes row fills transparent without clearing the host gradient or disclosure", func() {
 		state := NewTreeState()
 		state.SetExpanded("root", true)

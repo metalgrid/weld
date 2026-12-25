@@ -124,7 +124,6 @@ func (l *List) LayoutResolved(context *ui.LayoutContext, constraints ui.Constrai
 }
 
 func (l *List) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
-	l.rowColors = partColors{}
 	if l.state == nil {
 		return ui.Size{}, errors.New("widget: list state is required")
 	}

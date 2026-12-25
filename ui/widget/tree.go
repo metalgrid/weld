@@ -176,7 +176,6 @@ func (t *Tree) LayoutResolved(context *ui.LayoutContext, constraints ui.Constrai
 }
 
 func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
-	t.rowColors = partColors{}
 	if t.state == nil {
 		return ui.Size{}, errors.New("widget: tree state is required")
 	}

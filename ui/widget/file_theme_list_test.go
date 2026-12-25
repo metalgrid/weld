@@ -1,12 +1,62 @@
 package widget
 
 import (
+	"errors"
+
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
+type partLayoutElement interface {
+	ui.Element
+	LayoutResolved(*ui.LayoutContext, ui.Constraints, Style) (ui.Size, error)
+}
+
+func expectPartColorLayoutCommit(element partLayoutElement, colors func() []partColors) {
+	ginkgo.GinkgoHelper()
+	paths := newFileThemePaths(`
+		list, tree, data-table { font-size: var(--size); }
+		list::part(row), tree::part(row), data-table::part(header), data-table::part(cell) {
+			color: var(--ink); background-color: var(--ink);
+		}
+	`, `:root { --ink: #123; --size: 16px; }`, `:root { --ink: #456; --size: 20px; }`)
+	theme, err := paths.load(element)
+	Expect(err).NotTo(HaveOccurred())
+	constraints := ui.Constraints{Max: ui.Size{Width: 250, Height: 150}}
+	measureErr := errors.New("test measurement failure")
+	brokenLayout := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+		return ui.Size{}, measureErr
+	}}
+	checkColors := func(want partColors) {
+		ginkgo.GinkgoHelper()
+		Expect(colors()).To(HaveEach(want))
+	}
+	light := ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+	dark := ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+	Expect(element.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+	committed := partColors{text: light, fill: light, hasText: true, hasFill: true}
+	checkColors(committed)
+	Expect(theme.SetDark(true)).To(Succeed())
+	Expect(element.Layout(brokenLayout, constraints)).Error().To(MatchError(measureErr))
+	checkColors(committed)
+
+	explicit := DefaultStyle()
+	explicit.FontSize = 24
+	Expect(element.LayoutResolved(brokenLayout, constraints, explicit)).Error().To(MatchError(measureErr))
+	checkColors(committed)
+	Expect(element.Layout(nil, constraints)).Error().NotTo(HaveOccurred())
+	checkColors(partColors{text: dark, fill: dark, hasText: true, hasFill: true})
+	Expect(element.LayoutResolved(nil, constraints, explicit)).Error().NotTo(HaveOccurred())
+	checkColors(partColors{})
+}
+
 var _ = ginkgo.Describe("File themes on List rows", func() {
+	ginkgo.It("keeps the last committed row colors when either layout mode fails", func() {
+		list := NewList("items", []string{"First"}, NewListState(), DefaultStyle(), nil)
+		expectPartColorLayoutCommit(list, func() []partColors { return []partColors{list.rowColors} })
+	})
+
 	ginkgo.It("lays out the host and shared row colors from one palette and keeps both after a rejected reload", func() {
 		state := NewListState()
 		state.Select(0)
