@@ -35,7 +35,7 @@ var _ = ginkgo.Describe("File theme effects", func() {
 		`
 		legacyToggle, fileToggle := NewSwitchState(), NewSwitchState()
 		legacy, attached := makeGallery(legacyToggle), makeGallery(fileToggle)
-		paths := newFileThemePaths("", PrismLight.source+lightParts, PrismDark.source+darkParts)
+		paths := newFileThemePaths("", prismLightCSS+lightParts, prismDarkCSS+darkParts)
 		fileTheme, err := paths.load(attached...)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -92,7 +92,7 @@ var _ = ginkgo.Describe("File theme effects", func() {
 	ginkgo.DescribeTable("refuses an invalid effect in either inactive palette without replacing either palette",
 		func(activeDark bool, badCSS, badProperty, badPalette string) {
 			button := NewButton("save", "Save", DefaultStyle(), nil)
-			paths := newFileThemePaths("", PrismLight.source, PrismDark.source)
+			paths := newFileThemePaths("", prismLightCSS, prismDarkCSS)
 			theme, err := paths.load(button)
 			Expect(err).NotTo(HaveOccurred())
 			var before [2][]ui.PaintCommand
