@@ -230,27 +230,36 @@ func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (g
 // measureText measures a bounded, single-line run in physical pixels using
 // the same face and effective size as paint, without creating an atlas text.
 func (r *gpuPaintRenderer) measureText(text, fontPath string, fontSize float32) (ui.Size, error) {
-	if r.atlas == nil {
-		return ui.Size{}, errors.New("sdl3 gpu: paint renderer is closed")
-	}
-	if r.painting {
-		return ui.Size{}, errors.New("sdl3 gpu: cannot measure while paint is in use")
-	}
-	key, err := newGPUFontKey(fontPath, fontSize)
+	font, err := r.textFont(text, fontPath, fontSize)
 	if err != nil {
 		return ui.Size{}, err
 	}
-	if !validGPUText(text) {
-		return ui.Size{}, errors.New("sdl3 gpu: invalid single-line UTF-8 text")
-	}
-	if err := r.atlas.loadFonts([]gpuFontKey{key}); err != nil {
-		return ui.Size{}, err
-	}
 	var width, height int32
-	if !ttf.GetStringSize(r.atlas.fontFor(key), text, uint64(len(text)), &width, &height) {
+	if !ttf.GetStringSize(font, text, uint64(len(text)), &width, &height) {
 		return ui.Size{}, gpuFailure("measure GPU paint text", sdl.GetError())
 	}
 	return ui.Size{Width: float32(width), Height: float32(height)}, nil
+}
+
+// textFont borrows the same cached font as paint, between submissions.
+func (r *gpuPaintRenderer) textFont(text, fontPath string, fontSize float32) (*ttf.Font, error) {
+	if r.atlas == nil {
+		return nil, errors.New("sdl3 gpu: paint renderer is closed")
+	}
+	if r.painting {
+		return nil, errors.New("sdl3 gpu: cannot borrow text font while paint is in use")
+	}
+	key, err := newGPUFontKey(fontPath, fontSize)
+	if err != nil {
+		return nil, err
+	}
+	if !validGPUText(text) {
+		return nil, errors.New("sdl3 gpu: invalid single-line UTF-8 text")
+	}
+	if err := r.atlas.loadFonts([]gpuFontKey{key}); err != nil {
+		return nil, err
+	}
+	return r.atlas.fontFor(key), nil
 }
 
 // withPaint keeps text and its atlas slots alive while run records and
