@@ -5,7 +5,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/ui"
@@ -68,9 +67,6 @@ type gallery struct {
 	editors      map[ui.ID]*editor
 	buttons      [4]actionButton
 	tabs         *widget.TabState
-	checks       [2]*widget.CheckboxState
-	switches     [2]*widget.SwitchState
-	radio        *widget.RadioGroupState
 	slider       *widget.SliderState
 	galleryOpen  bool
 	controlsOpen bool
@@ -81,6 +77,13 @@ type gallery struct {
 	activations  int
 	message      string
 	problem      bool
+
+	checks         [3]*widget.CheckboxState
+	checkboxes     [3]*widget.Checkbox
+	switches       [3]*widget.SwitchState
+	switchControls [3]*widget.Switch
+	radio          *widget.RadioGroupState
+	radios         [3]*widget.Radio
 }
 
 func newGallery(dir string, initial css.Theme) (*gallery, error) {
@@ -97,15 +100,30 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 		},
 	}
 	g.initButtons()
-	for i := range g.checks {
-		g.checks[i] = widget.NewCheckboxState()
-		g.switches[i] = widget.NewSwitchState()
-	}
+	g.initChoices()
 	g.reset()
 	g.tabs.Select(basics)
 	g.setFocus("editor", true)
 	g.message = "Styles loaded"
 	return g, nil
+}
+
+func (g *gallery) initChoices() {
+	style := widget.DefaultStyle()
+	// These widgets handle activation only. Prism paints the CSS indicators
+	// and labels in gallery rows, so there is no widget geometry to lay out.
+	for i, suffix := range [...]ui.ID{"a", "b", "disabled"} {
+		g.checks[i] = widget.NewCheckboxState()
+		g.switches[i] = widget.NewSwitchState()
+		g.checkboxes[i] = widget.NewCheckbox("check-"+suffix, "", g.checks[i], style, nil)
+		g.switchControls[i] = widget.NewSwitch("switch-"+suffix, "", g.switches[i], style, nil)
+		g.radios[i] = widget.NewRadio("radio-"+suffix, g.radio, "", style, nil)
+	}
+	g.checks[2].SetChecked(true)
+	meta := ui.StateMetadata{Disabled: true}
+	g.checkboxes[2].SetStateMetadata(meta)
+	g.switchControls[2].SetStateMetadata(meta)
+	g.radios[2].SetStateMetadata(meta)
 }
 
 func (g *gallery) reset() {
@@ -116,7 +134,7 @@ func (g *gallery) reset() {
 	g.checks[1].SetChecked(false)
 	g.switches[0].SetChecked(true)
 	g.switches[1].SetChecked(false)
-	g.radio.Select("radio-a")
+	g.radio.Select(g.radios[0].ID())
 	g.slider.SetValue(68)
 	g.latched = false
 	g.selected, g.sortBy, g.descending = 1, 0, false
@@ -343,13 +361,29 @@ func (g *gallery) key(e ui.Event) bool {
 			g.slider.SetValue(min(100, max(0, value)))
 			return true
 		}
-	case "ArrowUp", "ArrowDown":
-		if strings.HasPrefix(string(g.focus), "radio-") {
-			next := ui.ID("radio-a")
-			if g.focus == next {
-				next = "radio-b"
-			}
-			g.radio.Select(next)
+	case "ArrowUp":
+		return g.moveRadio(-1)
+	case "ArrowDown":
+		return g.moveRadio(1)
+	}
+	return false
+}
+
+func (g *gallery) moveRadio(delta int) bool {
+	current := slices.IndexFunc(g.radios[:], func(r *widget.Radio) bool { return r.ID() == g.focus })
+	if current < 0 {
+		return false
+	}
+	var ctx *ui.EventContext
+	if h, ok := g.find(g.focus); !ok || ctx.IsDisabled(h.target) {
+		return false
+	}
+	// The arrows move relative to the focused option, not the selected one.
+	// Use the destination hit so selection goes through its widget handler.
+	n := len(g.radios)
+	for step := 1; step < n; step++ {
+		next := g.radios[(current+n+step*delta)%n].ID()
+		if h, ok := g.find(next); ok && h.handleActivation(ui.Event{Type: ui.EventKeyDown, Key: "Enter"}) {
 			g.setFocus(next, true)
 			return true
 		}

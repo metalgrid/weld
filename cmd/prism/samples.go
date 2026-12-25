@@ -14,42 +14,35 @@ import (
 func (v *galleryView) choices(r ui.Rect, gap float32) float32 {
 	g := v.g
 	type choice struct {
-		id     ui.ID
-		label  string
-		state  visualState
-		change func()
+		target  ui.Element
+		label   string
+		checked bool
 	}
 	groups := [...]struct {
-		class string
-		items [3]choice
+		class         string
+		activationKey ui.Key
+		items         [3]choice
 	}{
-		{"check", [3]choice{
-			{"check-a", "Checked", on(g.checks[0].Checked()), g.checks[0].Toggle},
-			{"check-b", "Unchecked", on(g.checks[1].Checked()), g.checks[1].Toggle},
-			{"check-disabled", "Disabled", disabled | checked, nil},
-		}},
-		{"radio", [3]choice{
-			{"radio-a", "Option A", on(g.radio.Selected() == "radio-a"), func() { g.radio.Select("radio-a") }},
-			{"radio-b", "Option B", on(g.radio.Selected() == "radio-b"), func() { g.radio.Select("radio-b") }},
-			{"radio-disabled", "Option C", disabled, nil},
-		}},
-		{"switch", [3]choice{
-			{"switch-a", "On", on(g.switches[0].Checked()), g.switches[0].Toggle},
-			{"switch-b", "Off", on(g.switches[1].Checked()), g.switches[1].Toggle},
-			{"switch-disabled", "Disabled", disabled, nil},
-		}},
+		{class: "check", activationKey: "Space"},
+		{class: "radio"},
+		{class: "switch"},
 	}
-	if !g.checks[0].Checked() {
-		groups[0].items[0].label = "Unchecked"
-	}
-	if g.checks[1].Checked() {
-		groups[0].items[1].label = "Checked"
-	}
-	if !g.switches[0].Checked() {
-		groups[2].items[0].label = "Off"
-	}
-	if g.switches[1].Checked() {
-		groups[2].items[1].label = "On"
+	for i, label := range [...]string{"Option A", "Option B", "Option C"} {
+		checkOn, switchOn := g.checks[i].Checked(), g.switches[i].Checked()
+		checkLabel, switchLabel := "Unchecked", "Off"
+		if checkOn {
+			checkLabel = "Checked"
+		}
+		if switchOn {
+			switchLabel = "On"
+		}
+		if i == 2 {
+			checkLabel, switchLabel = "Disabled", "Disabled"
+		}
+		radio := g.radios[i]
+		groups[0].items[i] = choice{g.checkboxes[i], checkLabel, checkOn}
+		groups[1].items[i] = choice{radio, label, g.radio.Selected() == radio.ID()}
+		groups[2].items[i] = choice{g.switchControls[i], switchLabel, switchOn}
 	}
 	cols := 3
 	if r.Width < 280 {
@@ -64,18 +57,21 @@ func (v *galleryView) choices(r ui.Rect, gap float32) float32 {
 			v.separator(rect(x-gap/2, y+5, 1, block-10))
 		}
 		for j, item := range group.items {
-			v.choice(rect(x+2, y+float32(j)*row, w-4, row), item.id, group.class, item.label, item.state, item.change)
+			v.choice(rect(x+2, y+float32(j)*row, w-4, row), item.target, group.class, item.label, group.activationKey, item.checked)
 		}
 	}
 	rows := (len(groups) + cols - 1) / cols
 	return r.Y + float32(rows)*block + float32(rows-1)*gap
 }
 
-func (v *galleryView) choice(r ui.Rect, id ui.ID, class, label string, base visualState, action func()) {
-	if base&disabled == 0 {
-		v.add(id, r, action)
+func (v *galleryView) choice(r ui.Rect, target ui.Element, class, label string, activationKey ui.Key, selected bool) {
+	base := on(selected)
+	if (*ui.EventContext)(nil).IsDisabled(target) {
+		base |= disabled
+	} else {
+		v.addElement(r, target, activationKey)
 	}
-	s := v.state(id, base)
+	s := v.state(target.ID(), base)
 	style := v.style(class, s)
 	h := min(r.Height, style.Pixels("height", 18))
 	w := min(r.Width, style.Pixels("width", 18))
