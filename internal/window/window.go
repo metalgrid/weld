@@ -41,6 +41,9 @@ type window struct {
 	background ui.Color
 	a11y       *windowAccessibility // Set before the handle is shared, then fixed for the run.
 
+	// An application installs its close policy before sharing the handle.
+	closeRequest func() error
+
 	// The optional predicate supports callers of the explicit registration path.
 	eligible func(ui.ID) bool
 	input    inputTree
@@ -131,6 +134,9 @@ func (w *window) Post(fn func() error) error {
 // Close cancels unstarted callbacks and wakes the loop for a graceful exit.
 // If waking fails, Close can be retried.
 func (w *window) Close() error {
+	if w.closeRequest != nil {
+		return w.closeRequest()
+	}
 	if err := w.mailbox.Close(); err != nil {
 		return err
 	}
