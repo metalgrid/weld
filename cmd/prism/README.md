@@ -1,6 +1,6 @@
 # Prism widget gallery
 
-Run from the repository root with SDL3 and SDL_ttf available:
+Check the [requirements](../../docs/runtime.md#requirements). Run these commands from the repository root:
 
 ```sh
 go run ./cmd/prism --backend auto --theme light
@@ -95,7 +95,7 @@ Caption and underline edits do not move the hit cells.
 
 The Prism sheets are not a drop-in theme for generic widgets. Both palettes
 share the gallery's table background, heading colors, and cell colors with the
-public `DataTable` when attached through [`widget.LoadFileTheme`](../../README.md#file-themes).
+public `DataTable` when attached through [`widget.LoadFileTheme`](../../docs/styling.md#file-themes).
 The shipped palettes only share colors with `DataTable`, which keeps its own
 layout and clipping and is display-only. The sortable, selectable gallery table
 shares fitted caption paint with the public widget, not its layout or input.
@@ -117,7 +117,7 @@ Dropdown host's focus, not the nested editor's. These rules do not change the
 Prism gallery layout or substitute generic widgets for its gallery controls.
 
 Prism owns its SDL window, gallery layout, hit testing, focus, and dispatch;
-it does not run through the public [`weld.Run`](../../README.md#run-a-public-one-window-app)
+it does not run through the public [`weld.Run`](../../docs/runtime.md#run-a-public-one-window-app)
 runtime. It reuses Weld's CSS, widget controls, and text editor for committed
 text and IME, but its smoke test does not verify public runtime routing or
 accessibility. Buttons, editors, and choice widgets can report clipped cell

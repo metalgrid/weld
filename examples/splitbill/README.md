@@ -1,6 +1,6 @@
 # Split the bill
 
-A small retained Weld app for splitting a restaurant check in US dollars. From the repository root, with Weld's [SDL prerequisites](../../README.md#requirements) installed:
+A small retained Weld app for splitting a restaurant check in US dollars. From the repository root, with Weld's [SDL prerequisites](../../docs/runtime.md#requirements) installed:
 
 ```sh
 go run ./examples/splitbill
