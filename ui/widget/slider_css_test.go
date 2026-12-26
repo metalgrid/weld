@@ -65,6 +65,25 @@ var _ = ginkgo.Describe("File-themed Slider surfaces", func() {
 		Expect(changes).To(Equal([]float32{100, 95, 0, 50, 100, 0}))
 	})
 
+	ginkgo.DescribeTable("keeps sizing-only CSS Slider geometry inside the cell",
+		func(css string, width float32, want []ui.PaintCommand) {
+			slider := NewSlider("level", NewSliderState(), 0, 100, 1, DefaultStyle(), nil)
+			paths := newFileThemePaths(css, "", "")
+			_, err := paths.load(slider)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(slider.Layout(nil, room)).To(Equal(ui.Size{Width: width, Height: 6}))
+			Expect(hostPaintCommands(slider)).To(Equal(want))
+		},
+		ginkgo.Entry("default padding gives way to a nonzero thumb", `slider { width: 12px; height: 6px; }`, float32(12),
+			[]ui.PaintCommand{{Rect: ui.Rect{Width: 12, Height: 6}, Color: DefaultStyle().SelectionColor}}),
+		ginkgo.Entry("the fallback centers a smaller thumb", `slider { width: 12px; height: 6px; } slider::part(thumb) { width: 4px; }`, float32(12),
+			[]ui.PaintCommand{{Rect: ui.Rect{X: 4, Width: 4, Height: 6}, Color: DefaultStyle().SelectionColor}}),
+		ginkgo.Entry("explicit padding can use the entire width", `slider { width: 12px; height: 6px; padding: 8px; }`, float32(12), []ui.PaintCommand(nil)),
+		ginkgo.Entry("an explicit zero host width stays empty", `slider { width: 0; height: 6px; }`, float32(0), []ui.PaintCommand(nil)),
+		ginkgo.Entry("an explicit zero thumb width stays empty", `slider { width: 12px; height: 6px; } slider::part(thumb) { width: 0; }`,
+			float32(12), []ui.PaintCommand(nil)),
+	)
+
 	ginkgo.It("keeps named layers and typed shadows inside the inherited viewport", func() {
 		state := NewSliderState()
 		state.SetValue(50)

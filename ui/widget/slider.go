@@ -191,7 +191,16 @@ func (s *Slider) layout(constraints ui.Constraints, resolved *Style) (ui.Size, e
 	if css.paint.enabled {
 		padX := min(style.Padding, width/2)
 		innerWidth := width - 2*padX
-		thumbWidth, thumbHeight := min(css.thumb.Width, innerWidth), min(css.thumb.Height, height)
+		thumbHeight := min(css.thumb.Height, height)
+		if innerWidth == 0 && width > 0 && css.thumb.Width > 0 && thumbHeight > 0 {
+			host := binding.Slots(presentation.Host)
+			if host.Pixels("padding-left", -1) < 0 && host.Pixels("padding-right", -1) < 0 {
+				// Default padding gives way to the thumb when it would leave no room at all.
+				innerWidth = min(css.thumb.Width, width)
+				padX = (width - innerWidth) / 2
+			}
+		}
+		thumbWidth := min(css.thumb.Width, innerWidth)
 		trackHeight := min(css.trackHeight, height)
 		track = ui.Rect{
 			X:      padX + thumbWidth/2,
