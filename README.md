@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  <strong>Build desktop apps in Go. Style them with CSS.</strong>
+  <strong>Go straight to the GPU.</strong><br>
+  Native desktop UI for Go. CSS themes without a WebView.
 </p>
 
 <p align="center">
@@ -23,10 +24,15 @@
   </picture>
 </p>
 
-Weld is an experimental desktop UI toolkit for Go on Linux. Build a widget
-tree once and update it from Go callbacks. Edit the CSS files and reload
-both palettes without restarting the app. If a reload fails, Weld keeps the
-last working theme.
+Weld is an experimental desktop UI toolkit for Linux. It uses SDL3 and
+prefers Vulkan for GPU acceleration.
+
+Combine retained widgets with immediate-mode drawing in the same window.
+For example, build a toolbar once and draw a custom chart each time its data
+changes. Weld handles layout and input for the widget tree.
+
+Weld reads a subset of CSS directly. Edit and reload both palettes while
+your app runs. If a reload fails, Weld keeps the last working theme.
 
 ## Quick start
 
