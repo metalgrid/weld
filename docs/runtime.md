@@ -72,21 +72,24 @@ import (
 
     "github.com/metalgrid/weld"
     "github.com/metalgrid/weld/ui"
+    "github.com/metalgrid/weld/ui/widget"
 )
 
 func init() { runtime.LockOSThread() }
 
 func main() {
     err := weld.RunApp(func(app *weld.Application) error {
-        _, err := app.NewWindow(weld.Options{
-            Title:   "Main window",
-            Width:   640,
-            Height:  480,
-            Primary: true,
-        }, func(*weld.Window) (ui.Element, error) {
-            return ui.NewColumn("root"), nil
-        })
-        return err
+        for _, title := range []string{"Main", "Notes"} {
+            _, err := app.NewWindow(weld.Options{
+                Title: title, Width: 320, Height: 160, Primary: title == "Main",
+            }, func(*weld.Window) (ui.Element, error) {
+                return widget.NewLabel("title", title, widget.DefaultStyle()), nil
+            })
+            if err != nil {
+                return err
+            }
+        }
+        return nil
     })
     if err != nil {
         panic(err)
@@ -102,10 +105,10 @@ application close policy; `Run` retains its single-window policy.
 
 ### Options migration
 
-`Options` now includes `AccessibilityName` and `Primary`. Adding fields breaks
+The new `Options.Primary` field breaks
 existing unkeyed positional literals; migrate them to keyed literals for both
 `Run` and `NewWindow`. For example, replace the old positional literal
-`weld.Options{"Title", 640, 480, "", ui.Color{}}` with
+`weld.Options{"Title", 640, 480, "", ui.Color{}, ""}` with
 `weld.Options{Title: "Title", Width: 640, Height: 480}`.
 
 ### Window lifecycle
@@ -123,20 +126,21 @@ must have `A: 255`. The default `BackendAuto` tries GPU first and falls back to
 the SDL renderer **only for a nonterminal startup failure**; a successful
 fallback is diagnosed on stderr. A terminal GPU device failure is returned
 instead of falling back. `BackendGPU` requires hardware Vulkan on Linux/amd64
-with Wayland and SDL 3.4+
-and does not fall back. `BackendRenderer` skips the GPU probe. `Window.Backend()`
+with Wayland and SDL 3.4+. It never falls back. `BackendRenderer` skips the GPU probe. `Window.Backend()`
 and `Window.FallbackReason()` report the cached startup result after shutdown.
 
 Each build callback runs once on the window thread after backend selection and
 returns the root. The runtime discovers input targets automatically. The tree
-and its IDs stay fixed during a window's run; IDs must be unique and nonempty.
+and its IDs stay fixed. IDs must be nonempty and unique within each window.
 Custom composites can implement `ui.InputChildrenProvider` to visit direct input
 children in a fixed order (including hidden children with `visible=false`) and
 stop when the visitor returns false. Composites still own hit testing and pointer
 forwarding. File theme registration is separate: list the widgets to style.
 Dynamic tree rebuilds and a public semantics API are not part of this runtime.
 
-`RunApp` exits after setup or a UI callback leaves no windows. Closing the
+No window is primary by default. Without a primary, `RunApp` exits when no
+windows remain after setup or a callback. A callback can close the last
+ordinary window and open a replacement before it returns. Closing the
 explicit primary window, calling `Application.Quit`, receiving a native
 application quit, or encountering a terminal runtime error ends the whole
 application even if other windows remain. At most one window may be primary;
@@ -154,8 +158,9 @@ All windows in a `RunApp` session share one SDL event queue and wake mechanism.
 Each GPU window holds a lease on a lazily opened Vulkan device shared by the
 session; renderer windows do not acquire a lease. Closing a window releases its
 lease, and the device closes when the last lease is released. After ordinary
-closure, a later GPU window can open a fresh device. Closing one window does not close the SDL session or the
-device while another GPU window still needs it.
+closure, a later GPU window can open a fresh device. Shared GPU windows prefer
+MAILBOX presentation when available. With VSYNC, a slow swapchain can delay
+other windows on the same thread. See the [GPU guide](../internal/sdl3/GPU.md).
 
 ## Dialogs and modal input
 
@@ -177,7 +182,8 @@ a successful callback. A callback error stops the application and reaches `Run`
 or `RunApp`. `Post` and `Close` can be called from other goroutines, including
 during build. `Close` requests exit of one window without waiting and cancels
 its callbacks that have not yet started. `Application.Quit` requests shutdown
-of all windows and is safe from any goroutine.
+of all windows and is safe from any goroutine. To update a sibling, call
+`Post` on that sibling. A successful post invalidates only its target.
 
 Each window queue holds up to 256 callbacks that have not yet started. A shared
 wake coalesces pending notifications, and callbacks admitted during a drain run

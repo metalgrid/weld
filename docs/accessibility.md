@@ -1,9 +1,7 @@
 # Linux accessibility
 
 Set `weld.Options.AccessibilityName` to opt in each window to AT-SPI in a
-[Weld application](runtime.md). Use keyed `weld.Options` literals; the new
-`AccessibilityName` and `Primary` fields break existing unkeyed positional
-literals.
+[Weld application](runtime.md). Use keyed `weld.Options` literals.
 
 ```go
 options := weld.Options{
@@ -18,8 +16,7 @@ In standalone `Run`, an empty name leaves accessibility off: no bus connection,
 action handoff, bounds collection, or snapshot publication. In `RunApp`, the
 name is scoped to one window as described below. A nonempty name must be valid
 UTF-8 without NUL and at most 4096 bytes; invalid names fail before its window
-starts. After a
-successful build and tree attachment, Weld tries to register on Linux (excluding
+starts. After a successful build and tree attachment, Weld tries to register on Linux (excluding
 Android). If registration is unavailable or the platform is unsupported, Weld
 reports it on stderr and continues without accessibility. It does not retry
 registration.
@@ -60,7 +57,7 @@ clipped, window-relative logical pixels from presented frames only. Hidden,
 minimized, or otherwise zero-sized windows have no presented bounds. Geometry
 changes discard the old frame until a new frame is presented.
 
-Focus and activation requests go to the target window thread after posted
+The shared UI thread handles focus and activation requests after posted
 callbacks, and are checked against the current visibility, enablement,
 permissions, frame, and window lifetime. Activation follows the normal keyboard
 handler (Enter for buttons and Space for checkboxes and switches); it does not
@@ -74,8 +71,7 @@ With accessibility enabled, Weld shares application and window names, window
 titles, accessible labels, control identities, bounds, and state with clients on
 the local accessibility bus. Do not put secrets in titles, labels, or IDs.
 Built-in editors use only names explicitly assigned with `SetAccessibleName`;
-text and password
-values, placeholder text, preedit, and masked display text are not shared.
+text and password values, placeholder text, preedit, and masked display text are not shared.
 
 Labels are omitted by default. Call `label.SetAccessibleName("Result: 42")` to
 expose a visible, painted label as a noninteractive leaf. Weld does not use the
