@@ -23,6 +23,30 @@ var _ = ginkgo.Describe("File themes on Dropdown", func() {
 		return And(HaveField("Type", ui.PaintText), HaveField("Text", text), HaveField("Color.R", red), HaveField("FontSize", size))
 	}
 
+	ginkgo.It("styles only the live highlighted option even without a search field", func() {
+		state := NewDropdownState()
+		state.Select(1)
+		state.SetOpen(true)
+		style := DefaultStyle()
+		dropdown := NewDropdown(id, []string{"Alpha", "Beta"}, state, style, nil)
+		paths := newFileThemePaths(`dropdown { color: #123; }
+			dropdown::part(option) { color: #456; }
+			dropdown::part(selection) { color: #789; background-color: #abc; }`, "", "")
+		Expect(paths.load(dropdown)).Error().NotTo(HaveOccurred())
+		Expect(dropdown.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		highlight := func(row int) OmegaMatcher {
+			return And(HaveField("Type", ui.PaintRect), HaveField("Rect", dropdown.rowRects[row]), HaveField("Color.R", uint8(0xaa)))
+		}
+		Expect(hostPaintCommands(dropdown)).To(ContainElements(textStyle("Alpha", 0x77, 16),
+			textStyle("Beta", 0x11, 16), textStyle("Beta", 0x44, 16), highlight(0)))
+		state.setActive(1)
+		Expect(hostPaintCommands(dropdown)).To(ContainElements(textStyle("Alpha", 0x44, 16),
+			textStyle("Beta", 0x11, 16), textStyle("Beta", 0x77, 16), highlight(1)))
+		Expect(hostPaintCommands(dropdown)).NotTo(ContainElement(highlight(0)))
+		Expect(dropdown.LayoutResolved(layout, constraints, style)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(dropdown)).NotTo(ContainElement(highlight(1)))
+	})
+
 	ginkgo.It("lays out and paints its owned search with the dropdown host style", func() {
 		state := NewDropdownState()
 		state.SetOpen(true)

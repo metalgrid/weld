@@ -67,7 +67,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	rowParts := []string{"row", "selection"}
 	tabParts := []string{"tab"}
 	tableParts := []string{"header", "cell"}
-	dropdownParts := []string{"option", "search"}
+	dropdownParts := []string{"option", "selection", "search"}
 	radioGroupParts := []string{"option"}
 	progressParts := []string{"track", "range"}
 	buttonParts := []string{"label", "icon"}
@@ -111,7 +111,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *DataTable:
 			optionalParts = tableParts
 		case *Dropdown:
-			optionalParts = dropdownParts[:1]
+			optionalParts = dropdownParts[:2]
 			if widget.Searchable() {
 				optionalParts = dropdownParts
 			}
