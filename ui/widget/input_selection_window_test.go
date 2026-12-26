@@ -78,6 +78,38 @@ var _ = ginkgo.Describe("Composition replacement display window", func() {
 		Expect(underlineEnd).To(Equal(3))
 	})
 
+	ginkgo.DescribeTable("keeps preedit before a retained suffix that cannot fit",
+		func(prefix, suffix, editText string, editStart int32, want inputWindow, wantUnderlineEnd int) {
+			committed := prefix + suffix
+			window, underlineEnd := makeCompositionWindow(committed, len(prefix), len(prefix), preedit{text: editText, start: editStart})
+			Expect(window).To(Equal(want))
+			Expect(underlineEnd).To(Equal(wantUnderlineEnd))
+		},
+		ginkgo.Entry("at the edit end before a full-budget cluster",
+			"", "é"+strings.Repeat("\u0301", 127), "X", int32(1),
+			inputWindow{text: "X", caret: 1, selectionEnd: 1}, 1),
+		ginkgo.Entry("at the edit start before a full-budget cluster",
+			"", "é"+strings.Repeat("\u0301", 127), "X", int32(0),
+			inputWindow{text: "X"}, 1),
+		ginkgo.Entry("after a long prefix with an unknown edit start",
+			strings.Repeat("a", 600), "é"+strings.Repeat("\u0301", 127)+strings.Repeat("b", 600), "X", int32(-1),
+			inputWindow{text: strings.Repeat("a", 255) + "X", preeditStart: 255, caret: 256, selectionEnd: 256}, 256),
+		ginkgo.Entry("when a malformed preedit byte is replaced before a full-budget cluster",
+			"", "é"+strings.Repeat("\u0301", 127), "\xff", int32(1),
+			inputWindow{text: "�", caret: 3, selectionEnd: 3}, 3),
+		ginkgo.Entry("when a malformed suffix byte cannot fit after display substitution",
+			strings.Repeat("a", 253), "\xffz", "X", int32(1),
+			inputWindow{text: strings.Repeat("a", 253) + "X", preeditStart: 253, caret: 254, selectionEnd: 254}, 254),
+	)
+
+	ginkgo.It("admits a full-budget grapheme even when most of it comes from the suffix", func() {
+		prefix := strings.Repeat("a", 599) + "\x00"
+		marks := strings.Repeat("\u0301", 127)
+		window, underlineEnd := makeCompositionWindow(prefix+marks+"z", len(prefix), len(prefix), preedit{text: "é", start: 1})
+		Expect(window).To(Equal(inputWindow{text: "é" + marks}))
+		Expect(underlineEnd).To(Equal(256))
+	})
+
 	ginkgo.It("clips long prefix and suffix around a middle composition caret", func() {
 		committed := strings.Repeat("a", 600) + "X" + strings.Repeat("b", 600)
 		window, underlineEnd := makeCompositionWindow(committed, 600, 601, preedit{text: "日!", start: 0})

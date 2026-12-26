@@ -72,8 +72,9 @@ func makeSelectionWindow(committed string, anchor, active int, mask bool) (input
 }
 
 // makeCompositionWindow previews replacing the validated range with preedit.
-// The returned offset ends the underline before the retained suffix, except
-// that a grapheme spanning the join is underlined whole.
+// The retained suffix uses only space left in the window after preedit.
+// The returned underline end excludes that suffix, except that a grapheme
+// spanning the join is underlined whole.
 func makeCompositionWindow(committed string, anchor, active int, edit preedit) (inputWindow, int) {
 	start, end := min(anchor, active), max(anchor, active)
 	preeditEnd := start + len(edit.text)
@@ -87,6 +88,9 @@ func makeCompositionWindow(committed string, anchor, active int, edit preedit) (
 	}
 
 	buffer := inputWindowBuffer{caret: caret}
+	if edit.text != "" {
+		buffer.preeditEnd = preeditEnd
+	}
 	buffer.scan(committed[:start], edit.text, committed[end:])
 	window := inputWindow{
 		text:         buffer.displayText(),
@@ -116,6 +120,7 @@ type inputWindowBuffer struct {
 	first, count, bytes    int
 	sourceStart, sourceEnd int
 	caret                  int
+	preeditEnd             int // Zero when there is no preedit to protect.
 	mask                   bool
 }
 
@@ -181,8 +186,10 @@ func (b *inputWindowBuffer) add(end int, display string) bool {
 		}
 	}
 	for b.bytes+len(display) > inputWindowMaxBytes {
-		if b.sourceEnd > b.caret {
-			return false // Do not evict more left context once past the caret.
+		// A cluster starting at or after preeditEnd belongs only to the
+		// suffix, even when the caret is exactly at that boundary.
+		if b.sourceEnd > b.caret || (b.preeditEnd != 0 && b.sourceEnd >= b.preeditEnd) {
+			return false
 		}
 		oldest := b.at(0)
 		b.bytes -= len(oldest.display)
