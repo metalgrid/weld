@@ -9,6 +9,24 @@ list, password, radio-group, tabs, tree {
   shadow: 0 4 6 1 var(--shadow-ink);
 }
 
+/* Keep selectable fills and the search gradient on the host paint path. */
+list::part(row), tree::part(row) {
+  color: var(--collection-row-ink, var(--ink));
+}
+
+dropdown::part(option), radio-group::part(option) {
+  color: var(--collection-option-ink, var(--ink));
+}
+
+dropdown::part(search) {
+  color: var(--dropdown-search-ink, var(--ink));
+}
+
+list:focus::part(row), tree:focus::part(row), dropdown:focus::part(option),
+dropdown:focus::part(search), radio-group:focus::part(option) {
+  color: var(--collection-focus-ink, var(--ink));
+}
+
 /* The window clear reads this host's color, independently of label paint. */
 #demo-window {
   background-color: var(--surface);
