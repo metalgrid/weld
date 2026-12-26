@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/metalgrid/weld/internal/semantics"
@@ -161,16 +162,24 @@ func (a *applicationAccessibility) retireDetached() {
 func (entry *applicationWindow) prepareAccessibility(options applicationWindowOptions) {
 	if options.accessibilityName != "" {
 		entry.core.a11y = &windowAccessibility{
-			options: accessibilityOptions{name: options.accessibilityName, title: options.title},
+			options: accessibilityOptions{name: strings.Clone(options.accessibilityName)},
 			handoff: semantics.NewActionHandoff(entry.app.wake),
 		}
 	}
 }
 
-func (entry *applicationWindow) initialAccessibility() (semantics.Snapshot, error) {
+func (entry *applicationWindow) initialAccessibility(title string) (semantics.Snapshot, error) {
 	w := entry.core
 	if a := w.a11y; a != nil {
-		return w.input.accessibilitySnapshot(&w.router, a.options.title, a.frame)
+		snapshot, err := w.input.accessibilitySnapshot(&w.router, title, a.frame)
+		if err != nil {
+			return semantics.Snapshot{}, err
+		}
+		// The snapshot validated and cloned the title. Keep its bounded copy
+		// for later frames rather than retaining the caller's backing string.
+		root, _ := snapshot.Node(snapshot.Root())
+		a.options.title = root.Label
+		return snapshot, nil
 	}
 	return semantics.Snapshot{}, nil
 }

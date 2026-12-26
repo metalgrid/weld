@@ -202,7 +202,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if err := entry.core.attachRoot(root); err != nil {
 		return nil, err
 	}
-	initial, err := entry.initialAccessibility()
+	initial, err := entry.initialAccessibility(options.title)
 	if err != nil {
 		return nil, err
 	}

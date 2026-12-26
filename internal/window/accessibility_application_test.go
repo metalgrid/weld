@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
@@ -151,6 +152,22 @@ var _ = Describe("Application accessibility", func() {
 			Expect(probe.closeStarted).NotTo(BeClosed())
 			return nil
 		})).To(Succeed())
+	})
+
+	It("does not retain backing storage for a window's accessibility name or title", func() {
+		backing := "AppTitle" + strings.Repeat("x", 64<<10)
+		name, title := backing[:3], backing[3:8]
+		Expect(a.run(func() error {
+			h, err := a.newWindow(applicationWindowOptions{accessibilityName: name, title: title}, f.build)
+			Expect(err).NotTo(HaveOccurred())
+			options := h.core.Load().a11y.options
+			Expect(options.name).To(Equal(name))
+			Expect(options.title).To(Equal(title))
+			Expect(unsafe.StringData(options.name) == unsafe.StringData(name)).To(BeFalse(), "retained window name shares caller storage")
+			Expect(unsafe.StringData(options.title) == unsafe.StringData(title)).To(BeFalse(), "retained title shares caller storage")
+			Expect(unsafe.StringData(a.accessibility.name) == unsafe.StringData(name)).To(BeFalse(), "pinned name shares caller storage")
+			return nil
+		}, func() error { return nil })).To(Succeed())
 	})
 
 	It("routes only to the scoped target and retires queued and stale targets without closing siblings", func(ctx SpecContext) {
