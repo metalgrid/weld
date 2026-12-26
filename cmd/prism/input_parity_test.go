@@ -61,7 +61,7 @@ var _ = Describe("Prism file-themed input", Ordered, func() {
 		box.SetStyleClasses("input")
 		theme, err := widget.LoadFileTheme(filepath.Join(testThemeDir, "base.css"),
 			filepath.Join(testThemeDir, "light.css"), filepath.Join(testThemeDir, "dark.css"), box)
-		Expect(err).NotTo(HaveOccurred(), "ordinary InputBox must load Prism CSS, including padding: 0 10px")
+		Expect(err).NotTo(HaveOccurred(), "ordinary InputBox must load Prism CSS, including padding: 8.55px")
 		for _, palette := range palettes {
 			Expect(theme.SetDark(palette.mode == css.ThemeDark)).To(Succeed())
 			box.SetStateMetadata(ui.StateMetadata{})
