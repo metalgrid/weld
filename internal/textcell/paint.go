@@ -1,5 +1,5 @@
-// Package textcell places already fitted and measured runs in fixed paint cells.
-// Callers own font resolution, measurement, fitting, and error handling.
+// Package textcell fits and places caption runs in fixed paint cells.
+// Callers own the cell layout, font resolution, measurement service, and errors.
 package textcell
 
 import (

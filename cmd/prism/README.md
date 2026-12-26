@@ -77,8 +77,14 @@ Caption and underline edits do not move the hit cells.
 The Prism sheets are not a drop-in theme for generic widgets. Both palettes
 share the gallery's table background, heading colors, and cell colors with the
 public `DataTable` when attached through [`widget.LoadFileTheme`](../../README.md#file-themes).
-This only shares colors: `DataTable` keeps its own layout and clipping and is
-display-only. The gallery still uses its custom sortable, selectable table.
+The shipped palettes only share colors with `DataTable`, which keeps its own
+layout and clipping and is display-only. The sortable, selectable gallery table
+shares fitted caption paint with the public widget, not its layout or input.
+Edit `.column` or `.row` to change caption `justify-content` or `padding`.
+These insets do not move the glyphs, cells, or hit areas. The active sort
+heading still reserves 15px at the trailing edge of the caption, and each
+status caption reserves 21px at its leading edge. The gallery switches from
+two to four columns at 325px table width and from four to five at 515px.
 
 Prism uses native window management through SDL and the reusable Weld input
 editor for committed text and IME. Buttons, editors, and choice widgets report
