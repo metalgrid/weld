@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
@@ -15,7 +16,8 @@ import (
 
 // TextState stores editable text outside an input element.
 type TextState struct {
-	text string
+	text     string
+	revision uint64
 }
 
 // NewTextState creates an empty text state.
@@ -33,15 +35,16 @@ func (s *TextState) Text() string {
 
 // SetText replaces the current text.
 func (s *TextState) SetText(text string) {
-	if s != nil {
+	if s != nil && s.text != text {
 		s.text = text
+		s.revision++
 	}
 }
 
 // Append adds text to the current value.
 func (s *TextState) Append(text string) {
-	if s != nil {
-		s.text += text
+	if s != nil && text != "" {
+		s.SetText(s.text + text)
 	}
 }
 
@@ -51,7 +54,7 @@ func (s *TextState) Backspace() {
 		return
 	}
 	_, lastStart := s.graphemeStats()
-	s.text = s.text[:lastStart]
+	s.SetText(s.text[:lastStart])
 }
 
 // graphemeStats counts clusters and locates the last one in the original text.
@@ -119,22 +122,24 @@ type textBox struct {
 	styleMetadata
 	accessibleName string
 
-	id          ui.ID
-	state       *TextState
-	style       Style
-	resolved    bool
-	onChange    func(string)
-	mask        bool
-	placeholder string
-	display     string
-	width       float32
-	height      float32
-	textSize    ui.Size
-	caret       ui.Rect
-	selection   ui.Color
-	cssPaint    *textBoxCSSPaint
-	preedit     preedit
-	composition preeditDisplay
+	id            ui.ID
+	state         *TextState
+	style         Style
+	resolved      bool
+	onChange      func(string)
+	mask          bool
+	placeholder   string
+	display       string
+	width         float32
+	height        float32
+	textSize      ui.Size
+	caret         ui.Rect
+	selection     ui.Color
+	cssPaint      *textBoxCSSPaint
+	preedit       preedit
+	composition   preeditDisplay
+	caretFocus    bool
+	caretRevision uint64
 }
 
 // InputBox is an editable element backed by external text state. A nil state
@@ -181,21 +186,36 @@ func (b *textBox) TextInputIntent(*ui.EventContext) ui.TextInputIntent {
 // SetStateMetadata clears composition when this editor loses focus or is disabled.
 func (b *textBox) SetStateMetadata(state ui.StateMetadata) {
 	b.styleMetadata.SetStateMetadata(state)
-	if !state.Focus || state.Disabled {
+	focused := b.focused()
+	b.setCaretFocus(focused)
+	if !focused {
 		b.clearPreedit()
 	}
 }
 
-func (b *textBox) clearPreedit() {
-	b.preedit = preedit{}
-	b.composition = preeditDisplay{}
+func (b *textBox) setCaretFocus(focused bool) {
+	if b.caretFocus != focused {
+		b.caretFocus = focused
+		b.caretRevision++
+	}
 }
 
+func (b *textBox) clearPreedit() { b.setPreedit(preedit{}) }
+
 func (b *textBox) updatePreedit(event ui.Event) {
-	b.clearPreedit()
+	var edit preedit
 	if event.Text != "" {
-		b.preedit = preedit{text: event.Text, start: event.EditStart, length: event.EditLength}
+		edit = preedit{text: event.Text, start: event.EditStart, length: event.EditLength}
 	}
+	b.setPreedit(edit)
+}
+
+func (b *textBox) setPreedit(edit preedit) {
+	if edit != b.preedit {
+		b.caretRevision++
+	}
+	b.preedit = edit
+	b.composition = preeditDisplay{}
 }
 
 // SetPlaceholder changes the placeholder shown for an empty value.
@@ -443,6 +463,8 @@ func (b *textBox) Paint(context *ui.PaintContext) {
 }
 
 func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, colors partColors) {
+	// Dropdown search shares effective focus between the header and search input.
+	b.setCaretFocus(owner != "")
 	contentContext := context.Child(b.style.contentOrigin())
 	borderBox := ui.Rect{Width: b.width, Height: b.height}
 	contentContext.ReportAccessibilityBounds(b.id, borderBox)
@@ -504,7 +526,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: underline, Color: b.style.TextColor})
 	}
 	if owner != "" {
-		if caret.Width > 0 {
+		if caret.Width > 0 && !b.caretHidden(textContext, owner, caret) {
 			textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: caret, Color: b.style.TextColor})
 		}
 		// Report the field clipped by its ancestors, not by the text viewport.
@@ -514,6 +536,15 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 	}
 	contentContext.Append(textContext.Commands())
 	context.Append(contentContext.Commands())
+}
+
+func (b *textBox) caretHidden(context *ui.PaintContext, owner ui.ID, rect ui.Rect) bool {
+	clip, _ := context.LocalClip() // The text context always inherits the viewport clip.
+	if b.state == nil || !(min(rect.X+rect.Width, clip.X+clip.Width) > max(rect.X, clip.X) &&
+		min(rect.Y+rect.Height, clip.Y+clip.Height) > max(rect.Y, clip.Y)) {
+		return false
+	}
+	return caret.Hidden(context, string(owner), b.caretRevision+b.state.revision)
 }
 
 func (b *textBox) notify() {
