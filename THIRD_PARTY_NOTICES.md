@@ -71,21 +71,22 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Demo binary dependencies
+## Private Linux amd64 binary dependencies
 
-The local Linux/amd64 demo dependency closure includes the following Go modules
-in addition to the Go runtime and standard library. Check the actual release
-build for each target, build configuration, and toolchain version before
-shipping; a module or test appearing in the dependency graph is not proof its
-code is in a particular executable.
+The local Prism, Demo, and OneWindow executables contain the following
+components. Check each built executable again if the Go toolchain, module
+versions, or build options change; a module or test appearing in the dependency
+graph is not proof its code is in a particular executable.
 
 | Component | Local license evidence and distribution notes |
 | --- | --- |
-| Go runtime and standard library | The local Go 1.27.5 package's `LICENSE` is BSD-3-Clause and is reproduced below. Include license and attribution material for any other components incorporated by the release toolchain. |
+| Go runtime and standard library | The local Go 1.27.5 package's BSD-3-Clause `LICENSE` and notices for linked `memmove` and Cephes-derived trigonometry are below. OneWindow also links the toolchain's vendored `golang.org/x/net/dns/dnsmessage`; that vendor directory's `LICENSE` and `PATENTS` match the Go BSD and patent texts below. This is separate from the `x/net` module pin in `go.mod`. |
 | `github.com/clipperhouse/uax29/v2` `v2.7.0` | Module `LICENSE`: MIT. The `graphemes` package also incorporates generated tables derived from Unicode 17.0.0 data. Both notices are reproduced below. |
 | `github.com/jupiterrider/purego-sdl3` `v0.0.0-20260514083405-8523da70a041` | Module `LICENSE`: Unlicense, reproduced below. This is the Go binding, not the native SDL libraries. |
 | `github.com/ebitengine/purego` `v0.8.3` | Module `LICENSE`: Apache-2.0; include a copy (the root `LICENSE` supplies the standard text). Keep applicable file-level attributions, including notices for the Go runtime-derived code under BSD-3-Clause identified in the module's `README.md`. The Go BSD text below also covers that code. |
 | `golang.org/x/image` `v0.49.0` | Module `LICENSE` matches the Go BSD-3-Clause text below; module `PATENTS` is reproduced below. The Bigelow & Holmes font notice above is separate. |
+| `github.com/tdewolff/parse/v2` `v2.25.0` | All three binaries; see the CSS lexer notice below. |
+| `github.com/godbus/dbus/v5` `v5.2.4` | OneWindow only; see the Linux AT-SPI notice below. The library is linked even though the example does not opt in to accessibility. |
 
 Ship the applicable license and notice texts with the executable, including
 this file, the Apache-2.0 text and the referenced Font Awesome notice where the
@@ -126,9 +127,46 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### Go linux/amd64 `runtime.memmove` attribution
+
+The linked implementation derives from Inferno's `libkern/memmove-386.s`.
+The following notice appears in Go 1.27.5's `src/runtime/memmove_amd64.s`:
+
+```text
+Copyright © 1994-1999 Lucent Technologies Inc. All rights reserved.
+Revisions Copyright © 2000-2007 Vita Nuova Holdings Limited (www.vitanuova.com).  All rights reserved.
+Portions Copyright 2009 The Go Authors. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### Go `math` trigonometry attribution
+
+Go 1.27.5's `src/math/sin.go` identifies `sin` and `cos` as derived from the
+Cephes Math Library Release 2.8 (June 2000):
+
+> Copyright 1984, 1987, 1989, 1992, 2000 by Stephen L. Moshier
+
 ### Go additional patent grant
 
-Verbatim from `golang.org/x/image` v0.49.0, `PATENTS`.
+Verbatim from `golang.org/x/image` v0.49.0, `PATENTS`; the local toolchain
+vendors the same text at `src/vendor/golang.org/x/net/PATENTS`.
 
 ```text
 Additional IP Rights Grant (Patents)
@@ -272,8 +310,8 @@ authorization of the copyright holder.
 ## CSS lexer adapter
 
 `github.com/tdewolff/parse/v2` `v2.25.0` is MIT-licensed. Weld uses its CSS
-lexer in `internal/css`; the production demo still uses the existing resolver.
-Include the following notice in distributions that incorporate the adapter.
+lexer in `internal/css`. Include the following notice in distributions that
+incorporate the adapter.
 The text is verbatim from the pinned module's [`LICENSE.md`](https://github.com/tdewolff/parse/blob/v2.25.0/LICENSE.md).
 
 ```text
