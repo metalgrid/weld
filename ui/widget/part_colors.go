@@ -43,6 +43,17 @@ func (p partColors) textColor(fallback ui.Color) ui.Color {
 	return fallback
 }
 
+// withOverrides preserves each base field unless the overlay declares it.
+func (p partColors) withOverrides(overlay partColors) partColors {
+	if overlay.hasText {
+		p.text, p.hasText = overlay.text, true
+	}
+	if overlay.hasFill {
+		p.fill, p.hasFill = overlay.fill, true
+	}
+	return p
+}
+
 func (p partColors) paintSelectableFill(context *ui.PaintContext, rect ui.Rect, style Style, selected bool) {
 	if !p.hasFill && !selected {
 		return
