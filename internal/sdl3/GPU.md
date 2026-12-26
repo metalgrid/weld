@@ -392,13 +392,15 @@ Both modes render into an RGBA8 source created for color-target and sampler
 usage. The fixed-size proof clears to opaque black; responsive callers can
 supply any opaque clear color. After render/copy passes end, the presenter
 acquires the swapchain texture, queries the actual format, and blits over the
-entire acquired extent with nearest filtering and no flip. It uses SDL's default
-SDR/vsync swapchain and lets SDL manage resizing. If a responsive frame races a
-resize and the acquired extent differs, the presenter still fills it with the
-prepared opaque source and submits, but reports a skipped frame with no
-screenshot. The caller pumps events and retries to re-query and rerasterize at
-the new extent. Each submission is fenced, even without a readback, to keep
-text objects and atlas slots alive until the GPU is done using them.
+entire acquired extent with nearest filtering and no flip. Standalone windows
+and presenter proofs keep SDL's default SDR/VSYNC swapchain. Shared session
+windows use the present-mode policy below. SDL manages resizing in all cases.
+If a responsive frame races a resize and the acquired extent differs, the
+presenter still fills it with the prepared opaque source and submits, but
+reports a skipped frame with no screenshot. The caller pumps events and retries
+to re-query and rerasterize at the new extent. Each submission is fenced, even
+without a readback, to keep text objects and atlas slots alive until the GPU is
+done using them.
 
 Normal presentation allocates no download buffer and records no download. With
 `screenshot=true`, the presenter lazily allocates a transfer buffer, records a
@@ -466,6 +468,24 @@ one without restarting SDL or the renderer windows.
 A terminal failure invalidates every GPU window in the session. The application
 must unwind rather than open another window or fall back to the renderer. An
 ordinary GPU startup failure still permits `BackendAuto` to use the renderer.
+
+After claiming each shared session window, Weld checks whether its Wayland/Vulkan
+swapchain supports MAILBOX and selects it when available, keeping SDR composition.
+A blocked VSYNC acquisition can delay work for every window on the shared loop.
+If MAILBOX is unsupported, the window keeps the default VSYNC and remains exposed
+to those stalls. If SDL advertises MAILBOX but setting it fails, Weld releases
+the claim and rolls back GPU startup rather than using a potentially changed
+swapchain. The existing backend policy applies: ordinary errors allow
+`BackendAuto` to fall back; device loss does not.
+
+MAILBOX allows a newer frame to replace a pending one before refresh. The
+compositor may discard superseded frames, so successful submissions do not
+count displayed frames. In one Wayland/Vulkan diagnostic run with one busy and
+one idle window, the VSYNC baseline recorded 19 driven submissions from 300 posts
+and up to about 859 ms spent in a single acquisition. A MAILBOX trial recorded
+300 driven submissions for 300 posts with a maximum draw time of about 8.3 ms.
+These are application-side measurements, not guarantees of nonblocking
+acquisition or end-to-end latency.
 
 In a hardware Vulkan Wayland session, run the supervised two-window proof:
 
