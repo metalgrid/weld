@@ -48,8 +48,8 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 		g.paintContext = nil
 		return nil, fmt.Errorf("prism: lay out gallery: %w", p.err)
 	}
-	if g.press == level {
-		if _, ok := g.find(level); !ok {
+	if g.press != "" {
+		if _, ok := g.find(g.press); !ok {
 			g.event(ui.Event{Type: ui.EventPointerCancel})
 		}
 	}
@@ -214,71 +214,6 @@ func (v *galleryView) toolbar(r ui.Rect) {
 		v.paintChromeLabel(rect(233, y, r.Width-tw-260, h), g.toolbarSamples)
 	}
 	v.separator(rect(0, r.Y+r.Height-1, r.Width, 1))
-}
-
-func (v *galleryView) sidebar(r ui.Rect, compact bool) {
-	v.surface(r, "sidebar", 0)
-	v.separator(rect(r.X+r.Width-1, r.Y, 1, r.Height))
-	g := v.g
-	prev := v.ctx
-	v.ctx = prev.Child(ui.Point{})
-	v.ctx.SetClip(r)
-	v.effectsClip = &r
-	defer func() { prev.Append(v.ctx.Commands()); v.ctx = prev; v.effectsClip = nil }()
-	pad := min(v.style("sidebar", 0).Pixels("padding-left", 12), r.Width*.2)
-	y := r.Y + 10
-	h := v.height("nav", 33)
-	if !compact && r.Height >= 290 {
-		v.text(rect(r.X+pad+2, y, r.Width-2*pad, 20), "WORKSPACE", "caption", 0, left)
-		y += 25
-	}
-	entry := func(id ui.ID, label string, glyph, disclosure rune, selected bool, action func()) {
-		if y+h > r.Y+r.Height {
-			return
-		}
-		x := r.X + pad
-		if disclosure == 0 && !compact {
-			x += 13
-		}
-		b := rect(x, y, r.X+r.Width-x-pad, h)
-		v.add(id, b, action)
-		s := v.state(id, on(selected))
-		v.surface(b, "nav", s)
-		if compact {
-			v.glyph(b, glyph, "nav", s)
-		} else {
-			v.glyph(rect(b.X+5, b.Y, 24, b.Height), glyph, "nav", s)
-			textWidth := b.Width - 39
-			if disclosure != 0 {
-				textWidth -= 19
-				v.symbol(rect(b.X+b.Width-23, b.Y, 18, b.Height), disclosure, 10, v.style("muted", 0).RGBA("color"))
-			}
-			v.text(rect(b.X+34, b.Y, textWidth, b.Height), label, "nav", s, left)
-		}
-		y += h + 2
-	}
-	disclosure := func(open bool) rune {
-		if open {
-			return icons.IconChevronDown
-		}
-		return icons.IconChevronRight
-	}
-	active := g.tabs.Selected()
-	folder := icons.IconFolder
-	if g.galleryOpen {
-		folder = icons.IconFolderOpen
-	}
-	entry("gallery-nav", "Gallery", folder, disclosure(g.galleryOpen), false, func() { g.galleryOpen = !g.galleryOpen })
-	if g.galleryOpen {
-		entry("widgets-nav", "Widgets", cubeGlyph, 0, active == basics, func() { g.selectTab(basics) })
-		entry("inputs-nav", "Input controls", icons.IconSliders, 0, active == inputs, func() { g.selectTab(inputs) })
-	}
-	y += 9
-	entry("components-nav", "Components", layersGlyph, disclosure(g.controlsOpen), false, func() { g.controlsOpen = !g.controlsOpen })
-	if g.controlsOpen {
-		entry("files-nav", "File samples", icons.IconTable, 0, active == files, func() { g.selectTab(files) })
-		entry("states-nav", "Control states", icons.IconCircleHalf, 0, active == states, func() { g.selectTab(states) })
-	}
 }
 
 func (v *galleryView) tabs(r ui.Rect) {

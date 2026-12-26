@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -33,6 +34,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 	}{
 		{"window", 0}, {"header", 0}, {"toolbar", 0}, {"sidebar", 0}, {"panel", 0},
 		{"tab", hovered | focused | pressed | checked}, {"nav", hovered | focused | pressed | checked},
+		{"nav-group", hovered | focused | pressed},
 		{"primary", hovered | focused | pressed | disabled}, {"button", hovered | focused | pressed | checked | disabled},
 		{"input", hovered | focused | pressed}, {"check", hovered | focused | pressed | checked | disabled},
 		{"radio", hovered | focused | pressed | checked | disabled}, {"switch", hovered | focused | pressed | checked | disabled},
@@ -44,13 +46,16 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 	specs := make([]presentation.SubjectSpec, 0, len(classes))
 	for _, class := range classes {
 		spec := presentation.SubjectSpec{Key: class.name, Classes: []string{class.name}}
-		if class.name == "primary" || class.name == "button" {
+		if class.name == "nav-group" {
+			spec.Classes = []string{"nav", "nav-group"}
+		}
+		if class.name == "primary" || class.name == "button" || class.name == "nav" || class.name == "nav-group" {
 			spec.Parts = []string{"label"}
 			// These controls consume surface decorations, not Fill or Mark.
 			// Leave those targets out so the content parts fit the cascade budget.
 			spec = spec.WithSurfaceParts()
 		}
-		if class.name == "button" {
+		if class.name == "button" || class.name == "nav" || class.name == "nav-group" {
 			spec.Parts = append(spec.Parts, "icon")
 		}
 		if class.name == "slider" {
@@ -88,6 +93,8 @@ func validateFixedCells(frame presentation.Frame) error {
 	}{
 		{"primary", "button", newActionButton("theme-validation", "primary", "", nil).layoutInCell},
 		{"button", "button", newActionButton("theme-validation", "button", "", nil).layoutInCell},
+		{"nav", "button", newNavButton("theme-validation", "nav", "", icons.IconFolder, nil).layoutInCell},
+		{"nav-group", "button", newNavButton("theme-validation", "nav-group", "", icons.IconFolder, nil).layoutInCell},
 		{"input", "editor", newEditor("theme-validation").layoutInCell},
 		{"title", "label", newChromeLabel("theme-validation", "title", "").layoutInCell},
 		{"caption", "label", newChromeLabel("theme-validation", "caption", "").layoutInCell},
