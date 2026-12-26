@@ -130,7 +130,9 @@ func (p *Platform) closeWindow() error {
 	}
 	p.windowID = 0
 	p.windowFocused = false
-	p.session.discardWindowEvents(windowID)
+	if windowID != 0 {
+		p.session.discardWindowEvents(windowID)
+	}
 	return err
 }
 
