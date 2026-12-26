@@ -14,6 +14,19 @@ type Clipboard interface {
 // ClipboardLimit is the largest clipboard payload accepted in bytes.
 const ClipboardLimit = 1 << 20
 
+// ClipboardShortcut identifies chords reserved by an active editor.
+// The editor also consumes repeats, but only the first press transfers text.
+func (m Modifiers) ClipboardShortcut(key string) bool {
+	if !m.Ctrl || m.Shift || m.Other {
+		return false
+	}
+	switch key {
+	case "c", "C", "x", "X", "v", "V":
+		return true
+	}
+	return false
+}
+
 // PasteLine returns the first line of a valid clipboard payload after removing
 // C0 controls and DEL as committed text input does. An invalid payload yields
 // an empty string.
@@ -31,7 +44,9 @@ func PasteLine(text string) string {
 		}
 	})
 	if end >= 0 {
-		text = text[:end]
+		// A whole-value replacement can retain this string in the editor.
+		// Do not retain the discarded clipboard lines with it.
+		text = strings.Clone(text[:end])
 	}
 
 	return FilterCommittedControls(text)

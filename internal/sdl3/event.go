@@ -58,12 +58,7 @@ func (r EventResult) EditorModifiers() editor.Modifiers {
 // The owner must still have keyboard focus when a transfer finishes.
 func (r EventResult) EditorKeys(platform any, intent func() ui.TextInputIntent) editor.Modifiers {
 	mods := r.EditorModifiers()
-	if r.Event.Type != ui.EventKeyDown || r.SuppressKeyboard || mods.Repeat || !mods.Ctrl || mods.Shift || mods.Other {
-		return mods
-	}
-	switch r.Event.Key {
-	case "C", "c", "X", "x", "V", "v":
-	default:
+	if r.Event.Type != ui.EventKeyDown || r.SuppressKeyboard || mods.Repeat || !mods.ClipboardShortcut(string(r.Event.Key)) {
 		return mods
 	}
 	clipboard, ok := platform.(editor.Clipboard)

@@ -5,17 +5,6 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-func clipboardShortcut(key ui.Key, keys editor.Modifiers) bool {
-	if !keys.Ctrl || keys.Shift || keys.Other {
-		return false
-	}
-	switch key {
-	case "c", "C", "x", "X", "v", "V":
-		return true
-	}
-	return false
-}
-
 func (b *textBox) editClipboard(key ui.Key, keys editor.Modifiers, owner ui.ID, ready func() bool) {
 	state := b.state
 	if keys.Repeat || keys.Clipboard == nil || keys.Current == nil || state == nil || !ready() {

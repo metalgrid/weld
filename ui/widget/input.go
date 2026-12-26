@@ -3,7 +3,6 @@ package widget
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/editor"
@@ -632,20 +631,7 @@ func (b *textBox) handleEditKey(context *ui.EventContext, key ui.Key, owner ui.I
 func (b *textBox) commitText(text string) {
 	b.selecting = false
 	b.clearPreedit()
-	// Copy surviving byte ranges rather than re-encoding runes. Preserve
-	// malformed bytes and apply the whole paste as one replacement.
-	var filtered strings.Builder
-	start := 0
-	for i, r := range text {
-		if r < 32 || r == 127 {
-			filtered.WriteString(text[start:i])
-			start = i + 1
-		}
-	}
-	if start != 0 {
-		filtered.WriteString(text[start:])
-		text = filtered.String()
-	}
+	text = editor.FilterCommittedControls(text)
 	if text != "" && b.state.replaceSelection(text) {
 		b.notify()
 	}
@@ -658,7 +644,7 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	}
 	if event.Type == ui.EventKeyDown {
 		keys := editor.Keys(context)
-		if clipboardShortcut(event.Key, keys) {
+		if keys.ClipboardShortcut(string(event.Key)) {
 			b.editClipboard(event.Key, keys, b.id, func() bool {
 				return b.focused() && !context.IsDisabled(b) && b.preedit.text == ""
 			})
