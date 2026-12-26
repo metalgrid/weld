@@ -278,6 +278,33 @@ var _ = Describe("Application lifecycle", func() {
 		Expect(f.platforms[1].closed).To(Equal(1))
 	})
 
+	DescribeTable("only starts accessibility for a build-time close if the app remains active at commit",
+		func(primary bool, wantOpens int, wantName string) {
+			opens := 0
+			a.accessibility.open = func(string, accessibilityDispatch) (accessibilityTransport, error) {
+				opens++
+				return nil, errors.New("test registry unavailable")
+			}
+			Expect(a.run(func() error {
+				h, err := a.newWindow(applicationWindowOptions{primary: primary, accessibilityName: "App"}, func(h *Handle) (ui.Element, error) {
+					Expect(h.Close()).To(Succeed())
+					return f.build(h)
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(h).NotTo(BeNil())
+				Expect(opens).To(Equal(wantOpens))
+				Expect(a.accessibility.name).To(Equal(wantName))
+				return nil
+			}, func() error {
+				Fail("the only committed window closed during setup")
+				return nil
+			})).To(Succeed())
+			Expect(f.platforms[0].closed).To(Equal(1))
+		},
+		Entry("ordinary window still pins the name despite unavailable services", false, 1, "App"),
+		Entry("primary window stops the app without starting registration", true, 0, ""),
+	)
+
 	It("rolls back a provisional window if Quit succeeds during its build", func() {
 		var escaped *Handle
 		Expect(a.run(func() error {

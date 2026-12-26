@@ -265,9 +265,12 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 			a.stopLocked()
 		}
 	}
+	startAccessibility := a.state == applicationActive
 	a.mu.Unlock()
 	// Startup may use a service. Never hold the lifecycle lock across it.
-	a.accessibility.commit(entry, initial)
+	if startAccessibility {
+		a.accessibility.commit(entry, initial)
+	}
 	return entry.handle, nil
 }
 
