@@ -35,8 +35,10 @@ type EventResult struct {
 	FocusLost        bool // Native keyboard focus was lost, even if no IME session was active.
 	CancelPointer    bool // The window became hidden or minimized, even if already restored.
 	Wake             bool
-	Shift            bool // A Tab or Left Tab keydown with either Shift modifier.
-	SuppressKeyboard bool // A native key event from another window or while unfocused.
+	Shift            bool       // A Tab or Left Tab keydown with either Shift modifier.
+	SuppressKeyboard bool       // A native key event from another window or while unfocused.
+	Modifiers        sdl.Keymod // Every modifier bit reported by SDL for a key event.
+	Repeat           bool       // A repeated keydown; always false for keyup and non-key events.
 }
 
 // PollEvent returns the next UI event, if a native event was pending. A native
@@ -208,6 +210,8 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	if typ == sdl.EventKeyDown || typ == sdl.EventKeyUp {
 		key := raw.Key()
 		result.SuppressKeyboard = key.WindowID != p.windowID || !p.windowFocused
+		result.Modifiers = key.Mod
+		result.Repeat = typ == sdl.EventKeyDown && key.Repeat
 		result.Shift = typ == sdl.EventKeyDown && key.Mod&sdl.KeymodShift != 0 &&
 			(key.Key == sdl.KeycodeTab || key.Key == sdl.KeycodeLeftTab)
 	}

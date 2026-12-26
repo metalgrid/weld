@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
@@ -534,6 +535,9 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventKeyDown:
 		if event.Key == "Escape" && b.preedit.text != "" {
 			b.clearPreedit()
+			if context != nil {
+				ime.Cancel(context, string(b.id))
+			}
 			return true
 		}
 		if event.Key != "Backspace" {

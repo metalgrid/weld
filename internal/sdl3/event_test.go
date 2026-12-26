@@ -139,11 +139,15 @@ var _ = Describe("SDL window events", func() {
 })
 
 var _ = Describe("Keyboard events", func() {
-	pushKey := func(platform *Platform, typ sdl.EventType, windowID sdl.WindowID, key sdl.Keycode, mod sdl.Keymod) {
+	pushKeyRepeat := func(platform *Platform, typ sdl.EventType, windowID sdl.WindowID, key sdl.Keycode, mod sdl.Keymod, repeat bool) {
 		var raw sdl.Event
 		native := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
 		native.Type, native.WindowID, native.Key, native.Mod = typ, windowID, key, mod
+		native.Repeat = repeat
 		Expect(sdl.PushEvent(&raw)).To(BeTrue())
+	}
+	pushKey := func(platform *Platform, typ sdl.EventType, windowID sdl.WindowID, key sdl.Keycode, mod sdl.Keymod) {
+		pushKeyRepeat(platform, typ, windowID, key, mod, false)
 	}
 	pushWindow := func(platform *Platform, typ sdl.EventType) {
 		var raw sdl.Event
@@ -182,6 +186,7 @@ var _ = Describe("Keyboard events", func() {
 
 	DescribeTable("keeps own focused keys unsuppressed without changing Event or Shift metadata",
 		func(typ sdl.EventType, key sdl.Keycode, mod sdl.Keymod, want EventResult) {
+			want.Modifiers = mod
 			withKeyboardPlatform(func(platform *Platform) {
 				pushKey(platform, typ, platform.windowID, key, mod)
 				Expect(pollResult(platform)).To(Equal(want))
@@ -205,16 +210,37 @@ var _ = Describe("Keyboard events", func() {
 		Entry("shifted Tab keyup", sdl.EventKeyUp, sdl.KeycodeTab, sdl.KeymodLShift, EventResult{
 			Event: ui.Event{Type: ui.EventKeyUp, Key: "Tab"},
 		}),
+		Entry("layout-normalized key with AltGr", sdl.EventKeyDown, sdl.KeycodeRight, sdl.KeymodMode, EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "ArrowRight"},
+		}),
 	)
+
+	It("preserves every SDL modifier bit and only keydown repeat", withKeyboardPlatform(func(platform *Platform) {
+		const modifiers = sdl.KeymodLShift | sdl.KeymodRShift | sdl.KeymodLevel5 |
+			sdl.KeymodLCtrl | sdl.KeymodRCtrl | sdl.KeymodLAlt | sdl.KeymodRAlt |
+			sdl.KeymodLGui | sdl.KeymodRGui | sdl.KeymodNum | sdl.KeymodCaps |
+			sdl.KeymodMode | sdl.KeymodScroll
+
+		pushKeyRepeat(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeRight, modifiers, true)
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "ArrowRight"}, Modifiers: modifiers, Repeat: true,
+		}))
+		pushKeyRepeat(platform, sdl.EventKeyUp, platform.windowID, sdl.KeycodeTab, modifiers, true)
+		Expect(pollResult(platform)).To(Equal(EventResult{
+			Event: ui.Event{Type: ui.EventKeyUp, Key: "Tab"}, Modifiers: modifiers,
+		}))
+	}))
 
 	It("marks foreign native keydown and keyup events as suppressed without changing them", withKeyboardPlatform(func(platform *Platform) {
 		pushKey(platform, sdl.EventKeyDown, platform.windowID+1, sdl.KeycodeTab, sdl.KeymodRShift)
 		Expect(pollResult(platform)).To(Equal(EventResult{
 			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true, SuppressKeyboard: true,
+			Modifiers: sdl.KeymodRShift,
 		}))
 		pushKey(platform, sdl.EventKeyUp, platform.windowID+1, sdl.KeycodeLeftTab, sdl.KeymodLShift)
 		Expect(pollResult(platform)).To(Equal(EventResult{
 			Event: ui.Event{Type: ui.EventKeyUp, Key: "LeftTab"}, SuppressKeyboard: true,
+			Modifiers: sdl.KeymodLShift,
 		}))
 	}))
 
@@ -224,6 +250,7 @@ var _ = Describe("Keyboard events", func() {
 		pushKey(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift)
 		Expect(pollResult(platform)).To(Equal(EventResult{
 			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true, SuppressKeyboard: true,
+			Modifiers: sdl.KeymodLShift,
 		}))
 		pushKey(platform, sdl.EventKeyUp, platform.windowID, sdl.KeycodeTab, sdl.Keymod(0))
 		Expect(pollResult(platform)).To(Equal(EventResult{
@@ -235,12 +262,13 @@ var _ = Describe("Keyboard events", func() {
 		pushKey(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeLeftTab, sdl.KeymodRShift)
 		Expect(pollResult(platform)).To(Equal(EventResult{
 			Event: ui.Event{Type: ui.EventKeyDown, Key: "LeftTab"}, Shift: true,
+			Modifiers: sdl.KeymodRShift,
 		}))
 	}))
 
 	It("keeps PollEvent's legacy ui.Event-only result for suppressed keys", withKeyboardPlatform(func(platform *Platform) {
 		platform.windowFocused = false
-		pushKey(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift)
+		pushKeyRepeat(platform, sdl.EventKeyDown, platform.windowID, sdl.KeycodeTab, sdl.KeymodLShift, true)
 		Expect(pollLegacy(platform)).To(Equal(ui.Event{Type: ui.EventKeyDown, Key: "Tab"}))
 
 		platform.windowFocused = true

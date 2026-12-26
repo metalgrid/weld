@@ -3,6 +3,8 @@ package ui
 import (
 	"errors"
 	"unicode/utf8"
+
+	"github.com/metalgrid/weld/internal/ime"
 )
 
 // TextMeasurer returns the size required to draw text in the requested font and size.
@@ -42,9 +44,12 @@ func (c *LayoutContext) ShapeText(text, fontPath string, fontSize float32) (Text
 // policy. Without a router, it still updates interaction metadata and invokes
 // the element directly.
 type EventContext struct {
+	localCancellation
 	router *Router
 	press  *pointerPress // The press path for this dispatch, not a later reentrant gesture.
 }
+
+type localCancellation = ime.Cancellation
 
 // Focus returns an error when the router is absent or the ID is not registered,
 // allowing callers to reject input instead of silently focusing nothing.

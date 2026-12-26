@@ -4,7 +4,7 @@ Weld runs retained element trees in SDL3 windows. Use `weld.Run` for one window
 or `weld.RunApp` for an application with multiple windows. The Demo and Prism
 galleries have their own runtimes.
 
-[Window lifecycle](#window-lifecycle) · [Update widgets](#update-widgets) · [Linux accessibility](accessibility.md) · [Widget styles](styling.md)
+[Window lifecycle](#window-lifecycle) · [Update widgets](#update-widgets) · [Keyboard shortcuts](#keyboard-shortcuts) · [Linux accessibility](accessibility.md) · [Widget styles](styling.md)
 
 ## Requirements
 
@@ -213,6 +213,66 @@ request it again after making it eligible. There is no automatic restoration.
 These methods change logical keyboard focus only; they do not activate a
 control or give the window native keyboard focus. Native text input ownership
 is synchronized before the next queued callback.
+
+## Keyboard shortcuts
+
+Register keyboard actions on the window that should receive them. Use
+`Window.BindShortcut("F1", showHelp)` for an anonymous action or give a command
+an ID to update it later:
+
+```go
+if err := w.RegisterCommand(weld.Command{
+    ID:       "save",
+    Label:    "Save document",
+    Shortcut: "Ctrl+S",
+    Execute:  saveDocument,
+    Enabled:  hasUnsavedChanges,
+}); err != nil {
+    return nil, err // From the window's build callback.
+}
+```
+
+A command needs a nonempty ID and a non-nil `Execute`. A nil `Enabled` means
+always enabled. An empty `Shortcut` registers a named command without a key
+binding and clears any prior binding for that ID. `BindShortcut` requires a
+nonempty shortcut and non-nil callback. Registration does not invoke callbacks;
+when a shortcut runs, its callbacks run on the window thread.
+
+Shortcuts are window-local, not global hotkeys. Spell a chord as optional `Ctrl`,
+`Alt`, `Shift`, or `Super` modifiers separated by `+`, followed by one base key.
+Base keys are a Unicode letter, an ASCII digit, `F1` through `F24`, or a named
+key: `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`,
+`End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, or `ArrowRight`.
+Spelling is case-insensitive; a chord must be valid UTF-8, at most 32 bytes, with
+no whitespace, control characters, or repeated modifiers.
+
+Tab and Shift+Tab traverse controls. Weld reserves Tab for traversal even
+with other modifiers. For other keys, the focused control gets the first
+chance to handle the press. For example, Enter selects an item in an open
+dropdown instead of submitting the form. A window command runs only on a
+fresh, unhandled key press with the exact modifiers. Lock keys do not count.
+Releases, repeats, AltGr, level-five shifts and active IME composition do not
+trigger commands. Editors keep printable input without Ctrl or Super.
+When Enter or Escape has a matching binding, holding that key does not
+repeat a button or menu action.
+
+Weld checks `Enabled` before execution. If that check replaces the binding or
+closes the window, Weld skips the original action. Rebinding does not stop
+an action that has already started.
+
+Re-registering the same ID updates the command, but a shortcut held by another
+command or an anonymous action is left unchanged unless you pass `weld.Override`.
+`weld.Override` is the only supported binding option; other values are errors.
+On conflict, `errors.Is(err, weld.ErrShortcutConflict)` is true. Use
+`errors.As` with `*weld.ShortcutConflictError` to read the canonical `Shortcut`
+and the previous owner's `CommandID` (empty for anonymous actions). Weld does
+not log conflicts. Overrides replace the binding, not the displaced named
+command, which remains registered without a shortcut.
+
+Both methods take effect synchronously, including during build, and can be
+called from any goroutine. They do not consume `Post` queue slots. A closed
+window, a handle from a failed build, or the zero `Window` returns
+`ErrWindowClosed`.
 
 ## Build outside the repository
 
