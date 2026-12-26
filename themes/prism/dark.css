@@ -18,7 +18,14 @@
 .sidebar::part(top) { background-color: #2a3851; }
 .sidebar::part(highlight) { background-color: #8ca1bb44; }
 .sidebar::part(shadow) { background-color: #05091540; }
-.panel { color: #e9ecf8; background-color: #1c2338; border-color: #3e4d70; }
+.panel, list, tree, dropdown, radio-group { background-color: #1c2338; }
+.panel, list, tree, dropdown, radio-group,
+list::part(row), tree::part(row), dropdown::part(option), radio-group::part(option) { color: #e9ecf8; }
+.panel { border-color: #3e4d70; }
+/* Leave part fills unset. A translucent selection also lets a selected Tree
+   branch's disclosure remain visible when painted over the same color. */
+list, tree, dropdown { selection-color: #8fa6ff66; }
+radio-group { selection-color: #8fa6ff; }
 .panel::part(top) { background-color: #283653; }
 .panel::part(highlight) { background-color: #8ca1bb44; }
 .panel::part(shadow) { background-color: #05091540; }
@@ -29,7 +36,9 @@
 .tab::part(mark) { background-color: transparent; }
 .tab:hover { color: #f4f6ff; background-color: #293550; }
 .tab:active { color: #f4f6ff; background-color: #35466a; }
-.tab:focus { color: #f4f6ff; }
+.tab:focus, dropdown:focus,
+list:focus::part(row), tree:focus::part(row), dropdown:focus::part(option),
+dropdown:focus::part(search), radio-group:focus::part(option) { color: #f4f6ff; }
 .tab:checked { color: #f4f6ff; background-color: #293550; }
 .tab:checked::part(top) { background-color: #35466a; }
 .tab:checked::part(fill) { background-color: #8fa6ff; }
@@ -71,7 +80,8 @@
 .button:disabled::part(top) { background-color: #30364a; }
 .button:disabled::part(fill) { background-color: #272d40; }
 
-.input { color: #eef1fb; background-color: #171d30; border-color: #8999bd; }
+.input, dropdown::part(search) { color: #eef1fb; background-color: #171d30; }
+.input { border-color: #8999bd; }
 .input::part(top) { background-color: #242c43; }
 .input::part(highlight) { background-color: #9baac52b; }
 .input::part(fill) { background-color: #171d30; }
