@@ -468,8 +468,8 @@ text of every visible row when the List has focus. Put interaction states on
 the host, before `::part(...)`. Parts share the host's hover, focus, active,
 and disabled states; there is no per-item state or `:selected` selector.
 
-These parts use only `color` for text and `background-color` for fill. An
-omitted property leaves existing paint unchanged, including selection fills.
+These parts use `color` for text and `background-color` for fill. An omitted
+property leaves existing paint unchanged, including selection fills.
 A declared fill applies to selected and unselected items alike and replaces
 any gradient or image on the item fill. `background-color: transparent`
 reveals the host background rather than restoring the usual selection fill.
@@ -481,7 +481,28 @@ inner fill, not its outer well, caret, IME underline, or IME selection.
 Focusing the nested search field keeps editing active without matching
 `dropdown:focus` unless the dropdown host itself has focus. Part colors are
 committed by successful ordinary layout and cleared by successful
-`LayoutResolved`. They do not change geometry, hit testing, or text clipping.
+`LayoutResolved`. The color overrides do not change geometry, hit testing, or
+text clipping.
+
+Tabs can opt into fitted, single-line captions by explicitly setting
+`justify-content` on `::part(tab)`. The caption fits within the tab's visible
+width. Part `padding` sets caption insets without resizing the tab; omitted
+sides keep the usual tab padding. Optionally style `::part(fill)` with a
+visible `background-color` and positive `height` to draw a bottom underline
+on the selected tab. `margin-left` and `margin-right` inset the underline; negative margins are not
+supported. The underline is limited to the tab's height and is omitted if it
+has no area. `border-radius` is capped at half the underline's smaller
+dimension and at 64 logical pixels.
+
+```css
+tabs::part(tab) { justify-content: center; padding: 0 3px; }
+tabs::part(fill) { height: 3px; margin: 0 5px; border-radius: 1.5px; background-color: #426fcd; }
+```
+
+Without part `justify-content`, neither fitted captions nor the underline are
+used. Tab sizes, wrapping, selection, and the selected panel's own layout and
+input routing do not change. The selected underline is drawn by Tabs; it does
+not require an item-level CSS selector.
 
 Slider exposes `::part(track)`, `::part(range)`, and `::part(thumb)`. Style
 track height and thumb width and height independently. The constrained track
