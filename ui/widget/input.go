@@ -114,22 +114,6 @@ type textBoxCSSPaint struct {
 	surface  surface.Style
 }
 
-// textBoxViewport uses horizontal-only padding as a compact gutter around the
-// line. Shrink the common gutter when needed to preserve line and caret room;
-// any excess padding on one side stays on that side. Explicit vertical padding
-// instead gives the viewport independent insets.
-func textBoxViewport(p ui.Edges, width, height, fontSize float32) ui.Rect {
-	if p.Top == 0 && p.Bottom == 0 {
-		common := min(p.Left, p.Right)
-		// Reserve a single line with room for descenders and IME decorations.
-		gutter := min(common, width/3, max(0, (height-fontSize*1.35)/2))
-		p.Left, p.Right = p.Left-common+gutter, p.Right-common+gutter
-		p.Top, p.Bottom = gutter, gutter
-	}
-	left, top := min(p.Left, width), min(p.Top, height)
-	return ui.Rect{X: left, Y: top, Width: max(0, width-p.Horizontal()), Height: max(0, height-p.Vertical())}
-}
-
 type textBox struct {
 	styleMetadata
 	accessibleName string
@@ -334,19 +318,30 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	insets := style.layoutInsets()
 	boxWidth, boxHeight := max(0, size.Width-insets.Horizontal()), max(0, size.Height-insets.Vertical())
 	layers := binding.Surface()
-	var cssPaint *textBoxCSSPaint
-	if padding != uniform || width >= 0 || height >= 0 || layers.HasLayers() {
-		cssPaint = &textBoxCSSPaint{viewport: textBoxViewport(padding, boxWidth, boxHeight, style.FontSize), surface: layers}
-		if layers.HasLayers() {
-			cssPaint.surface = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
-		}
-	}
+	hasLayers := layers.HasLayers()
 	selection := style.SelectionColor
 	if mark, ok := binding.Slots(presentation.Mark).Color("background-color"); ok {
 		selection = mark
 	}
 	// Keep the previous frame intact until style, measurement and shaping succeed.
-	b.style, b.resolved, b.cssPaint, b.selection = style, resolved != nil, cssPaint, selection
+	if padding != uniform || width >= 0 || height >= 0 || hasLayers {
+		if b.cssPaint == nil {
+			b.cssPaint = new(textBoxCSSPaint)
+		}
+		if hasLayers {
+			layers = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
+		}
+		*b.cssPaint = textBoxCSSPaint{
+			viewport: ui.Rect{
+				X: min(padding.Left, boxWidth), Y: min(padding.Top, boxHeight),
+				Width: max(0, boxWidth-padding.Horizontal()), Height: max(0, boxHeight-padding.Vertical()),
+			},
+			surface: layers,
+		}
+	} else {
+		b.cssPaint = nil
+	}
+	b.style, b.resolved, b.selection = style, resolved != nil, selection
 	b.display, b.textSize, b.caret, b.composition = display, textSize, caret, composition
 	b.width, b.height = boxWidth, boxHeight
 	return size, nil
