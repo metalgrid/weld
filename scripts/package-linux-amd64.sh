@@ -52,6 +52,7 @@ stage_app() {
 stage_app prism ./cmd/prism themes/prism
 stage_app demo ./cmd/demo themes/demo
 stage_app onewindow ./examples/onewindow examples/onewindow/theme
+stage_app splitbill ./examples/splitbill examples/splitbill/theme
 rm -- "$out/build.mod" "$out/build.sum"
 install -m 644 -- LICENSE THIRD_PARTY_NOTICES.md "$stage/"
 install -D -m 644 -- internal/icons/LICENSE.txt "$stage/internal/icons/LICENSE.txt"
