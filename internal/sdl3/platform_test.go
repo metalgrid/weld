@@ -40,14 +40,16 @@ var _ = Describe("Platform", func() {
 		Expect(p.FrameSize()).To(Equal(want))
 	})
 
-	It("refuses a frame viewport after shutdown", func() {
+	It("refuses window and frame sizes after shutdown", func() {
 		p, err := NewPlatform("closed", 32, 24)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Close()).To(Succeed())
 
-		size, err := p.FrameSize()
-		Expect(err).To(MatchError("sdl3: Platform is closed"))
-		Expect(size).To(Equal(ui.Size{}))
+		for _, query := range []func() (ui.Size, error){p.WindowSize, p.FrameSize} {
+			size, err := query()
+			Expect(err).To(MatchError("sdl3: Platform is closed"))
+			Expect(size).To(BeZero())
+		}
 	})
 
 	It("refuses renderer calls after shutdown", func() {
