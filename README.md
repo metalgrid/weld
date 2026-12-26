@@ -324,14 +324,14 @@ the original centered, clipped label. See
 
 InputBox and PasswordBox also use `width` and `height` as border-box preferences,
 subject to parent constraints. Missing or `auto` dimensions use the editor's
-natural size. Padding insets the text viewport; with horizontal-only padding,
-the common side padding also insets the top and bottom, shrinking to leave
-room for a line and caret. The editor scrolls its display run instead of
-ellipsizing it. Surface layers paint before the editor text and caret. Use
-`input:focus::part(mark) { background-color: #bcd2ff; }` to override the IME
-preedit selection fill without changing the well. `transparent` hides this
-fill; when omitted, it uses `selection-color`. PasswordBox does not show
-preedit or expose the unmasked value in paint or accessibility metadata.
+natural size. Each padding side independently insets the text viewport. For
+example, `padding: 0 10px` leaves the top and bottom uninset. The editor scrolls
+its display run instead of ellipsizing it. Surface layers paint before the
+editor text and caret. Use `input:focus::part(mark) { background-color: #bcd2ff; }`
+to override the IME preedit selection fill without changing the well.
+`transparent` hides this fill; when omitted, it uses `selection-color`.
+PasswordBox does not show preedit or expose the unmasked value in paint or
+accessibility metadata.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
