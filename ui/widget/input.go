@@ -140,6 +140,7 @@ type textBox struct {
 // is rejected during layout.
 type InputBox struct {
 	textBox
+	bindingSlot
 }
 
 // PasswordBox masks the editable value while preserving the same input contract.
@@ -218,12 +219,20 @@ func (b *textBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) 
 	return b.layout(context, constraints, b.preedit, b.focused())
 }
 
+// Layout resolves the input style and measures the text and any composition.
+func (b *InputBox) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if scoped, ok := presentation.TakeLayoutStyle(b, context); ok {
+		return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), nil, &scoped)
+	}
+	return b.textBox.Layout(context, constraints)
+}
+
 // LayoutResolved lays out the text box with a complete style for this call.
 // It bypasses the file theme without changing the constructor defaults.
 // SelectionColor paints only the preedit selection, not
 // the outer well. Focus and composition stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style)
+	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style, nil)
 }
 
 func (b *textBox) focused() bool {
@@ -232,10 +241,10 @@ func (b *textBox) focused() bool {
 }
 
 func (b *textBox) layout(context *ui.LayoutContext, constraints ui.Constraints, edit preedit, focused bool) (ui.Size, error) {
-	return b.layoutWithStyle(context, constraints, edit, focused, nil)
+	return b.layoutWithStyle(context, constraints, edit, focused, nil, nil)
 }
 
-func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Constraints, edit preedit, focused bool, resolved *Style) (ui.Size, error) {
+func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Constraints, edit preedit, focused bool, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
@@ -243,6 +252,9 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	var binding presentation.Binding
 	var err error
 	switch {
+	case scoped != nil:
+		binding = scoped.Binding
+		style, err = b.resolveScopedHostStyle(b.ID(), *scoped)
 	case resolved != nil:
 		style, err = resolved.resolvedCopy()
 	case b.hostBinding != nil:
