@@ -185,14 +185,34 @@ its callbacks that have not yet started. `Application.Quit` requests shutdown
 of all windows and is safe from any goroutine. To update a sibling, call
 `Post` on that sibling. A successful post invalidates only its target.
 
-Each window queue holds up to 256 callbacks that have not yet started. A shared
-wake coalesces pending notifications, and callbacks admitted during a drain run
-in a later wake generation. Use `errors.Is(err, weld.ErrQueueFull)` to detect a
-full queue and `errors.Is(err, weld.ErrWindowClosed)` when the window no longer
-accepts posts (including the zero `Window`). A failed `Post` does not accept the
-callback; it can also fail for a nil callback or a native wake error. `Close`
-and `Quit` report wake errors without scheduling the requested shutdown, so the operation
+Each window queue holds up to 256 items that have not yet started, including
+focus requests. A shared wake coalesces pending notifications, and work admitted
+during a drain runs in a later wake generation. Use
+`errors.Is(err, weld.ErrQueueFull)` to detect a full queue and
+`errors.Is(err, weld.ErrWindowClosed)` when the window no longer accepts work
+(including the zero `Window`). A failed `Post` does not accept the callback; it
+can also fail for a nil callback or a native wake error. `Close` and `Quit`
+report wake errors without scheduling the requested shutdown, so the operation
 can be retried. Once shut down, repeated `Close` and `Quit` calls are no-ops.
+
+### Change keyboard focus
+
+Use `Window.RequestFocus(id)` to focus a retained element by its `ui.ID`, or
+`Window.RequestBlur()` to clear logical keyboard focus. Both methods are safe
+from any goroutine, including during build and callbacks. They never run inline
+and share the window's FIFO queue and admission errors with `Post`. Closing the
+window or a failed build discards unstarted requests.
+
+A nil error only means the request was queued. When it runs, Weld skips an
+empty or unknown ID or an element hidden or disabled by its own state or an
+ancestor. A skipped target does not replace valid focus. Queue visibility or
+state changes before the focus request, for example by posting the mutation and
+then requesting focus. To restore focus, keep the previous element's ID and
+request it again after making it eligible. There is no automatic restoration.
+
+These methods change logical keyboard focus only; they do not activate a
+control or give the window native keyboard focus. Native text input ownership
+is synchronized before the next queued callback.
 
 ## Build outside the repository
 

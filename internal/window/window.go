@@ -148,6 +148,26 @@ func (w *window) Post(fn func() error) error {
 	})
 }
 
+// applyFocusRequest uses the current tree, after preceding work has finished.
+func (w *window) applyFocusRequest(id ui.ID, blur bool) error {
+	if err := w.reconcileInput(); err != nil {
+		return err
+	}
+	if blur {
+		if w.router.Focused() != "" {
+			w.router.Blur()
+			w.invalidate()
+		}
+	} else if _, registered := w.input.ids[id]; registered && w.router.Focus(id) == nil {
+		// The router decides eligibility. Rejecting a target is a no-op, not
+		// an application callback failure.
+		w.invalidate()
+	}
+	// Reconciliation and focus setters can change text ownership even before
+	// there is another frame. Complete the handoff within this mailbox slot.
+	return w.syncTextInput()
+}
+
 // schedule is for code already on the window thread. Timed work is not a
 // mailbox wake and only invalidates paint or layout if the callback asks.
 func (w *window) schedule(key string, at time.Time, fn func(time.Time) error) bool {

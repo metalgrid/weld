@@ -67,6 +67,50 @@ var _ = Describe("Application SDL input", func() {
 		Expect(second.state.Text()).To(Equal("日本"))
 	})
 
+	It("synchronizes queued blur and restoration before later callbacks without discarding sibling text", func() {
+		var input applicationInputTest
+		first, second := newApplicationInputEditor(), newApplicationInputEditor()
+		input.run(first, second, func() {
+			// Both native focus events must precede the shared mailbox wake.
+			input.second.windowEvent(sdl.EventWindowFocusLost)
+			input.first.windowEvent(sdl.EventWindowFocusGained)
+			input.second.windowEvent(sdl.EventWindowFocusGained)
+			for _, w := range []applicationInputWindow{input.first, input.second} {
+				Expect(w.handle.RequestFocus("editor")).To(Succeed())
+			}
+			Expect(input.second.handle.Post(func() error {
+				Expect(sdl.TextInputActive(input.first.native)).To(BeTrue())
+				Expect(sdl.TextInputActive(input.second.native)).To(BeTrue())
+				input.text(input.first, sdl.EventTextInput, "A")
+				input.text(input.first, sdl.EventTextEditing, "未完")
+				return input.first.handle.Post(func() error {
+					Expect(first.edits).To(HaveLen(1))
+					Expect(input.first.handle.RequestBlur()).To(Succeed())
+					Expect(input.first.handle.Post(func() error {
+						Expect(sdl.TextInputActive(input.first.native)).To(BeFalse())
+						Expect(sdl.TextInputActive(input.second.native)).To(BeTrue())
+						return nil
+					})).To(Succeed())
+					Expect(input.first.handle.RequestFocus(first.ID())).To(Succeed())
+					Expect(input.first.handle.Post(func() error {
+						Expect(sdl.TextInputActive(input.first.native)).To(BeTrue())
+						Expect(first.state.Text()).To(Equal("A"))
+						// Backspace must edit committed text, not stale preedit.
+						input.first.key(sdl.KeycodeBackspace)
+						input.text(input.first, sdl.EventTextInput, "B")
+						input.quit()
+						return nil
+					})).To(Succeed())
+					input.text(input.first, sdl.EventTextInput, "stale commit")
+					input.text(input.second, sdl.EventTextInput, "日本")
+					return nil
+				})
+			})).To(Succeed())
+		})
+		Expect(first.state.Text()).To(Equal("B"))
+		Expect(second.state.Text()).To(Equal("日本"))
+	})
+
 	It("uses the target's geometry for wheel input and cancels only the closing window's capture", func() {
 		var input applicationInputTest
 		var firstClicks, secondClicks int

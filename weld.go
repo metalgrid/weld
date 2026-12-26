@@ -54,9 +54,9 @@ type Window struct {
 }
 
 var (
-	// ErrWindowClosed reports that the window no longer accepts posted callbacks.
+	// ErrWindowClosed reports that the window no longer accepts queued work.
 	ErrWindowClosed = mailbox.ErrClosed
-	// ErrQueueFull reports that all 256 pending callback slots are occupied.
+	// ErrQueueFull reports that all 256 pending work slots are occupied.
 	ErrQueueFull = mailbox.ErrFull
 )
 
@@ -140,8 +140,9 @@ func (o Options) validate(missingBuild bool) error {
 // Post queues a non-nil callback to run on the window thread, never inline.
 // A successful callback invalidates layout and paint; a callback error ends the
 // application and is returned by Run or RunApp. Use errors.Is to check for
-// ErrWindowClosed (including the zero Window) or ErrQueueFull. The queue holds up to 256 callbacks that
-// have not yet started. If Post returns an error, the callback was not accepted.
+// ErrWindowClosed (including the zero Window) or ErrQueueFull. The queue holds
+// up to 256 unstarted items, including focus requests. If Post returns an error,
+// the callback was not accepted.
 // Close or failure discards unstarted callbacks, including callbacks posted
 // during build that never reach the loop.
 func (w *Window) Post(fn func() error) error {
@@ -151,8 +152,31 @@ func (w *Window) Post(fn func() error) error {
 	return w.handle.Post(fn)
 }
 
-// Close requests graceful window closure and cancels all unstarted posted
-// callbacks. Closing a primary window also ends RunApp. Close does not wait
+// RequestFocus queues a logical keyboard focus change on the window thread.
+// It shares Post's queue, ordering, and admission errors. A nil error means
+// the request was queued, not that focus changed. Empty, missing, hidden, and
+// disabled targets are skipped when the request runs. To restore focus, request
+// the previous element's ID once it is eligible again. This does not activate
+// the element or raise the window.
+func (w *Window) RequestFocus(id ui.ID) error {
+	if w.handle == nil {
+		return ErrWindowClosed
+	}
+	return w.handle.RequestFocus(id)
+}
+
+// RequestBlur queues clearing logical keyboard focus on the window thread.
+// It shares Post's queue, ordering, and admission errors. It does not change
+// native window focus.
+func (w *Window) RequestBlur() error {
+	if w.handle == nil {
+		return ErrWindowClosed
+	}
+	return w.handle.RequestBlur()
+}
+
+// Close requests graceful window closure and cancels all unstarted queued
+// work. Closing a primary window also ends RunApp. Close does not wait
 // for teardown. Repeated calls are safe; a failed wake may be retried.
 func (w *Window) Close() error {
 	if w.handle != nil {
