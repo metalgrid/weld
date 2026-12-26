@@ -16,12 +16,32 @@ func (p *Platform) WaitEvent() (EventResult, error) {
 	if err := p.requireStandaloneEvents(); err != nil {
 		return EventResult{}, err
 	}
+	raw, err := waitNativeEvent()
+	if err != nil {
+		return EventResult{}, err
+	}
+	return p.processEvent(&raw), nil
+}
+
+// WaitEvent blocks until the Session consumes and demultiplexes one native event.
+func (s *Session) WaitEvent() (SessionEvent, error) {
+	if !s.open() {
+		return SessionEvent{}, errors.New("sdl3: Session is closed")
+	}
+	raw, err := waitNativeEvent()
+	if err != nil {
+		return SessionEvent{}, err
+	}
+	return s.demuxEvent(&raw), nil
+}
+
+func waitNativeEvent() (sdl.Event, error) {
 	var raw sdl.Event
 	sdl.ClearError()
 	if !sdl.WaitEvent(&raw) {
-		return EventResult{}, fmt.Errorf("sdl3: wait for event: %s", cmp.Or(sdl.GetError(), "no event returned"))
+		return sdl.Event{}, fmt.Errorf("sdl3: wait for event: %s", cmp.Or(sdl.GetError(), "no event returned"))
 	}
-	return p.processEvent(&raw), nil
+	return raw, nil
 }
 
 // WaitEventTimeout removes and processes one native event on the SDL main
@@ -33,20 +53,47 @@ func (p *Platform) WaitEventTimeout(timeout time.Duration) (EventResult, bool, e
 	if err := p.requireStandaloneEvents(); err != nil {
 		return EventResult{}, false, err
 	}
+	raw, ok, err := waitNativeEventTimeout(timeout)
+	if err != nil || !ok {
+		return EventResult{}, false, err
+	}
+	return p.processEvent(&raw), true, nil
+}
+
+// WaitEventTimeout consumes and demultiplexes one native event. It returns
+// false with no error on timeout and true for every consumed event.
+func (s *Session) WaitEventTimeout(timeout time.Duration) (SessionEvent, bool, error) {
+	if !s.open() {
+		return SessionEvent{}, false, errors.New("sdl3: Session is closed")
+	}
+	raw, ok, err := waitNativeEventTimeout(timeout)
+	if err != nil || !ok {
+		return SessionEvent{}, false, err
+	}
+	return s.demuxEvent(&raw), true, nil
+}
+
+func waitNativeEventTimeout(timeout time.Duration) (sdl.Event, bool, error) {
 	if timeout < 0 || timeout > math.MaxInt32*time.Millisecond {
-		return EventResult{}, false, fmt.Errorf("sdl3: event timeout out of range: %s", timeout)
+		return sdl.Event{}, false, fmt.Errorf("sdl3: event timeout out of range: %s", timeout)
 	}
 	// Video initialization also initializes events. Check liveness separately:
 	// SDL reports a timeout with false, even when its error string is nonempty.
 	if sdl.GetCurrentVideoDriver() == "" {
-		return EventResult{}, false, errors.New("sdl3: wait for event with timeout: video subsystem is not initialized")
+		return sdl.Event{}, false, errors.New("sdl3: wait for event with timeout: video subsystem is not initialized")
 	}
 	ms := (timeout + time.Millisecond - 1) / time.Millisecond
 	var raw sdl.Event
 	if !sdl.WaitEventTimeout(&raw, int32(ms)) {
-		return EventResult{}, false, nil
+		return sdl.Event{}, false, nil
 	}
-	return p.processEvent(&raw), true, nil
+	return raw, true, nil
+}
+
+func (s *Session) open() bool {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	return s.wakeEvent != 0
 }
 
 func (p *Platform) requireStandaloneEvents() error {
