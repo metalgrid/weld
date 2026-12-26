@@ -82,6 +82,11 @@ type gallery struct {
 	keyboard     bool
 	editors      map[ui.ID]*editor
 	buttons      [4]actionButton
+	reloadButton actionButton
+	resetButton  actionButton
+	themeButton  actionButton
+	levelDown    actionButton
+	levelUp      actionButton
 	tabs         *widget.TabState
 	slider       *widget.SliderState
 	levelControl *widget.Slider
