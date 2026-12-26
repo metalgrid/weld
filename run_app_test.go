@@ -185,18 +185,17 @@ func (t applicationTest) staleHandles() {
 
 func (t applicationTest) constructionThreadAndRecursion() {
 	var wrongThread, recursive *weld.Window
-	t.requireOK(weld.RunApp(func(app *weld.Application) error {
-		primary := t.mustOpen(app, true)
-		outside, outsideErr := t.open(app, false)
-		t.requireError(outsideErr, "out-of-callback construction")
-		t.assert(outside == nil, "out-of-callback construction returned a handle", outside)
+	var app *weld.Application
+	t.requireOK(weld.RunApp(func(current *weld.Application) error {
+		app = current
+		primary := t.mustOpen(current, true)
 		type result struct {
 			window *weld.Window
 			err    error
 		}
 		channel := make(chan result, 1)
 		go func() {
-			w, err := app.NewWindow(t.options(false), t.build("wrong-thread"))
+			w, err := current.NewWindow(t.options(false), t.build("wrong-thread"))
 			channel <- result{w, err}
 		}()
 		got := <-channel
@@ -204,8 +203,8 @@ func (t applicationTest) constructionThreadAndRecursion() {
 		t.requireError(got.err, "wrong-thread construction")
 		t.assert(wrongThread == nil, "wrong-thread construction returned a handle", wrongThread)
 		var err error
-		recursive, err = app.NewWindow(t.options(false), func(*weld.Window) (ui.Element, error) {
-			_, nestedErr := t.open(app, false)
+		recursive, err = current.NewWindow(t.options(false), func(*weld.Window) (ui.Element, error) {
+			_, nestedErr := t.open(current, false)
 			t.requireError(nestedErr, "recursive construction")
 			return ui.NewColumn("recursive"), nil
 		})
@@ -213,6 +212,9 @@ func (t applicationTest) constructionThreadAndRecursion() {
 		t.requireOK(recursive.Close())
 		return primary.Close()
 	}))
+	outside, outsideErr := t.open(app, false)
+	t.requireError(outsideErr, "out-of-callback construction")
+	t.assert(outside == nil, "out-of-callback construction returned a handle", outside)
 	t.assert(wrongThread == nil, "wrong-thread construction returned a handle", wrongThread)
 	t.checkClosed(recursive)
 }
