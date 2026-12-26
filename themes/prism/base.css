@@ -20,7 +20,7 @@
 .switch { width: 35px; height: 18px; min-height: 28px; padding: 0; gap: 9px; border-width: 1px; border-radius: 9px; }
 .switch::part(mark) { padding: 2px; }
 .track { height: 6px; border-width: 1px; border-radius: 3px; }
-.progress { height: 14px; border-width: 1px; border-radius: 7px; }
+.progress { height: 14px; padding: 1px; border-width: 1px; border-radius: 7px; }
 .thumb { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
 .table { border-width: 1px; border-radius: 7px; }
 .column { height: 29px; padding: 0 8px; }
