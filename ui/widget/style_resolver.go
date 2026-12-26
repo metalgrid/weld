@@ -115,6 +115,26 @@ func (m *styleMetadata) resolveHostAndParts(element ui.Element, checked bool) (S
 	return style, binding, nil
 }
 
+type bindingSlot = presentation.LayoutSlot
+
+// resolveScopedHostStyle applies the composing frame's defaults and checks
+// whether the host can fit a fixed cell before applying the frame's font cap.
+func (m *styleMetadata) resolveScopedHostStyle(id ui.ID, scoped presentation.LayoutStyle) (Style, error) {
+	defaults := m.defaultStyle
+	defaults.TextColor = scoped.TextColorFallback
+	style, err := defaults.withHostSlotsFor(scoped.Binding.Slots(presentation.Host), m.typeName)
+	if err != nil {
+		return Style{}, fmt.Errorf("widget: resolve style %.32q: %w", id, err)
+	}
+	if scoped.FixedBorderBox && style.layoutInsets() != (ui.Edges{}) {
+		return Style{}, fmt.Errorf("widget: %s %.32q: fixed border box does not support nonzero margin or outward host shadow", m.typeName, id)
+	}
+	if scoped.FontSize > 0 {
+		style.FontSize = scoped.FontSize
+	}
+	return style, nil
+}
+
 func (m *styleMetadata) resolveStyleWithChecked(element ui.Element, target *Style, checked bool) error {
 	if m.hostBinding != nil {
 		style, err := m.resolveHostStyle(element, checked)

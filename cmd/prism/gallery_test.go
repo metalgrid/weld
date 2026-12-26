@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -207,6 +208,89 @@ var _ = Describe("Prism gallery", func() {
 		}
 		Expect(len(keys)).To(BeNumerically("<=", 16))
 		Expect(commands).To(ContainElement(And(HaveField("Text", "Modified"), Not(HaveField("FontSize", float32(24))))))
+	})
+
+	It("does not leave an editor hit or IME area when its layout fails", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		size := ui.Size{Width: defaultWidth, Height: defaultHeight}
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		before, ok := g.find("editor")
+		Expect(ok).To(BeTrue())
+
+		failure := errors.New("editor measurement failed")
+		_, err = g.frame(size, func(text, _ string, _ float32) (ui.Size, error) {
+			if text == "Focused input" {
+				return ui.Size{}, failure
+			}
+			return ui.Size{Width: 16, Height: 14}, nil
+		}, nil)
+		Expect(err).To(MatchError(failure))
+		_, ok = g.find("editor")
+		Expect(ok).To(BeFalse())
+		Expect(g.paintContext).To(BeNil())
+		Expect(g.hitAt(ui.Point{X: before.rect.X + 1, Y: before.rect.Y + 1}).id).NotTo(Equal(ui.ID("editor")))
+		Expect(g.intent()).To(Equal(ui.TextInputIntent{}))
+		Expect(g.focus).To(Equal(ui.ID("editor")))
+
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.intent().Owner).To(Equal(ui.ID("editor")))
+	})
+
+	It("discards a failed frame instead of retrying it after a scroll clamp", func() {
+		const owner ui.ID = "editor"
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		size := ui.Size{Width: defaultWidth, Height: 1080}
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		before, ok := g.find(owner)
+		Expect(ok).To(BeTrue())
+		area, ok := g.paintContext.TextInputArea(owner)
+		Expect(ok).To(BeTrue())
+		Expect(g.maxScroll).To(BeZero())
+
+		failure := errors.New("transient editor measurement failure")
+		var measurements int
+		var fallback *ui.LayoutContext
+		measure := func(text, font string, size float32) (ui.Size, error) {
+			if text == "Focused input" {
+				measurements++
+				if measurements == 1 {
+					return ui.Size{}, failure
+				}
+			}
+			return fallback.MeasureText(text, font, size)
+		}
+		g.scroll = g.maxScroll + 24
+		commands, err := g.frame(size, measure, nil)
+		Expect(err).To(MatchError(failure))
+		_, ok = g.find(owner)
+		Expect(ok).To(BeFalse(), "a failed frame must not publish the editor hit from a retry")
+		Expect(measurements).To(Equal(1))
+		Expect(commands).To(BeNil())
+		Expect(g.hits).To(BeEmpty(), "no partial hit map is usable after a failed frame")
+		Expect(g.body).To(BeZero())
+		Expect(g.levelTrack).To(BeZero())
+		Expect(g.paintContext).To(BeNil(), "no partial or stale IME area is usable after a failed frame")
+		Expect(g.intent()).To(Equal(ui.TextInputIntent{}))
+		Expect(g.focus).To(Equal(owner))
+
+		// A later successful clamp still redraws and publishes the clamped geometry.
+		g.scroll = g.maxScroll + 24
+		_, err = g.frame(size, measure, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(measurements).To(Equal(3))
+		Expect(g.scroll).To(BeZero())
+		after, ok := g.find(owner)
+		Expect(ok).To(BeTrue())
+		Expect(after.rect).To(Equal(before.rect))
+		afterArea, ok := g.paintContext.TextInputArea(owner)
+		Expect(ok).To(BeTrue())
+		Expect(afterArea).To(Equal(area))
+		Expect(g.intent().Owner).To(Equal(owner))
 	})
 
 	It("emits layered native paint and reports clipped geometry for the focused input", func() {

@@ -67,6 +67,21 @@ var _ = ginkgo.Describe("File themes on text boxes", func() {
 		Expect(state.Text()).To(Equal("ab"))
 	})
 
+	ginkgo.It("distinguishes zero CSS dimensions from automatic intrinsic dimensions", func() {
+		state := NewTextState()
+		state.SetText("ab")
+		box := NewInputBox("field", state, DefaultStyle(), nil)
+		paths := newFileThemePaths(`input { width: 0; height: 0; }`, "", "")
+		theme, err := paths.load(box)
+		Expect(err).NotTo(HaveOccurred())
+		layout := &ui.LayoutContext{Measure: measure}
+
+		Expect(box.Layout(layout, constraints)).To(Equal(ui.Size{}))
+		writeThemeCSS(paths.base, `input { width: auto; height: auto; }`)
+		Expect(theme.Reload()).To(Succeed())
+		Expect(box.Layout(layout, constraints)).To(Equal(ui.Size{Width: 120, Height: 30}))
+	})
+
 	ginkgo.It("honors distinct edges and clipped bounds without measuring or painting passwords in clear text", func() {
 		state := NewTextState()
 		state.SetText("s👨‍👩‍👧‍👦é")
