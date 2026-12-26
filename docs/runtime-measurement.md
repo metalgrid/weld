@@ -53,8 +53,86 @@ slots instead of catching up in bursts. A slow backend can coalesce many
 successfully issued invalidations into one native wake and draw; the report
 separates slots, issued requests, observed wakes and wake-driven presents. The
 test requires actual native blocking in idle and at least one successful,
-nonempty, wake-driven present entirely inside the active interval. It does not
-require any particular frame rate, GC count, allocation rate, or latency.
+nonempty, wake-driven present entirely inside the active interval. The default
+run has no frame-rate, GC, allocation, or latency threshold beyond those
+workload checks.
+
+## Qualifying a timing baseline
+
+For Prism and the retained window, add `WELD_RUNTIME_QUALIFY=1` to an
+**unprofiled** run (leave `WELD_RUNTIME_PROFILE` and
+`WELD_RUNTIME_PROFILE_DIR` unset). An empty value or `0` leaves qualification
+disabled; any other value besides `1` is rejected. For example:
+
+```sh
+WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=wayland WELD_RUNTIME_QUALIFY=1 \
+  go test -count=1 -p=1 -v -timeout=70s ./internal/window ./cmd/prism -run '^TestRuntimeMeasure$'
+```
+
+In addition to the default workload checks, qualification requires:
+
+- `idle_status=clean-blocking-idle`: one untimed native wait spans the full
+  five-second idle interval with no draws, polls, retry waits, wakes or
+  external events during idle.
+- All 300 scheduled active slots issue an invalidation, with no missed slots.
+  The final invalidation must return before the active deadline. An invalidation
+  that returns at or after the deadline still counts as issued but prevents
+  qualification.
+- At least 285 nonempty wake-driven presents finish inside the active interval
+  (95% of the **300 scheduled slots**, not 95% of however many were issued).
+
+Use a successful run with `timing_qualification=passed` and the child completion
+marker as a qualified baseline. Failures still report the measured counts and
+latencies, but are not qualified. This gate checks that comparable work was
+performed; it is not a latency or throughput guarantee, a GPU completion
+measurement, or a way to make dummy and Wayland results comparable. Compare
+like targets and backends under comparable conditions, retaining the raw logs.
+
+## Profiling the active workload
+
+Profiles are diagnostic follow-ups to timing runs. Use `WELD_RUNTIME_PROFILE=cpu`
+**or** `WELD_RUNTIME_PROFILE=alloc` and set `WELD_RUNTIME_PROFILE_DIR` to an
+existing, private output directory. Both variables are unset by default. Run
+one target and one profile mode per command, with a fresh directory per run;
+files are created with owner-only permissions and existing paths are never
+overwritten. Keep artifacts only from successful runs with the child completion
+marker; failures can leave incomplete output. Profiled runs print
+`profile_mode=cpu` or `profile_mode=alloc` with `timing_baseline=not-qualified`.
+The child rejects profiling combined with `WELD_RUNTIME_QUALIFY=1`.
+
+For example, profile Prism in dummy mode (use `./internal/window` with the same
+`-run` pattern for the retained window, or use `wayland` for the strict GPU
+backend):
+
+```sh
+cpu_dir=$(mktemp -d)
+WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=dummy \
+  WELD_RUNTIME_PROFILE=cpu WELD_RUNTIME_PROFILE_DIR="$cpu_dir" \
+  go test -count=1 -v -timeout=70s ./cmd/prism -run '^TestRuntimeMeasure$'
+go tool pprof -top "$cpu_dir/active.cpu.pprof"
+
+alloc_dir=$(mktemp -d)
+WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=dummy \
+  WELD_RUNTIME_PROFILE=alloc WELD_RUNTIME_PROFILE_DIR="$alloc_dir" \
+  go test -count=1 -v -timeout=70s ./cmd/prism -run '^TestRuntimeMeasure$'
+go tool pprof -top -sample_index=alloc_space \
+  -base "$alloc_dir/active.alloc.before.pprof" "$alloc_dir/active.alloc.after.pprof"
+```
+
+- **CPU:** The real measurement child samples the whole Go process just before
+  the active-start snapshot through the active-end snapshot. It includes the
+  driver's adjacent snapshot work and can miss short-lived activity. It is not
+  per-window CPU, wall time, detailed native driver attribution, or GPU time.
+- **Go allocation:** Subtract the cumulative pre-active profile from the
+  post-active profile with `-base`. Use `-sample_index=alloc_objects` for object
+  counts instead of bytes. The child forces two GCs before each snapshot so
+  allocation samples, which can lag by up to two collections, can catch up.
+  The pre-active profile runs after idle; the post-active profile runs after
+  the loop reaches its next untimed wait, before teardown. These collections
+  are outside the timed counters but can affect the workload. The delta is
+  sampled and process-wide: profiler overhead, background work and active work
+  completing during the drain can appear. It is not a retained heap result,
+  native allocation profile, or exact interval counter.
 
 ## Reading the report
 
@@ -96,6 +174,10 @@ require any particular frame rate, GC count, allocation rate, or latency.
   sorting and teardown are not part of the timed workloads.
 
 ## Multiwindow dispatcher (M11 #175, #176, #178)
+
+The multiwindow dispatcher does not support active profiling or single-window
+qualification. Leave `WELD_RUNTIME_PROFILE`, `WELD_RUNTIME_PROFILE_DIR`, and
+`WELD_RUNTIME_QUALIFY` unset for this target.
 
 ```sh
 WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=dummy \
