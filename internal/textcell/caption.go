@@ -1,6 +1,8 @@
 package textcell
 
 import (
+	"math"
+
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
@@ -60,6 +62,18 @@ func (c *Caption) Reserve(leading, trailing float32) {
 	width := leading + trailing
 	c.box.Width = max(0, c.box.Width-width)
 	c.horizontalInset += width
+}
+
+// LimitHorizontal clips the caption to fixed horizontal edges before fitting.
+func (c *Caption) LimitHorizontal(left, right float32) {
+	x := max(c.box.X, left)
+	width := max(0, min(c.box.Width-(x-c.box.X), right-x))
+	if width > 0 && x+width > right {
+		// Subtraction can round the width up past the fixed edge.
+		width = math.Nextafter32(width, 0)
+	}
+	c.horizontalInset += c.box.Width - width
+	c.box.X, c.box.Width = x, width
 }
 
 // Fit selects the caption run, using measured full-text metrics when supplied.
