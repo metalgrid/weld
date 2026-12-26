@@ -34,6 +34,11 @@ func (e *editorRouteElement) HandleEvent(context *EventContext, event Event) boo
 	return true
 }
 
+type routeClipboard struct{}
+
+func (routeClipboard) ReadClipboard() (string, error) { return "", nil }
+func (routeClipboard) WriteClipboard(string) error    { return nil }
+
 var _ = Describe("Private editor routing", func() {
 	var router Router
 	var field, sibling *editorRouteElement
@@ -42,6 +47,24 @@ var _ = Describe("Private editor routing", func() {
 		router = Router{}
 		field, sibling = &editorRouteElement{}, &editorRouteElement{}
 		field.id, sibling.id = "field", "sibling"
+	})
+
+	It("revokes clipboard access after dispatch, including copies of the event context", func() {
+		Expect(router.Register(field)).To(Succeed())
+		Expect(router.Register(sibling)).To(Succeed())
+		var saved EventContext
+		field.onDispatch = func(ctx *EventContext, _ Event) bool {
+			saved = *ctx
+			Expect(editor.Keys(ctx).Clipboard).NotTo(BeNil())
+			Expect(router.Route(Event{Type: EventKeyDown, Target: sibling.id})).To(BeTrue())
+			Expect(sibling.keys[0].Clipboard).To(BeNil())
+			Expect(editor.Keys(ctx).Current("field")).To(BeTrue())
+			return true
+		}
+		editor.SetKeys(&router, editor.Modifiers{Ctrl: true, Clipboard: routeClipboard{}, Current: func(owner string) bool { return owner == "field" }})
+		Expect(router.Route(Event{Type: EventKeyDown, Target: field.id, Key: "v"})).To(BeTrue())
+		Expect(editor.Keys(&saved).Clipboard).To(BeNil())
+		Expect(editor.Keys(&saved).Current).To(BeNil())
 	})
 
 	It("keeps modifiers local to a dispatch, including rejected and reentrant routes", func() {

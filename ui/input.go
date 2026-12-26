@@ -301,13 +301,15 @@ func (r *Router) Stop() {
 // motion and release directly using the owner's press-time coordinate space.
 func (r *Router) Route(event Event) (bool, error) {
 	r.localCancellation = ime.Cancellation{}
-	keys := editor.Keys(r)
+	input := r.localEditorInput
 	r.localEditorInput = editor.Input{}
 	if r.stopped {
 		return false, nil
 	}
-	context := &EventContext{router: r}
-	editor.SetKeys(context, keys)
+	context := &EventContext{router: r, localEditorInput: input}
+	if editor.Keys(context).Clipboard != nil {
+		defer editor.ExpireClipboard(context)
+	}
 	if event.Type == EventPointerMove || event.Type == EventPointerUp {
 		press := r.press
 		if press != nil && press.captured {

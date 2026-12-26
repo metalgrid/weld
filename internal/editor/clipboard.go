@@ -34,7 +34,7 @@ func PasteLine(text string) string {
 		text = text[:end]
 	}
 
-	return filterCommittedControls(text)
+	return FilterCommittedControls(text)
 }
 
 // CanCopy reports whether text is a nonempty, valid clipboard payload.
@@ -46,7 +46,8 @@ func validClipboardText(text string) bool {
 	return len(text) <= ClipboardLimit && utf8.ValidString(text) && !strings.ContainsRune(text, '\x00')
 }
 
-func filterCommittedControls(text string) string {
+// FilterCommittedControls removes ASCII controls but preserves malformed bytes.
+func FilterCommittedControls(text string) string {
 	var filtered strings.Builder
 	start := 0
 	for i, r := range text {

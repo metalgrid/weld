@@ -440,7 +440,17 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 			preeditOwner = intent.Owner
 		}
 	}
-	editor.SetKeys(&w.router, result.EditorModifiers())
+	keys := result.EditorModifiers()
+	if event.Type == ui.EventKeyDown && keys.Ctrl && toFocus {
+		focused := w.router.Focused()
+		keys = result.EditorKeys(w.platform, func() ui.TextInputIntent {
+			if w.frameHidden || w.preeditOwner != "" || w.router.Focused() != focused || !w.mailbox.Claim() {
+				return ui.TextInputIntent{}
+			}
+			return w.router.TextInput()
+		})
+	}
+	editor.SetKeys(&w.router, keys)
 	handled, err := w.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("window: route event: %w", err)
