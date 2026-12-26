@@ -22,10 +22,10 @@ stage=$out/$bundle
 mkdir -m 755 -- "$stage" "$stage/bin"
 cd -- "$repo"
 
-# Use only the installed toolchain and cached modules. Ignore workspace and
-# inherited build flags so the binary settings match the documented target.
+# Use only the installed toolchain and cached modules. Ignore workspace settings
+# and build flags from both the environment and the go env -w settings file.
 export GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0
-export GOTOOLCHAIN=local GOWORK=off GOFLAGS= GOPROXY=off GONOPROXY=none GOSUMDB=off GOVCS='*:off'
+export GOTOOLCHAIN=local GOWORK=off GOENV=off GOFLAGS= GOPROXY=off GONOPROXY=none GOSUMDB=off GOVCS='*:off'
 # -mod=readonly can still write go.sum. Give Go disposable copies of both files.
 cp -- go.mod "$out/build.mod"
 cp -- go.sum "$out/build.sum"
