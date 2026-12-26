@@ -55,6 +55,9 @@ func (s *TextState) selectionBoundaries(low, high int) bool {
 }
 
 func (s *TextState) updateSelection(anchor, active int, textChanged bool) {
+	if textChanged {
+		s.valueRevision++
+	}
 	// The revision keeps the caret visible after edits or active-end moves.
 	if textChanged || s.active != active {
 		s.revision++

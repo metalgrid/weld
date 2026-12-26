@@ -400,8 +400,11 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 			},
 			Measure: func(text, _ string, _ float32) (ui.Size, error) {
 				Expect(shaped).To(BeFalse(), "the shaped path should not remeasure")
-				Expect(text).To(Equal(tail))
-				return ui.Size{Width: width, Height: 16}, nil
+				Expect(text).NotTo(BeEmpty())
+				Expect(tail).To(HavePrefix(text))
+				letters := min(len(text), inputWindowMaxBytes-3)
+				spaceWidth := []float32{0, 5, 11, 17}
+				return ui.Size{Width: float32(letters*14) + spaceWidth[len(text)-letters], Height: 16}, nil
 			},
 		}
 		Expect(input.Layout(layout, ui.Constraints{Max: ui.Size{Width: 34, Height: 40}})).Error().NotTo(HaveOccurred())

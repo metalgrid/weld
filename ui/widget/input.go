@@ -19,6 +19,7 @@ type TextState struct {
 	text           string
 	anchor, active int
 	revision       uint64
+	valueRevision  uint64
 }
 
 // NewTextState creates an empty text state.
@@ -87,11 +88,6 @@ type preeditDisplay struct {
 	caret     ui.Rect
 }
 
-type textBoxCSSPaint struct {
-	viewport ui.Rect
-	surface  surface.Style
-}
-
 type textBox struct {
 	styleMetadata
 	accessibleName string
@@ -109,7 +105,9 @@ type textBox struct {
 	textSize      ui.Size
 	caret         ui.Rect
 	selection     ui.Color
-	cssPaint      *textBoxCSSPaint
+	viewport      ui.Rect
+	selectionView inputSelectionLayout
+	cssSurface    *surface.Style
 	preedit       preedit
 	composition   preeditDisplay
 	caretFocus    bool
@@ -231,8 +229,8 @@ func (b *InputBox) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 
 // LayoutResolved lays out the text box with a complete style for this call.
 // It bypasses the file theme without changing the constructor defaults.
-// SelectionColor paints only the preedit selection, not
-// the outer well. Focus and composition stay on the same text box.
+// SelectionColor paints selection, not the outer well. Focus and composition
+// stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style, nil)
 }
@@ -268,23 +266,34 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if err != nil {
 		return ui.Size{}, err
 	}
-	display := b.displayText()
+	value := b.state.Text()
+	anchor, active := b.state.Selection()
+	empty := value == ""
+	composing := focused && !b.mask && edit.text != ""
+	needSelection := !composing || anchor != len(value) || active != len(value)
+	var committed inputWindow
+	var boundaries []inputBoundary
+	if needSelection {
+		committed, boundaries = makeSelectionWindow(value, anchor, active, b.mask)
+	} else {
+		// An append composition only needs the committed size and end caret.
+		committed = makeInputWindow(value, preedit{}, b.mask)
+	}
+	display := committed.text
+	if empty {
+		display = b.displayText() // The placeholder is not editable text.
+	}
 	if display == "" {
 		display = " "
 	}
-	empty := b.state.Text() == ""
-	composing := focused && !b.mask && edit.text != ""
 	var geometry ui.TextGeometry
 	var shaped bool
-	run := display
-	if empty {
-		run = ""
-	}
-	var window inputWindow
+	window := committed
+	var underlineEnd int
 	if composing {
-		window = makeInputWindow(b.state.Text(), edit, false)
-		run = window.text
+		window, underlineEnd = makeCompositionWindow(value, anchor, active, edit)
 	}
+	run := window.text
 	if focused || !empty {
 		geometry, err = context.ShapeText(run, style.FontPath, style.FontSize)
 		if err != nil && !errors.Is(err, ui.ErrTextShapeUnsupported) {
@@ -303,12 +312,15 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 		}
 	}
 	caret := ui.Rect{X: textSize.Width, Height: textSize.Height}
-	if shaped && !composing {
-		caret = geometry.EndCaret
-		if !b.mask && strings.HasSuffix(run, " ") {
-			// SDL's endpoint can omit trailing spaces that still contribute to
-			// the run width. The committed caret sits after those spaces.
-			caret.X = max(caret.X, textSize.Width)
+	var selectionView inputSelectionLayout
+	if needSelection {
+		committedGeometry := geometry
+		if composing {
+			committedGeometry = ui.TextGeometry{}
+		}
+		selectionView, caret, err = committed.selectionLayout(context, style, boundaries, anchor, active, textSize, committedGeometry, shaped && !composing)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: layout selection for %q: %w", b.id, err)
 		}
 	}
 	if empty {
@@ -316,7 +328,7 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	}
 	var composition preeditDisplay
 	if composing {
-		composition, err = edit.layout(context, style, window, geometry, shaped)
+		composition, err = edit.layout(context, style, window, underlineEnd, geometry, shaped)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout preedit for %q: %w", b.id, err)
 		}
@@ -342,33 +354,37 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if mark, ok := binding.Slots(presentation.Mark).Color("background-color"); ok {
 		selection = mark
 	}
-	// Keep the previous frame intact until style, measurement and shaping succeed.
+	left := min(style.Padding, boxWidth/2)
+	view := ui.Rect{X: left, Y: style.Padding, Width: boxWidth - 2*left, Height: max(0, boxHeight-2*style.Padding)}
 	if padding != uniform || width >= 0 || height >= 0 || hasLayers {
-		if b.cssPaint == nil {
-			b.cssPaint = new(textBoxCSSPaint)
+		view = ui.Rect{
+			X: min(padding.Left, boxWidth), Y: min(padding.Top, boxHeight),
+			Width: max(0, boxWidth-padding.Horizontal()), Height: max(0, boxHeight-padding.Vertical()),
 		}
-		if hasLayers {
-			layers = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
-		}
-		*b.cssPaint = textBoxCSSPaint{
-			viewport: ui.Rect{
-				X: min(padding.Left, boxWidth), Y: min(padding.Top, boxHeight),
-				Width: max(0, boxWidth-padding.Horizontal()), Height: max(0, boxHeight-padding.Vertical()),
-			},
-			surface: layers,
-		}
-	} else {
-		b.cssPaint = nil
 	}
+	var cssSurface *surface.Style
+	if hasLayers {
+		cssSurface = b.cssSurface
+		if cssSurface == nil {
+			cssSurface = new(surface.Style)
+		}
+		*cssSurface = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
+	}
+	selectionView.valueRevision = b.state.valueRevision
+	selectionView.scroll = selectionView.scrollToCaret(b.selectionView, active, caret.X, view.Width)
+	selectionView.composing = composing
+
+	// Keep the previous frame intact until style, measurement and shaping succeed.
 	b.style, b.resolved, b.selection = style, resolved != nil, selection
 	b.display, b.textSize, b.caret, b.composition = display, textSize, caret, composition
 	b.width, b.height = boxWidth, boxHeight
+	b.viewport, b.selectionView, b.cssSurface = view, selectionView, cssSurface
 	return size, nil
 }
 
 // layout places all decorations in the same display window. Without shaping
 // geometry, it measures only prefixes of that window.
-func (edit preedit) layout(context *ui.LayoutContext, style Style, window inputWindow, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
+func (edit preedit) layout(context *ui.LayoutContext, style Style, window inputWindow, underlineEnd int, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
 	run := window.text
 	size := geometry.Size
 	if !shaped {
@@ -411,7 +427,7 @@ func (edit preedit) layout(context *ui.LayoutContext, style Style, window inputW
 	if err != nil {
 		return preeditDisplay{}, err
 	}
-	last, err := caretAt(len(run), true)
+	last, err := caretAt(underlineEnd, true)
 	if err != nil {
 		return preeditDisplay{}, err
 	}
@@ -449,7 +465,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 	contentContext := context.Child(b.style.contentOrigin())
 	borderBox := ui.Rect{Width: b.width, Height: b.height}
 	contentContext.ReportAccessibilityBounds(b.id, borderBox)
-	layers := b.cssPaint != nil && b.cssPaint.surface.HasLayers()
+	layers := b.cssSurface != nil
 	if layers {
 		painter := surface.Painter{Context: contentContext}
 		if clip, ok := contentContext.LocalClip(); ok {
@@ -457,7 +473,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 		}
 		// The host shadow participates in layout; decorative effects do not.
 		b.style.paintRectShadow(contentContext, borderBox)
-		painter.Surface(borderBox, b.cssPaint.surface)
+		painter.Surface(borderBox, *b.cssSurface)
 	}
 	contentContext.SetClip(borderBox)
 	if !layers {
@@ -479,21 +495,22 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 	if composing {
 		display, size, caret = b.composition.text, b.composition.size, b.composition.caret
 	}
-	padding := b.style.Padding
-	left := min(padding, b.width/2)
-	view := ui.Rect{X: left, Y: padding, Width: b.width - 2*left, Height: max(0, b.height-2*padding)}
-	if b.cssPaint != nil {
-		view = b.cssPaint.viewport
-	}
+	view := b.viewport
 	caret.Width = min(1, view.Width)
-	// Translate the run and its decorations together. Reserve a pixel for
-	// the caret even while unfocused so the text does not jump on focus.
-	visibleCaret := min(max(0, caret.X), view.Width-caret.Width)
+	scroll := b.selectionView.scroll
+	var highlight ui.Rect
+	if composing {
+		scroll = caret.X - min(max(0, caret.X), view.Width-caret.Width)
+		highlight = b.composition.selection
+	} else if owner != "" && (edit.text == "" || b.mask) {
+		highlight = b.selectionView.highlight
+	}
+	visibleCaret := min(max(0, caret.X-scroll), view.Width-caret.Width)
 	viewport := contentContext.Child(ui.Point{X: view.X, Y: view.Y})
 	viewport.SetClip(ui.Rect{Width: view.Width, Height: view.Height})
-	textContext := viewport.Child(ui.Point{X: visibleCaret - caret.X})
-	if selection := b.composition.selection; composing && selection.Width > 0 {
-		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: selection, Color: b.selection})
+	textContext := viewport.Child(ui.Point{X: -scroll})
+	if highlight.Width > 0 {
+		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: highlight, Color: b.selection})
 	}
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
