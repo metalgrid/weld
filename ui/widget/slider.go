@@ -39,6 +39,7 @@ func (s *SliderState) SetValue(value float32) {
 // dragging or keyboard input. Its range and step are fixed at construction.
 type Slider struct {
 	styleMetadata
+	bindingSlot
 	id          ui.ID
 	state       *SliderState
 	style       Style
@@ -142,17 +143,20 @@ func (s *Slider) setValue(value float32) {
 
 // Layout validates state, range, and style before caching the geometry used
 // for painting and pointer conversion.
-func (s *Slider) Layout(_ *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return s.layout(constraints, nil)
+func (s *Slider) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if scoped, ok := presentation.TakeLayoutStyle(s, context); ok {
+		return s.layout(constraints, nil, &scoped)
+	}
+	return s.layout(constraints, nil, nil)
 }
 
 // LayoutResolved lays out the slider with a complete style, bypassing
 // the file theme without changing constructor defaults or selector metadata.
 func (s *Slider) LayoutResolved(_ *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return s.layout(constraints, &style)
+	return s.layout(constraints, &style, nil)
 }
 
-func (s *Slider) layout(constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (s *Slider) layout(constraints ui.Constraints, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
 	if s.state == nil {
 		return ui.Size{}, errors.New("widget: slider state is required")
 	}
@@ -165,6 +169,9 @@ func (s *Slider) layout(constraints ui.Constraints, resolved *Style) (ui.Size, e
 		err     error
 	)
 	switch {
+	case scoped != nil:
+		binding = scoped.Binding
+		style, err = s.resolveScopedHostStyle(s.ID(), *scoped)
 	case resolved != nil:
 		style, err = resolved.resolvedCopy()
 	case s.hostBinding != nil:
