@@ -48,6 +48,8 @@ func (s *DropdownState) SetOpen(open bool) {
 	if s != nil && s.open != open {
 		s.open = open
 		s.menuRevision++
+		// A reopened search starts visible even if no paint saw it close.
+		s.search.revision++
 	}
 }
 
@@ -139,7 +141,7 @@ type dropdownInput struct {
 
 func (i *dropdownInput) SetStateMetadata(state ui.StateMetadata) {
 	i.styleMetadata.SetStateMetadata(state)
-	i.dropdown.clearInactivePreedit()
+	i.dropdown.syncSearchFocus()
 }
 
 func (i *dropdownInput) currentPreedit() preedit {
@@ -224,7 +226,14 @@ func (d *Dropdown) canSearch(context *ui.EventContext) bool {
 // or its search field still owns focus and both accept text input.
 func (d *Dropdown) SetStateMetadata(state ui.StateMetadata) {
 	d.styleMetadata.SetStateMetadata(state)
-	d.clearInactivePreedit()
+	d.syncSearchFocus()
+}
+
+func (d *Dropdown) syncSearchFocus() {
+	if d.input != nil {
+		d.input.setCaretFocus(d.searchFocused())
+		d.clearInactivePreedit()
+	}
 }
 
 func (d *Dropdown) searchFocused() bool {
@@ -635,6 +644,11 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		case "Backspace", "Enter", " ", "Space", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight":
 			return true
 		}
+	}
+	if (event.Key == "Space" || event.Key == " ") && d.canSearch(context) && d.searchFocused() {
+		// Only committed text adds spaces to the query; key-down must not
+		// select an option while the search owns text input.
+		return true
 	}
 	switch event.Key {
 	case "ArrowDown":

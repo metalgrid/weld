@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+
+	"github.com/metalgrid/weld/internal/caret"
 )
 
 // Color is an RGBA color.
@@ -181,8 +183,11 @@ type textInputAreaCollector struct {
 	areas map[ID]TextInputArea
 }
 
+type caretSlot = caret.Slot
+
 // PaintContext collects paint operations for one frame.
 type PaintContext struct {
+	caretSlot
 	origin              Point
 	commands            []PaintCommand
 	clip                *Rect
@@ -203,6 +208,7 @@ func (c *PaintContext) Child(origin Point) *PaintContext {
 			X: c.origin.X + origin.X,
 			Y: c.origin.Y + origin.Y,
 		},
+		caretSlot:           c.caretSlot,
 		clip:                c.clip,
 		boundsClipInvalid:   c.boundsClipInvalid,
 		textInput:           c.textInputCollector(),
