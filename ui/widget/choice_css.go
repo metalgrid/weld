@@ -30,21 +30,35 @@ type choiceCSSLayout struct {
 	styles [2]Style
 }
 
-func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProperty string) (decorated bool, err error) {
-	b := m.hostBinding
-	frame, interaction := b.frame(), m.interactionState()
+func choiceCaption(fallback string, scoped presentation.LayoutStyle) string {
+	if scoped.Choice != nil {
+		return scoped.Choice.Caption
+	}
+	return fallback
+}
+
+func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProperty string, scoped presentation.LayoutStyle) (decorated bool, err error) {
 	if checked {
 		l.active = 1
 	}
-	// Read both states from one publication so Paint can follow a live checked
-	// bit without changing the last successful layout's palette or geometry.
-	var hosts [2]presentation.Slots
-	// Report an unresolved active state before checking its counterpart.
-	for _, i := range [2]int{l.active, 1 - l.active} {
-		binding, err := b.lookup(frame, interaction|checkedState(i == 1))
-		if err != nil {
-			return false, fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
+	var bindings [2]presentation.Binding
+	b := m.hostBinding
+	if scoped.Choice != nil {
+		bindings = scoped.Choice.Bindings
+	} else {
+		// Read both states from one publication so Paint can follow a live checked
+		// bit without changing the last successful layout's palette or geometry.
+		frame, interaction := b.frame(), m.interactionState()
+		for _, i := range [2]int{l.active, 1 - l.active} {
+			bindings[i], err = b.lookup(frame, interaction|checkedState(i == 1))
+			if err != nil {
+				return false, fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
+			}
 		}
+	}
+
+	var hosts [2]presentation.Slots
+	for i, binding := range bindings {
 		host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
 		hosts[i] = host
 		markColor, hasMark := mark.Color("background-color")
@@ -52,6 +66,16 @@ func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProper
 			width: host.Pixels("width", -1), height: host.Pixels("height", -1), minRowHeight: host.Pixels("min-height", -1),
 			surface: binding.Surface(), markColor: markColor, markSize: mark.Pixels(markSizeProperty, -1), hasMark: hasMark,
 		}
+	}
+	if scoped.Choice != nil {
+		for _, i := range [2]int{l.active, 1 - l.active} {
+			scoped.Binding = bindings[i]
+			l.styles[i], err = m.resolveScopedHostStyle(l.id, scoped)
+			if err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	}
 	defaults := b.defaultStyle(m.defaultStyle)
 	l.styles[l.active], err = defaults.withHostSlotsFor(hosts[l.active], l.kind)
@@ -99,7 +123,7 @@ func (l *choiceCSSLayout) layout(context *ui.LayoutContext, constraints ui.Const
 		Height: max(slots.minRowHeight, 2*style.Padding+max(height, textSize.Height)),
 	})
 	indicator, labelBox := choiceBoxes(row, ui.Size{Width: width, Height: height}, style.Padding, style.ItemGap)
-	label := choiceText{box: labelBox, font: style.FontPath, fontSize: style.FontSize}
+	label := choiceText{box: labelBox, caption: caption, font: style.FontPath, fontSize: style.FontSize}
 	if label.box.Height > 0 && (l.styles[0].TextColor.A != 0 || l.styles[1].TextColor.A != 0) {
 		measure := textfit.Measurer(context.MeasureText)
 		label.text, label.size, err = measure.FitMeasured(caption, label.font, label.fontSize, label.box.Width, textSize)
@@ -172,6 +196,7 @@ func choiceBoxes(row ui.Rect, preferred ui.Size, padding, gap float32) (indicato
 type choiceText struct {
 	box        ui.Rect
 	size       ui.Size
+	caption    string // Full name, even when the displayed text is elided.
 	text, font string
 	fontSize   float32
 	color      ui.Color
