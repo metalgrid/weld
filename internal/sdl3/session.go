@@ -26,6 +26,7 @@ type Session struct {
 	platforms  map[sdl.WindowID]*Platform
 	standalone bool
 	ttfReady   bool // One reference held until all window text resources are closed.
+	gpuError   error // The first terminal failure persists even after device teardown.
 
 	wakeMu    sync.Mutex // Protects wakeEvent and each child's wakeEnabled.
 	wakeEvent sdl.EventType
@@ -64,7 +65,8 @@ func openSession(standalone bool) (_ *Session, err error) {
 }
 
 // NewPlatform opens one window. A failed open does not close the Session or
-// any existing windows. Only BackendAuto falls back to the SDL renderer.
+// any existing windows. Only BackendAuto falls back to the SDL renderer,
+// and never for a terminal GPU failure.
 // A shared Platform does not consume events; the queue belongs to the Session.
 func (s *Session) NewPlatform(title string, width, height int32, backend Backend) (*Platform, error) {
 	if s.wakeEvent == 0 {
@@ -73,7 +75,7 @@ func (s *Session) NewPlatform(title string, width, height int32, backend Backend
 	if err := backend.validate(); err != nil {
 		return nil, err
 	}
-	return s.newPlatform(title, width, height, backend)
+	return s.newPlatform(title, width, height, backend, (*Platform).startGPU)
 }
 
 // Close disables all wakes, closes any remaining windows, and shuts down
@@ -99,6 +101,16 @@ func (s *Session) Close() error {
 	sdl.Quit()
 	sessionInUse.Store(false)
 	return err
+}
+
+func (s *Session) failGPU(cause error) error {
+	if s.gpuError == nil {
+		s.gpuError = cause
+		if !errors.Is(cause, ErrGPUDeviceFailed) {
+			s.gpuError = fmt.Errorf("%w: %w", ErrGPUDeviceFailed, cause)
+		}
+	}
+	return s.gpuError
 }
 
 func (s *Session) ensureTTF() error {

@@ -239,8 +239,8 @@ func (p *gpuPresenter) resizeTarget(size image.Point) error {
 func (p *gpuPresenter) presentPrepared(clear sdl.FColor, draws []gpuPaintDraw, screenshot, nativeSize bool) (gpuPresentation, error) {
 	result, err := p.presentValidated(clear, draws, screenshot, nativeSize)
 	if err != nil {
-		// No more writes or atlas reuse after a native failure. The caller
-		// must tear down the device rather than try a new presenter.
+		// Do not reuse this presenter after a failure during native paint.
+		// Its owner must invalidate the device for all other presenters.
 		p.close()
 		return gpuPresentation{}, err
 	}

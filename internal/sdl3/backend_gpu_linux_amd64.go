@@ -9,6 +9,7 @@ import (
 )
 
 type platformGPUBackend struct {
+	session   *Session
 	gpu       *hardwareGPU
 	presenter *gpuPresenter
 }
@@ -24,14 +25,14 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 	if err != nil {
 		return err
 	}
-	b := &platformGPUBackend{gpu: gpu}
 	window := sdl.CreateWindow(title, width, height, sdl.WindowResizable|sdl.WindowVulkan|sdl.WindowHighPixelDensity)
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, b.close())
+			// Failed presenter construction has already released its claim.
 			if window != nil {
 				sdl.DestroyWindow(window)
 			}
+			err = errors.Join(err, gpu.close())
 		}
 	}()
 	if window == nil {
@@ -43,46 +44,66 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 	}
 	// The first frame sizes the source from the current drawable, not the
 	// requested window dimensions, which the compositor can change.
-	b.presenter, err = newGPUPresenter(gpu.abi, gpu.device, window, 1, 1, p.session)
+	presenter, err := newGPUPresenter(gpu.abi, gpu.device, window, 1, 1, p.session)
 	if err != nil {
 		return err
 	}
-	p.window, p.windowID, p.gpu = window, id, b
+	p.window, p.windowID = window, id
+	p.gpu = &platformGPUBackend{session: p.session, gpu: gpu, presenter: presenter}
 	return nil
 }
 
 func (b *platformGPUBackend) drawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (FrameResult, error) {
-	if b.presenter == nil {
-		return FrameResult{}, errors.New("sdl3 gpu: backend is closed")
+	if err := b.ready(); err != nil {
+		return FrameResult{}, err
 	}
 	frame, err := b.presenter.presentResponsive(clear, commands, capture)
 	if err != nil {
-		if b.presenter.paint == nil || errors.Is(err, ErrGPUDeviceFailed) {
-			err = errors.Join(err, b.close())
-		}
-		return FrameResult{}, err
+		return FrameResult{}, b.finish(err)
 	}
 	return FrameResult{Presented: frame.width != 0, Screenshot: frame.source}, nil
 }
 
 func (b *platformGPUBackend) measureText(text, fontPath string, fontSize float32) (ui.Size, error) {
-	if b.presenter == nil {
-		return ui.Size{}, errors.New("sdl3 gpu: backend is closed")
+	if err := b.ready(); err != nil {
+		return ui.Size{}, err
 	}
-	return b.presenter.measureLogicalText(text, fontPath, fontSize)
+	size, err := b.presenter.measureLogicalText(text, fontPath, fontSize)
+	return size, b.finish(err)
 }
 
 func (b *platformGPUBackend) shapeText(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
-	if b.presenter == nil {
-		return ui.TextGeometry{}, errors.New("sdl3 gpu: backend is closed")
+	if err := b.ready(); err != nil {
+		return ui.TextGeometry{}, err
 	}
-	return b.presenter.shapeLogicalText(text, fontPath, fontSize)
+	layout, err := b.presenter.shapeLogicalText(text, fontPath, fontSize)
+	return layout, b.finish(err)
+}
+
+func (b *platformGPUBackend) ready() error {
+	if b.session.gpuError != nil {
+		return b.session.gpuError
+	}
+	if b.presenter == nil {
+		return errors.New("sdl3 gpu: backend is closed")
+	}
+	return nil
+}
+
+func (b *platformGPUBackend) finish(err error) error {
+	if err != nil && (b.presenter.paint == nil || errors.Is(err, ErrGPUDeviceFailed)) {
+		// Mark all siblings unusable before closing this presenter. Their
+		// claims must still be released before tearing down the device and ABI.
+		return errors.Join(b.session.failGPU(err), b.close())
+	}
+	return err
 }
 
 func (b *platformGPUBackend) close() error {
-	if b.presenter != nil {
-		b.presenter.close()
-		b.presenter = nil
+	if b.presenter == nil {
+		return nil
 	}
+	b.presenter.close()
+	b.presenter = nil
 	return b.gpu.close()
 }
