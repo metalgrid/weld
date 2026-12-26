@@ -11,13 +11,20 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if runtimemeasure.Main(measureRetainedWindow) {
+	measure := measureRetainedWindow
+	if os.Getenv("WELD_RUNTIME_MEASURE_TARGET") == "multiwindow" {
+		measure = measureMultiwindow
+	}
+	if runtimemeasure.Main(measure) {
 		return
 	}
 	os.Exit(m.Run())
 }
 
-func TestRuntimeMeasure(t *testing.T) { runtimemeasure.Supervise(t) }
+func TestRuntimeMeasure(t *testing.T) {
+	t.Setenv("WELD_RUNTIME_MEASURE_TARGET", "retained-window")
+	runtimemeasure.Supervise(t)
+}
 
 func measureRetainedWindow(mode string) (err error) {
 	native, err := runtimemeasure.Open("retained-window", mode, 480, 240)
