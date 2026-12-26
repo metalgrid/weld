@@ -1,7 +1,7 @@
 # Multiwindow
 
-A small public-API example opens main and secondary windows with independent
-counters. The main window uses light controls; the secondary uses dark controls.
+Use `weld.Run` for [one window](../onewindow/main.go). This example uses
+`weld.RunApp` to open two windows with independent counters. The main window uses light controls; the secondary uses dark controls.
 Both sit on the same dark window background, and element IDs are local to each
 window.
 
@@ -16,7 +16,8 @@ go run ./examples/multiwindow -backend renderer -primary=false
 **Increment** changes only that window. **Post +1 to other** uses `Post` to
 increment the other window. The main window's **Reopen secondary** button checks
 the existing secondary with `Post` for `ErrWindowClosed` before replacing a
-closed handle. Both windows open at startup.
+closed handle. Both windows open at startup. The example opts both windows into
+[Linux accessibility](../../docs/accessibility.md).
 **Reload CSS** rereads the editable files in `theme/`; use `-theme-dir` to select
 another directory. **Quit application** calls `Application.Quit`.
 
