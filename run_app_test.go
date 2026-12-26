@@ -21,6 +21,7 @@ func checkDummyApplication() {
 	t.failedPrimaryBuild()
 	t.duplicatePrimary()
 	t.staleHandles()
+	t.futureDialogOwnership()
 	t.constructionThreadAndRecursion()
 	t.replaceClosingLastWindow()
 	t.panicCleanup()
@@ -181,6 +182,47 @@ func (t applicationTest) staleHandles() {
 	}))
 	t.checkClosed(stale)
 	t.checkClosed(current)
+}
+
+func (t applicationTest) futureDialogOwnership() {
+	var original, sibling, replacement *weld.Window
+	var completed, siblingRan, replacementRan bool
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		original = t.mustOpen(app, false)
+		sibling = t.mustOpen(app, false)
+		go func() {
+			err := original.Post(func() error {
+				completed = true
+				t.requireOK(original.Close())
+				return sibling.Post(func() error {
+					var err error
+					replacement, err = t.open(app, false)
+					t.requireOK(err)
+					lateResult := make(chan error, 1)
+					go func() {
+						lateResult <- original.Post(func() error { return nil })
+					}()
+					lateErr := <-lateResult
+					t.assert(errors.Is(lateErr, weld.ErrWindowClosed), "late result through original handle", lateErr)
+					return sibling.Post(func() error {
+						siblingRan = true
+						return replacement.Post(func() error {
+							replacementRan = true
+							return app.Quit()
+						})
+					})
+				})
+			})
+			t.requireOK(err)
+		}()
+		return nil
+	}))
+	t.assert(completed, "simulated dialog completion did not reach original parent", nil)
+	t.assert(siblingRan, "sibling did not continue after parent close", nil)
+	t.assert(replacementRan, "replacement did not continue after late result", nil)
+	t.checkClosed(original)
+	t.checkClosed(sibling)
+	t.checkClosed(replacement)
 }
 
 func (t applicationTest) constructionThreadAndRecursion() {
