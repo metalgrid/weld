@@ -18,18 +18,20 @@ The four action buttons, both editors, and the checkbox, radio, and switch rows
 use their full grid cells for layout and hit testing. Editor padding adjusts
 the text viewport, and choice padding and gap adjust the indicator and caption
 inside the row, not the hit area. Disabled choice rows are painted but are not
-hits. Prism rejects either palette if any of these fixed-cell states sets a
-nonzero host `margin` or an outward host `shadow`. Zero margins and host shadows
-with no outset are allowed. Use `::part(shadow)` or `::part(glow)` for effects
-that extend beyond the cell without changing its layout or hit area.
+hits. The progress bar is non-interactive and uses its full cell for layout;
+CSS `padding` sets the fill inset without moving the bar. Prism rejects either
+palette if any fixed-cell state sets a nonzero host `margin` or an outward host
+`shadow`. Zero margins and host shadows with no outset are allowed. Use
+`::part(shadow)` or `::part(glow)` for effects that extend beyond the cell
+without changing its layout or hit area.
 
 These selectors and parts belong to the Prism app. Its CSS files are not a
 portable palette for generic widgets; use the [public file-theme API](../../README.md#file-themes)
 and its supported selectors and parts for those widgets.
 
 Prism uses native window management through SDL and the reusable Weld input
-editor for committed text and IME. The widgets in fixed cells report clipped
-cell bounds when accessibility bounds collection is enabled on the paint
+editor for committed text and IME. Buttons, editors, and choice widgets report
+clipped cell bounds when accessibility bounds collection is enabled on the paint
 context. Prism does not enable that collection or opt in to AT-SPI; it does not
 publish a gallery accessibility tree. Reverse Tab traversal is not available
 because the SDL event abstraction does not expose key modifiers.
