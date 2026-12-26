@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
+	"sync"
+	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
@@ -163,7 +166,27 @@ func (p *Platform) stopTextInput() error {
 	return nil
 }
 
+// Purego never releases callback slots, so reuse one filter for all windows.
+var textEventFilter = sync.OnceValue(func() sdl.EventFilter {
+	return sdl.NewEventFilter(func(userdata unsafe.Pointer, event *sdl.Event) bool {
+		windowID := *(*sdl.WindowID)(userdata)
+		switch event.Type() {
+		case sdl.EventTextEditing:
+			return event.Edit().WindowID != windowID
+		case sdl.EventTextInput:
+			return event.Text().WindowID != windowID
+		default:
+			return true
+		}
+	})
+})
+
 func (p *Platform) discardTextEvents() {
-	sdl.FlushEvent(sdl.EventTextEditing)
-	sdl.FlushEvent(sdl.EventTextInput)
+	// SDL filters the current queue in place and retains neither argument.
+	// Pin a copy of the ID only for the duration of this synchronous call.
+	windowID := new(p.windowID)
+	var pin runtime.Pinner
+	pin.Pin(windowID)
+	defer pin.Unpin()
+	sdl.FilterEvents(textEventFilter(), unsafe.Pointer(windowID))
 }

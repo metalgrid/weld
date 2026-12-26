@@ -106,6 +106,58 @@ var _ = Describe("Native text input", func() {
 		Expect(sdl.TextInputActive(p.window)).To(BeFalse())
 	})
 
+	It("discards only the transferring window's queued text and preedit when leaving a password owner", withIdleEventPlatform(func(p *Platform) {
+		other := sdl.CreateWindow("other text input window", 64, 48, sdl.WindowHidden)
+		Expect(other).NotTo(BeNil())
+		defer sdl.DestroyWindow(other)
+		otherID := sdl.GetWindowID(other)
+		Expect(otherID).NotTo(BeZero())
+		Expect(otherID).NotTo(Equal(p.windowID))
+
+		p.windowFocused = true
+		Expect(p.SetTextInput(password)).To(Succeed())
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+
+		buffer := []byte("日本\x00")
+		var pin runtime.Pinner
+		pin.Pin(&buffer[0])
+		defer pin.Unpin()
+		defer sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+		queued := []struct {
+			typ    sdl.EventType
+			window sdl.WindowID
+			keep   bool
+		}{
+			{sdl.EventTextInput, p.windowID, false},
+			{sdl.EventTextEditing, otherID, true},
+			{sdl.EventWindowExposed, p.windowID, true},
+			{sdl.EventTextEditing, p.windowID, false},
+			{sdl.EventTextInput, otherID, true},
+		}
+		var want []sdl.Event
+		for _, entry := range queued {
+			var raw sdl.Event
+			if entry.typ == sdl.EventWindowExposed {
+				e := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
+				e.Type, e.WindowID = entry.typ, entry.window
+			} else {
+				e := (*rawTextEvent)(unsafe.Pointer(&raw))
+				e.Type, e.windowID, e.text = entry.typ, entry.window, &buffer[0]
+			}
+			Expect(sdl.PushEvent(&raw)).To(BeTrue())
+			if entry.keep {
+				want = append(want, raw)
+			}
+		}
+
+		Expect(p.SetTextInput(text)).To(Succeed())
+		Expect(sdl.TextInputActive(p.window)).To(BeTrue())
+		got := make([]sdl.Event, len(queued))
+		n := sdl.PeepEvents(&got[0], int32(len(got)), sdl.GetEvent, sdl.EventFirst, sdl.EventLast)
+		Expect(n).To(BeNumerically("==", len(want)), "only the other window's text and the expose event should remain")
+		Expect(got[:n]).To(Equal(want), "surviving events must keep their original order and data")
+	}))
+
 	It("only clears on same-mode ownership changes and restarts when switching modes", func() {
 		var calls []string
 		s := textInputSession{
