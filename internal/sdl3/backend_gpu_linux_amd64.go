@@ -3,6 +3,7 @@ package sdl3
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
@@ -82,19 +83,70 @@ func (b *platformGPUBackend) drawFrame(clear ui.Color, commands []ui.PaintComman
 	return FrameResult{Presented: frame.width != 0, Screenshot: frame.source}, nil
 }
 
+// gpuLayoutText shares a drawable scale only until the layout callback ends.
+type gpuLayoutText struct {
+	platform *Platform
+	backend  atomic.Pointer[platformGPUBackend] // Nil after the callback returns or panics.
+	scale    gpuPaintScale                      // Used only on the SDL main thread.
+}
+
+func (p *Platform) withLayoutText(layout func(ui.TextMeasurer, ui.TextShaper) error) (bool, error) {
+	b, ok := p.gpu.(*platformGPUBackend)
+	if !ok {
+		return false, nil
+	}
+	text := &gpuLayoutText{platform: p}
+	text.backend.Store(b)
+	defer text.backend.Store(nil)
+	return true, layout(text.measure, text.shape)
+}
+
+func (s *gpuLayoutText) activeBackend() *platformGPUBackend {
+	b := s.backend.Load()
+	if b == nil || s.platform.gpu != b || s.platform.window == nil {
+		return nil
+	}
+	return b
+}
+
+func (s *gpuLayoutText) measure(text, fontPath string, fontSize float32) (ui.Size, error) {
+	if b := s.activeBackend(); b != nil {
+		return b.measureTextWithScale(text, fontPath, fontSize, &s.scale)
+	}
+	return s.platform.MeasureText(text, fontPath, fontSize)
+}
+
+func (s *gpuLayoutText) shape(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
+	if b := s.activeBackend(); b != nil {
+		if err := validateShapeText(text); err != nil {
+			return ui.TextGeometry{}, err
+		}
+		return b.shapeTextWithScale(text, fontPath, fontSize, &s.scale)
+	}
+	return s.platform.ShapeText(text, fontPath, fontSize)
+}
+
 func (b *platformGPUBackend) measureText(text, fontPath string, fontSize float32) (ui.Size, error) {
+	return b.measureTextWithScale(text, fontPath, fontSize, nil)
+}
+
+func (b *platformGPUBackend) measureTextWithScale(text, fontPath string, fontSize float32, scale *gpuPaintScale) (ui.Size, error) {
 	if err := b.ready(); err != nil {
 		return ui.Size{}, err
 	}
-	size, err := b.presenter.measureLogicalText(text, fontPath, fontSize)
+	size, err := b.presenter.measureLogicalText(text, fontPath, fontSize, scale)
 	return size, b.finish(err)
 }
 
 func (b *platformGPUBackend) shapeText(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
+	return b.shapeTextWithScale(text, fontPath, fontSize, nil)
+}
+
+func (b *platformGPUBackend) shapeTextWithScale(text, fontPath string, fontSize float32, scale *gpuPaintScale) (ui.TextGeometry, error) {
 	if err := b.ready(); err != nil {
 		return ui.TextGeometry{}, err
 	}
-	layout, err := b.presenter.shapeLogicalText(text, fontPath, fontSize)
+	layout, err := b.presenter.shapeLogicalText(text, fontPath, fontSize, scale)
 	return layout, b.finish(err)
 }
 

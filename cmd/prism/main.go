@@ -209,11 +209,17 @@ func (p *prism) layoutForInput() error {
 	if err != nil || size == (ui.Size{}) {
 		return err
 	}
-	if err := p.gallery.recordFrame(size, p.platform.MeasureText, p.platform.ShapeText); err != nil {
+	if err := p.recordGalleryLayout(size); err != nil {
 		return fmt.Errorf("prism: layout for input: %w", err)
 	}
 	p.viewport, p.layoutDirty = size, false
 	return nil
+}
+
+func (p *prism) recordGalleryLayout(size ui.Size) error {
+	return sdl3.WithLayoutText(p.platform, func(measure ui.TextMeasurer, shape ui.TextShaper) error {
+		return p.gallery.recordFrame(size, measure, shape)
+	})
 }
 
 func (p *prism) syncTextInput() error {
@@ -315,8 +321,7 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
 	}
-	commands, err := p.gallery.frame(size, p.platform.MeasureText, p.platform.ShapeText)
-	if err != nil {
+	if err := p.recordGalleryLayout(size); err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("prism: gallery frame: %w", err)
 	}
 	// The gallery owns the paint context because its text-input collector is
@@ -327,7 +332,7 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 	}
 	p.viewport, p.layoutDirty = size, false
 
-	result, err := p.platform.DrawFrame(p.clearColor(), commands, capture)
+	result, err := p.platform.DrawFrame(p.clearColor(), paintContext.Commands(), capture)
 	if err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("prism: draw frame: %w", err)
 	}

@@ -17,6 +17,10 @@ import (
 const (
 	gpuPaintMaxTextCommands = 1024
 	gpuPaintMaxVertices     = 24576 // Expanded text triangle vertices per frame.
+
+	// Retain room for a full text workload plus shapes. Larger batches can
+	// still be drawn; their backing arrays are not kept between frames.
+	gpuPaintMaxRetainedDraws = 2048
 )
 
 // Counts recorded paint commands, not SDL_ttf's internal glyph uploads.
@@ -27,13 +31,14 @@ type gpuPaintTextStats struct {
 // gpuPaintRenderer draws in physical pixels. It borrows the Vulkan device
 // and adapter and must be used serially on their owning thread.
 type gpuPaintRenderer struct {
-	abi       *gpuABI
-	frame     *gpuFrame
-	rect      *sdl.GPUGraphicsPipeline
-	atlas     *gpuAtlasResources
-	geometry  gpuAtlasGeometry
-	textStats gpuPaintTextStats
-	painting  bool
+	abi         *gpuABI
+	frame       *gpuFrame
+	rect        *sdl.GPUGraphicsPipeline
+	atlas       *gpuAtlasResources
+	geometry    gpuAtlasGeometry
+	preparation gpuPaintPreparation
+	textStats   gpuPaintTextStats
+	painting    bool
 }
 
 func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuPaintRenderer, error) {
@@ -62,6 +67,7 @@ func newGPUPaintRendererForFrame(abi *gpuABI, frame *gpuFrame, session *Session)
 }
 
 func (r *gpuPaintRenderer) close() {
+	r.preparation.draws = nil
 	if r.frame == nil {
 		return
 	}
@@ -147,36 +153,69 @@ func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, 
 	return prepareGPUPaint(commands, r.frame.width, r.frame.height, nil)
 }
 
-// prepareGPUPaint preflights every command, including hidden ones. The extent
-// is the intended physical target; that target need not exist yet. A nil
-// scale means 1× input, with the original paint validation rules.
+// prepareGPUPaint returns caller-owned draws for the standalone paths.
 func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) ([]gpuPaintDraw, error) {
-	draws := make([]gpuPaintDraw, 0, min(len(commands), gpuPaintMaxTextCommands))
+	var prep gpuPaintPreparation
+	if err := prep.prepare(commands, width, height, scale); err != nil {
+		return nil, err
+	}
+	return prep.draws, nil
+}
+
+// gpuPaintPreparation holds CPU-only draws for a single responsive frame.
+// The batch is borrowed through recording and never returned to the caller.
+type gpuPaintPreparation struct {
+	draws []gpuPaintDraw
+	inUse bool
+}
+
+func (p *gpuPaintPreparation) reset() {
+	if cap(p.draws) > gpuPaintMaxRetainedDraws {
+		p.draws = nil
+	} else {
+		clear(p.draws) // The backing array must not keep strings or clips alive.
+		p.draws = p.draws[:0]
+	}
+	p.inUse = false
+}
+
+// prepare preflights every command, including hidden ones. The extent is the
+// intended physical target; that target need not exist yet. A nil scale means
+// 1× input, with the original paint validation rules.
+func (p *gpuPaintPreparation) prepare(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) error {
+	draws := p.draws[:0]
+	if hint := min(len(commands), gpuPaintMaxTextCommands); draws == nil || cap(draws) < hint {
+		draws = make([]gpuPaintDraw, 0, hint)
+	}
+	// Publish partial work as well so reset clears it on every exit.
+	defer func() { p.draws = draws }()
 	var fonts gpuPaintFonts
 	runs := 0
 	for i, command := range commands {
 		if command.Type == ui.PaintShadow {
-			var err error
-			draws, err = appendGPUShadow(draws, i, command, width, height, scale)
+			next, err := appendGPUShadow(draws, i, command, width, height, scale)
 			if err != nil {
-				return nil, err
+				// Shadows append only value draws. Keep the existing prefix
+				// for cleanup if shadow preparation discards its result.
+				return err
 			}
+			draws = next
 			continue
 		}
 		if scale != nil {
 			if err := scale.command(&command); err != nil {
-				return nil, fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
+				return fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
 			}
 		}
 		if command.Type != ui.PaintText {
 			if scale == nil {
 				if err := validateGPURectPayload(command); err != nil {
-					return nil, fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
+					return fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
 				}
 			}
 			draw, err := preparePhysicalGPURect(i, command, width, height)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if draw.scissor.W > 0 && draw.scissor.H > 0 {
 				draws = append(draws, gpuPaintDraw{index: i, rect: draw})
@@ -185,20 +224,20 @@ func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gp
 		}
 		runs++
 		if runs > gpuPaintMaxTextCommands {
-			return nil, fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint text command limit (%d)", i, gpuPaintMaxTextCommands)
+			return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint text command limit (%d)", i, gpuPaintMaxTextCommands)
 		}
 		draw, err := prepareGPUText(i, command, width, height)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if draw.run.text != "" {
 			if !fonts.add(draw.font) {
-				return nil, fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", i, gpuFontCapacity)
+				return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", i, gpuFontCapacity)
 			}
 			draws = append(draws, draw)
 		}
 	}
-	return draws, nil
+	return nil
 }
 
 func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (gpuPaintDraw, error) {

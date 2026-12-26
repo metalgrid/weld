@@ -106,6 +106,11 @@ type measuredApplicationPlatform struct {
 	updatePending bool // Only a serviced producer callback sets this.
 }
 
+// WithScopedLayoutText keeps the measured window on the native text path.
+func (p *measuredApplicationPlatform) WithScopedLayoutText(layout func(ui.TextMeasurer, ui.TextShaper) error) error {
+	return sdl3.WithLayoutText(p.Platform, layout)
+}
+
 func measureMultiwindow(mode string, _ runtimemeasure.ChildOptions) (err error) {
 	if syscall.Gettid() != os.Getpid() {
 		return errors.New("multiwindow measurement: child is not on the Linux startup thread")

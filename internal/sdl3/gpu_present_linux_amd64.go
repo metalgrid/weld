@@ -126,7 +126,8 @@ func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpu
 // instance. The clear color must be opaque. The caller pumps events and can
 // try again after a skipped frame.
 func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintCommand, screenshot bool) (gpuPresentation, error) {
-	if p.paint == nil {
+	paint := p.paint
+	if paint == nil {
 		return gpuPresentation{}, errors.New("sdl3 gpu: presenter is closed")
 	}
 	if clear.A != 255 {
@@ -136,21 +137,29 @@ func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintComm
 	if err != nil || scale.physical == (image.Point{}) {
 		return gpuPresentation{}, err
 	}
-	draws, err := prepareGPUPaint(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale)
-	if err != nil {
+
+	prep := &paint.preparation
+	if prep.inUse || paint.painting {
+		return gpuPresentation{}, errors.New("sdl3 gpu: paint is already in use")
+	}
+	prep.inUse = true
+	// Keep the borrowed CPU draws until presentation returns, including
+	// resize, recording and the existing submission/fence cleanup path.
+	defer prep.reset()
+	if err := prep.prepare(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale); err != nil {
 		return gpuPresentation{}, err
 	}
 	if err := p.resizeTarget(scale.physical); err != nil {
 		return gpuPresentation{}, err
 	}
-	return p.presentPrepared(sdlColor(clear), draws, screenshot, true)
+	return p.presentPrepared(sdlColor(clear), prep.draws, screenshot, true)
 }
 
-// measureLogicalText uses the current drawable scale, not the last target's
-// size. It returns unrounded logical dimensions for the same rasterized size
-// as responsive paint, without preparing or submitting a frame.
-func (p *gpuPresenter) measureLogicalText(text, fontPath string, fontSize float32) (ui.Size, error) {
-	scale, pixels, err := p.logicalTextScale(fontSize)
+// measureLogicalText uses the drawable scale, optionally shared for one layout,
+// not the last target's size. It returns unrounded logical dimensions for the
+// same rasterized size as responsive paint, without submitting a frame.
+func (p *gpuPresenter) measureLogicalText(text, fontPath string, fontSize float32, snapshot *gpuPaintScale) (ui.Size, error) {
+	scale, pixels, err := p.logicalTextScale(fontSize, snapshot)
 	if err != nil {
 		return ui.Size{}, err
 	}
@@ -161,8 +170,8 @@ func (p *gpuPresenter) measureLogicalText(text, fontPath string, fontSize float3
 	return scale.toLogicalSize(size), nil
 }
 
-func (p *gpuPresenter) shapeLogicalText(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
-	scale, pixels, err := p.logicalTextScale(fontSize)
+func (p *gpuPresenter) shapeLogicalText(text, fontPath string, fontSize float32, snapshot *gpuPaintScale) (ui.TextGeometry, error) {
+	scale, pixels, err := p.logicalTextScale(fontSize, snapshot)
 	if err != nil {
 		return ui.TextGeometry{}, err
 	}
@@ -190,11 +199,11 @@ func (p *gpuPresenter) shapeLogicalText(text, fontPath string, fontSize float32)
 	return layout, nil
 }
 
-func (p *gpuPresenter) logicalTextScale(fontSize float32) (gpuPaintScale, float32, error) {
+func (p *gpuPresenter) logicalTextScale(fontSize float32, snapshot *gpuPaintScale) (gpuPaintScale, float32, error) {
 	if p.paint == nil {
 		return gpuPaintScale{}, 0, errors.New("sdl3 gpu: presenter is closed")
 	}
-	scale, err := p.windowScale()
+	scale, err := p.queryWindowScale(snapshot)
 	if err != nil {
 		return gpuPaintScale{}, 0, err
 	}
@@ -209,8 +218,17 @@ func (p *gpuPresenter) logicalTextScale(fontSize float32) (gpuPaintScale, float3
 }
 
 func (p *gpuPresenter) windowScale() (gpuPaintScale, error) {
+	return p.queryWindowScale(nil)
+}
+
+// queryWindowScale fills a layout snapshot only after validating a drawable.
+// Callers without a snapshot always query the current viewport.
+func (p *gpuPresenter) queryWindowScale(snapshot *gpuPaintScale) (gpuPaintScale, error) {
 	if !p.api.mainThread() {
 		return gpuPaintScale{}, errors.New("sdl3 gpu: responsive presentation requires the SDL main thread")
+	}
+	if snapshot != nil && snapshot.physical != (image.Point{}) {
+		return *snapshot, nil
 	}
 	if p.api.flags(p.window)&sdl.WindowMinimized != 0 {
 		return gpuPaintScale{}, nil
@@ -232,7 +250,11 @@ func (p *gpuPresenter) windowScale() (gpuPaintScale, error) {
 	if int64(float32(w)) != int64(w) || int64(float32(h)) != int64(h) {
 		return gpuPaintScale{}, fmt.Errorf("sdl3 gpu: logical window dimensions %dx%d cannot be represented exactly", w, h)
 	}
-	return newGPUPaintScale(ui.Size{Width: float32(w), Height: float32(h)}, image.Pt(int(dw), int(dh)))
+	scale, err := newGPUPaintScale(ui.Size{Width: float32(w), Height: float32(h)}, image.Pt(int(dw), int(dh)))
+	if err == nil && snapshot != nil {
+		*snapshot = scale
+	}
+	return scale, err
 }
 
 func (p *gpuPresenter) resizeTarget(size image.Point) error {
