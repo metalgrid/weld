@@ -25,7 +25,7 @@ func (p *Platform) WaitEvent() (EventResult, error) {
 
 // WaitEvent blocks until the Session consumes and demultiplexes one native event.
 func (s *Session) WaitEvent() (SessionEvent, error) {
-	if !s.open() {
+	if s.wakeEvent == 0 {
 		return SessionEvent{}, errors.New("sdl3: Session is closed")
 	}
 	raw, err := waitNativeEvent()
@@ -63,7 +63,7 @@ func (p *Platform) WaitEventTimeout(timeout time.Duration) (EventResult, bool, e
 // WaitEventTimeout consumes and demultiplexes one native event. It returns
 // false with no error on timeout and true for every consumed event.
 func (s *Session) WaitEventTimeout(timeout time.Duration) (SessionEvent, bool, error) {
-	if !s.open() {
+	if s.wakeEvent == 0 {
 		return SessionEvent{}, false, errors.New("sdl3: Session is closed")
 	}
 	raw, ok, err := waitNativeEventTimeout(timeout)
@@ -88,12 +88,6 @@ func waitNativeEventTimeout(timeout time.Duration) (sdl.Event, bool, error) {
 		return sdl.Event{}, false, nil
 	}
 	return raw, true, nil
-}
-
-func (s *Session) open() bool {
-	s.wakeMu.Lock()
-	defer s.wakeMu.Unlock()
-	return s.wakeEvent != 0
 }
 
 func (p *Platform) requireStandaloneEvents() error {

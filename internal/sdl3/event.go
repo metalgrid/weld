@@ -96,6 +96,9 @@ type SessionEvent struct {
 // PollEventResult consumes and demultiplexes one pending native event. Unknown
 // windows and unhandled events are consumed with a zero SessionEvent.
 func (s *Session) PollEventResult() (SessionEvent, bool) {
+	if s.wakeEvent == 0 {
+		return SessionEvent{}, false
+	}
 	raw, ok := pollNativeEvent()
 	if !ok {
 		return SessionEvent{}, false
@@ -112,10 +115,7 @@ func pollNativeEvent() (sdl.Event, bool) {
 }
 
 func (s *Session) demuxEvent(raw *sdl.Event) SessionEvent {
-	s.wakeMu.Lock()
-	wakeEvent := s.wakeEvent
-	s.wakeMu.Unlock()
-	if wakeEvent != 0 && raw.Type() == wakeEvent {
+	if s.wakeEvent != 0 && raw.Type() == s.wakeEvent {
 		return SessionEvent{Result: EventResult{Wake: true}}
 	}
 	if raw.Type() == sdl.EventQuit {

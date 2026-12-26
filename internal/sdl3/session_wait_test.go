@@ -47,4 +47,30 @@ var _ = Describe("SDL session event waiting", func() {
 		Expect(ok).To(BeFalse())
 		Expect(event).To(BeZero())
 	}))
+
+	It("does not let a stale session consume a reopened session's wake", func() {
+		withSDLSession(func(stale *Session) {
+			Expect(stale.Close()).To(Succeed())
+			next, err := OpenSession()
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { Expect(next.Close()).To(Succeed()) }()
+			Expect(next.Wake()).To(Succeed())
+
+			event, ok := stale.PollEventResult()
+			Expect(ok).To(BeFalse())
+			Expect(event).To(BeZero())
+
+			event, err = stale.WaitEvent()
+			Expect(err).To(MatchError("sdl3: Session is closed"))
+			Expect(event).To(BeZero())
+			event, ok, err = stale.WaitEventTimeout(0)
+			Expect(err).To(MatchError("sdl3: Session is closed"))
+			Expect(ok).To(BeFalse())
+			Expect(event).To(BeZero())
+
+			event, err = next.WaitEvent()
+			Expect(err).NotTo(HaveOccurred())
+			expectSessionEvent(event, nil, EventResult{Wake: true}, false, false)
+		})()
+	})
 })
