@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"testing"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -66,6 +68,53 @@ var _ = Describe("PaintContext", func() {
 		Expect(context.Commands()[1].Text).To(Equal(original.Text))
 	})
 
+	It("composes a spaced child without allocating an intermediate snapshot", func() {
+		child := NewSpaced(&fixedElement{size: Size{Width: 1, Height: 1}}, Edges{}, Edges{})
+		context := &PaintContext{commands: make([]PaintCommand, 0, 1)}
+		allocations := testing.AllocsPerRun(30, func() {
+			context.commands = context.commands[:0]
+			child.Paint(context)
+		})
+		// The warmed parent has room for the result. Only the child context
+		// and its own commands need storage.
+		Expect(allocations).To(BeNumerically("<=", 2))
+	})
+
+	It("preserves nested clips and an element's retained child context", func() {
+		frame := NewPaintContext(Point{X: 10, Y: 20})
+		frame.SetClip(Rect{Width: 20, Height: 20})
+		var leaf *PaintContext
+		tile := &NineTile{Path: "panel.png"}
+		probe := &paintContextProbe{paint: func(context *PaintContext) {
+			leaf = context
+			leaf.SetClip(Rect{X: 1, Y: 2, Width: 20, Height: 20})
+			leaf.Add(PaintCommand{Type: PaintNineTile, Rect: Rect{Width: 20, Height: 20}, NineTile: tile})
+			leaf.Add(PaintCommand{Type: PaintRect})
+		}}
+		inner := NewSpaced(probe, Edges{}, Edges{Left: 2, Top: 1})
+		outer := NewSpaced(inner, Edges{}, Edges{Left: 3, Top: 4})
+		_, err := outer.Layout(nil, Constraints{Max: Size{Width: 100, Height: 100}})
+		Expect(err).NotTo(HaveOccurred())
+		outer.Paint(frame)
+
+		commands := frame.Commands()
+		Expect(commands).To(HaveLen(2))
+		Expect(commands[0].Type).To(Equal(PaintNineTile))
+		Expect(commands[0].Rect).To(Equal(Rect{X: 15, Y: 25, Width: 20, Height: 20}))
+		Expect(commands[0].NineTile).To(BeIdenticalTo(tile))
+		Expect(commands[1].Type).To(Equal(PaintRect))
+		clip := Rect{X: 16, Y: 27, Width: 14, Height: 13}
+		Expect(commands[0].Clip).To(HaveValue(Equal(clip)))
+		commands[0].Clip.Width = 1
+		Expect(commands[1].Clip).To(HaveValue(Equal(clip)))
+		Expect(leaf.Commands()[0].Clip).To(HaveValue(Equal(clip)))
+		Expect(frame.Commands()[0].Clip.Width).To(Equal(float32(1)))
+
+		leaf.Add(PaintCommand{Type: PaintText, Text: "later"})
+		Expect(leaf.Commands()).To(HaveLen(3))
+		Expect(frame.Commands()).To(HaveLen(2))
+	})
+
 	It("rounds only the command origin after applying all parent offsets", func() {
 		context := NewPaintContext(Point{X: 0.25, Y: -2.25})
 		context.SetClip(Rect{Width: 9.5, Height: 7.5})
@@ -78,6 +127,13 @@ var _ = Describe("PaintContext", func() {
 		}}))
 	})
 })
+
+type paintContextProbe struct {
+	fixedElement
+	paint func(*PaintContext)
+}
+
+func (p *paintContextProbe) Paint(context *PaintContext) { p.paint(context) }
 
 var _ = Describe("Paint command payloads", func() {
 	It("preserves existing command values and generation", func() {

@@ -221,7 +221,7 @@ func (g *Grid) Paint(context *PaintContext) {
 		rect := g.childRects[i]
 		childContext := context.Child(Point{X: rect.X, Y: rect.Y})
 		cell.Element.Paint(childContext)
-		context.Append(childContext.Commands())
+		context.Append(childContext.commands)
 	}
 }
 
