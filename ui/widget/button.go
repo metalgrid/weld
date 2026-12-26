@@ -94,7 +94,8 @@ func (b *Button) LayoutResolved(context *ui.LayoutContext, constraints ui.Constr
 
 func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style, css *buttonCSSBox) (ui.Size, error) {
 	var textSize ui.Size
-	if b.text != "" {
+	// Keep the empty caption's line metrics unless a glyph replaces it.
+	if b.text != "" || b.iconText == "" {
 		var err error
 		textSize, err = context.MeasureText(b.text, style.FontPath, style.FontSize)
 		if err != nil {
@@ -161,10 +162,6 @@ func (b *Button) Paint(context *ui.PaintContext) {
 	}
 	contentContext.SetClip(borderBox)
 	b.style.paintBackground(contentContext, borderBox)
-	if b.paintedText == "" {
-		context.Append(contentContext.Commands())
-		return
-	}
 	textContext := contentContext.Child(ui.Point{
 		X: (b.width - b.textSize.Width) / 2,
 		Y: (b.height - b.textSize.Height) / 2,

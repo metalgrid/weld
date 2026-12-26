@@ -28,6 +28,76 @@ var _ = ginkgo.Describe("Button icon and caption", func() {
 		}}
 	})
 
+	for _, path := range []struct {
+		name, css string
+		fileTheme bool
+	}{
+		{name: "typed"},
+		{name: "plain file theme", css: `button { padding: 2px; }`, fileTheme: true},
+		{name: "fitted file theme", css: `button::part(label) { padding: 2px; }`, fileTheme: true},
+	} {
+		ginkgo.Context(path.name+" with an empty caption", func() {
+			ginkgo.BeforeEach(func() {
+				button = widget.NewButton("action", "", style, nil)
+				if path.fileTheme {
+					newFileThemeButtonFiles(path.css, "", "").load(button)
+				}
+			})
+
+			ginkgo.It("keeps the fallback line height without an icon", func() {
+				fontSize := style.FontSize
+				Expect(button.Layout(nil, constraints)).To(Equal(ui.Size{Width: 4, Height: fontSize*1.2 + 4}))
+				if path.name == "fitted file theme" {
+					Expect(buttonRuns(button)).To(BeEmpty())
+				} else {
+					Expect(buttonRuns(button)).To(ConsistOf(And(HaveField("Text", ""),
+						HaveField("Rect", ui.Rect{X: 2, Y: 2, Height: fontSize * 1.2}))))
+				}
+			})
+
+			ginkgo.It("resumes measuring and painting the empty caption after clearing the icon", func() {
+				var measured []string
+				context.Measure = func(text, font string, _ float32) (ui.Size, error) {
+					measured = append(measured, text)
+					if font == iconFont {
+						return ui.Size{Width: 5, Height: 10}, nil
+					}
+					return ui.Size{Width: 6, Height: 12}, nil
+				}
+				button.SetIcon(iconFont, '★')
+				Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 9, Height: 14}))
+				Expect(measured).To(Equal([]string{"★"}))
+				Expect(buttonRuns(button)).To(ConsistOf(HaveField("Text", "★")))
+
+				button.SetIcon("", 0)
+				Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 10, Height: 16}))
+				Expect(measured).To(Equal([]string{"★", ""}))
+				if path.name == "fitted file theme" {
+					Expect(buttonRuns(button)).To(BeEmpty())
+				} else {
+					Expect(buttonRuns(button)).To(ConsistOf(And(HaveField("Text", ""),
+						HaveField("Rect", ui.Rect{X: 2, Y: 2, Width: 6, Height: 12}))))
+				}
+			})
+
+			ginkgo.It("reports an empty-caption measurement error after clearing the icon without losing the last frame", func() {
+				button.SetIcon(iconFont, '★')
+				Expect(button.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+				previous := fileThemeButtonPaint(button)
+				button.SetIcon("", 0)
+				failure := errors.New("test empty caption failure")
+				context.Measure = func(text, font string, size float32) (ui.Size, error) {
+					Expect(text).To(BeEmpty())
+					Expect(font).To(Equal(style.FontPath))
+					Expect(size).To(Equal(style.FontSize))
+					return ui.Size{}, failure
+				}
+				Expect(button.Layout(context, constraints)).Error().To(MatchError(failure))
+				Expect(fileThemeButtonPaint(button)).To(Equal(previous))
+			})
+		})
+	}
+
 	ginkgo.It("lays out distinct typed runs and applies edits on the next successful layout", func() {
 		button.SetIcon(iconFont, '★')
 		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 24, Height: style.FontSize + 4}))
