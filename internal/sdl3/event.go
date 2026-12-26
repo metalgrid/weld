@@ -43,9 +43,10 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 }
 
 // PollEventResult removes and processes one pending native event without waiting.
+// A shared Platform never polls the session-wide native queue.
 func (p *Platform) PollEventResult() (EventResult, bool) {
 	var raw sdl.Event
-	if p.window == nil || !sdl.PollEvent(&raw) {
+	if p.window == nil || !p.session.standalone || !sdl.PollEvent(&raw) {
 		return EventResult{}, false
 	}
 	return p.processEvent(&raw), true

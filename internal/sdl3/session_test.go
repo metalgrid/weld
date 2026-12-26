@@ -153,6 +153,14 @@ var _ = Describe("SDL session ownership", func() {
 		Expect(first.Wake()).To(Succeed())
 		Expect(second.Wake()).To(Succeed())
 		Expect(session.Wake()).To(Succeed())
+		result, ok := first.PollEventResult()
+		Expect(result).To(BeZero())
+		Expect(ok).To(BeFalse(), "a shared child must not remove raw events")
+		_, err = first.WaitEvent()
+		Expect(err).To(MatchError(ContainSubstring("cannot consume the session event queue")))
+		_, ok, err = first.WaitEventTimeout(0)
+		Expect(ok).To(BeFalse())
+		Expect(err).To(MatchError(ContainSubstring("cannot consume the session event queue")))
 		var events [2]sdl.Event
 		Expect(sdl.PeepEvents(&events[0], 2, sdl.GetEvent, sdl.EventUser, sdl.EventLast)).To(Equal(int32(1)))
 
