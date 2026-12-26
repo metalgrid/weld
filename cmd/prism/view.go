@@ -29,6 +29,15 @@ type galleryView struct {
 }
 
 func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShaper) ([]ui.PaintCommand, error) {
+	if err := g.recordFrame(size, measure, shape); err != nil {
+		return nil, err
+	}
+	return g.paintContext.Commands(), nil
+}
+
+// recordFrame refreshes hit and IME geometry without copying commands for callers
+// that do not present a frame.
+func (g *gallery) recordFrame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShaper) error {
 	p := &painter{
 		styledFrame: g.theme.current(), ctx: ui.NewPaintContext(ui.Point{}),
 		layout: ui.LayoutContext{Measure: measure, Shape: shape}, measured: make(map[textKey]ui.Size),
@@ -46,7 +55,7 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 		g.event(ui.Event{Type: ui.EventPointerCancel})
 		g.maxScroll = 0
 		g.paintContext = nil
-		return nil, fmt.Errorf("prism: lay out gallery: %w", p.err)
+		return fmt.Errorf("prism: lay out gallery: %w", p.err)
 	}
 	if g.press != "" {
 		if _, ok := g.find(g.press); !ok {
@@ -54,7 +63,7 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 		}
 	}
 	g.paintContext = p.ctx
-	return p.ctx.Commands(), nil
+	return nil
 }
 
 // draw returns true if a resize or content change required a scroll clamp.

@@ -380,14 +380,46 @@ func (c *PaintContext) addAbsolute(command PaintCommand) {
 	c.commands = append(c.commands, command)
 }
 
+// A retained clip pins at most this many rectangles, even for a large append.
+const appendClipBlockSize = 16
+
 // Append adds commands that already have absolute coordinates.
 func (c *PaintContext) Append(commands []PaintCommand) {
 	start := len(c.commands)
 	c.commands = append(c.commands, commands...)
 	// Clip the destination copy without touching the caller's commands.
 	appended := c.commands[start:]
-	for i := range appended {
-		command := &appended[i]
+	if c.clip == nil || len(appended) <= appendClipBlockSize {
+		c.clipAppended(appended)
+		return
+	}
+	for block := range slices.Chunk(appended, appendClipBlockSize) {
+		c.clipAppended(block)
+	}
+}
+
+func (c *PaintContext) clipAppended(commands []PaintCommand) {
+	var clips []Rect
+	if c.clip != nil && len(commands) > 1 {
+		// Shadows still use the normal path so their intersection is expanded.
+		count := 0
+		for i := range commands {
+			if commands[i].Clip != nil && commands[i].Type != PaintShadow {
+				count++
+			}
+		}
+		if count > 1 {
+			clips = make([]Rect, count)
+		}
+	}
+	for i := range commands {
+		command := &commands[i]
+		if len(clips) != 0 && command.Clip != nil && command.Type != PaintShadow {
+			clips[0] = c.intersect(*c.clip, *command.Clip)
+			command.Clip = &clips[0]
+			clips = clips[1:]
+			continue
+		}
 		command.Clip = c.constrainClip(command.Clip)
 		command.Clip = command.RenderClip()
 	}

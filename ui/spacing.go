@@ -175,7 +175,7 @@ func (s *Spaced) Layout(context *LayoutContext, constraints Constraints) (Size, 
 func (s *Spaced) Paint(context *PaintContext) {
 	childContext := context.Child(Point{X: s.childRect.X, Y: s.childRect.Y})
 	s.element.Paint(childContext)
-	context.Append(childContext.Commands())
+	context.Append(childContext.commands)
 }
 
 // HandleEvent translates the pointer into the wrapped element coordinates.

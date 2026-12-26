@@ -165,7 +165,7 @@ func (c *Container) Paint(context *PaintContext) {
 		rect := c.childRects[i]
 		childContext := context.Child(Point{X: rect.X, Y: rect.Y})
 		child.Paint(childContext)
-		context.Append(childContext.Commands())
+		context.Append(childContext.commands)
 	}
 }
 

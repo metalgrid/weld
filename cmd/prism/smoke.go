@@ -24,7 +24,7 @@ func (g *gallery) smoke() error {
 func (g *gallery) smokeLayout() error {
 	// Use a tall logical viewport so the controls stay reachable even with
 	// taller CSS rows or an SDL window too small to show the sidebar.
-	if _, err := g.frame(ui.Size{Width: defaultWidth, Height: maxDimension}, nil, nil); err != nil {
+	if err := g.recordFrame(ui.Size{Width: defaultWidth, Height: maxDimension}, nil, nil); err != nil {
 		return fmt.Errorf("prism: smoke: synthetic layout: %w", err)
 	}
 	return nil
