@@ -348,10 +348,13 @@ or a mark color or size declaration (in either checked state) enables this CSS
 layout and paint. A host gradient or shadow alone doesn't change the plain
 layout or its `x` mark. In the CSS layout, the checked indicator uses the
 embedded check icon only when `::part(mark)` has a visible `background-color`.
-The part's optional `font-size` sets the icon size; zero hides it. An explicit
-host `background-color` takes precedence over the checked `selection-color`
-fallback. `CheckboxState.SetChecked` updates the mark and paint without firing
-the callback or requiring a layout. Geometry, caption metrics, palette and
+The part's optional `font-size` sets the icon size; zero hides it. Without an
+explicit size, the mark uses the caption's font size clamped to at least 6px
+and at most the indicator's shorter side. If that side is under 6px, no
+automatic mark is measured or drawn. An explicit host `background-color`
+takes precedence over the checked `selection-color` fallback.
+`CheckboxState.SetChecked` updates the mark and paint without firing the
+callback or requiring a layout. Geometry, caption metrics, palette and
 interaction styling still come from the last successful layout. A successful
 `LayoutResolved` restores plain paint until the next successful ordinary layout.
 

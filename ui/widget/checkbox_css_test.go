@@ -60,6 +60,70 @@ var _ = ginkgo.Describe("File-themed Checkbox", func() {
 		Expect(hostPaintCommands(box)).NotTo(ContainElement(mark))
 	})
 
+	ginkgo.DescribeTable("measures automatic marks only when a readable size can fit",
+		func(initiallyChecked bool, bounds ui.Size, wantMark bool) {
+			state := NewCheckboxState()
+			state.SetChecked(initiallyChecked)
+			box := NewCheckbox("choice", caption, state, DefaultStyle(), nil)
+			paths := newFileThemePaths(`
+				checkbox { padding: 0; width: 18px; height: 18px; }
+				checkbox:checked::part(mark) { background-color: #fff; }
+			`, "", "")
+			_, err := paths.load(box)
+			Expect(err).NotTo(HaveOccurred())
+			var iconSizes []float32
+			ctx := &ui.LayoutContext{Measure: func(text, font string, size float32) (ui.Size, error) {
+				if font == icons.FontIdentifier {
+					iconSizes = append(iconSizes, size)
+					if size < 6 {
+						return ui.Size{}, errors.New("unsupported icon size at 1x")
+					}
+				}
+				return measure(text, font, size)
+			}}
+			Expect(box.Layout(ctx, ui.Constraints{Max: bounds})).Error().NotTo(HaveOccurred())
+			if wantMark {
+				Expect(iconSizes).To(HaveLen(1))
+				Expect(iconSizes[0]).To(BeNumerically(">=", 6))
+			} else {
+				Expect(iconSizes).To(BeEmpty())
+			}
+			for _, checked := range []bool{initiallyChecked, !initiallyChecked} {
+				state.SetChecked(checked)
+				commands := hostPaintCommands(box)
+				if wantMark && checked {
+					Expect(commands).To(ContainElement(And(mark, HaveField("FontSize", iconSizes[0]))))
+				} else {
+					Expect(commands).NotTo(ContainElement(mark))
+				}
+			}
+		},
+		ginkgo.Entry("checked in a 9px row", true, ui.Size{Width: 80, Height: 9}, true),
+		ginkgo.Entry("unchecked in a 9px row", false, ui.Size{Width: 80, Height: 9}, true),
+		ginkgo.Entry("zero height", true, ui.Size{Width: 80}, false),
+		ginkgo.Entry("zero width", false, ui.Size{Height: 18}, false),
+		ginkgo.Entry("near-zero height", false, ui.Size{Width: 80, Height: 0.25}, false),
+		ginkgo.Entry("near-zero width", true, ui.Size{Width: 0.25, Height: 18}, false),
+	)
+
+	ginkgo.It("uses an explicit mark font size without applying the automatic minimum", func() {
+		state := NewCheckboxState()
+		state.SetChecked(true)
+		box := NewCheckbox("choice", caption, state, DefaultStyle(), nil)
+		_, err := newFileThemePaths(`checkbox:checked::part(mark) { background-color: #fff; font-size: 5px; }`, "", "").load(box)
+		Expect(err).NotTo(HaveOccurred())
+		var measuredSize float32
+		ctx := &ui.LayoutContext{Measure: func(text, font string, size float32) (ui.Size, error) {
+			if font == icons.FontIdentifier {
+				measuredSize = size
+			}
+			return measure(text, font, size)
+		}}
+		Expect(box.Layout(ctx, wide)).Error().NotTo(HaveOccurred())
+		Expect(measuredSize).To(Equal(float32(5)))
+		Expect(hostPaintCommands(box)).To(ContainElement(And(mark, HaveField("FontSize", measuredSize))))
+	})
+
 	ginkgo.DescribeTable("leaves an undrawable CSS mark out of paint",
 		func(width, markRule string, wantProbes int) {
 			state := NewCheckboxState()
@@ -82,7 +146,7 @@ var _ = ginkgo.Describe("File-themed Checkbox", func() {
 		ginkgo.Entry("absent", "18px", "", 0),
 		ginkgo.Entry("transparent", "18px", `checkbox:checked::part(mark) { background-color: transparent; }`, 0),
 		ginkgo.Entry("zero font size", "18px", `checkbox::part(mark) { background-color: #fff; font-size: 0px; }`, 0),
-		ginkgo.Entry("too wide to fit", "5px", `checkbox::part(mark) { background-color: #fff; }`, 1),
+		ginkgo.Entry("explicit mark too wide to fit", "5px", `checkbox::part(mark) { background-color: #fff; font-size: 8px; }`, 1),
 	)
 
 	ginkgo.It("uses indicator dimensions and a row minimum, clamping the boxes and reporting the clipped row", func() {

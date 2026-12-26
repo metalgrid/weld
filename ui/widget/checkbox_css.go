@@ -101,9 +101,16 @@ func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constrain
 		}
 	}
 	icon := choiceText{box: indicator, font: icons.FontIdentifier, fontSize: slots[1].markSize, color: slots[1].markColor}
-	if icon.color.A != 0 && indicator.Height > 0 {
+	if icon.color.A != 0 && indicator.Width > 0 && indicator.Height > 0 {
 		if icon.fontSize < 0 {
-			icon.fontSize = min(12, indicator.Height*.63)
+			// Use the caption's size when there is room, but do not generate
+			// a mark smaller than the minimum readable logical size.
+			const minMarkFontSize = 6
+			room := min(indicator.Width, indicator.Height)
+			icon.fontSize = 0
+			if room >= minMarkFontSize {
+				icon.fontSize = min(room, max(minMarkFontSize, style.FontSize))
+			}
 		}
 		if icon.fontSize > 0 {
 			icon.text, icon.size, err = measure.Fit(string(icons.IconCheck), icon.font, icon.fontSize, indicator.Width)
