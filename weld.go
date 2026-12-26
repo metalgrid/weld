@@ -1,4 +1,4 @@
-// Package weld runs a single retained UI tree in a desktop window.
+// Package weld runs retained UI trees in desktop windows.
 package weld
 
 import (
@@ -38,11 +38,15 @@ type Options struct {
 	// Empty disables accessibility. A nonempty name must be UTF-8 without
 	// NUL and at most 4096 bytes. An unavailable service is nonfatal.
 	AccessibilityName string
+
+	// Primary makes this window's closure end RunApp. At most one window may
+	// be primary. Run always exits when its sole window closes.
+	Primary bool
 }
 
-// Window is a handle to one invocation of Run. Its methods may be called from
-// any goroutine, including during build and from a UI callback. The zero value
-// is a closed window.
+// Window is a handle to one window created by Run or Application.NewWindow.
+// Its methods may be called from any goroutine, including during build and
+// from a UI callback. The zero value is a closed window.
 type Window struct {
 	handle   *window.Handle
 	backend  Backend
@@ -62,7 +66,7 @@ var running atomic.Bool
 // from main on the process startup thread. Use runtime.LockOSThread in your
 // application's init to keep main on that thread; Run's own lock only keeps the
 // caller on its current thread. Do not initialize SDL separately while using Run.
-// Concurrent or reentrant calls fail without starting a second window.
+// Concurrent or reentrant calls to Run or RunApp fail.
 //
 // Build runs once on the window thread after backend selection. It must return
 // a non-nil root with stable, unique, nonempty IDs on the discovered input tree.
@@ -73,6 +77,16 @@ func Run(options Options, build func(*Window) (ui.Element, error)) error {
 	if err := options.validate(build == nil); err != nil {
 		return err
 	}
+	options = options.withDefaults()
+	return withRuntime(func() error {
+		return window.Run(options.Title, options.AccessibilityName, int32(options.Width), int32(options.Height), string(options.Backend), options.Background,
+			func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
+				return build(&Window{handle: h, backend: Backend(backend), fallback: fallback})
+			})
+	})
+}
+
+func withRuntime(run func() error) error {
 	if !running.CompareAndSwap(false, true) {
 		return errors.New("weld: Run is already active")
 	}
@@ -80,17 +94,17 @@ func Run(options Options, build func(*Window) (ui.Element, error)) error {
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if options.Backend == "" {
-		options.Backend = BackendAuto
-	}
-	if options.Background == (ui.Color{}) {
-		options.Background.A = 255
-	}
+	return run()
+}
 
-	return window.Run(options.Title, options.AccessibilityName, int32(options.Width), int32(options.Height), string(options.Backend), options.Background,
-		func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
-			return build(&Window{handle: h, backend: Backend(backend), fallback: fallback})
-		})
+func (o Options) withDefaults() Options {
+	if o.Backend == "" {
+		o.Backend = BackendAuto
+	}
+	if o.Background == (ui.Color{}) {
+		o.Background.A = 255
+	}
+	return o
 }
 
 func (o Options) validate(missingBuild bool) error {
@@ -124,9 +138,9 @@ func (o Options) validate(missingBuild bool) error {
 }
 
 // Post queues a non-nil callback to run on the window thread, never inline.
-// A successful callback invalidates layout and paint; a callback error ends Run
-// and is returned by it. Use errors.Is to check for ErrWindowClosed (including
-// the zero Window) or ErrQueueFull. The queue holds up to 256 callbacks that
+// A successful callback invalidates layout and paint; a callback error ends the
+// application and is returned by Run or RunApp. Use errors.Is to check for
+// ErrWindowClosed (including the zero Window) or ErrQueueFull. The queue holds up to 256 callbacks that
 // have not yet started. If Post returns an error, the callback was not accepted.
 // Close or failure discards unstarted callbacks, including callbacks posted
 // during build that never reach the loop.
@@ -137,9 +151,9 @@ func (w *Window) Post(fn func() error) error {
 	return w.handle.Post(fn)
 }
 
-// Close requests a graceful exit and cancels all unstarted posted callbacks.
-// It does not wait for Run to return. Repeated calls are safe; if waking the
-// loop fails, Close returns an error and may be retried.
+// Close requests graceful window closure and cancels all unstarted posted
+// callbacks. Closing a primary window also ends RunApp. Close does not wait
+// for teardown. Repeated calls are safe; a failed wake may be retried.
 func (w *Window) Close() error {
 	if w.handle != nil {
 		return w.handle.Close()
@@ -148,9 +162,9 @@ func (w *Window) Close() error {
 }
 
 // Backend reports the actual backend selected at startup (never BackendAuto),
-// or the empty string for a zero Window. It is safe to read after Run exits.
+// or the empty string for a zero Window. It is safe to read after shutdown.
 func (w *Window) Backend() Backend { return w.backend }
 
 // FallbackReason returns the GPU startup error if BackendAuto selected the
-// renderer, and nil otherwise. This cached result is safe to read after Run exits.
+// renderer, and nil otherwise. This cached result is safe to read after shutdown.
 func (w *Window) FallbackReason() error { return w.fallback }

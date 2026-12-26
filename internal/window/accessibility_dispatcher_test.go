@@ -125,6 +125,42 @@ var _ = Describe("Shared dispatcher accessibility", func() {
 		})).To(Succeed())
 	})
 
+	It("drops a canceled capture before the dispatcher becomes idle without another wake", func(ctx SpecContext) {
+		var h *Handle
+		var action <-chan bool
+		var clearedBeforeLastCallback bool
+		f.source.idle = func() (applicationEvent, error) {
+			entry := f.dispatcher.app.windows[h]
+			if action == nil {
+				actionCtx, cancel := context.WithCancel(ctx)
+				DeferCleanup(cancel)
+				Expect(h.Post(func() error {
+					Expect(entry.pendingAction).NotTo(BeZero())
+					cancel()
+					Eventually(action).Should(Receive(BeFalse()))
+					return nil
+				})).To(Succeed())
+				for range applicationCallbackBatch - 1 {
+					Expect(h.Post(func() error { return nil })).To(Succeed())
+				}
+				Expect(h.Post(func() error {
+					clearedBeforeLastCallback = entry.pendingAction == (semantics.PendingAction{})
+					return nil
+				})).To(Succeed())
+				action = request(actionCtx, h, 0)
+				return wakeEvent()
+			}
+			Expect(entry.pendingAction).To(BeZero(), "idle must not retain a canceled request")
+			Expect(clearedBeforeLastCallback).To(BeTrue(), "retirement must not wait for queued callbacks or a repaint")
+			Expect(f.source.wakes).To(Equal(1))
+			return applicationEvent{quit: true}, nil
+		}
+		Expect(f.dispatcher.run(func() error {
+			h = open("Target", func() { Fail("canceled action ran") })
+			return nil
+		})).To(Succeed())
+	})
+
 	It("withdraws an action after a skipped presentation, waits at the retry deadline, and leaves hidden work idle", func(ctx SpecContext) {
 		var target, sibling *Handle
 		var skipped, surviving <-chan bool

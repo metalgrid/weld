@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
@@ -24,6 +25,8 @@ type applicationWindowOptions struct {
 	background        ui.Color
 	title             string
 	accessibilityName string
+	width, height     int32
+	backend           sdl3.Backend
 }
 
 type applicationState uint8
@@ -47,12 +50,13 @@ type application struct {
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
-	inTurn   bool
-	building bool
-	reaping  bool
-	onThread func() bool
-	wake     func() error
-	open     func(applicationWindowOptions) (applicationPlatform, error)
+	inTurn      bool
+	building    bool
+	reaping     bool
+	onThread    func() bool
+	wake        func() error
+	open        func(applicationWindowOptions) (applicationPlatform, error)
+	openFailure error // A terminal device failure, even if the caller ignores the open error.
 
 	accessibility applicationAccessibility
 
@@ -111,7 +115,8 @@ func (a *application) run(setup, dispatch func() error) (err error) {
 		if p := recover(); p != nil {
 			defer panic(p) // Cleanup must not replace the application panic.
 		}
-		err = errors.Join(err, a.shutdown())
+		// A callback's custom Is method must not suppress the stored failure.
+		err = errors.Join(err, a.shutdown(), a.openFailure)
 	}()
 
 	if err := a.turn(setup); err != nil {
@@ -154,17 +159,19 @@ func (a *application) running() bool {
 // dispatch. Close during construction only affects the provisional entry until
 // commit; on failure the mailbox is stopped and no primary role is reserved.
 func (a *application) newWindow(options applicationWindowOptions, build func(*Handle) (ui.Element, error)) (handle *Handle, err error) {
-	if !a.onThread() {
+	a.mu.Lock()
+	if a.state >= applicationStopping {
+		a.mu.Unlock()
+		return nil, errors.New("window: application is shutting down")
+	}
+	// Do not query SDL's thread ownership after shutdown releases the session.
+	onThread, hasPrimary := a.onThread(), a.primary != nil
+	a.mu.Unlock()
+	if !onThread {
 		return nil, errors.New("window: new window must be called on the UI thread")
 	}
 	if a.building {
 		return nil, errors.New("window: recursive window build")
-	}
-	a.mu.Lock()
-	state, hasPrimary := a.state, a.primary != nil
-	a.mu.Unlock()
-	if state >= applicationStopping {
-		return nil, errors.New("window: application is shutting down")
 	}
 	if !a.inTurn {
 		return nil, errors.New("window: new window requires setup or callback")
@@ -183,7 +190,14 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 
 	p, err := a.open(options)
 	if err != nil {
-		return nil, fmt.Errorf("window: open platform: %w", err)
+		failure := fmt.Errorf("window: open platform: %w", err)
+		if errors.Is(err, sdl3.ErrGPUDeviceFailed) {
+			a.openFailure = failure
+			a.mu.Lock()
+			a.stopLocked()
+			a.mu.Unlock()
+		}
+		return nil, failure
 	}
 	if isNil(p) {
 		return nil, errors.New("window: missing application platform")
@@ -251,9 +265,12 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 			a.stopLocked()
 		}
 	}
+	startAccessibility := a.state == applicationActive
 	a.mu.Unlock()
 	// Startup may use a service. Never hold the lifecycle lock across it.
-	a.accessibility.commit(entry, initial)
+	if startAccessibility {
+		a.accessibility.commit(entry, initial)
+	}
 	return entry.handle, nil
 }
 

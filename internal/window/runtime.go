@@ -37,10 +37,8 @@ func (h *Handle) Close() error {
 // Run adapts the retained window to SDL on the caller's locked startup thread.
 // The public entry point validates options before calling this adapter.
 func Run(title, accessibilityName string, width, height int32, backend string, background ui.Color, build func(*Handle, string, error) (ui.Element, error)) (err error) {
-	// SDL can identify the process main thread before video init on macOS.
-	// Elsewhere the thread that initializes video becomes the SDL main thread.
-	if runtime.GOOS == "darwin" && !sdl.IsMainThread() {
-		return errors.New("window: Run must be called on the process main thread")
+	if err := checkStartupThread("Run"); err != nil {
+		return err
 	}
 	native, err := sdl3.NewPlatformWithBackend(title, width, height, sdl3.Backend(backend))
 	if err != nil {
@@ -48,14 +46,28 @@ func Run(title, accessibilityName string, width, height int32, backend string, b
 	}
 	defer func() { err = errors.Join(err, native.Close()) }()
 
-	selected, reason := string(native.Backend()), native.FallbackReason()
-	if reason != nil {
-		fmt.Fprintf(os.Stderr, "weld: auto backend fell back to %s: %v\n", selected, reason)
-	}
+	selected, reason := reportBackend(native)
 	accessibility := accessibilityOptions{name: accessibilityName, title: title, open: openAccessibilityTransport}
 	return runWindow(native, background, accessibility, func(h *Handle) (ui.Element, error) {
 		return build(h, selected, reason)
 	})
+}
+
+// SDL can identify the process main thread before video init on macOS.
+// Elsewhere the thread that initializes video becomes the SDL main thread.
+func checkStartupThread(entry string) error {
+	if runtime.GOOS == "darwin" && !sdl.IsMainThread() {
+		return fmt.Errorf("window: %s must be called on the process main thread", entry)
+	}
+	return nil
+}
+
+func reportBackend(p *sdl3.Platform) (selected string, fallback error) {
+	selected, fallback = string(p.Backend()), p.FallbackReason()
+	if fallback != nil {
+		fmt.Fprintf(os.Stderr, "weld: auto backend fell back to %s: %v\n", selected, fallback)
+	}
+	return selected, fallback
 }
 
 func runWindow(p platform, background ui.Color, accessibility accessibilityOptions, build func(*Handle) (ui.Element, error)) error {
