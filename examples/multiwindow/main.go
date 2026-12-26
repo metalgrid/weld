@@ -100,7 +100,8 @@ func (c *counter) build(w *weld.Window) (ui.Element, error) {
 	increment := button("increment", "Increment", func() { c.increment() })
 	send := button("send", "Post +1 to other", func() {
 		if err := c.demo.send(c); err != nil {
-			c.setStatus(err.Error())
+			fmt.Fprintln(os.Stderr, err)
+			c.setStatus("Could not post to the other window.")
 		}
 	})
 	var reopen *widget.Button
@@ -121,12 +122,14 @@ func (c *counter) build(w *weld.Window) (ui.Element, error) {
 	})
 	closeWindow := button("close", "Close window", func() {
 		if err := w.Close(); err != nil {
-			c.setStatus(err.Error())
+			fmt.Fprintln(os.Stderr, err)
+			c.setStatus("Could not close this window.")
 		}
 	})
 	quit := button("quit", "Quit application", func() {
 		if err := c.demo.app.Quit(); err != nil {
-			c.setStatus(err.Error())
+			fmt.Fprintln(os.Stderr, err)
+			c.setStatus("Could not quit the application.")
 		}
 	})
 

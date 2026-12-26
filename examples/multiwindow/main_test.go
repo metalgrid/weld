@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 
 	"github.com/metalgrid/weld/ui"
@@ -10,6 +11,8 @@ import (
 const (
 	testWindowWidth  = 500
 	testWindowHeight = 420
+	testButtonWidth  = 190
+	testButtonHeight = 40
 )
 
 func TestCounterWindowsLayoutAndPaint(t *testing.T) {
@@ -26,8 +29,12 @@ func TestCounterWindowsLayoutAndPaint(t *testing.T) {
 				if !ok {
 					t.Fatalf("%s has no hit area at default size", id)
 				}
+				const tolerance = 0.0001
+				if math.Abs(float64(bounds.Width-testButtonWidth)) > tolerance || math.Abs(float64(bounds.Height-testButtonHeight)) > tolerance {
+					t.Errorf("%s hit area = %+v; want full %dx%d button", id, bounds, testButtonWidth, testButtonHeight)
+				}
 				if bounds.X < 0 || bounds.Y < 0 || bounds.X+bounds.Width > testWindowWidth || bounds.Y+bounds.Height > testWindowHeight {
-					t.Errorf("%s hit area is clipped: %+v", id, bounds)
+					t.Errorf("%s hit area is outside the window: %+v", id, bounds)
 				}
 				for _, other := range buttons {
 					if other <= id {
