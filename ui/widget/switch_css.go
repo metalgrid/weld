@@ -97,7 +97,7 @@ func (s Style) validateSwitchBinding(binding, other presentation.Binding) error 
 }
 
 type switchCSSPaint struct {
-	scoped      *[2]presentation.Binding
+	scoped      [2]presentation.Binding
 	track       ui.Rect
 	thumb       [2]ui.Rect
 	trackRadius float32
@@ -181,7 +181,7 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 		surface: slots.surface.WithBackground(ui.Color{}, trackRadius, nil, nil), label: label,
 	}
 	if scoped != nil {
-		s.cssPaint.scoped = new(scoped.Bindings)
+		s.cssPaint.scoped = scoped.Bindings
 	}
 	s.commitLayout(style, row, binding, interaction)
 	return size, nil
@@ -191,16 +191,16 @@ func (s *Switch) paintCSS(context *ui.PaintContext, row ui.Rect) {
 	paint, checked := s.cssPaint, s.state.Checked()
 	style := s.style
 	var binding presentation.Binding
-	if paint.scoped != nil {
+	if b := s.paintBinding; b != nil {
+		// Attached file themes keep paint values live without changing the last
+		// layout's geometry.
+		binding, _ = b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
+	} else {
+		// Scoped layouts keep both states from the composing frame.
 		binding = paint.scoped[0]
 		if checked {
 			binding = paint.scoped[1]
 		}
-	} else {
-		// Attached file themes keep paint values live without changing the last
-		// layout's geometry. Scoped layouts instead use the composing frame.
-		b := s.paintBinding
-		binding, _ = b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
 	}
 	host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
 	trackSlots, _ := binding.PartSlots("track")
