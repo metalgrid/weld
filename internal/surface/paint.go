@@ -32,12 +32,14 @@ type effect struct {
 }
 
 // NewStyle resolves paint values once so drawing needs no CSS slot lookups.
+// Keep geometry even for transparent layers: a later paint can replace colors
+// without resolving geometry again.
 func NewStyle(base css.Style, parts Parts) Style {
 	top, hasTop := parts.Top.Color("background-color")
 	background, hasBackground := base.Color("background-color")
 	radius, hasRadius := base.Length("border-radius")
 	return Style{
-		radius:      min(64, pixels(base, "border-radius", 0)),
+		radius:      min(64, radius.PX),
 		hasRadius:   hasRadius && !radius.Auto,
 		borderWidth: pixels(base, "border-width", 0),
 		border:      paintColor(base, "border-color"),

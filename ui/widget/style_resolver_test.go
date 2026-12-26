@@ -193,6 +193,28 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 50, Height: 32}))
 	})
 
+	ginkgo.It("requires the inactive state even for a plain checked choice", func() {
+		checked := NewCheckboxState()
+		checked.SetChecked(true)
+		group := NewRadioGroupState()
+		group.Select("choice")
+		checkbox := NewCheckbox("choice", "On", checked, DefaultStyle(), nil)
+		radio := NewRadio("choice", group, "On", DefaultStyle(), nil)
+		for _, choice := range []struct {
+			ui.Element
+			*styleMetadata
+		}{{checkbox, &checkbox.styleMetadata}, {radio, &radio.styleMetadata}} {
+			bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
+				Key: key, Type: choice.typeName, States: []presentation.State{presentation.Focused | presentation.Checked},
+			}}, css.ThemeLight)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bindings.Reload(nil, nil, nil)).To(Succeed())
+			Expect(choice.attachHostCSS(bindings, key)).To(Succeed())
+			choice.SetStateMetadata(ui.StateMetadata{Focus: true})
+			Expect(choice.Layout(nil, constraints)).Error().To(MatchError(ContainSubstring("no registered state 0x2")))
+		}
+	})
+
 	ginkgo.It("reports binding and projection failures without falling back or replacing the last paint style", func() {
 		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: key, Type: "button"}}, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
@@ -218,7 +240,7 @@ func BenchmarkCheckedChoiceHostLayout(b *testing.B) {
 	const state = presentation.Focused | presentation.Checked
 	bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{
 		{Key: "checkbox", Type: "checkbox", States: []presentation.State{presentation.Focused, state}},
-		{Key: "radio", Type: "radio", States: []presentation.State{state}},
+		{Key: "radio", Type: "radio", States: []presentation.State{presentation.Focused, state}},
 	}, css.ThemeLight)
 	if err != nil {
 		b.Fatal(err)

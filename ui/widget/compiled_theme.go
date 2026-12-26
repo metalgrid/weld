@@ -45,9 +45,10 @@ func (host compiledHostSpec) validateState(frame presentation.Frame, state prese
 		return err
 	}
 	if host.subject.Type == "switch" {
-		// IndicatorSize is the minimum track height. Text can make it taller,
-		// so layout still checks the final radius after measuring the label.
-		return style.validateSwitchTrackHeight(style.IndicatorSize)
+		// A file-themed Switch registers both states. A standalone binding can
+		// still validate a single state without attaching it to a widget.
+		other, _ := frame.Lookup(host.subject.Key, state^presentation.Checked)
+		return style.validateSwitchBinding(binding, other)
 	}
 	return nil
 }

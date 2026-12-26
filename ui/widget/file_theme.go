@@ -96,10 +96,10 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		switch widget := element.(type) {
 		case *Button:
 			optionalParts, decorations = buttonParts, true
-		case *InputBox, *PasswordBox, *Checkbox:
+		case *InputBox, *PasswordBox, *Checkbox, *Radio:
 			decorations = true
 		case *Switch:
-			parts = switchParts
+			parts, decorations = switchParts, true
 		case *List, *Tree:
 			optionalParts = rowParts
 		case *Tabs:

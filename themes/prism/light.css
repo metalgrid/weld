@@ -109,7 +109,6 @@
 .radio:checked::part(top) { background-color: #527fdb; }
 .radio:checked::part(fill) { background-color: #4f82e8; }
 .radio:checked::part(mark) { background-color: #ffffff; }
-.radio:disabled { color: #a0a5b5; background-color: #e6e8ef; border-color: #d4d7e1; }
 .radio:disabled::part(top) { background-color: #f0f1f5; }
 .radio:disabled::part(fill) { background-color: #c5c9d4; }
 .radio:disabled::part(mark) { background-color: #f7f8fb; }
@@ -218,3 +217,7 @@
 .primary:focus::part(glow), .button:focus::part(glow), .input:focus::part(glow),
 .check:focus::part(glow), .radio:focus::part(glow), .switch:focus::part(glow),
 .track:focus::part(glow), .thumb:focus::part(glow) { background-color: #514bb43a; }
+
+/* A disabled radio keeps its disabled rim even with stale focus metadata. */
+.radio:disabled { color: #a0a5b5; background-color: #e6e8ef; border-color: #d4d7e1; border-width: 1px; }
+.radio:disabled::part(glow) { background-color: transparent; }

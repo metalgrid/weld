@@ -281,9 +281,9 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Label (`label`) | `color`, `font-size` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default IME selection where applicable) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
-| Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
+| Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
-| Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`; only `background-color` on `::part(track)` and `::part(thumb)` changes their fills. |
+| Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
 | Slider (`slider`), ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
 | List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
 | Dropdown (`dropdown`) | `color`, `font-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
@@ -294,8 +294,9 @@ selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
-imply a widget uses the property: only Button, InputBox, PasswordBox, and
-Checkbox use width and border fields, and flex slots do not configure layout.
+imply a widget uses the property: only Button, InputBox, PasswordBox,
+Checkbox, standalone Radio, and Switch use host width and border fields, and flex
+slots do not configure layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. Set font paths and
 nine-slice images through typed styles, not CSS.
@@ -358,6 +359,50 @@ callback or requiring a layout. Geometry, caption metrics, palette and
 interaction styling still come from the last successful layout. A successful
 `LayoutResolved` restores plain paint until the next successful ordinary layout.
 
+Standalone Radio uses the same indicator sizing, row minimum, caption fitting,
+and optional surface layers as Checkbox. Without an explicit indicator dimension,
+row minimum, visible border or surface part, or mark declaration, it keeps the
+plain radio glyphs. In the CSS layout, the selected radio draws a centered dot
+using `::part(mark) { background-color: #fff; indicator-size: 8px; }`.
+The diameter is clamped to the indicator's shorter side and to 128px so the
+dot stays circular within the supported 64px radius. When omitted, the diameter
+defaults to half the indicator's shorter side, subject to the same limit. Zero
+diameter or an absent or transparent mark color hides the dot.
+An explicit host `background-color`, including `transparent`, takes precedence
+over the checked `selection-color` fallback. The full row remains the hit target.
+`RadioGroupState.Select` updates checked paint without calling the callback or
+requiring layout. Geometry, caption metrics, palette and interaction styling
+come from the last successful layout. `LayoutResolved` restores glyph paint;
+RadioGroup's owned options still use the group's style and glyph marks.
+
+Switch `width` and `height` prefer the size of the **track**, not the row.
+Absent or `auto` height uses the larger of `indicator-size` and the measured
+caption height; absent or `auto` width is twice that track height. `min-height`
+prefers a minimum for the padded row, excluding margin and host shadow space.
+The parent can constrain both dimensions. The caption fits in the remaining
+width; input and accessibility bounds cover the whole row. A visible border,
+optional surface layer, explicit track dimension or row minimum, or mark color
+or padding in either checked state enables this layout. A host gradient, host
+shadow, or named track or thumb fill alone keeps the original plain layout.
+
+In the CSS layout, Switch draws the [surface layers](docs/css-effects.md#surface-parts)
+on the track. `::part(mark)` padding insets the round thumb from the track's
+edges; absent sides have no inset. The thumb sits at the left when unchecked
+and the right when checked. Fill precedence, from highest to lowest, is:
+
+- Track: `::part(track)` background, host background, checked `selection-color`,
+  then the typed default for the current checked state. This is the bottom stop
+  when `::part(top)` supplies a top stop; otherwise the host gradient can overlay it.
+- Thumb: `::part(thumb)` background, `::part(mark)` background, then caption
+  color. An explicit transparent color is not a fallback. A typed nine-slice
+  image still replaces the fills on both parts.
+
+Paint reads the current palette and checked state together without forcing
+layout. Track and thumb geometry, caption metrics, and interaction state come
+from the last successful layout. `SwitchState.SetChecked` does not fire the
+callback. `LayoutResolved` uses plain typed paint until the next successful
+ordinary layout.
+
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
 Dropdown and RadioGroup expose `::part(option)` for menu rows and radio options,
@@ -372,8 +417,8 @@ omitted property leaves existing paint unchanged, including selection fills.
 A declared fill applies to selected and unselected items alike and replaces
 any gradient or image on the item fill. `background-color: transparent`
 reveals the host background rather than restoring the usual selection fill.
-It does not remove an existing shadow. Tree disclosure marks, radio marks,
-and Tabs panel styles are unchanged. Table fills cover existing cells,
+It does not remove an existing shadow. Tree disclosure marks, RadioGroup
+option marks, and Tabs panel styles are unchanged. Table fills cover existing cells,
 including empty ones, but not missing cells in ragged rows. Dropdown option
 colors do not affect the header. Search colors affect the editor text and
 inner fill, not its outer well, caret, IME underline, or IME selection.
