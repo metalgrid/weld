@@ -79,4 +79,8 @@ var _ = ginkgo.DescribeTable("keeps scoped choice paint and names on the last su
 		state := NewRadioGroupState()
 		return NewRadio("probe", state, "Original", DefaultStyle(), nil), func() { state.Select("probe") }
 	}),
+	ginkgo.Entry("switch", func() (boundChoiceProbe, func()) {
+		state := NewSwitchState()
+		return NewSwitch("probe", "Original", state, DefaultStyle(), nil), state.Toggle
+	}),
 )
