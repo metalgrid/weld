@@ -75,12 +75,14 @@ func (v *galleryView) choice(r ui.Rect, target choiceTarget, class, label string
 		base = disabled
 	}
 	interaction := v.state(target.ID(), base)
-	choice := presentation.ChoiceLayoutStyle{
-		Caption: label,
-		SizeMarkFont: func(size float32) float32 {
-			return v.fontSize(icons.FontIdentifier, size)
-		},
+	if v.sizeChoiceMark == nil {
+		p := v.painter
+		p.choiceLayout.Measure = p.measureWidgetText
+		p.sizeChoiceMark = func(size float32) float32 {
+			return p.fontSize(icons.FontIdentifier, size)
+		}
 	}
+	choice := presentation.ChoiceLayoutStyle{Caption: label, SizeMarkFont: v.sizeChoiceMark}
 	for i := range choice.Bindings {
 		state := selectorState(interaction | on(i == 1))
 		binding, ok := v.Lookup(class, state)
@@ -101,9 +103,8 @@ func (v *galleryView) choice(r ui.Rect, target choiceTarget, class, label string
 		TextColorFallback: v.style("window", 0).RGBA("color"),
 		FontSize:          v.textSize(choice.Bindings[active].Slots(presentation.Host), 14),
 	}
-	layout := ui.LayoutContext{Measure: v.measureWidgetText}
 	box := ui.Size{Width: r.Width, Height: r.Height}
-	if _, err := presentation.LayoutBound(target, &layout, ui.Constraints{Min: box, Max: box}, style); err != nil {
+	if _, err := presentation.LayoutBound(target, &v.choiceLayout, ui.Constraints{Min: box, Max: box}, style); err != nil {
 		if v.err == nil {
 			v.err = err
 		}

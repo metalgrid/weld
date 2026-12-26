@@ -20,13 +20,15 @@ const (
 
 type painter struct {
 	styledFrame
-	ctx         *ui.PaintContext
-	effectsClip *ui.Rect
-	layout      ui.LayoutContext
-	measured    map[textKey]ui.Size
-	fonts       [16]fontKey
-	fontCount   int
-	err         error
+	ctx            *ui.PaintContext
+	effectsClip    *ui.Rect
+	layout         ui.LayoutContext
+	choiceLayout   ui.LayoutContext
+	sizeChoiceMark func(float32) float32
+	measured       map[textKey]ui.Size
+	fonts          [16]fontKey
+	fontCount      int
+	err            error
 }
 
 type fontKey struct {
