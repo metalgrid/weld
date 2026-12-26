@@ -4,22 +4,29 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
 
-// applicationPlatform is one window owned by an application session. Its Wake
-// must notify the shared dispatcher, and Close must not close the session.
-// The opener owns its partial resources on error; otherwise the application
-// takes ownership of the returned platform.
+// applicationPlatform is one window owned by an application session. Each
+// open must return a distinct platform pointer, used for event identity. Close
+// must not close the session. The opener owns its partial resources on error.
 type applicationPlatform interface {
 	platform
 	Close() error
 }
 
 type applicationWindowOptions struct {
-	primary    bool
-	background ui.Color
+	primary           bool
+	background        ui.Color
+	title             string
+	accessibilityName string
+	width, height     int32
+	backend           sdl3.Backend
 }
 
 type applicationState uint8
@@ -38,16 +45,25 @@ type application struct {
 	mu      sync.Mutex
 	state   applicationState
 	windows map[*Handle]*applicationWindow
+	closing map[*applicationWindow]struct{}
 	primary *applicationWindow
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
-	inTurn   bool
-	building bool
-	reaping  bool
-	onThread func() bool
-	wake     func() error
-	open     func(applicationWindowOptions) (applicationPlatform, error)
+	inTurn      bool
+	building    bool
+	reaping     bool
+	onThread    func() bool
+	wake        func() error
+	open        func(applicationWindowOptions) (applicationPlatform, error)
+	openFailure error // A terminal device failure, even if the caller ignores the open error.
+
+	accessibility applicationAccessibility
+
+	// Only the UI thread adds or removes entries in these dispatcher indexes.
+	sharedWake *applicationWake
+	targets    map[applicationPlatform]*applicationWindow
+	live       []*applicationWindow
 }
 
 // applicationWindow tracks lifetime independently of the platform's native
@@ -61,10 +77,23 @@ type applicationWindow struct {
 	// The application mutex protects these flags, including during build.
 	committed bool
 	closing   bool
+
+	// Scheduling state belongs to the UI thread.
+	queue         *applicationMailbox
+	slot          int
+	retryAt       time.Time
+	probeFrame    bool
+	pendingAction semantics.PendingAction
+
+	// Action admission publishes its wake generation from the producer.
+	actionGeneration atomic.Uint64
 }
 
 func newApplication(open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *application {
-	return &application{open: open, wake: wake, onThread: onThread, windows: make(map[*Handle]*applicationWindow)}
+	return &application{
+		open: open, wake: wake, onThread: onThread,
+		windows: make(map[*Handle]*applicationWindow), closing: make(map[*applicationWindow]struct{}),
+	}
 }
 
 // run gives an outer dispatcher ownership of event processing after setup. It
@@ -87,6 +116,9 @@ func (a *application) run(setup, dispatch func() error) (err error) {
 			defer panic(p) // Cleanup must not replace the application panic.
 		}
 		err = errors.Join(err, a.shutdown())
+		if a.openFailure != nil && !errors.Is(err, a.openFailure) {
+			err = errors.Join(err, a.openFailure)
+		}
 	}()
 
 	if err := a.turn(setup); err != nil {
@@ -129,17 +161,19 @@ func (a *application) running() bool {
 // dispatch. Close during construction only affects the provisional entry until
 // commit; on failure the mailbox is stopped and no primary role is reserved.
 func (a *application) newWindow(options applicationWindowOptions, build func(*Handle) (ui.Element, error)) (handle *Handle, err error) {
-	if !a.onThread() {
+	a.mu.Lock()
+	if a.state >= applicationStopping {
+		a.mu.Unlock()
+		return nil, errors.New("window: application is shutting down")
+	}
+	// Do not query SDL's thread ownership after shutdown releases the session.
+	onThread, hasPrimary := a.onThread(), a.primary != nil
+	a.mu.Unlock()
+	if !onThread {
 		return nil, errors.New("window: new window must be called on the UI thread")
 	}
 	if a.building {
 		return nil, errors.New("window: recursive window build")
-	}
-	a.mu.Lock()
-	state, hasPrimary := a.state, a.primary != nil
-	a.mu.Unlock()
-	if state >= applicationStopping {
-		return nil, errors.New("window: application is shutting down")
 	}
 	if !a.inTurn {
 		return nil, errors.New("window: new window requires setup or callback")
@@ -150,21 +184,38 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if build == nil {
 		return nil, errors.New("window: build callback is required")
 	}
+	if err := a.accessibility.checkName(options.accessibilityName); err != nil {
+		return nil, err
+	}
 	a.building = true
 	defer func() { a.building = false }()
 
 	p, err := a.open(options)
 	if err != nil {
-		return nil, fmt.Errorf("window: open platform: %w", err)
+		failure := fmt.Errorf("window: open platform: %w", err)
+		if errors.Is(err, sdl3.ErrGPUDeviceFailed) {
+			a.openFailure = failure
+			a.mu.Lock()
+			a.stopLocked()
+			a.mu.Unlock()
+		}
+		return nil, failure
 	}
 	if isNil(p) {
 		return nil, errors.New("window: missing application platform")
 	}
-	entry := &applicationWindow{app: a, platform: p, core: newWindowCore(p), handle: &Handle{}}
+	entry := &applicationWindow{app: a, platform: p, handle: &Handle{}}
+	if a.sharedWake != nil {
+		entry.queue = &applicationMailbox{wake: a.sharedWake}
+		entry.core = newWindowWithMailbox(p, entry.queue)
+	} else {
+		entry.core = newWindowCore(p)
+	}
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
 	entry.core.closeRequest = entry.requestClose
+	entry.prepareAccessibility(options)
 	entry.handle.core.Store(entry.core)
 	defer func() {
 		if handle != nil {
@@ -194,19 +245,31 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if err := entry.core.attachRoot(root); err != nil {
 		return nil, err
 	}
+	initial, err := entry.initialAccessibility(options.title)
+	if err != nil {
+		return nil, err
+	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.state != applicationActive {
+		a.mu.Unlock()
 		return nil, errors.New("window: application is shutting down")
 	}
 	entry.committed = true
+	if a.sharedWake != nil {
+		a.targets[p] = entry
+		entry.slot = len(a.live)
+		a.live = append(a.live, entry)
+	}
 	if options.primary {
 		a.primary = entry
 		if entry.closing {
 			a.stopLocked()
 		}
 	}
+	a.mu.Unlock()
+	// Startup may use a service. Never hold the lifecycle lock across it.
+	a.accessibility.commit(entry, initial)
 	return entry.handle, nil
 }
 
@@ -236,7 +299,7 @@ func (entry *applicationWindow) requestClose() error {
 	if err := entry.core.mailbox.Close(); err != nil {
 		return err
 	}
-	entry.closing = true
+	a.enqueueCloseLocked(entry)
 	if a.primary == entry {
 		a.stopLocked()
 	}
@@ -253,7 +316,7 @@ func (a *application) nativeClose(handle *Handle) error {
 		if entry == nil || !entry.committed || entry.closing {
 			return nil
 		}
-		entry.closing = true
+		a.enqueueCloseLocked(entry)
 		entry.core.mailbox.Stop()
 		if a.primary == entry {
 			a.stopLocked()
@@ -283,47 +346,71 @@ func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) erro
 	})
 }
 
+func (a *application) enqueueCloseLocked(entry *applicationWindow) {
+	entry.closing = true
+	a.closing[entry] = struct{}{}
+	entry.stopAccessibility()
+}
+
 func (a *application) stopLocked() {
 	a.state = applicationStopping
 	for _, entry := range a.windows {
-		entry.closing = true
-		entry.core.mailbox.Stop()
+		if !entry.closing {
+			a.enqueueCloseLocked(entry)
+			entry.core.mailbox.Stop()
+		}
 	}
 }
 
-func (a *application) shutdown() error {
+func (a *application) shutdown() (err error) {
 	a.mu.Lock()
 	a.stopLocked()
 	a.state = applicationStopped
 	a.mu.Unlock()
-	return a.reap()
+	defer func() { err = a.reap() }()
+	a.accessibility.close()
+	return nil
 }
 
-// reap detaches all selected handles before running UI cleanup. A cleanup
-// handler can call a handle method or panic without leaking sibling windows.
+// reap detaches all selected handles and retires their accessibility subtrees
+// before UI cleanup. A cleanup handler can call a handle method or panic
+// without leaking sibling windows.
 // Cleanup is not a dispatch callback and cannot start another turn.
 func (a *application) reap() (err error) {
 	a.reaping = true
 	defer func() { a.reaping = false }()
+	var detached bool
 	a.mu.Lock()
-	for _, entry := range a.windows {
-		if entry.closing {
-			a.detachLocked(entry)
-			defer func() { err = errors.Join(err, entry.dispose()) }()
-		}
+	for entry := range a.closing {
+		a.detachLocked(entry)
+		detached = true
+		defer func() { err = errors.Join(err, entry.dispose()) }()
 	}
 	if a.state == applicationActive && len(a.windows) == 0 {
 		a.state = applicationStopping
 	}
 	a.mu.Unlock()
+	if detached {
+		a.accessibility.retireDetached()
+	}
 	return nil
 }
 
 func (a *application) detachLocked(entry *applicationWindow) {
 	entry.closing = true
 	entry.core.mailbox.Stop()
+	entry.stopAccessibility()
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)
+	delete(a.closing, entry)
+	if a.sharedWake != nil && entry.committed {
+		delete(a.targets, entry.platform)
+		last := len(a.live) - 1
+		a.live[last].slot = entry.slot
+		a.live[entry.slot] = a.live[last]
+		a.live[last] = nil
+		a.live = a.live[:last]
+	}
 	if a.primary == entry {
 		a.primary = nil
 	}

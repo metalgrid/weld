@@ -90,7 +90,7 @@ var _ = Describe("offscreen GPU readback lifetime", func() {
 				Expect(frame).To(BeNil())
 				Expect(err).To(MatchError(ContainSubstring(diagnostic)))
 				if deviceLost {
-					Expect(err).To(MatchError(errGPUDeviceLost))
+					Expect(err).To(MatchError(ErrGPUDeviceFailed))
 				}
 			} else {
 				Expect(err).NotTo(HaveOccurred())

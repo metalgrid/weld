@@ -2,6 +2,7 @@ package window
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 
@@ -308,6 +309,48 @@ var _ = Describe("Application lifecycle", func() {
 			return a.nativeClose(sibling)
 		})).To(Succeed())
 	})
+
+	DescribeTable("ends the application even if a terminal platform open error is ignored",
+		func(fromCallback bool) {
+			cause := errors.New("test device loss during open")
+			a.open = func(options applicationWindowOptions) (applicationPlatform, error) {
+				if options.title == "device failure" {
+					return nil, fmt.Errorf("%w: %w", sdl3.ErrGPUDeviceFailed, cause)
+				}
+				return f.open(options)
+			}
+			var sibling *Handle
+			failOpen := func() error {
+				before := f.wakes.Load()
+				h, err := a.newWindow(applicationWindowOptions{title: "device failure"}, func(*Handle) (ui.Element, error) {
+					Fail("build ran after a terminal open error")
+					return nil, nil
+				})
+				Expect(h).To(BeNil())
+				Expect(err).To(MatchError(sdl3.ErrGPUDeviceFailed))
+				Expect(f.wakes.Load()).To(Equal(before))
+				Expect(sibling.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
+				_, err = a.newWindow(applicationWindowOptions{}, f.build)
+				Expect(err).To(MatchError(ContainSubstring("shutting down")))
+				return nil
+			}
+			err := a.run(func() error {
+				sibling = f.openWindow(a, false)
+				if fromCallback {
+					return sibling.Post(failOpen)
+				}
+				return failOpen()
+			}, func() error {
+				Expect(fromCallback).To(BeTrue(), "dispatch must not start after a terminal setup error")
+				return f.service(a, sibling)
+			})
+			Expect(err).To(MatchError(sdl3.ErrGPUDeviceFailed))
+			Expect(err).To(MatchError(cause))
+			Expect(f.platforms[0].closed).To(Equal(1))
+		},
+		Entry("during setup", false),
+		Entry("during a posted callback", true),
+	)
 
 	It("rejects off-thread, out-of-callback, and repeated use", func() {
 		_, err := a.newWindow(applicationWindowOptions{}, f.build)

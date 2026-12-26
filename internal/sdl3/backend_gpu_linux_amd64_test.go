@@ -149,22 +149,24 @@ func checkGPUPlatform() (_ FrameResult, err error) {
 	if ink == 0 {
 		return FrameResult{}, errors.New("sdl3 gpu: platform capture did not contain text ink")
 	}
-	props := sdl.GetGPUDeviceProperties(b.gpu.device)
+	gpu := p.session.gpuDevice.device
+	props := sdl.GetGPUDeviceProperties(gpu.device)
 	fmt.Printf("video=%s backend=%s physical=%q logical=%v drawable=%v text=%v (%d ink pixels)\n",
-		sdl.GetCurrentVideoDriver(), sdl.GetGPUDeviceDriver(b.gpu.device), sdl.GetStringProperty(props, sdl.PropGPUDeviceNameString, ""),
+		sdl.GetCurrentVideoDriver(), sdl.GetGPUDeviceDriver(gpu.device), sdl.GetStringProperty(props, sdl.PropGPUDeviceNameString, ""),
 		logical, bounds.Size(), metrics, ink)
 
 	// A native failure closes the GPU device without starting an SDL renderer.
 	b.presenter.api.acquire = func(*sdl.GPUCommandBuffer, *sdl.Window, **sdl.GPUTexture, *uint32, *uint32) bool { return false }
 	failed, err := p.DrawFrame(platformGPUClear, commands, true)
-	if err == nil || !strings.Contains(err.Error(), "acquire swapchain texture") || failed != (FrameResult{}) ||
-		b.gpu.device != nil || b.presenter != nil || p.renderer != nil || p.Backend() != BackendGPU || p.FallbackReason() != nil {
+	if !errors.Is(err, ErrGPUDeviceFailed) || !strings.Contains(err.Error(), "acquire swapchain texture") || failed != (FrameResult{}) ||
+		p.session.gpuDevice.device != nil || gpu.device != nil || gpu.abi != nil || b.presenter != nil || p.renderer != nil ||
+		p.Backend() != BackendGPU || p.FallbackReason() != nil {
 		return FrameResult{}, fmt.Errorf("sdl3 gpu: platform did not tear down the failed GPU backend: %v, %v", failed, err)
 	}
-	if _, err := p.DrawFrame(platformGPUClear, commands, false); err == nil || !strings.Contains(err.Error(), "backend is closed") {
+	if _, err := p.DrawFrame(platformGPUClear, commands, false); !errors.Is(err, ErrGPUDeviceFailed) {
 		return FrameResult{}, fmt.Errorf("sdl3 gpu: platform silently retried a terminal backend: %v", err)
 	}
-	if _, err := p.ShapeText(text, "", fontSize); err == nil || !strings.Contains(err.Error(), "backend is closed") {
+	if _, err := p.ShapeText(text, "", fontSize); !errors.Is(err, ErrGPUDeviceFailed) {
 		return FrameResult{}, fmt.Errorf("sdl3 gpu: platform shaped with a terminal backend: %v", err)
 	}
 	return frame, nil
