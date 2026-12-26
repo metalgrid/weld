@@ -6,6 +6,9 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/tabcell"
+	"github.com/metalgrid/weld/internal/textcell"
+	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -55,6 +58,7 @@ type Tabs struct {
 	height       float32
 	tabRects     []ui.Rect
 	tabTextSizes []ui.Size
+	fittedTabs   []tabcell.Cell
 	tabBarHeight float32
 	contentRect  ui.Rect
 }
@@ -120,47 +124,61 @@ func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		return ui.Size{}, errors.New("widget: tab state is required")
 	}
 	var binding presentation.Binding
+	var style Style
+	var err error
 	if resolved == nil {
-		var err error
-		binding, err = t.resolveStyleWithParts(t, &t.style)
-		if err != nil {
-			return ui.Size{}, err
-		}
-		if err := t.style.validate(); err != nil {
-			return ui.Size{}, err
+		binding, err = t.resolveStyleWithParts(t, &style)
+		if err == nil {
+			err = style.validate()
 		}
 	} else {
-		style, err := resolved.resolvedCopy()
-		if err != nil {
-			return ui.Size{}, err
-		}
-		t.style = style
+		style, err = resolved.resolvedCopy()
 	}
-	contentConstraints := t.style.contentConstraints(constraints)
-	t.tabRects = make([]ui.Rect, len(t.items))
-	t.tabTextSizes = make([]ui.Size, len(t.items))
-	var tabBarWidth float32
-	t.tabBarHeight = 0
+	if err != nil {
+		return ui.Size{}, err
+	}
+	contentConstraints := style.contentConstraints(constraints)
+	tabRects := make([]ui.Rect, len(t.items))
+	tabTextSizes := make([]ui.Size, len(t.items))
 	for i, item := range t.items {
-		textSize, err := context.MeasureText(item.Label, t.style.FontPath, t.style.FontSize)
+		textSize, err := context.MeasureText(item.Label, style.FontPath, style.FontSize)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: measure tab %q: %w", item.ID, err)
 		}
-		t.tabTextSizes[i] = textSize
-		t.tabRects[i] = ui.Rect{
-			Y:      t.style.Padding,
-			Width:  textSize.Width + 2*t.style.Padding,
-			Height: textSize.Height + 2*t.style.Padding,
+		tabTextSizes[i] = textSize
+		tabRects[i] = ui.Rect{
+			Y:      style.Padding,
+			Width:  textSize.Width + 2*style.Padding,
+			Height: textSize.Height + 2*style.Padding,
 		}
 	}
-	tabBarWidth = t.layoutTabBar(contentConstraints.Max.Width)
+	tabBarWidth, tabBarHeight := layoutTabBar(tabRects, contentConstraints.Max.Width, style.Padding)
+	tabColors := newPartColors(binding, "tab")
+	var fitted []tabcell.Cell
+	slots, _ := binding.PartSlots("tab")
+	if _, explicit := slots.Alignment("justify-content"); explicit {
+		decoration := tabcell.NewStyle(slots, binding.Slots(presentation.Fill), uniformPadding(style.Padding), textcell.Left)
+		fitted = make([]tabcell.Cell, len(t.items))
+		for i, item := range t.items {
+			r := tabRects[i]
+			// Fit the paint of an oversized tab to the visible width. The tab
+			// itself still wraps and receives input at its natural size.
+			width := max(0, min(r.Width, contentConstraints.Max.Width-r.X))
+			cell := decoration.Place(ui.Rect{Width: width, Height: r.Height}, textcell.Run{
+				Text: item.Label, Font: style.FontPath, FontSize: style.FontSize, Color: tabColors.textColor(style.TextColor),
+			})
+			if err := cell.Fit(textfit.Measurer(context.MeasureText), &tabTextSizes[i]); err != nil {
+				return ui.Size{}, fmt.Errorf("widget: fit tab %q: %w", item.ID, err)
+			}
+			fitted[i] = cell
+		}
+	}
 
 	var contentSize ui.Size
 	if index := t.selectedIndex(); index >= 0 && t.items[index].Content != nil {
 		remaining := contentConstraints
-		remaining.Max.Height = max(0, remaining.Max.Height-t.tabBarHeight)
-		remaining.Min.Height = max(0, remaining.Min.Height-t.tabBarHeight)
-		var err error
+		remaining.Max.Height = max(0, remaining.Max.Height-tabBarHeight)
+		remaining.Min.Height = max(0, remaining.Min.Height-tabBarHeight)
 		contentSize, err = t.items[index].Content.Layout(t.childContext(context), remaining)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout tab content %q: %w", t.items[index].ID, err)
@@ -169,30 +187,29 @@ func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 	}
 	viewport := ui.Size{
 		Width:  max(tabBarWidth, contentSize.Width),
-		Height: t.tabBarHeight + contentSize.Height,
+		Height: tabBarHeight + contentSize.Height,
 	}.Constrain(contentConstraints)
-	size := t.style.outerSize(viewport).Constrain(constraints)
-	insets := t.style.layoutInsets()
+	size := style.outerSize(viewport).Constrain(constraints)
+	insets := style.layoutInsets()
 	t.width = max(0, size.Width-insets.Horizontal())
 	t.height = max(0, size.Height-insets.Vertical())
 	t.contentRect = ui.Rect{
 		X:      0,
-		Y:      t.tabBarHeight,
+		Y:      tabBarHeight,
 		Width:  max(0, t.width),
-		Height: max(0, t.height-t.tabBarHeight),
+		Height: max(0, t.height-tabBarHeight),
 	}
-	t.tabColors = newPartColors(binding, "tab")
+	t.style, t.tabColors = style, tabColors
+	t.tabRects, t.tabTextSizes, t.tabBarHeight, t.fittedTabs = tabRects, tabTextSizes, tabBarHeight, fitted
 	return size, nil
 }
 
 // layoutTabBar wraps whole tab rectangles into the available content width.
-func (t *Tabs) layoutTabBar(maxWidth float32) float32 {
+func layoutTabBar(rects []ui.Rect, maxWidth, padding float32) (width, height float32) {
 	var rowX float32
 	var rowY float32
 	var rowHeight float32
-	var widestRow float32
-	for i := range t.tabRects {
-		rect := t.tabRects[i]
+	for i, rect := range rects {
 		if rowX > 0 && rowX+rect.Width > maxWidth {
 			rowX = 0
 			rowY += rowHeight
@@ -200,15 +217,15 @@ func (t *Tabs) layoutTabBar(maxWidth float32) float32 {
 		}
 		rect.X = rowX
 		rect.Y += rowY
-		t.tabRects[i] = rect
+		rects[i] = rect
 		rowX += rect.Width
-		widestRow = max(widestRow, rowX)
+		width = max(width, rowX)
 		rowHeight = max(rowHeight, rect.Height)
 	}
-	if len(t.tabRects) > 0 {
-		t.tabBarHeight = rowY + rowHeight + t.style.Padding
+	if len(rects) > 0 {
+		height = rowY + rowHeight + padding
 	}
-	return widestRow
+	return width, height
 }
 
 // Paint emits the tab bar and selected panel within the cached content clip.
@@ -221,6 +238,11 @@ func (t *Tabs) Paint(context *ui.PaintContext) {
 		rect := t.tabRects[i]
 		tabContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
 		t.tabColors.paintSelectableFill(tabContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style, i == selected)
+		if t.fittedTabs != nil {
+			t.fittedTabs[i].Paint(tabContext, textcell.SnapWindow, i == selected)
+			contentContext.Append(tabContext.Commands())
+			continue
+		}
 		textContext := tabContext.Child(ui.Point{X: t.style.Padding, Y: t.style.Padding})
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,

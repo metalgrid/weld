@@ -48,10 +48,9 @@ func NewStyle(caption, fill presentation.Slots, padding ui.Edges, align textcell
 	}
 }
 
-// Cell holds paint data for one tab. Caption can be limited to a narrower
-// viewport before fitting without changing the bounds of the underline.
+// Cell holds paint data for one tab.
 type Cell struct {
-	Caption ui.Rect
+	caption ui.Rect
 	bounds  ui.Rect
 	style   Style
 	run     textcell.Run
@@ -61,7 +60,7 @@ type Cell struct {
 // supplies the unfitted caption and its effective font and color.
 func (s Style) Place(bounds ui.Rect, run textcell.Run) Cell {
 	return Cell{
-		Caption: ui.Rect{
+		caption: ui.Rect{
 			X: bounds.X + s.padding.Left, Y: bounds.Y + s.padding.Top,
 			Width: max(0, bounds.Width-s.padding.Horizontal()), Height: max(0, bounds.Height-s.padding.Vertical()),
 		},
@@ -71,23 +70,29 @@ func (s Style) Place(bounds ui.Rect, run textcell.Run) Cell {
 
 // Fit selects the caption run, using measured full-text metrics when supplied.
 func (c *Cell) Fit(measure textfit.Measurer, full *ui.Size) error {
-	if c.Caption.Width <= 0 || c.Caption.Height <= 0 || c.run.Color.A == 0 {
+	if c.caption.Width <= 0 || c.caption.Height <= 0 || c.run.Color.A == 0 {
 		c.run.Text = ""
 		return nil
 	}
 	run := &c.run
 	var err error
 	if full == nil {
-		run.Text, run.Size, err = measure.Fit(run.Text, run.Font, run.FontSize, c.Caption.Width)
+		run.Text, run.Size, err = measure.Fit(run.Text, run.Font, run.FontSize, c.caption.Width)
 	} else {
-		run.Text, run.Size, err = measure.FitMeasured(run.Text, run.Font, run.FontSize, c.Caption.Width, *full)
+		width := c.caption.Width
+		// Subtracting fractional padding can lose precision even when the box
+		// is wide enough for the measured run plus both insets.
+		if c.bounds.Width >= full.Width+c.style.padding.Horizontal() {
+			width = max(width, full.Width)
+		}
+		run.Text, run.Size, err = measure.FitMeasured(run.Text, run.Font, run.FontSize, width, *full)
 	}
 	return err
 }
 
 // Paint draws the fitted caption followed by the optional selected underline.
 func (c Cell) Paint(context *ui.PaintContext, snap textcell.Snap, selected bool) {
-	c.run.Paint(context, c.Caption, c.style.align, snap)
+	c.run.Paint(context, c.caption, c.style.align, snap)
 	if selected {
 		u := c.style.underline
 		bounds := ui.Rect{

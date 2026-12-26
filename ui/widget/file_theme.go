@@ -106,7 +106,8 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *List, *Tree:
 			optionalParts = rowParts
 		case *Tabs:
-			optionalParts = tabParts
+			// The optional built-in fill styles the selected underline.
+			optionalParts, decorations = tabParts, true
 		case *DataTable:
 			optionalParts = tableParts
 		case *Dropdown:
