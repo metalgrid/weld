@@ -1,0 +1,316 @@
+package weld_test
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/metalgrid/weld"
+	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
+)
+
+type applicationTest struct{}
+
+func checkDummyApplication() {
+	t := applicationTest{}
+	t.zeroWindowsDuringSetup()
+	t.duplicateWidgetIDsAndIndependentClose()
+	t.primaryClosePolicies()
+	t.failedPrimaryBuild()
+	t.duplicatePrimary()
+	t.staleHandles()
+	t.constructionThreadAndRecursion()
+	t.replaceClosingLastWindow()
+	t.panicCleanup()
+	t.runAppAndRunGuards()
+	t.concurrentAndRepeatedQuit()
+}
+
+func (applicationTest) assert(ok bool, label string, got any) {
+	if !ok {
+		panic(fmt.Sprintf("%s: %v", label, got))
+	}
+}
+
+func (t applicationTest) requireOK(err error) {
+	t.assert(err == nil, "unexpected error", err)
+}
+
+func (t applicationTest) requireError(err error, label string) {
+	t.assert(err != nil, label+" must fail", err)
+}
+
+func (t applicationTest) checkClosed(w *weld.Window) {
+	t.assert(w != nil, "expected a window handle", w)
+	err := w.Post(func() error { return nil })
+	t.assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.Post must return ErrWindowClosed", err)
+	t.requireOK(w.Close())
+}
+
+func (applicationTest) options(primary bool) weld.Options {
+	return weld.Options{Title: "Weld application", Width: 160, Height: 100, Backend: weld.BackendRenderer, Primary: primary}
+}
+
+func (applicationTest) build(id ui.ID) func(*weld.Window) (ui.Element, error) {
+	return func(*weld.Window) (ui.Element, error) { return ui.NewColumn(id), nil }
+}
+
+func (t applicationTest) open(app *weld.Application, primary bool) (*weld.Window, error) {
+	return app.NewWindow(t.options(primary), t.build("root"))
+}
+
+func (t applicationTest) mustOpen(app *weld.Application, primary bool) *weld.Window {
+	w, err := t.open(app, primary)
+	t.requireOK(err)
+	return w
+}
+
+func (t applicationTest) zeroWindowsDuringSetup() {
+	// A setup that never opens a window must finish without dispatching.
+	t.requireOK(weld.RunApp(func(*weld.Application) error { return nil }))
+
+	var windows []*weld.Window
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		for range 2 {
+			w := t.mustOpen(app, false)
+			t.requireOK(w.Close())
+			windows = append(windows, w)
+		}
+		return nil
+	}))
+	for _, w := range windows {
+		t.checkClosed(w)
+	}
+}
+
+func (t applicationTest) duplicateWidgetIDsAndIndependentClose() {
+	build := func(*weld.Window) (ui.Element, error) {
+		return ui.NewColumn("root", widget.NewButton("shared-widget", "Duplicate", widget.DefaultStyle(), nil)), nil
+	}
+	var first, second *weld.Window
+	var secondRan bool
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		var err error
+		first, err = app.NewWindow(t.options(false), build)
+		t.requireOK(err)
+		second, err = app.NewWindow(t.options(false), build)
+		t.requireOK(err)
+		t.requireOK(first.Post(func() error { return first.Close() }))
+		t.requireOK(second.Post(func() error {
+			secondRan = true
+			return second.Close()
+		}))
+		return nil
+	}))
+	t.assert(secondRan, "ordinary sibling work did not run", nil)
+	t.checkClosed(first)
+	t.checkClosed(second)
+}
+
+func (t applicationTest) primaryClosePolicies() {
+	for _, primaryFirst := range []bool{false, true} {
+		var primary, sibling *weld.Window
+		var pending atomic.Bool
+		t.requireOK(weld.RunApp(func(app *weld.Application) error {
+			if primaryFirst {
+				primary = t.mustOpen(app, true)
+				sibling = t.mustOpen(app, false)
+			} else {
+				sibling = t.mustOpen(app, false)
+				primary = t.mustOpen(app, true)
+			}
+			t.requireOK(sibling.Post(func() error { return primary.Close() }))
+			t.requireOK(sibling.Post(func() error { pending.Store(true); return nil }))
+			return nil
+		}))
+		t.assert(!pending.Load(), "pending sibling work survived primary close", nil)
+		t.checkClosed(primary)
+		t.checkClosed(sibling)
+	}
+}
+
+func (t applicationTest) failedPrimaryBuild() {
+	wantBuild := errors.New("test application build error")
+	var failedHandle, sibling, primary *weld.Window
+	var siblingRan bool
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		sibling = t.mustOpen(app, false)
+		escaped, err := app.NewWindow(t.options(true), func(w *weld.Window) (ui.Element, error) {
+			failedHandle = w
+			t.requireOK(w.Post(func() error { panic("failed build ran queued work") }))
+			return nil, wantBuild
+		})
+		t.requireError(err, "failed primary build")
+		t.assert(escaped == nil, "failed primary build returned a handle", escaped)
+		t.assert(errors.Is(err, wantBuild), "failed primary build error identity", err)
+		t.checkClosed(failedHandle)
+		primary = t.mustOpen(app, true)
+		t.requireOK(sibling.Post(func() error { siblingRan = true; return primary.Close() }))
+		return nil
+	}))
+	t.assert(siblingRan, "sibling work did not run after failed primary build", nil)
+	t.checkClosed(failedHandle)
+	t.checkClosed(sibling)
+	t.checkClosed(primary)
+}
+
+func (t applicationTest) duplicatePrimary() {
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		primary := t.mustOpen(app, true)
+		duplicate, err := t.open(app, true)
+		t.requireError(err, "duplicate primary")
+		t.assert(duplicate == nil, "duplicate primary returned a handle", duplicate)
+		return primary.Close()
+	}))
+}
+
+func (t applicationTest) staleHandles() {
+	var stale, current *weld.Window
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		stale = t.mustOpen(app, true)
+		return stale.Close()
+	}))
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		current = t.mustOpen(app, true)
+		t.requireOK(stale.Close())
+		err := stale.Post(func() error { return nil })
+		t.assert(errors.Is(err, weld.ErrWindowClosed), "stale handle accepted work", err)
+		return current.Close()
+	}))
+	t.checkClosed(stale)
+	t.checkClosed(current)
+}
+
+func (t applicationTest) constructionThreadAndRecursion() {
+	var wrongThread, recursive *weld.Window
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		primary := t.mustOpen(app, true)
+		outside, outsideErr := t.open(app, false)
+		t.requireError(outsideErr, "out-of-callback construction")
+		t.assert(outside == nil, "out-of-callback construction returned a handle", outside)
+		type result struct {
+			window *weld.Window
+			err    error
+		}
+		channel := make(chan result, 1)
+		go func() {
+			w, err := app.NewWindow(t.options(false), t.build("wrong-thread"))
+			channel <- result{w, err}
+		}()
+		got := <-channel
+		wrongThread = got.window
+		t.requireError(got.err, "wrong-thread construction")
+		t.assert(wrongThread == nil, "wrong-thread construction returned a handle", wrongThread)
+		var err error
+		recursive, err = app.NewWindow(t.options(false), func(*weld.Window) (ui.Element, error) {
+			_, nestedErr := t.open(app, false)
+			t.requireError(nestedErr, "recursive construction")
+			return ui.NewColumn("recursive"), nil
+		})
+		t.requireOK(err)
+		t.requireOK(recursive.Close())
+		return primary.Close()
+	}))
+	t.assert(wrongThread == nil, "wrong-thread construction returned a handle", wrongThread)
+	t.checkClosed(recursive)
+}
+
+func (t applicationTest) replaceClosingLastWindow() {
+	var closing, replacement *weld.Window
+	var replacementRan bool
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		closing = t.mustOpen(app, false)
+		t.requireOK(closing.Post(func() error {
+			t.requireOK(closing.Close())
+			var err error
+			replacement, err = t.open(app, false)
+			t.requireOK(err)
+			t.requireOK(replacement.Post(func() error {
+				replacementRan = true
+				return replacement.Close()
+			}))
+			return nil
+		}))
+		return nil
+	}))
+	t.assert(replacementRan, "replacement window did not run posted work", nil)
+	t.checkClosed(closing)
+	t.checkClosed(replacement)
+}
+
+func (t applicationTest) panicCleanup() {
+	const panicValue = "test application panic"
+	var first, second *weld.Window
+	func() {
+		defer func() {
+			got := recover()
+			t.assert(got == panicValue, "application panic identity", got)
+		}()
+		_ = weld.RunApp(func(app *weld.Application) error {
+			first = t.mustOpen(app, false)
+			second = t.mustOpen(app, false)
+			return second.Post(func() error { panic(panicValue) })
+		})
+	}()
+	t.checkClosed(first)
+	t.checkClosed(second)
+}
+
+func (t applicationTest) runAppAndRunGuards() {
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		primary := t.mustOpen(app, true)
+		err := weld.Run(t.options(false), t.build("run-during-run-app"))
+		t.requireError(err, "Run during RunApp")
+		err = weld.RunApp(func(*weld.Application) error { return nil })
+		t.requireError(err, "reentrant RunApp")
+		return primary.Close()
+	}))
+	var runHandle *weld.Window
+	t.requireOK(weld.Run(t.options(false), func(w *weld.Window) (ui.Element, error) {
+		runHandle = w
+		err := weld.RunApp(func(*weld.Application) error { return nil })
+		t.requireError(err, "RunApp during Run")
+		err = weld.Run(t.options(false), t.build("nested-run"))
+		t.requireError(err, "reentrant Run")
+		t.requireOK(w.Post(w.Close))
+		return ui.NewColumn("run"), nil
+	}))
+	t.checkClosed(runHandle)
+}
+
+func (t applicationTest) concurrentAndRepeatedQuit() {
+	var quitWindow *weld.Window
+	var quitApp *weld.Application
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		quitApp = app
+		var err error
+		quitWindow, err = t.open(app, true)
+		t.requireOK(err)
+		t.requireOK(quitApp.Quit())
+		return quitApp.Quit()
+	}))
+	t.requireOK(quitApp.Quit())
+	t.requireOK(quitWindow.Close())
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		var err error
+		quitWindow, err = t.open(app, true)
+		t.requireOK(err)
+		const workers = 16
+		start := make(chan struct{})
+		results := make(chan error, workers)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() { <-start; results <- app.Quit() })
+		}
+		close(start)
+		wg.Wait()
+		close(results)
+		for err := range results {
+			t.requireOK(err)
+		}
+		return nil
+	}))
+	t.checkClosed(quitWindow)
+}
