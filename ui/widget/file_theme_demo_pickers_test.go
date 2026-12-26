@@ -58,8 +58,9 @@ var _ = ginkgo.Describe("Public pickers with the Demo file theme", func() {
 		})
 		defaults.FontPath = regularFont
 		preview = widget.NewLabel("preview", "Live preview", defaults)
-		// Register the other Demo hosts used by variable-dependent ID and part rules
-		// so the shipped stylesheets compile without stripping unrelated rules.
+		// Keep the Demo's variable-dependent ID and part rules in validation scope
+		// without stripping unrelated CSS. A List provides a row scope, and a
+		// searchable Dropdown provides both option and search scopes.
 		var err error
 		theme, err = widget.LoadFileTheme(filepath.Join(dir, "base.css"), filepath.Join(dir, "light.css"), filepath.Join(dir, "dark.css"),
 			font, size, preview,
@@ -69,6 +70,8 @@ var _ = ginkgo.Describe("Public pickers with the Demo file theme", func() {
 			widget.NewSwitch("gallery-switch", "Enabled", widget.NewSwitchState(), defaults, nil),
 			widget.NewProgressBar("gallery-progress", .65, defaults),
 			widget.NewDataTable("gallery-table", []string{"Name"}, nil, defaults),
+			widget.NewList("list", []string{"Item 1"}, widget.NewListState(), defaults, nil),
+			widget.NewDropdown("searchable-dropdown", []string{"Alpha", "Beta"}, widget.NewDropdownState(), defaults, nil, true),
 		)
 		Expect(err).NotTo(HaveOccurred())
 		router = ui.Router{}
