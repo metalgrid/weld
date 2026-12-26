@@ -25,9 +25,17 @@ separate CSS targets. Layout containers aren't CSS targets either.
   To override an individual compact label, append `-compact` to its selector
   (for example, `#chrome-layouts-compact`). Routing IDs do not change, and
   resizing does not read or recompile CSS.
-- The title bar and toolbar icons keep their embedded icon font. `#preview`
-  styles the Typography preview; the live pickers supply its font face and
-  size without changing the theme defaults.
+- The title bar and toolbar icons keep their embedded icon font.
+- `font-picker#font` and `font-size-picker#size` style the Typography picker
+  hosts. Host `color` and `font-size` apply to both the selected caption and
+  its `v` marker, using the control's constructor font face. The pickers cycle
+  their options in place; there is no popup or separately styleable caption,
+  marker, or option. The hosts support uniform padding, margins, and surface
+  styling, but do not use CSS width, height, border strokes, or text alignment.
+  Narrow layouts clip the text without fitting or ellipsizing it.
+- `#preview` styles the Typography preview separately. The live picker values
+  override the preview's font face and size (including any CSS `font-size`)
+  for that frame without changing the theme defaults.
 
 Press **F5** after editing the files. Reload validates both palettes, preserves
 the current light/dark selection, and does not reset control state or focus.
