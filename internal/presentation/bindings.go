@@ -79,8 +79,17 @@ type SubjectSpec struct {
 	// requires OmitDecorations. Untargeted built-ins remain unregistered.
 	OptionalDecorations bool
 
-	// activeDecorations is populated only when expanding a sparse catalog for dense fallback.
+	// activeDecorations is populated by dense registrations that need only
+	// certain built-ins, or when expanding a sparse catalog for dense fallback.
 	activeDecorations partMask
+}
+
+// WithSurfaceParts registers only the built-in parts used by Surface, leaving
+// out fill and mark. Named Parts are unaffected. Use with dense registration.
+func (s SubjectSpec) WithSurfaceParts() SubjectSpec {
+	s.OmitDecorations = true
+	s.activeDecorations = 1<<Top | 1<<Highlight | 1<<Shadow | 1<<Glow
+	return s
 }
 
 type partMask uint8
