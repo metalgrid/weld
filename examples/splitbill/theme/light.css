@@ -1,0 +1,15 @@
+/* Frosted blue glass and indigo ink. */
+:root {
+  --ink: #f5f9ff;
+  --muted: #bfcee5;
+  --accent: #9dcaff;
+  --error: #ffc2c6;
+  --control-ink: #1d2b4d;
+  --surface: #c4d9f6;
+  --glass: #f5faff;
+  --rim: #ffffffc0;
+  --edge: #8ca2c8;
+  --focus: #3978d6;
+  --hover: #b0cdf6;
+  --pressed: #a1bee7;
+}
