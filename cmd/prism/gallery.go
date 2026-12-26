@@ -87,6 +87,7 @@ type gallery struct {
 	themeButton  actionButton
 	levelDown    actionButton
 	levelUp      actionButton
+	sidebar      sidebarButtons
 	tabs         *widget.TabState
 	slider       *widget.SliderState
 	levelControl *widget.Slider
@@ -131,6 +132,7 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 		return nil, err
 	}
 	g.initButtons()
+	g.initSidebar()
 	g.headerTitle = newChromeLabel("header-title", "title", "Weld — Widget gallery")
 	g.headerCaption = newChromeLabel("header-caption", "caption", "P R I S M   /   G A L L E R Y")
 	g.toolbarSamples = newChromeLabel("toolbar-samples", "muted", "Widget samples")

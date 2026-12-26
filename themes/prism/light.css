@@ -38,15 +38,11 @@
 
 .nav { color: #3b4160; background-color: transparent; border-color: transparent; }
 .nav::part(top) { background-color: transparent; }
-.nav::part(fill) { background-color: #4f82e8; }
-.nav::part(mark) { background-color: transparent; }
 .nav:hover { color: #263b68; background-color: #d8e9fb; }
 .nav:active { color: #263b68; background-color: #bedbf8; }
 .nav:focus { color: #263b68; }
 .nav:checked { color: #263b68; background-color: #d8e9fb; border-color: #466bc9; }
 .nav:checked::part(top) { background-color: #eaf4ff; }
-.nav:checked::part(fill) { background-color: #4f82e8; }
-.nav:checked::part(mark) { background-color: #4f82e8; }
 .nav:disabled { color: #9aa7ba; background-color: transparent; border-color: #c9d9ec; }
 
 .primary { color: #f7fbff; background-color: #214fb9; border-color: #214bb0; }

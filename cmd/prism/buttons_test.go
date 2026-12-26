@@ -92,7 +92,7 @@ var _ = Describe("Prism action buttons", func() {
 		ctx.EnableAccessibilityBounds()
 		v := galleryView{g: g, content: true, painter: &painter{styledFrame: styledFrame{frame}, ctx: ctx, measured: make(map[textKey]ui.Size)}}
 		button := newActionButton("primary", "primary", "Primary", nil)
-		v.actionButton(bounds, button)
+		v.actionButton(bounds, button, false)
 		Expect(v.err).To(MatchError(ContainSubstring("fixed border box")))
 		Expect(ctx.Commands()).To(BeEmpty())
 		_, visible := ctx.AccessibilityBounds(button.ID())
@@ -119,13 +119,13 @@ var _ = Describe("Prism action buttons", func() {
 			}},
 		}}
 		bounds := rect(0, 0, 120, 40)
-		view.actionButton(bounds, g.buttons[0])
-		view.actionButton(bounds, g.buttons[0]) // As on a redraw after a scroll clamp.
-		view.actionButton(bounds, g.buttons[1])
+		view.actionButton(bounds, g.buttons[0], false)
+		view.actionButton(bounds, g.buttons[0], false) // As on a redraw after a scroll clamp.
+		view.actionButton(bounds, g.buttons[1], false)
 		Expect(sizes).To(Equal([]float32{64, 6}))
 		Expect(view.ctx.Commands()).To(ContainElement(And(HaveField("Text", "Primary"), HaveField("FontSize", float32(64)),
 			HaveField("Color", ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 0xff}))))
-		view.actionButton(bounds, g.buttons[2])
+		view.actionButton(bounds, g.buttons[2], false)
 		Expect(view.ctx.Commands()).NotTo(ContainElement(HaveField("Text", "Disabled")))
 
 		// With a full key budget, a Button uses the nearest already used size
@@ -135,7 +135,7 @@ var _ = Describe("Prism action buttons", func() {
 		for size := float32(15); size <= 28; size++ {
 			view.fontSize("", size)
 		}
-		view.actionButton(bounds, g.buttons[0])
+		view.actionButton(bounds, g.buttons[0], false)
 		Expect(view.err).NotTo(HaveOccurred())
 		Expect(view.fontCount).To(Equal(16))
 		Expect(sizes[len(sizes)-1]).To(Equal(float32(28)))
@@ -166,7 +166,7 @@ var _ = Describe("Prism action buttons", func() {
 		g.hits = nil
 		measurements = 0
 		view := newView()
-		view.actionButton(r, g.buttons[0])
+		view.actionButton(r, g.buttons[0], false)
 		Expect(view.err).NotTo(HaveOccurred())
 		Expect(view.ctx.Commands()).To(Equal(legacy.ctx.Commands()))
 		Expect(measurements).To(Equal(1))
