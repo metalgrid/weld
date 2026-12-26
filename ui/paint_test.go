@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+	"strconv"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -68,6 +70,101 @@ var _ = Describe("PaintContext", func() {
 		Expect(context.Commands()[1].Text).To(Equal(original.Text))
 	})
 
+	It("keeps batched intersections independently mutable across commands and appends", func() {
+		context := NewPaintContext(Point{})
+		context.SetClip(Rect{Width: 10, Height: 10})
+		clip := Rect{X: 2, Y: 3, Width: 20, Height: 20}
+		source := make([]PaintCommand, 40)
+		for i := range source {
+			source[i].Clip = &clip
+		}
+		context.Append(source)
+		first := context.Commands()
+		context.Append(source)
+		clip.Width = 4
+		first[0].Clip.Width = 1
+		Expect(clip.Width).To(Equal(float32(4)))
+		Expect(context.Commands()[0].Clip.Width).To(Equal(float32(1)))
+		for _, command := range context.Commands()[1:] {
+			Expect(command.Clip).To(HaveValue(Equal(Rect{X: 2, Y: 3, Width: 8, Height: 7})))
+		}
+		Expect(source[0].Clip).To(BeIdenticalTo(&clip))
+	})
+
+	DescribeTable("preserves clip and shadow geometry in mixed appends",
+		func(clip Rect) {
+			parent := NewPaintContext(Point{X: 1.5, Y: 2.25})
+			parent.SetClip(Rect{Width: 10.5, Height: 12.75})
+			context := parent.Child(Point{X: 2.25, Y: 3.5})
+			context.SetClip(Rect{Width: 9.5, Height: 11.25})
+			source := []PaintCommand{
+				{Clip: &clip},
+				{Type: PaintShadow, Rect: Rect{X: 10, Y: 11, Width: 4, Height: 7}, Shadow: Shadow{Blur: 1}, Clip: &clip},
+				{Type: PaintText},
+				{Type: PaintText, Clip: &clip},
+				{Type: PaintShadow, Rect: Rect{X: 5, Y: 8, Width: 3, Height: 4}, Shadow: Shadow{Spread: 2}},
+			}
+			context.Append(source)
+			for i, command := range context.Commands() {
+				// The single append uses the legacy clip and shadow path.
+				single := context.Child(Point{})
+				single.Append(source[i : i+1])
+				want := single.Commands()[0]
+				Expect(command.Rect).To(Equal(want.Rect))
+				Expect(command.Type).To(Equal(want.Type))
+				Expect(clipBits(*command.Clip)).To(Equal(clipBits(*want.Clip)))
+			}
+			Expect(context.Commands()[2].Clip).To(BeIdenticalTo(context.clip))
+		},
+		Entry("fractional edges", Rect{X: 4.5, Y: 2.25, Width: 20, Height: 8.5}),
+		Entry("empty intersection", Rect{X: 50, Y: 60, Width: 3, Height: 7}),
+		Entry("infinite extent", Rect{Width: float32(math.Inf(1)), Height: 20}),
+		Entry("NaN edge", Rect{X: float32(math.NaN()), Width: 15, Height: 20}),
+	)
+
+	DescribeTable("does not add allocations for empty, unclipped, or single-intersection appends",
+		func(parentClip bool, count, intersections, allocations int) {
+			context := &PaintContext{commands: make([]PaintCommand, 0, count)}
+			clip := Rect{Width: 10, Height: 10}
+			if parentClip {
+				context.SetClip(clip)
+			}
+			source := make([]PaintCommand, count)
+			for i := range intersections {
+				source[count-1-i].Clip = &clip
+			}
+			Expect(testing.AllocsPerRun(25, func() {
+				context.commands = context.commands[:0]
+				context.Append(source)
+			})).To(Equal(float64(allocations)))
+			if !parentClip && intersections != 0 {
+				Expect(context.Commands()[count-1].Clip).To(BeIdenticalTo(&clip))
+			}
+		},
+		Entry("empty", true, 0, 0, 0),
+		Entry("no destination clip", false, 40, 40, 0),
+		Entry("destination clip only", true, 40, 0, 0),
+		Entry("single item", true, 1, 1, 1),
+		Entry("one intersection among many commands", true, 40, 1, 1),
+	)
+
+	It("allocates bounded blocks for many intersections", func() {
+		const count = 128
+		context := &PaintContext{commands: make([]PaintCommand, 0, count)}
+		context.SetClip(Rect{Width: 10, Height: 10})
+		source := make([]PaintCommand, count)
+		clip := Rect{Width: 20, Height: 20}
+		for i := range source {
+			source[i].Clip = &clip
+		}
+		// Destination command storage is already reserved. A single clip
+		// must not keep one Append's full backing store alive.
+		Expect(testing.AllocsPerRun(25, func() {
+			context.commands = context.commands[:0]
+			context.Append(source)
+		})).To(Equal(float64(8)), "one block for each group of 16 intersections")
+	})
+
 	It("composes a spaced child without allocating an intermediate snapshot", func() {
 		child := NewSpaced(&fixedElement{size: Size{Width: 1, Height: 1}}, Edges{}, Edges{})
 		context := &PaintContext{commands: make([]PaintCommand, 0, 1)}
@@ -127,6 +224,34 @@ var _ = Describe("PaintContext", func() {
 		}}))
 	})
 })
+
+func clipBits(rect Rect) [4]uint32 {
+	return [4]uint32{math.Float32bits(rect.X), math.Float32bits(rect.Y), math.Float32bits(rect.Width), math.Float32bits(rect.Height)}
+}
+
+func BenchmarkNestedClipAppend(b *testing.B) {
+	for _, count := range []int{1, 8, 128} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			root := &PaintContext{commands: make([]PaintCommand, 0, count)}
+			root.SetClip(Rect{Width: 280, Height: 220})
+			viewport := root.Child(Point{X: 4.25, Y: 6.5})
+			viewport.SetClip(Rect{Width: 200, Height: 190})
+			viewport.commands = make([]PaintCommand, 0, count)
+			child := viewport.Child(Point{X: 2, Y: 3})
+			child.SetClip(Rect{Width: 160, Height: 150})
+			for i := range count {
+				child.Add(PaintCommand{Rect: Rect{Y: float32(i * 2), Width: 80, Height: 12}})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				viewport.commands = viewport.commands[:0]
+				viewport.Append(child.commands)
+				root.commands = root.commands[:0]
+				root.Append(viewport.commands)
+			}
+		})
+	}
+}
 
 type paintContextProbe struct {
 	fixedElement
