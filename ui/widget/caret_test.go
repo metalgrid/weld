@@ -189,7 +189,11 @@ var _ = ginkgo.Describe("Editor caret paint", func() {
 		Expect(router.Register(dropdown)).To(Succeed())
 		Expect(router.Register(dropdown.SearchInput())).To(Succeed())
 		var previous uint64
-		for i, focus := range []ui.ID{dropdown.ID(), dropdown.SearchInput().ID(), dropdown.SearchInput().ID()} {
+		for i, focus := range []ui.ID{dropdown.ID(), dropdown.SearchInput().ID(), dropdown.SearchInput().ID(), dropdown.ID()} {
+			if i == 3 {
+				// Blur and restore between paints must restart the visible phase.
+				router.Blur()
+			}
 			Expect(router.Focus(focus)).To(Succeed())
 			if i == 2 {
 				state.SetSearchText("t")
