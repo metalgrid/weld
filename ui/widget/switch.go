@@ -39,6 +39,9 @@ func (s *SwitchState) Toggle() {
 
 // Switch is an element that toggles shared state and notifies its callback.
 // A nil callback still allows the state to change.
+//
+// Keep the pointer returned by NewSwitch; do not copy a Switch after first use.
+// Multiple distinct switches may share a *SwitchState.
 type Switch struct {
 	styleMetadata
 	accessibleName *string

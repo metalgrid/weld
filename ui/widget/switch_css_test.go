@@ -2,7 +2,10 @@ package widget
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+	"testing"
 	"unicode/utf8"
 
 	"github.com/metalgrid/weld/ui"
@@ -145,6 +148,48 @@ var _ = ginkgo.Describe("Decorated file-themed Switch", func() {
 		Expect(switchPaintCommands(control)).To(HaveLen(3))
 	})
 
+	ginkgo.It("keeps the original geometry when transparent layers become visible before relayout", func() {
+		base := sizing + `
+			.pill { border-radius: 6px; border-width: 2px; border-color: transparent; }
+			.pill::part(highlight) { height: 2px; background-color: transparent; }
+			.pill::part(glow) { height: 3px; width: 2px; margin-top: 1px; background-color: transparent; }
+			.pill:checked { border-width: 4px; border-color: #111; }
+			.pill:checked::part(highlight) { height: 4px; background-color: #222; }
+			.pill:checked::part(glow) { height: 6px; width: 5px; margin-top: 4px; background-color: #333; }
+		`
+		dark := `
+			.pill { border-width: 5px; border-color: #444; }
+			.pill::part(highlight) { height: 3px; background-color: #555; }
+			.pill::part(glow) { height: 8px; width: 7px; margin-top: 6px; background-color: #666; }
+		`
+		theme, err := newFileThemePaths(base, "", dark).load(control)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(control.Layout(measure, limits)).Error().NotTo(HaveOccurred())
+		Expect(switchPaintCommands(control)).To(HaveLen(3), "transparent layers do not paint")
+
+		ink := func(n uint8) ui.Color { return ui.Color{R: n, G: n, B: n, A: 255} }
+		checkLayers := func(border, highlight, glow uint8) {
+			ginkgo.GinkgoHelper()
+			commands := switchPaintCommands(control)
+			Expect(commands).To(HaveLen(6))
+			track := ui.Rect{X: 1, Y: 5, Width: 32, Height: 14}
+			Expect(commands[:2]).To(Equal([]ui.PaintCommand{
+				{Type: ui.PaintShadow, Rect: track, Color: ink(glow), Shadow: ui.Shadow{
+					Radius: 6, Blur: 3, Spread: 2, Offset: ui.Point{Y: 1}}},
+				{Type: ui.PaintRoundedRect, Rect: track, Color: ink(border), RoundedRect: ui.RoundedRect{Radius: 6}},
+			}))
+			Expect(commands[2].Rect).To(Equal(ui.Rect{X: 3, Y: 7, Width: 28, Height: 10}), "inner fill uses the original border width")
+			Expect(commands[3]).To(Equal(ui.PaintCommand{Type: ui.PaintRoundedRect,
+				Rect: ui.Rect{X: 6, Y: 7, Width: 22, Height: 2}, Color: ink(highlight), RoundedRect: ui.RoundedRect{Radius: 1}}))
+		}
+
+		state.SetChecked(true)
+		checkLayers(0x11, 0x22, 0x33)
+		state.SetChecked(false)
+		Expect(theme.SetDark(true)).To(Succeed())
+		checkLayers(0x44, 0x55, 0x66)
+	})
+
 	ginkgo.It("keeps valid paint after an invalid reload or a failed fitting probe", func() {
 		paths := newFileThemePaths(sizing, "", "")
 		theme, err := paths.load(control)
@@ -181,6 +226,57 @@ var _ = ginkgo.Describe("Decorated file-themed Switch", func() {
 		Expect(switchPaintCommands(control)).To(Equal(want))
 	})
 
+	ginkgo.It("allows an explicit shadow radius on oversized images and rejects an inherited radius on reload", func() {
+		style := DefaultStyle()
+		style.Background = &ui.NineTile{Path: "switch.png"}
+		style.Shadow = &ui.Shadow{Blur: 2, Radius: 7}
+		control = NewSwitch("notify", "Sync files", state, style, nil)
+		paths := newFileThemePaths(`switch { width: 150px; height: 140px; padding: 0; }`, "", "")
+		theme, err := paths.load(control)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(control.Layout(measure, limits)).Error().NotTo(HaveOccurred())
+		want := switchPaintCommands(control)
+		Expect(want).To(HaveLen(5))
+		for i, size := range []ui.Size{{Width: 150, Height: 140}, {Width: 140, Height: 140}} {
+			shadow, image := want[2*i], want[2*i+1]
+			Expect(shadow.Type).To(Equal(ui.PaintShadow))
+			Expect(shadow.Shadow).To(Equal(ui.Shadow{Blur: 2, Radius: 7}))
+			Expect(image.Type).To(Equal(ui.PaintNineTile))
+			Expect(ui.Size{Width: image.Rect.Width, Height: image.Rect.Height}).To(Equal(size))
+			Expect(shadow.Rect).To(Equal(image.Rect))
+		}
+
+		writeThemeCSS(paths.light, `switch { color: #abc; }`)
+		writeThemeCSS(paths.dark, `switch { shadow: 0 0 2 0 #123; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("shadow radius must be between 0 and 64")))
+		Expect(switchPaintCommands(control)).To(Equal(want), "the light palette is not replaced either")
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(control.Layout(measure, limits)).Error().NotTo(HaveOccurred())
+		Expect(switchPaintCommands(control)).To(Equal(want), "the previous dark palette and shadow remain usable")
+	})
+
+	ginkgo.It("keeps the previous image layout when the thumb would inherit an unsupported shadow radius", func() {
+		style := DefaultStyle()
+		style.Background = &ui.NineTile{Path: "switch.png"}
+		style.Shadow = &ui.Shadow{Blur: 2}
+		control = NewSwitch("notify", "Sync files", state, style, nil)
+		_, err := newFileThemePaths(`switch { width: 150px; min-height: 1px; padding: 0; border-radius: 7px; }`, "", "").load(control)
+		Expect(err).NotTo(HaveOccurred())
+		height := float32(128)
+		measure.Measure = func(string, string, float32) (ui.Size, error) { return ui.Size{Width: 12, Height: height}, nil }
+		Expect(control.Layout(measure, limits)).Error().NotTo(HaveOccurred())
+		want := switchPaintCommands(control)
+		Expect(want).To(HaveLen(5))
+		Expect(want[0].Shadow.Radius).To(Equal(float32(7)))
+		Expect(want[2].Shadow.Radius).To(Equal(float32(64)))
+
+		height = 140
+		size, err := control.Layout(measure, limits)
+		Expect(err).To(MatchError(ContainSubstring("shadow radius must be between 0 and 64")))
+		Expect(size).To(BeZero())
+		Expect(switchPaintCommands(control)).To(Equal(want))
+	})
+
 	ginkgo.It("owns image payloads on oversized parts and restores the typed path until ordinary layout", func() {
 		style := DefaultStyle()
 		style.Background = &ui.NineTile{Path: "switch.png"}
@@ -212,3 +308,42 @@ var _ = ginkgo.Describe("Decorated file-themed Switch", func() {
 		Expect(switchPaintCommands(control)[0].NineTile.Path).To(Equal("switch.png"))
 	})
 })
+
+func BenchmarkSwitchFileThemeLayout(b *testing.B) {
+	const plain = `
+		switch { color: #123; gap: 5px; }
+		switch::part(thumb) { background-color: #123; }
+	`
+	const decorations = `
+		switch { width: 32px; height: 14px; min-height: 24px; padding: 1px; border-width: 1px; border-color: #333; }
+		switch::part(top) { background-color: #ddd; }
+		switch::part(mark) { padding: 2px; background-color: #444; }
+	`
+	for _, tc := range []struct{ name, css string }{{"SparsePlain", plain}, {"SparseDecorated", plain + decorations}} {
+		b.Run(tc.name, func(b *testing.B) {
+			dir := b.TempDir()
+			base, light, dark := filepath.Join(dir, "base.css"), filepath.Join(dir, "light.css"), filepath.Join(dir, "dark.css")
+			for path, source := range map[string]string{base: tc.css, light: "", dark: ""} {
+				if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			control := NewSwitch("switch", "On", NewSwitchState(), DefaultStyle(), nil)
+			if _, err := LoadFileTheme(base, light, dark, control); err != nil {
+				b.Fatal(err)
+			}
+			control.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true})
+			constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
+			// Measure steady-state layout, not the first allocation for retained CSS paint.
+			if _, err := control.Layout(nil, constraints); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := control.Layout(nil, constraints); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
