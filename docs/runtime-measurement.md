@@ -114,13 +114,17 @@ The fixture opens identical 480×240 retained windows: first one, then two.
 The pair must spend one second in a single untimed SDL wait, with no draws
 or events. For the next five seconds the producer posts at 60 Hz to the
 first window only. The run requires a present after a producer update and
-no draw calls on the idle sibling. It then verifies another clean idle
-interval, briefly grows the settled set to four, removes the extra pair,
+no draw calls on the idle sibling, including during `two-drain-after-active`.
+The drain starts at the active-end snapshot and ends at the next settled
+baseline, which starts the second clean idle interval. No posts are added
+during drain. The run then grows the settled set to four, removes the extra pair,
 and closes and reopens the sibling twice. Close requests for the sibling go
 through SDL's real event queue; stale handles must reject posts and close
 harmlessly. A live set is settled after all its windows have presented and
-the dispatcher has spent at least 500 ms in an untimed wait. A contaminated
-idle or an unexpected sibling redraw fails the run with the observed counts.
+the dispatcher has spent at least 500 ms in an untimed wait. A settled sample
+is contaminated if that wait ends or the live set changes during the proc
+reads. Contaminated samples, contaminated idle, and unexpected sibling redraws
+fail the run with the observed counts.
 There are no frame-rate or draw-latency pass thresholds.
 
 - `native_events` counts all dequeued non-wake SDL events, including the
@@ -130,9 +134,11 @@ There are no frame-rate or draw-latency pass thresholds.
   covers a clean idle interval.
 - Draw wall p50/p95 (nearest rank) and max cover completed native `DrawFrame`
   calls, including any skips. Call entries and completions may differ at a
-  phase boundary. A new window also reports its first call duration. These
-  are not GPU completion times. Sizes are SDL logical and drawable sizes at
-  the last successful present.
+  phase boundary. `inflight_draw_wall` gives the full wall duration of a call
+  that was still outstanding at the start of the phase and completed in it.
+  A new window also reports its first call duration. These are not GPU
+  completion times. Sizes are SDL logical and drawable sizes at the last
+  successful present.
 - `process_pss` is a whole-child `/proc/self/smaps_rollup` snapshot: at the
   settled counts and idle phases, and near the midpoint of the busy phase.
   It is not a per-window allocation or a leak measurement; later phases

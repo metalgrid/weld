@@ -29,6 +29,30 @@ func TestMultiwindowMeasure(t *testing.T) {
 	runtimemeasure.Supervise(t)
 }
 
+func TestMultiwindowSettledBaseline(t *testing.T) {
+	before := measureSnapshot{waitStart: time.Now(), events: measureEventCounts{waits: 1}}
+	before.windows[0] = measureWindowStats{live: true, handle: &Handle{}}
+	for _, tc := range []struct {
+		name   string
+		change func(*measureSnapshot)
+		stable bool
+	}{
+		{"continues the same wait", func(*measureSnapshot) {}, true},
+		{"returns from the wait", func(s *measureSnapshot) { s.waitStart = time.Time{} }, false},
+		{"starts a new wait", func(s *measureSnapshot) { s.events.waits++ }, false},
+		{"replaces a live window", func(s *measureSnapshot) { s.windows[0].handle = &Handle{} }, false},
+		{"closes a live window", func(s *measureSnapshot) { s.windows[0].live = false }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after := before
+			tc.change(&after)
+			if got := before.sameWaitAndLiveSet(after); got != tc.stable {
+				t.Fatalf("stable baseline = %t, want %t", got, tc.stable)
+			}
+		})
+	}
+}
+
 const (
 	measureQuiet = 500 * time.Millisecond
 	measureIdle  = time.Second
@@ -337,16 +361,31 @@ func (m *multiwindowMeasure) drive(ctx context.Context, head *Handle, before mea
 	if err := head.Post(open(1)); err != nil {
 		return err
 	}
-	if _, err := m.settled(ctx, "two-settled", one, 2); err != nil {
+	two, err := m.settled(ctx, "two-settled", one, 2)
+	if err != nil {
 		return err
 	}
-	if err := m.idle(ctx, "two-idle-before"); err != nil {
+	if err := m.idle(ctx, "two-idle-before", two); err != nil {
 		return err
 	}
-	if err := m.active(ctx, head); err != nil {
+	activeStart := m.snapshot()
+	activeEnd, err := m.active(ctx, head, activeStart)
+	if err != nil {
 		return err
 	}
-	if err := m.idle(ctx, "two-idle-after"); err != nil {
+	// No more posts: attribute late completions and delayed calls to drain,
+	// then use that exact baseline as the start of the second idle interval.
+	drained, err := m.settled(ctx, "two-drain-after-active", activeEnd, 2)
+	if err != nil {
+		return err
+	}
+	if drained.windows[1].calls != activeStart.windows[1].calls {
+		return errors.New("multiwindow measurement: idle sibling redrew during active pair or drain phase (see native-event counts)")
+	}
+	if activeEnd.windows[0].drivenPresents == activeStart.windows[0].drivenPresents {
+		return errors.New("multiwindow measurement: missing driven presentation in active pair phase")
+	}
+	if err := m.idle(ctx, "two-idle-after", drained); err != nil {
 		return err
 	}
 	before = m.snapshot()
@@ -368,12 +407,8 @@ func (m *multiwindowMeasure) drive(ctx context.Context, head *Handle, before mea
 	}
 	for cycle, slot := range []int{1, 4} {
 		old := pair.windows[slot]
-		var raw sdl.Event
-		*(*sdl.WindowEvent)(unsafe.Pointer(&raw)) = sdl.WindowEvent{
-			Type: sdl.EventWindowCloseRequested, WindowID: old.nativeID,
-		}
-		if !sdl.PushEvent(&raw) {
-			return fmt.Errorf("multiwindow measurement: queue SDL close for %d: %s", old.nativeID, sdl.GetError())
+		if err := old.pushNativeClose(); err != nil {
+			return err
 		}
 		closed, err := m.settled(ctx, fmt.Sprintf("cycle-%d-closed", cycle+1), pair, 1)
 		if err != nil {
@@ -396,6 +431,20 @@ func (m *multiwindowMeasure) drive(ctx context.Context, head *Handle, before mea
 			return err
 		}
 		fmt.Printf("cycle=%d stale_post=closed stale_close=noop retired_window=%d replacement_window=%d\n", cycle+1, slot+1, cycle+5)
+	}
+	return nil
+}
+
+func (w measureWindowStats) pushNativeClose() error {
+	// SDL's error belongs to the calling OS thread, even when pushing an event off the UI thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var raw sdl.Event
+	*(*sdl.WindowEvent)(unsafe.Pointer(&raw)) = sdl.WindowEvent{
+		Type: sdl.EventWindowCloseRequested, WindowID: w.nativeID,
+	}
+	if !sdl.PushEvent(&raw) {
+		return fmt.Errorf("multiwindow measurement: queue SDL close for %d: %s", w.nativeID, sdl.GetError())
 	}
 	return nil
 }
@@ -436,32 +485,44 @@ func (m *multiwindowMeasure) awaitQuiet(ctx context.Context, live int) (measureS
 	}
 }
 
-func (m *multiwindowMeasure) settled(ctx context.Context, name string, before measureSnapshot, live int) (measureSnapshot, error) {
-	_, err := m.awaitQuiet(ctx, live)
-	if err == nil {
-		reportMultiwindowResources(name)
+func (s measureSnapshot) sameWaitAndLiveSet(after measureSnapshot) bool {
+	if s.waitStart.IsZero() || s.waitStart != after.waitStart || s.events.waits != after.events.waits {
+		return false
 	}
+	for i, w := range s.windows {
+		next := after.windows[i]
+		if w.live != next.live || (w.live && w.handle != next.handle) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *multiwindowMeasure) settled(ctx context.Context, name string, before measureSnapshot, live int) (measureSnapshot, error) {
+	quiet, err := m.awaitQuiet(ctx, live)
+	if err != nil {
+		quiet.report(name, before)
+		return quiet, fmt.Errorf("multiwindow measurement: %s: %w", name, err)
+	}
+	reportMultiwindowResources(name)
 	after := m.snapshot()
 	after.report(name, before)
-	if err != nil {
-		return after, fmt.Errorf("multiwindow measurement: %s: %w", name, err)
+	if !quiet.sameWaitAndLiveSet(after) {
+		fmt.Printf("phase=%s settled_status=contaminated\n", name)
+		return after, fmt.Errorf("multiwindow measurement: %s contaminated; untimed wait or live set changed during resource sampling", name)
 	}
 	return after, nil
 }
 
-func (m *multiwindowMeasure) idle(ctx context.Context, name string) error {
-	before, err := m.awaitQuiet(ctx, 2)
-	if err != nil {
-		return fmt.Errorf("multiwindow measurement: %s: %w", name, err)
-	}
+func (m *multiwindowMeasure) idle(ctx context.Context, name string, before measureSnapshot) error {
 	reportMultiwindowResources(name)
 	if err := waitMeasureDeadline(ctx, before.at.Add(measureIdle)); err != nil {
 		return err
 	}
 	after := m.snapshot()
 	after.report(name, before)
-	if after.waitStart != before.waitStart || after.events != before.events {
-		return fmt.Errorf("multiwindow measurement: %s contaminated; one untimed wait did not cover the interval", name)
+	if !before.sameWaitAndLiveSet(after) || after.events != before.events {
+		return fmt.Errorf("multiwindow measurement: %s contaminated; one untimed wait with the same live set did not cover the interval", name)
 	}
 	for i, w := range after.windows {
 		if w.calls != before.windows[i].calls {
@@ -472,13 +533,12 @@ func (m *multiwindowMeasure) idle(ctx context.Context, name string) error {
 	return nil
 }
 
-func (m *multiwindowMeasure) active(ctx context.Context, head *Handle) error {
+func (m *multiwindowMeasure) active(ctx context.Context, head *Handle, before measureSnapshot) (measureSnapshot, error) {
 	const name = "one-busy-one-idle"
-	before := m.snapshot()
 	issued := 0
 	for slot := range measureSlots {
 		if err := waitMeasureDeadline(ctx, before.at.Add(time.Duration(slot)*time.Second/measureHz)); err != nil {
-			return err
+			return measureSnapshot{}, err
 		}
 		if slot == measureSlots/2 {
 			reportMultiwindowResources(name)
@@ -488,23 +548,17 @@ func (m *multiwindowMeasure) active(ctx context.Context, head *Handle) error {
 			continue
 		}
 		if err := head.Post(m.update); err != nil {
-			return err
+			return measureSnapshot{}, err
 		}
 		issued++
 	}
 	if err := waitMeasureDeadline(ctx, before.at.Add(5*time.Second)); err != nil {
-		return err
+		return measureSnapshot{}, err
 	}
 	after := m.snapshot()
 	after.report(name, before)
 	fmt.Printf("phase=%s schedule_hz=%d slots=%d posts=%d missed_slots=%d\n", name, measureHz, measureSlots, issued, measureSlots-issued)
-	if after.windows[1].calls != before.windows[1].calls {
-		return errors.New("multiwindow measurement: idle sibling redrew during active pair phase (see native-event counts)")
-	}
-	if issued == 0 || after.windows[0].drivenPresents == before.windows[0].drivenPresents {
-		return errors.New("multiwindow measurement: missing driven presentation in active pair phase")
-	}
-	return nil
+	return after, nil
 }
 
 func waitMeasureDeadline(ctx context.Context, until time.Time) error {
@@ -546,6 +600,11 @@ func (s measureSnapshot) report(name string, before measureSnapshot) {
 				sorted[(len(times)*95+99)/100-1], sorted[len(times)-1])
 			if len(old.durations) == 0 {
 				fmt.Printf(" first_draw_wall=%s", times[0])
+			}
+			// The UI thread runs at most one draw at a time. If a call
+			// was outstanding, its duration is the first new completion.
+			if old.calls > len(old.durations) {
+				fmt.Printf(" inflight_draw_wall=%s", times[0])
 			}
 		}
 		fmt.Println()
