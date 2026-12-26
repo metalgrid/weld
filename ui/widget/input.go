@@ -304,6 +304,11 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	caret := ui.Rect{X: textSize.Width, Height: textSize.Height}
 	if shaped && !composing {
 		caret = geometry.EndCaret
+		if !b.mask && strings.HasSuffix(run, " ") {
+			// SDL's endpoint can omit trailing spaces that still contribute to
+			// the run width. The committed caret sits after those spaces.
+			caret.X = max(caret.X, textSize.Width)
+		}
 	}
 	if empty {
 		caret.X = 0

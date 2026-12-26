@@ -636,6 +636,11 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 			return true
 		}
 	}
+	if (event.Key == "Space" || event.Key == " ") && d.canSearch(context) && d.searchFocused() {
+		// Only committed text adds spaces to the query; key-down must not
+		// select an option while the search owns text input.
+		return true
+	}
 	switch event.Key {
 	case "ArrowDown":
 		d.moveActive(1)

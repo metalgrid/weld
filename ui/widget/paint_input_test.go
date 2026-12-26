@@ -331,9 +331,99 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		ginkgo.Entry("with bounded fallback prefix measurements", false),
 	)
 
+	ginkgo.DescribeTable("moves the committed caret and candidate cursor with trailing ASCII spaces", func(prefix string, endpoint, drawnWidth float32) {
+		state := NewTextState()
+		state.SetText(prefix)
+		style := DefaultStyle()
+		style.Padding = 3
+		input := NewInputBox("field", state, style, nil)
+		var router ui.Router
+		Expect(router.Register(input)).To(Succeed())
+		Expect(router.Focus(input.ID())).To(Succeed())
+		var shaped []string
+		layout := &ui.LayoutContext{Shape: func(text, _ string, _ float32) (ui.TextGeometry, error) {
+			shaped = append(shaped, text)
+			// SDL's endpoint omits the spaces, but the width includes them.
+			spaceWidth := []float32{0, 5, 11, 17}
+			return ui.TextGeometry{
+				Size:     ui.Size{Width: drawnWidth + spaceWidth[len(text)-len(prefix)], Height: 20},
+				EndCaret: ui.Rect{X: endpoint, Y: 2, Height: 16},
+			}, nil
+		}}
+		constraints := ui.Constraints{Max: ui.Size{Width: 120, Height: 40}}
+		for count, spaceWidth := range []float32{0, 5, 11, 17} {
+			if count > 0 {
+				Expect(router.Route(ui.Event{Type: ui.EventTextInput, Text: " "})).To(BeTrue())
+			}
+			want := prefix + strings.Repeat(" ", count)
+			Expect(input.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+			paint := ui.NewPaintContext(ui.Point{})
+			input.Paint(paint)
+			cursor := style.Padding + endpoint
+			if count > 0 {
+				cursor = style.Padding + drawnWidth + spaceWidth
+			}
+			commands := paint.Commands()
+			Expect(commands).To(HaveLen(4))
+			Expect(commands[3].Type).To(Equal(ui.PaintRect))
+			Expect(commands[3].Rect).To(Equal(ui.Rect{X: cursor, Y: 5, Width: 1, Height: 16}))
+			area, ok := paint.TextInputArea(input.ID())
+			Expect(ok).To(BeTrue())
+			Expect(area.Cursor).To(Equal(cursor))
+			Expect(state.Text()).To(Equal(want))
+			Expect(shaped).To(HaveLen(count + 1))
+			Expect(shaped[count]).To(Equal(want))
+		}
+	},
+		ginkgo.Entry("after visible text", "A", float32(14), float32(14)),
+		ginkgo.Entry("for spaces alone", "", float32(0), float32(0)),
+		ginkgo.Entry("only after ASCII space is appended to a nonbreaking space", "A\u00a0", float32(14), float32(20)),
+	)
+
+	ginkgo.DescribeTable("scrolls trailing spaces inside the clipped bounded display", func(shaped bool) {
+		state := NewTextState()
+		value := "discarded" + strings.Repeat("A", inputWindowMaxBytes-3) + "   "
+		state.SetText(value)
+		style := DefaultStyle()
+		style.Padding = 3
+		input := NewInputBox("field", state, style, nil)
+		input.SetStateMetadata(ui.StateMetadata{Focus: true})
+		tail := value[len(value)-inputWindowMaxBytes:]
+		width := float32((inputWindowMaxBytes-3)*14 + 17)
+		layout := &ui.LayoutContext{
+			Shape: func(text, _ string, _ float32) (ui.TextGeometry, error) {
+				Expect(text).To(Equal(tail))
+				if !shaped {
+					return ui.TextGeometry{}, ui.ErrTextShapeUnsupported
+				}
+				return ui.TextGeometry{Size: ui.Size{Width: width, Height: 16}, EndCaret: ui.Rect{X: width - 17, Height: 16}}, nil
+			},
+			Measure: func(text, _ string, _ float32) (ui.Size, error) {
+				Expect(shaped).To(BeFalse(), "the shaped path should not remeasure")
+				Expect(text).To(Equal(tail))
+				return ui.Size{Width: width, Height: 16}, nil
+			},
+		}
+		Expect(input.Layout(layout, ui.Constraints{Max: ui.Size{Width: 34, Height: 40}})).Error().NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{X: 10, Y: 20})
+		input.Paint(paint)
+		commands := paint.Commands()[2:] // Skip the field border and background.
+		Expect(commands).To(HaveLen(2))
+		viewport := ui.Rect{X: 13, Y: 23, Width: 28, Height: 16}
+		Expect(commands[0].Text).To(Equal(tail))
+		Expect(commands[0].Rect).To(Equal(ui.Rect{X: 40 - width, Y: 23, Width: width, Height: 16}))
+		Expect(commands[0].Clip).To(HaveValue(Equal(viewport)))
+		Expect(commands[1].Rect).To(Equal(ui.Rect{X: 40, Y: 23, Width: 1, Height: 16}))
+		Expect(commands[1].Clip).To(HaveValue(Equal(viewport)))
+		area, ok := paint.TextInputArea(input.ID())
+		Expect(ok).To(BeTrue())
+		Expect(area).To(Equal(ui.TextInputArea{Owner: "field", Bounds: ui.Rect{X: 10, Y: 20, Width: 34, Height: 22}, Cursor: 40}))
+		Expect(state.Text()).To(Equal(value))
+	}, ginkgo.Entry("with shaped geometry", true), ginkgo.Entry("with unshaped fallback", false))
+
 	ginkgo.It("keeps a long placeholder at the left edge without exposing it as editable text", func() {
 		input := NewInputBox("field", NewTextState(), DefaultStyle(), nil)
-		prefix := strings.Repeat("é", 128)
+		prefix := strings.Repeat("é", 127) + "  "
 		input.SetPlaceholder(prefix + "not visible")
 		var measured []string
 		layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
@@ -429,7 +519,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 		for _, trial := range []struct {
 			value, display string
 			caret          float32
-		}{{state.Text(), "••••••••", 48}, {"", "Hint", 0}} {
+		}{{state.Text() + "  ", "••••••••••", 48}, {"", "Hint", 0}} {
 			state.SetText(trial.value)
 			Expect(layoutPassword(layout, ui.Constraints{Max: ui.Size{Width: 200, Height: 100}})).Error().NotTo(HaveOccurred())
 			paint := ui.NewPaintContext(ui.Point{})
@@ -454,7 +544,7 @@ var _ = ginkgo.Describe("Visual widget paint paths", func() {
 			Expect(ok).To(Equal(focus))
 		}
 		Expect(state.Text()).To(Equal(longSecret))
-		Expect(shaped).To(Equal([]string{"••••••••", "", mask, mask}))
+		Expect(shaped).To(Equal([]string{"••••••••••", "", mask, mask}))
 		Expect(measured).To(Equal([]string{"Hint"}))
 	}, ginkgo.Entry("compiled file theme", false), ginkgo.Entry("resolved style", true))
 

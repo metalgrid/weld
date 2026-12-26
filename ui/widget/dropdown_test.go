@@ -272,6 +272,90 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		Expect(state.Open()).To(BeFalse())
 	})
 
+	ginkgo.DescribeTable("inserts repeated spaces only on commit while open search has focus", func(nestedFocus bool) {
+		state := NewDropdownState()
+		var selected []int
+		dropdown := NewDropdown("search", []string{"A   B", "AB"}, state, DefaultStyle(), func(index int) {
+			selected = append(selected, index)
+		}, true)
+		input := dropdown.SearchInput()
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Register(input)).To(Succeed())
+		focus := dropdown.ID()
+		Expect(router.Focus(focus)).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Space"})).To(BeTrue())
+		Expect(state.Open()).To(BeTrue())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyUp, Key: "Space"})).To(BeFalse())
+		if nestedFocus {
+			focus = input.ID()
+			Expect(router.Focus(focus)).To(Succeed())
+		}
+		intent := ui.TextInputIntent{Owner: dropdown.ID(), Mode: ui.TextInputText}
+		Expect(router.TextInput()).To(Equal(intent))
+		Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: "A"})).To(BeTrue())
+
+		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 400}}
+		layout := &ui.LayoutContext{Shape: func(text, _ string, _ float32) (ui.TextGeometry, error) {
+			return ui.TextGeometry{
+				Size:     ui.Size{Width: 14 + 6*float32(len(text)-1), Height: 20},
+				EndCaret: ui.Rect{X: 14, Y: 2, Height: 16},
+			}, nil
+		}}
+		Expect(dropdown.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		dropdown.Paint(paint)
+		initial, ok := paint.TextInputArea(dropdown.ID())
+		Expect(ok).To(BeTrue())
+
+		for i, key := range []ui.Key{"Space", "Space", " "} {
+			query := "A" + strings.Repeat(" ", i)
+			Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: key})).To(BeTrue())
+			Expect(state.Open()).To(BeTrue())
+			Expect(state.SearchText()).To(Equal(query), "key-down must not insert text")
+			Expect(selected).To(BeEmpty())
+			Expect(route(&router, ui.Event{Type: ui.EventTextInput, Text: " "})).To(BeTrue())
+			Expect(route(&router, ui.Event{Type: ui.EventKeyUp, Key: key})).To(BeFalse())
+			Expect(state.SearchText()).To(Equal(query + " "))
+			Expect(state.Open()).To(BeTrue())
+			Expect(router.Focused()).To(Equal(focus))
+			Expect(router.TextInput()).To(Equal(intent))
+			Expect(dropdown.filtered).To(Equal([]int{0}))
+
+			Expect(dropdown.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+			paint := ui.NewPaintContext(ui.Point{})
+			dropdown.Paint(paint)
+			Expect(paintedText(paint.Commands())).To(ContainElement(query + " "))
+			area, ok := paint.TextInputArea(dropdown.ID())
+			Expect(ok).To(BeTrue())
+			Expect(area.Cursor).To(Equal(initial.Cursor + 6*float32(i+1)))
+			Expect(paint.Commands()).To(ContainElement(And(HaveField("Type", ui.PaintRect),
+				HaveField("Rect", And(HaveField("X", area.Cursor), HaveField("Width", float32(1)), HaveField("Height", float32(16)))))))
+		}
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(selected).To(Equal([]int{0}))
+		Expect(state.Open()).To(BeFalse())
+	}, ginkgo.Entry("with dropdown focus", false), ginkgo.Entry("with nested search focus", true))
+
+	ginkgo.DescribeTable("uses Space to select a menu option when search is not active", func(searchable bool) {
+		state := NewDropdownState()
+		dropdown := NewDropdown("menu", []string{"Alpha"}, state, DefaultStyle(), nil, searchable)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		if searchable {
+			input := dropdown.SearchInput()
+			Expect(router.Register(input)).To(Succeed())
+			Expect(router.SetDisabled(input.ID(), true)).To(Succeed())
+		}
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: " "})).To(BeTrue())
+		Expect(state.Open()).To(BeTrue())
+		Expect(router.TextInput()).To(BeZero())
+		Expect(route(&router, ui.Event{Type: ui.EventKeyDown, Key: "Space"})).To(BeTrue())
+		Expect(state.Selected()).To(Equal(0))
+		Expect(state.Open()).To(BeFalse())
+	}, ginkgo.Entry("in a nonsearchable menu", false), ginkgo.Entry("with a disabled search input", true))
+
 	ginkgo.It("requests text for an open search and stops when the field or its parent is disabled", func() {
 		state := NewDropdownState()
 		dropdown := NewDropdown("search", []string{"Alpha"}, state, DefaultStyle(), nil, true)
