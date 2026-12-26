@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -68,7 +69,8 @@ type window struct {
 	viewport    ui.Size
 	pointerDown bool // An accepted native down still awaiting an up.
 
-	preeditOwner ui.ID // The native session with preedit delivered to logical focus.
+	preeditOwner   ui.ID // The native session with preedit delivered to logical focus.
+	preeditHandled bool  // Only editors that accepted preedit need cancellation on hide.
 }
 
 // newWindow retains the caller's tree and discovers input IDs from root.
@@ -419,7 +421,6 @@ func (w *window) routeInput(event ui.Event, keyboard shortcutKey) error {
 		return nil
 	}
 	fallback := w.shortcutFallback(keyboard)
-	composing := w.preeditOwner
 	toFocus := event.Target == "" || event.Target == w.router.Focused()
 	var preeditOwner ui.ID
 	if event.Type == ui.EventTextEditing && event.Text != "" {
@@ -435,12 +436,10 @@ func (w *window) routeInput(event ui.Event, keyboard shortcutKey) error {
 	if (handled || toFocus) && (event.Type == ui.EventTextEditing || event.Type == ui.EventTextInput) {
 		// Native composition can be active even if the focused editor does
 		// not render the preedit. A commit or empty edit ends it.
+		w.preeditHandled = preeditOwner != "" && (handled || (w.preeditHandled && w.preeditOwner == preeditOwner))
 		w.preeditOwner = preeditOwner
-	} else if composing != "" && handled && toFocus && event.Type == ui.EventKeyDown && event.Key == "Escape" && w.preeditOwner == composing {
-		// An editor can dismiss preedit locally without an SDL cancellation.
-		// A declined Escape leaves composition alone, and a later edit can
-		// reestablish it. This press never falls through to a shortcut.
-		w.preeditOwner = ""
+	} else if event.Type == ui.EventKeyDown && ime.Canceled(&w.router, string(w.preeditOwner)) {
+		w.preeditOwner, w.preeditHandled = "", false
 	}
 	if event.Type == ui.EventPointerDown {
 		w.pointerDown = handled
@@ -574,7 +573,7 @@ func (w *window) syncTextInput() error {
 		return err
 	}
 	if w.frameHidden {
-		if w.preeditOwner != "" {
+		if w.preeditOwner != "" && w.preeditHandled {
 			if intent := w.router.TextInput(); intent.Mode == ui.TextInputText && intent.Owner == w.preeditOwner {
 				// Once native input stops, SDL cannot cancel this preedit on
 				// focus loss. Send cancellation to logical focus, not to the
@@ -591,7 +590,7 @@ func (w *window) syncTextInput() error {
 
 func (w *window) setTextInput(intent ui.TextInputIntent) error {
 	if intent.Mode != ui.TextInputText || intent.Owner != w.preeditOwner {
-		w.preeditOwner = ""
+		w.preeditOwner, w.preeditHandled = "", false
 	}
 	if err := w.platform.SetTextInput(intent); err != nil {
 		return fmt.Errorf("window: sync text input: %w", err)

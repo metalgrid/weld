@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+
+	"github.com/metalgrid/weld/internal/ime"
 )
 
 // EventType identifies a platform-independent input event.
@@ -77,6 +79,7 @@ type Event struct {
 
 // Router registers elements and routes events by stable ID.
 type Router struct {
+	localCancellation
 	elements        map[ID]Element
 	focused         ID
 	hovered         Element
@@ -291,6 +294,7 @@ func (r *Router) Stop() {
 // only to the focused element. Pointer cancellation is router-wide. A release
 // following a press can reach only the press owner through its original route.
 func (r *Router) Route(event Event) (bool, error) {
+	r.localCancellation = ime.Cancellation{}
 	if r.stopped {
 		return false, nil
 	}
@@ -337,6 +341,7 @@ func (r *Router) Route(event Event) (bool, error) {
 	}
 	event.Target = target
 	handled := r.handleEvent(context, element, event)
+	r.localCancellation = context.localCancellation
 	if event.Type == EventPointerDown && !handled {
 		r.cancelPress(context.press)
 	}

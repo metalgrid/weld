@@ -244,9 +244,21 @@ Base keys are a Unicode letter, an ASCII digit, `F1` through `F24`, or a named
 key: `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`,
 `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, or `ArrowRight`.
 Spelling is case-insensitive; a chord must be valid UTF-8, at most 32 bytes, with
-no whitespace, control characters, or repeated modifiers. A valid chord is
-not a guarantee that every key press reaches the command; keyboard input such
-as focus navigation and text editing can take priority.
+no whitespace, control characters, or repeated modifiers.
+
+Tab and Shift+Tab traverse controls. Weld reserves Tab for traversal even
+with other modifiers. For other keys, the focused control gets the first
+chance to handle the press. For example, Enter selects an item in an open
+dropdown instead of submitting the form. A window command runs only on a
+fresh, unhandled key press with the exact modifiers. Lock keys do not count.
+Releases, repeats, AltGr, level-five shifts and active IME composition do not
+trigger commands. Editors keep printable input without Ctrl or Super.
+When Enter or Escape has a matching binding, holding that key does not
+repeat a button or menu action.
+
+Weld checks `Enabled` before execution. If that check replaces the binding or
+closes the window, Weld skips the original action. Rebinding does not stop
+an action that has already started.
 
 Re-registering the same ID updates the command, but a shortcut held by another
 command or an anonymous action is left unchanged unless you pass `weld.Override`.

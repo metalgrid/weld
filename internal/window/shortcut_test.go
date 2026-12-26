@@ -142,6 +142,56 @@ var _ = Describe("Window keyboard shortcuts", func() {
 		Expect(clicks).To(Equal(2))
 	})
 
+	It("keeps composition when a custom editor consumes Escape for another purpose", func() {
+		root := &testElement{id: "editor", intent: ui.TextInputIntent{Owner: "editor", Mode: ui.TextInputText}}
+		cancellations := 0
+		root.event = func(_ *ui.EventContext, event ui.Event) bool {
+			if event.Type == ui.EventTextEditing && event.Text == "" {
+				cancellations++
+			}
+			return event.Type == ui.EventTextEditing || event.Key == "Escape"
+		}
+		attach(root)
+		Expect(w.router.Focus(root.ID())).To(Succeed())
+		calls := 0
+		Expect(w.commands.Bind("Ctrl+F", func() { calls++ }, false)).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextEditing, Text: "候補"}})).To(Succeed())
+		key("Escape", 0, false)
+		key("F", sdl.KeymodLCtrl, false)
+		w.frameHidden = true
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(calls).To(BeZero())
+		Expect(cancellations).To(Equal(1))
+	})
+
+	It("lets a searchable dropdown consume Enter and Escape before the window", func() {
+		state := widget.NewDropdownState()
+		selections := 0
+		dropdown := widget.NewDropdown("menu", []string{"One", "Two"}, state, widget.DefaultStyle(), func(int) { selections++ }, true)
+		attach(dropdown)
+		Expect(w.router.Focus(dropdown.ID())).To(Succeed())
+		var calls []string
+		for _, binding := range []string{"Enter", "Escape"} {
+			Expect(w.commands.Bind(binding, func() { calls = append(calls, binding) }, false)).To(Succeed())
+		}
+		key("Enter", 0, false)
+		key("Enter", 0, true)
+		Expect(state.Open()).To(BeTrue())
+		Expect(selections).To(BeZero())
+		key("Enter", 0, false)
+		Expect(state.Open()).To(BeFalse())
+		Expect(selections).To(Equal(1))
+		key("Enter", 0, false)
+		Expect(w.router.Focus(dropdown.SearchInput().ID())).To(Succeed())
+		key("Escape", 0, false)
+		key("Escape", 0, true)
+		Expect(state.Open()).To(BeFalse())
+		Expect(w.router.Focused()).To(Equal(dropdown.ID()))
+		Expect(calls).To(BeEmpty())
+		key("Escape", 0, false)
+		Expect(calls).To(Equal([]string{"Escape"}))
+	})
+
 	It("does not run a disabled command, replaced command, or predicate after close", func() {
 		attach(&testElement{id: "root"})
 		var calls []string
