@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
@@ -38,6 +39,7 @@ type windowMailbox interface {
 	Close() error
 	Stop()
 	Drain() (quit bool, err error)
+	Claim() bool
 }
 
 type window struct {
@@ -56,11 +58,15 @@ type window struct {
 	input    inputTree
 	filter   func(ui.ID) bool
 
+	deadlines   runloop.Deadlines
 	ran         bool
 	dirty       bool
 	layoutDirty bool
+	frameHidden bool
 	viewport    ui.Size
 	pointerDown bool // An accepted native down still awaiting an up.
+
+	preeditOwner ui.ID // The native session with preedit delivered to logical focus.
 }
 
 // newWindow retains the caller's tree and discovers input IDs from root.
@@ -142,6 +148,30 @@ func (w *window) Post(fn func() error) error {
 	})
 }
 
+// schedule is for code already on the window thread. Timed work is not a
+// mailbox wake and only invalidates paint or layout if the callback asks.
+func (w *window) schedule(key string, at time.Time, fn func(time.Time) error) bool {
+	if fn == nil || !w.mailbox.Claim() {
+		return false
+	}
+	return w.deadlines.Schedule(key, at, func(now time.Time) error {
+		// Close can arrive between any two timed callbacks, including
+		// while one is already running. A claim starts only this callback.
+		if !w.mailbox.Claim() {
+			return nil
+		}
+		if err := fn(now); err != nil {
+			return fmt.Errorf("window: timed callback: %w", err)
+		}
+		// Close during the callback leaves native input cleanup to teardown.
+		if !w.mailbox.Claim() {
+			return nil
+		}
+		// The next callback or native event can arrive before another draw.
+		return w.syncTextInput()
+	})
+}
+
 // Close cancels unstarted callbacks and wakes the loop for a graceful exit.
 // If waking fails, Close can be retried.
 func (w *window) Close() error {
@@ -188,7 +218,13 @@ func (w *window) run() (err error) {
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
 		Dirty: &w.dirty,
 		Size:  w.frameSize,
-		Draw:  w.draw,
+		Draw: func(size ui.Size) (bool, error) {
+			if !w.mailbox.Claim() {
+				return false, errCloseRequested
+			}
+			return w.draw(size)
+		},
+		Deadlines: &w.deadlines,
 	})
 	if err == errCloseRequested {
 		return nil
@@ -349,9 +385,19 @@ func (w *window) route(event ui.Event) error {
 		}
 		return nil
 	}
+	var preeditOwner ui.ID
+	if event.Type == ui.EventTextEditing && event.Text != "" {
+		// Capture ownership before the editing handler can move focus.
+		if intent := w.router.TextInput(); intent.Mode == ui.TextInputText {
+			preeditOwner = intent.Owner
+		}
+	}
 	handled, err := w.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("window: route event: %w", err)
+	}
+	if handled && (event.Type == ui.EventTextEditing || event.Type == ui.EventTextInput) {
+		w.preeditOwner = preeditOwner
 	}
 	if event.Type == ui.EventPointerDown {
 		w.pointerDown = handled
@@ -396,7 +442,9 @@ func (w *window) frameSize() (ui.Size, error) {
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("window: frame size: %w", err)
 	}
-	if size == (ui.Size{}) {
+	w.frameHidden = size.Width <= 0 || size.Height <= 0
+	if w.frameHidden {
+		size = ui.Size{}
 		w.cancelPointer()
 	}
 	if a := w.a11y; a != nil {
@@ -476,10 +524,26 @@ func (w *window) syncTextInput() error {
 	if err := w.reconcileInput(); err != nil {
 		return err
 	}
+	if w.frameHidden {
+		if w.preeditOwner != "" {
+			if intent := w.router.TextInput(); intent.Mode == ui.TextInputText && intent.Owner == w.preeditOwner {
+				// Once native input stops, SDL cannot cancel this preedit on
+				// focus loss. Send cancellation to logical focus, not to the
+				// native owner, which may be shared by multiple focus targets.
+				if err := w.route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}); err != nil {
+					return err
+				}
+			}
+		}
+		return w.setTextInput(ui.TextInputIntent{})
+	}
 	return w.setTextInput(w.router.TextInput())
 }
 
 func (w *window) setTextInput(intent ui.TextInputIntent) error {
+	if intent.Mode != ui.TextInputText || intent.Owner != w.preeditOwner {
+		w.preeditOwner = ""
+	}
 	if err := w.platform.SetTextInput(intent); err != nil {
 		return fmt.Errorf("window: sync text input: %w", err)
 	}

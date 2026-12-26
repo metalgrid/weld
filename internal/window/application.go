@@ -400,6 +400,7 @@ func (a *application) reap() (err error) {
 func (a *application) detachLocked(entry *applicationWindow) {
 	entry.closing = true
 	entry.core.mailbox.Stop()
+	entry.core.deadlines.Close()
 	entry.stopAccessibility()
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)

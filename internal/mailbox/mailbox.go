@@ -96,6 +96,15 @@ func (m *Mailbox) Close() error {
 	return nil
 }
 
+// Claim starts unqueued work for cancellation purposes if the mailbox is
+// still open. Close or Stop may cancel later claims, but an accepted claim
+// may finish. The caller runs the work without holding the mailbox lock.
+func (m *Mailbox) Claim() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.open
+}
+
 // Drain runs the callbacks pending at entry, in FIFO order. Only the UI
 // thread may call Drain, and it must not call it recursively. For a wake-driven
 // drain, the event loop must consume the notification before entering Drain;

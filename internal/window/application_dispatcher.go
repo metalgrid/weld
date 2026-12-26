@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 )
@@ -96,9 +97,9 @@ func (d *applicationDispatcher) loop() error {
 			}
 			hasFirst = true
 		} else if remaining := deadline.Sub(d.now()); remaining > 0 {
-			first, hasFirst, err = d.source.waitTimeout(remaining)
+			first, hasFirst, err = d.source.waitTimeout(runloop.BoundedWait(remaining))
 			if err != nil {
-				return fmt.Errorf("window: wait to retry application frame: %w", err)
+				return fmt.Errorf("window: wait for application deadline: %w", err)
 			}
 		}
 	}
@@ -157,11 +158,12 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 			return err
 		}
 	}
-	if !entry.core.dirty {
-		return nil
-	}
-	retrying := d.now().Before(entry.retryAt)
-	if retrying && !entry.probeFrame {
+	w := entry.core
+	now := d.now()
+	retrying := now.Before(entry.retryAt)
+	at := w.deadlines.Next()
+	timerDue := !at.IsZero() && !at.After(now)
+	if !entry.probeFrame && !timerDue && (!w.dirty || retrying) {
 		return nil
 	}
 	return d.app.dispatchWindow(entry.handle, func(w *window) error {
@@ -170,7 +172,25 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 		if err != nil {
 			return err
 		}
-		if retrying && size != (ui.Size{}) {
+		w.deadlines.SetSuspended(size == (ui.Size{}))
+		if size == (ui.Size{}) {
+			// A zero-size draw clears native input and accessibility state
+			// without painting. A later visibility event will probe again.
+			entry.retryAt = time.Time{}
+			_, err := w.draw(size)
+			w.dirty = false
+			return err
+		}
+		// Earlier batches of this window's consumed wake retain priority.
+		// Callbacks awaiting a future wake cannot borrow this timer turn.
+		if !entry.queue.ready() {
+			if err := w.deadlines.RunDue(now); err != nil {
+				return err
+			}
+		}
+		// Timed work may dirty the frame or close the window. It does not
+		// shorten the presentation retry delay.
+		if !w.dirty || retrying || !entry.queue.Claim() {
 			return nil
 		}
 		presented, err := w.draw(size)
@@ -178,7 +198,7 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 			return err
 		}
 		entry.retryAt = time.Time{}
-		w.dirty = size != (ui.Size{}) && !presented
+		w.dirty = !presented
 		if w.dirty {
 			entry.retryAt = d.now().Add(applicationRetryDelay)
 		}
@@ -193,6 +213,11 @@ func (d *applicationDispatcher) nextWork() (wakeReady, frameReady bool, deadline
 		if entry.queue.ready() || entry.readyAccessibility() {
 			// No wait is needed, regardless of which frames are ready.
 			return true, false, time.Time{}
+		}
+		// Timers are not wake work: even when overdue they must yield to
+		// the next bounded native event batch, not skip event polling.
+		if at := entry.core.deadlines.Next(); !at.IsZero() && (deadline.IsZero() || at.Before(deadline)) {
+			deadline = at
 		}
 		if !entry.core.dirty {
 			continue

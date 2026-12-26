@@ -12,8 +12,11 @@ import (
 
 func TestMain(m *testing.M) {
 	target, measure := "retained-window", measureRetainedWindow
-	if os.Getenv("WELD_RUNTIME_MEASURE_TARGET") == "multiwindow" {
+	switch os.Getenv("WELD_RUNTIME_MEASURE_TARGET") {
+	case "multiwindow":
 		target, measure = "multiwindow", measureMultiwindow
+	case "timing":
+		target, measure = "timing", measureTimingWindow
 	}
 	if runtimemeasure.Main(target, measure) {
 		return

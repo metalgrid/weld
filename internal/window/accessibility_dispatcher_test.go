@@ -94,6 +94,29 @@ var _ = Describe("Shared dispatcher accessibility", func() {
 		})).To(Succeed())
 	})
 
+	It("dispatches a ready accessibility action before a due timer", func(ctx SpecContext) {
+		var h *Handle
+		var action <-chan bool
+		var order []string
+		f.source.idle = func() (applicationEvent, error) {
+			if action == nil {
+				action = request(ctx, h, 0)
+				Expect(h.core.Load().schedule("timer", f.now, func(time.Time) error {
+					order = append(order, "timer")
+					return nil
+				})).To(BeTrue())
+				return wakeEvent()
+			}
+			Expect(order).To(Equal([]string{"action", "timer"}))
+			Eventually(action).Should(Receive(BeTrue()))
+			return applicationEvent{quit: true}, nil
+		}
+		Expect(f.dispatcher.run(func() error {
+			h = open("Target", func() { order = append(order, "action") })
+			return nil
+		})).To(Succeed())
+	})
+
 	It("does not run a replacement request on the wake consumed for a canceled request", func(ctx SpecContext) {
 		var h *Handle
 		var old, replacement <-chan bool

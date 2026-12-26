@@ -52,6 +52,11 @@ func TestSupervisedChildOptions(t *testing.T) {
 		{name: "multiwindow rejects profile", target: "multiwindow", profile: "cpu", dir: dir, want: "multiwindow does not support", wantFailure: true},
 		{name: "multiwindow rejects profile directory", target: "multiwindow", dir: dir, want: "multiwindow does not support", wantFailure: true},
 		{name: "multiwindow rejects qualification", target: "multiwindow", qualify: "1", want: "multiwindow does not support", wantFailure: true},
+		{name: "default timing", target: "timing", want: "fixture_mode=dummy fixture_profile= fixture_qualify=false"},
+		{name: "timing rejects profile", target: "timing", profile: "cpu", dir: dir, want: "timing does not support", wantFailure: true},
+		{name: "timing rejects profile directory", target: "timing", dir: dir, want: "timing does not support", wantFailure: true},
+		{name: "timing rejects qualification", target: "timing", qualify: "1", want: "timing does not support", wantFailure: true},
+		{name: "timing rejects disabled qualification flag", target: "timing", qualify: "0", want: "timing does not support", wantFailure: true},
 		{name: "failed drive has no completion", target: "prism", profile: "alloc", dir: dir, want: "fixture drive failed", failDrive: true, wantFailure: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
