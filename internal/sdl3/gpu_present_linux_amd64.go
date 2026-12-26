@@ -10,12 +10,14 @@ import (
 )
 
 type gpuPresentAPI struct {
-	claim   func(*sdl.GPUDevice, *sdl.Window) bool
-	release func(*sdl.GPUDevice, *sdl.Window)
-	format  func(*sdl.GPUDevice, *sdl.Window) sdl.GPUTextureFormat
-	acquire func(*sdl.GPUCommandBuffer, *sdl.Window, **sdl.GPUTexture, *uint32, *uint32) bool
-	blit    func(*sdl.GPUCommandBuffer, *sdl.GPUBlitInfo)
-	idle    func(*sdl.GPUDevice) bool
+	claim        func(*sdl.GPUDevice, *sdl.Window) bool
+	release      func(*sdl.GPUDevice, *sdl.Window)
+	supportsMode func(*sdl.GPUDevice, *sdl.Window, sdl.GPUPresentMode) bool
+	setSwapchain func(*sdl.GPUDevice, *sdl.Window, sdl.GPUSwapchainComposition, sdl.GPUPresentMode) bool
+	format       func(*sdl.GPUDevice, *sdl.Window) sdl.GPUTextureFormat
+	acquire      func(*sdl.GPUCommandBuffer, *sdl.Window, **sdl.GPUTexture, *uint32, *uint32) bool
+	blit         func(*sdl.GPUCommandBuffer, *sdl.GPUBlitInfo)
+	idle         func(*sdl.GPUDevice) bool
 
 	mainThread   func() bool
 	flags        func(*sdl.Window) sdl.WindowFlags
@@ -45,13 +47,14 @@ func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sou
 	}
 	p := &gpuPresenter{device: device, api: gpuPresentAPI{
 		claim: sdl.ClaimWindowForGPUDevice, release: sdl.ReleaseWindowFromGPUDevice,
+		supportsMode: sdl.WindowSupportsGPUPresentMode, setSwapchain: sdl.SetGPUSwapchainParameters,
 		format: sdl.GetGPUSwapchainTextureFormat, acquire: sdl.WaitAndAcquireGPUSwapchainTexture,
 		blit: abi.blit, idle: abi.waitIdle,
 		mainThread: sdl.IsMainThread, flags: sdl.GetWindowFlags,
 		logicalSize: sdl.GetWindowSize, drawableSize: sdl.GetWindowSizeInPixels,
 	}}
 	api := abi.frameAPI()
-	if err := p.claimWindow(window, api.lastError); err != nil {
+	if err := p.claimWindow(window, session, api.lastError); err != nil {
 		return nil, err
 	}
 	frame, err := api.newTarget(device, sourceWidth, sourceHeight, sdl.GPUTextureUsageColorTarget|sdl.GPUTextureUsageSampler)
@@ -65,11 +68,23 @@ func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sou
 	return p, nil
 }
 
-func (p *gpuPresenter) claimWindow(window *sdl.Window, lastError func() string) error {
+func (p *gpuPresenter) claimWindow(window *sdl.Window, session *Session, lastError func() string) error {
 	if !p.api.claim(p.device, window) {
 		return gpuFailure("claim window for GPU presentation", lastError())
 	}
 	p.window = window
+	// Prefer mailbox on the shared loop, where a stalled acquire delays every window.
+	const mode = sdl.GPUPresentModeMailbox
+	if session == nil || session.standalone || !p.api.supportsMode(p.device, window, mode) {
+		return nil // Keep SDL's default SDR/VSYNC swapchain.
+	}
+	if !p.api.setSwapchain(p.device, window, sdl.GPUSwapchainCompositionSDR, mode) {
+		// SDL may already have changed the swapchain. Capture the error before
+		// releasing the claim; do not continue on a potentially broken swapchain.
+		err := gpuFailure("configure mailbox swapchain", lastError())
+		p.close()
+		return err
+	}
 	return nil
 }
 
