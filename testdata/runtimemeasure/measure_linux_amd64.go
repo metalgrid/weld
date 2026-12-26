@@ -1,9 +1,9 @@
 package runtimemeasure
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -27,6 +27,7 @@ const (
 // the observation data. The driver publishes two immutable start times.
 type Platform struct {
 	*sdl3.Platform
+	options                     ChildOptions
 	ready, loopDone             chan struct{}
 	beforeIdle, afterActive     chan struct{}
 	result                      chan driveResult
@@ -48,9 +49,9 @@ type observations struct {
 }
 
 // New allocates the observer and sample storage before any timed work.
-func New(native *sdl3.Platform) *Platform {
+func New(native *sdl3.Platform, options ChildOptions) *Platform {
 	return &Platform{
-		Platform: native, ready: make(chan struct{}), loopDone: make(chan struct{}),
+		Platform: native, options: options, ready: make(chan struct{}), loopDone: make(chan struct{}),
 		beforeIdle: make(chan struct{}, 1), afterActive: make(chan struct{}, 1), result: make(chan driveResult, 1),
 	}
 }
@@ -216,6 +217,7 @@ func (p *Platform) Start(invalidate, stop func() error) {
 
 type driveResult struct {
 	start, middle, end    snapshot
+	activeBaseline        *snapshot
 	heapBefore, heapAfter uint64
 	issued                int
 	err                   error
@@ -256,20 +258,43 @@ func (p *Platform) drive(ready <-chan struct{}, invalidate func() error) (result
 	if result.err = result.middle.read(); result.err != nil {
 		return
 	}
+	profile := &p.options.profile
 	p.activeAt = result.middle.at
+	if profile.mode != "" {
+		defer func() {
+			if err := profile.stopCPU(); err != nil {
+				result.err = errors.Join(result.err, err)
+			}
+		}()
+		if result.err = profile.start(); result.err != nil {
+			return
+		}
+		// Keep the pre-active profile work out of both resource intervals.
+		result.activeBaseline = new(snapshot)
+		if result.err = result.activeBaseline.read(); result.err != nil {
+			return
+		}
+		p.activeAt = result.activeBaseline.at
+	}
 	p.activeStart.Store(&p.activeAt)
-	if result.issued, result.err = p.pace(timer, result.middle.at, activeSlots, invalidate); result.err != nil {
+	if result.issued, result.err = p.pace(timer, p.activeAt, activeSlots, invalidate); result.err != nil {
 		return
 	}
-	if result.err = p.waitUntil(timer, result.middle.at.Add(phaseLength)); result.err != nil {
+	if result.err = p.waitUntil(timer, p.activeAt.Add(phaseLength)); result.err != nil {
 		return
 	}
 	if result.err = result.end.read(); result.err != nil {
 		return
 	}
+	if result.err = profile.stopCPU(); result.err != nil {
+		return
+	}
 	// An in-flight frame can cross the deadline. Observe the loop reaching
 	// its untimed wait before collecting the still-live window and fixture.
 	if result.err = p.awaitWait(&p.afterActive); result.err != nil {
+		return
+	}
+	if result.err = profile.finishAlloc(); result.err != nil {
 		return
 	}
 	runtime.GC()
@@ -340,7 +365,7 @@ func (p *Platform) Finish(loopErr error) error {
 	}
 	fmt.Printf("idle_status=%s\n", status)
 	p.idle.report("idle", &result.start, &result.middle)
-	p.active.report("active", &result.middle, &result.end)
+	p.active.report("active", cmp.Or(result.activeBaseline, &result.middle), &result.end)
 	fmt.Printf("active_schedule_hz=%d slots=%d issued=%d missed_slots=%d wake_driven_presents=%d\n",
 		frequency, activeSlots, result.issued, activeSlots-result.issued, p.active.drivenPresents)
 	fmt.Printf("post_gc_live_go_heap_before_bytes=%d after_bytes=%d delta_bytes=%+d\n",
@@ -355,7 +380,7 @@ func (p *Platform) Finish(loopErr error) error {
 	slices.Sort(samples)
 	fmt.Printf("active_native_draw_frame_wall_presented_samples=%d p50=%s p95=%s max=%s\n",
 		len(samples), percentile(samples, 50), percentile(samples, 95), samples[len(samples)-1])
-	if os.Getenv("WELD_RUNTIME_QUALIFY") != "1" {
+	if !p.options.qualify {
 		return nil
 	}
 	var qualificationErrors []error

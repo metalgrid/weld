@@ -106,7 +106,7 @@ type measuredApplicationPlatform struct {
 	updatePending bool // Only a serviced producer callback sets this.
 }
 
-func measureMultiwindow(mode string) (err error) {
+func measureMultiwindow(mode string, _ runtimemeasure.ChildOptions) (err error) {
 	if syscall.Gettid() != os.Getpid() {
 		return errors.New("multiwindow measurement: child is not on the Linux startup thread")
 	}

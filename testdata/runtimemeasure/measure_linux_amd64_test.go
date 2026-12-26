@@ -61,10 +61,30 @@ func TestFinishQualification(t *testing.T) {
 	}
 }
 
+func TestFinishReportsSeparateActiveBaseline(t *testing.T) {
+	err, output := finishForTest(t, "", func(_ *Platform, result *driveResult) {
+		result.start.mem.TotalAlloc = 100
+		result.middle.mem.TotalAlloc = 200
+		result.activeBaseline = &snapshot{}
+		result.activeBaseline.mem.TotalAlloc = 500
+		result.end.mem.TotalAlloc = 550
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"idle elapsed=0s cpu_user=0s cpu_system=0s go_alloc_bytes=100",
+		"active elapsed=0s cpu_user=0s cpu_system=0s go_alloc_bytes=50",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in report:\n%s", want, output)
+		}
+	}
+}
+
 func finishForTest(t *testing.T, qualify string, adjust func(*Platform, *driveResult)) (error, string) {
 	t.Helper()
-	t.Setenv("WELD_RUNTIME_QUALIFY", qualify)
-	p := &Platform{loopDone: make(chan struct{}), result: make(chan driveResult, 1)}
+	p := New(nil, ChildOptions{qualify: qualify == "1"})
 	p.idle.longestWait = phaseLength
 	p.idle.waits = 1
 	p.active.drivenPresents = activeSlots

@@ -31,8 +31,14 @@ func init() {
 	}
 }
 
+// ChildOptions holds the validated measurement options for one child.
+type ChildOptions struct {
+	profile activeProfile
+	qualify bool
+}
+
 // Main allows TestMain to run the selected measurement on the startup thread.
-func Main(run func(mode string) error) bool {
+func Main(target string, run func(mode string, options ChildOptions) error) bool {
 	if os.Args[0] != child {
 		return false
 	}
@@ -40,12 +46,46 @@ func Main(run func(mode string) error) bool {
 		fmt.Fprintln(os.Stderr, "runtime measurement child requires WELD_RUNTIME_MEASURE=1")
 		os.Exit(1)
 	}
-	if err := run(os.Getenv("WELD_RUNTIME_MEASURE_MODE")); err != nil {
+	options, err := childOptions(target, os.Getenv("WELD_RUNTIME_PROFILE"), os.Getenv("WELD_RUNTIME_PROFILE_DIR"), os.Getenv("WELD_RUNTIME_QUALIFY"))
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if options.profile.mode != "" {
+		fmt.Printf("profile_mode=%s timing_baseline=not-qualified\n", options.profile.mode)
+	}
+	if err := run(os.Getenv("WELD_RUNTIME_MEASURE_MODE"), options); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if options.qualify {
+		fmt.Println("timing_qualification=passed")
+	}
 	fmt.Println(completed)
 	return true
+}
+
+func childOptions(target, mode, dir, qualify string) (ChildOptions, error) {
+	if target == "multiwindow" && (mode != "" || dir != "" || qualify != "") {
+		return ChildOptions{}, errors.New("runtime measurement: multiwindow does not support WELD_RUNTIME_PROFILE, WELD_RUNTIME_PROFILE_DIR, or WELD_RUNTIME_QUALIFY")
+	}
+	if qualify == "1" && (mode != "" || dir != "") {
+		return ChildOptions{}, errors.New("runtime measurement: WELD_RUNTIME_QUALIFY=1 requires an unprofiled run; unset WELD_RUNTIME_PROFILE and WELD_RUNTIME_PROFILE_DIR")
+	}
+	profile, err := newActiveProfile(mode, dir)
+	if err != nil {
+		return ChildOptions{}, fmt.Errorf("runtime measurement: WELD_RUNTIME_PROFILE/WELD_RUNTIME_PROFILE_DIR: %w", err)
+	}
+	if profile.mode != "" {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return ChildOptions{}, fmt.Errorf("runtime measurement: WELD_RUNTIME_PROFILE_DIR: %w", err)
+		}
+		if !info.IsDir() {
+			return ChildOptions{}, fmt.Errorf("runtime measurement: WELD_RUNTIME_PROFILE_DIR %q is not a directory", dir)
+		}
+	}
+	return ChildOptions{profile: profile, qualify: qualify == "1"}, nil
 }
 
 // Supervise starts exactly one native test child and requires explicit completion.

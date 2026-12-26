@@ -11,11 +11,11 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	measure := measureRetainedWindow
+	target, measure := "retained-window", measureRetainedWindow
 	if os.Getenv("WELD_RUNTIME_MEASURE_TARGET") == "multiwindow" {
-		measure = measureMultiwindow
+		target, measure = "multiwindow", measureMultiwindow
 	}
-	if runtimemeasure.Main(measure) {
+	if runtimemeasure.Main(target, measure) {
 		return
 	}
 	os.Exit(m.Run())
@@ -26,14 +26,14 @@ func TestRuntimeMeasure(t *testing.T) {
 	runtimemeasure.Supervise(t)
 }
 
-func measureRetainedWindow(mode string) (err error) {
+func measureRetainedWindow(mode string, options runtimemeasure.ChildOptions) (err error) {
 	native, err := runtimemeasure.Open("retained-window", mode, 480, 240)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, native.Close()) }()
 
-	measured := runtimemeasure.New(native)
+	measured := runtimemeasure.New(native, options)
 	err = runWindow(measured, ui.Color{A: 255}, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
 		style := widget.DefaultStyle()
 		label := widget.NewLabel("status", "Frame A", style)
