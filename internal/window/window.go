@@ -1,4 +1,4 @@
-// Package window runs a single retained element tree on a caller-owned window thread.
+// Package window runs retained element trees on a caller-owned window thread.
 package window
 
 import (
@@ -33,9 +33,16 @@ var errCloseRequested = errors.New("window: close requested")
 // A cleanup handler may start a new interaction, but it must eventually settle.
 const maxInputCleanupPasses = 32
 
+type windowMailbox interface {
+	Post(func() error) error
+	Close() error
+	Stop()
+	Drain() (quit bool, err error)
+}
+
 type window struct {
 	platform   platform
-	mailbox    *mailbox.Mailbox
+	mailbox    windowMailbox
 	root       ui.Element
 	router     ui.Router
 	background ui.Color
@@ -74,8 +81,12 @@ func newWindow(p platform, root ui.Element, descendants ...ui.Element) (*window,
 // Creating the mailbox separately lets the build callback queue work before
 // there is a tree. The loop starts only after the root has been attached.
 func newWindowCore(p platform) *window {
+	return newWindowWithMailbox(p, mailbox.New(p.Wake))
+}
+
+func newWindowWithMailbox(p platform, queue windowMailbox) *window {
 	return &window{
-		platform: p, mailbox: mailbox.New(p.Wake), background: ui.Color{A: 255},
+		platform: p, mailbox: queue, background: ui.Color{A: 255},
 		dirty: true, layoutDirty: true,
 	}
 }
