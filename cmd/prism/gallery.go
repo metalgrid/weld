@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 )
@@ -46,9 +47,26 @@ func (h hit) handleActivation(e ui.Event) bool {
 	return false
 }
 
+const editorFontSize = 14
+
 type editor struct {
 	text *widget.TextState
 	box  *widget.InputBox
+}
+
+func newEditor(id ui.ID) *editor {
+	text := widget.NewTextState()
+	style := widget.DefaultStyle()
+	style.FontSize = editorFontSize
+	box := widget.NewInputBox(id, text, style, nil)
+	box.SetPlaceholder("Type here")
+	return &editor{text: text, box: box}
+}
+
+func (ed *editor) layoutInCell(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
+	style.FixedBorderBox = true
+	_, err := presentation.LayoutBound(ed.box, ctx, ui.Constraints{Min: box, Max: box}, style)
+	return err
 }
 
 type gallery struct {
@@ -95,8 +113,8 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 		theme: theme, tabs: widget.NewTabState(), radio: widget.NewRadioGroupState(), slider: widget.NewSliderState(),
 		galleryOpen: true, controlsOpen: true,
 		editors: map[ui.ID]*editor{
-			"sample": {text: widget.NewTextState()},
-			"editor": {text: widget.NewTextState()},
+			"sample": newEditor("sample"),
+			"editor": newEditor("editor"),
 		},
 	}
 	g.initButtons()
@@ -178,19 +196,19 @@ func (g *gallery) selectTab(id ui.ID) {
 
 func (g *gallery) setFocus(id ui.ID, keyboard bool) {
 	if g.focus != id {
-		if old := g.editors[g.focus]; old != nil && old.box != nil {
+		if old := g.editors[g.focus]; old != nil {
 			old.box.SetStateMetadata(ui.StateMetadata{})
 		}
 	}
 	g.focus, g.keyboard = id, keyboard
-	if ed := g.editors[id]; ed != nil && ed.box != nil {
+	if ed := g.editors[id]; ed != nil {
 		ed.box.SetStateMetadata(ui.StateMetadata{Focus: true})
 	}
 }
 
 func (g *gallery) intent() ui.TextInputIntent {
 	ed := g.editors[g.focus]
-	if ed == nil || ed.box == nil || !valid(g.body) {
+	if ed == nil || !valid(g.body) {
 		return ui.TextInputIntent{}
 	}
 	// Use the latest layout, not the caret report, which only exists for
@@ -205,7 +223,7 @@ func (g *gallery) intent() ui.TextInputIntent {
 
 func (g *gallery) cancelPreedit() bool {
 	ed := g.editors[g.focus]
-	return ed != nil && ed.box != nil && ed.box.HandleEvent(nil, ui.Event{
+	return ed != nil && ed.box.HandleEvent(nil, ui.Event{
 		Type: ui.EventTextEditing, Target: g.focus, EditStart: -1, EditLength: -1,
 	})
 }

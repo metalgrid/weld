@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -250,6 +251,96 @@ var _ = Describe("Prism native routing", func() {
 		Expect(selection(ui.Color{}).Rect).To(Equal(dark.Rect))
 		Expect(g.problem).To(BeFalse())
 	})
+
+	appendStyle := func(palette, source string) {
+		GinkgoHelper()
+		file, err := os.OpenFile(filepath.Join(dir, palette+".css"), os.O_APPEND|os.O_WRONLY, 0o600)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = file.WriteString("\n" + source + "\n")
+		Expect(file.Close()).To(Succeed())
+		Expect(err).NotTo(HaveOccurred())
+	}
+
+	It("moves the paint viewport and native caret with asymmetric CSS padding during composition", func() {
+		const owner ui.ID = "editor"
+		const run = "Focused input候補"
+		n.Measure = func(text, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 8 * float32(utf8.RuneCountInString(text)), Height: 14}, nil
+		}
+		present()
+		box := g.editors[owner].box
+		n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候補", EditStart: 1, EditLength: 1})
+		present()
+		beforeArea, beforeIntent := n.area, n.intent
+		before, ok := g.find(owner)
+		Expect(ok).To(BeTrue())
+		bounds := before.rect
+		Expect(beforeArea.Bounds).To(Equal(bounds))
+
+		appendStyle("light", `.input:focus { padding: 3px 11px 7px 17px; margin: 0; shadow: 0 0 0 0 #123; }`)
+		key("F5")
+		Expect(g.problem).To(BeFalse())
+		Expect(n.intent).To(Equal(beforeIntent))
+		Expect(n.area).To(Equal(beforeArea), "the session keeps its last presented area until the next frame")
+		present()
+		Expect(g.editors[owner].box).To(BeIdenticalTo(box))
+		Expect(g.editors[owner].text.Text()).To(Equal("Focused input"))
+		Expect(g.focus).To(Equal(owner))
+		Expect(g.hitAt(point(owner)).rect).To(Equal(bounds))
+		Expect(n.area).To(Equal(ui.TextInputArea{Owner: owner, Bounds: bounds, Cursor: bounds.X + 17 + 112}))
+		clip := rect(bounds.X+17, bounds.Y+3, bounds.Width-28, bounds.Height-10)
+		Expect(n.drawn).To(ContainElements(
+			And(HaveField("Text", run), HaveField("Rect", rect(clip.X, clip.Y, 120, 14)), HaveField("Clip", new(clip))),
+			And(HaveField("Type", ui.PaintRect), HaveField("Rect", rect(n.area.Cursor, clip.Y, 8, 14)),
+				HaveField("Color", ui.Color{R: 0xbc, G: 0xd2, B: 0xff, A: 255})),
+		))
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "候補"})
+		Expect(g.editors[owner].text.Text()).To(Equal(run))
+	})
+
+	DescribeTable("rejects fixed editor insets in the inactive palette without replacing either palette",
+		func(declaration string) {
+			const owner ui.ID = "editor"
+			const run = "Focused input候補"
+			present()
+			n.text(p, ui.Event{Type: ui.EventTextEditing, Text: "候補", EditStart: 1, EditLength: 1})
+			paintRun := func() ui.PaintCommand {
+				GinkgoHelper()
+				present()
+				i := slices.IndexFunc(n.drawn, func(c ui.PaintCommand) bool { return c.Type == ui.PaintText && c.Text == run })
+				Expect(i).To(BeNumerically(">=", 0))
+				return n.drawn[i]
+			}
+			light := paintRun()
+			key("F6")
+			dark := paintRun()
+			key("F6")
+			Expect(paintRun()).To(Equal(light))
+			before := g.theme.current()
+			area, intent := n.area, n.intent
+			box := g.editors[owner].box
+
+			appendStyle("light", `.input:focus { padding: 1px 2px 3px 4px; }`)
+			appendStyle("dark", `.input:hover:focus { `+declaration+` color: #fed; }`)
+			Expect(g.theme.refresh()).To(MatchError(And(
+				ContainSubstring("validate dark palette"),
+				ContainSubstring(".input editor state 0x3"),
+				ContainSubstring("nonzero margin or outward host shadow"),
+			)))
+			key("F5")
+			Expect(g.problem).To(BeTrue())
+			Expect(g.theme.current() == before).To(BeTrue())
+			Expect(paintRun()).To(Equal(light))
+			key("F6")
+			Expect(paintRun()).To(Equal(dark))
+			Expect(n.area).To(Equal(area))
+			Expect(n.intent).To(Equal(intent))
+			Expect(g.focus).To(Equal(owner))
+			Expect(g.editors[owner].box).To(BeIdenticalTo(box))
+		},
+		Entry("with a nonzero margin", "margin-right: 1px;"),
+		Entry("with an outward host shadow", "shadow: 0 4 20 1 #123;"),
+	)
 
 	It("keeps editor and widget state through keyboard restyling but honors native IME cancellation", func() {
 		present()

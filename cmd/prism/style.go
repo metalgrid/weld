@@ -57,7 +57,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		}
 		specs = append(specs, spec)
 	}
-	bindings, err := presentation.NewSubjectsWithValidator(specs, initial, validateActionButtons)
+	bindings, err := presentation.NewSubjectsWithValidator(specs, initial, validateFixedCells)
 	if err != nil {
 		return nil, err
 	}
@@ -68,23 +68,29 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 	return t, nil
 }
 
-// Validate the real Button layout using the same defaults as the controls. The
-// candidate is checked before any frame can render it or allocate font keys.
-func validateActionButtons(frame presentation.Frame) error {
+// Validate the same layouts used by the fixed gallery cells before either
+// palette can be published or any frame can allocate font keys.
+func validateFixedCells(frame presentation.Frame) error {
 	fallback := styledFrame{frame}.style("window", 0).RGBA("color")
-	for _, class := range [...]string{"primary", "button"} {
-		button := newActionButton("theme-validation", class, "", nil)
-		states, ok := frame.HostStates(class)
+	for _, cell := range [...]struct {
+		class, kind string
+		layout      func(*ui.LayoutContext, ui.Size, presentation.LayoutStyle) error
+	}{
+		{"primary", "button", newActionButton("theme-validation", "primary", "", nil).layoutInCell},
+		{"button", "button", newActionButton("theme-validation", "button", "", nil).layoutInCell},
+		{"input", "editor", newEditor("theme-validation").layoutInCell},
+	} {
+		states, ok := frame.HostStates(cell.class)
 		if !ok || states == 0 {
-			return fmt.Errorf("prism: .%s button has no compiled states", class)
+			return fmt.Errorf("prism: .%s %s has no compiled states", cell.class, cell.kind)
 		}
 		for states != 0 {
 			state := presentation.State(bits.TrailingZeros64(states))
-			binding, _ := frame.Lookup(class, state)
-			if err := button.layoutInCell(nil, ui.Size{}, presentation.LayoutStyle{
+			binding, _ := frame.Lookup(cell.class, state)
+			if err := cell.layout(nil, ui.Size{}, presentation.LayoutStyle{
 				Binding: binding, TextColorFallback: fallback,
 			}); err != nil {
-				return fmt.Errorf("prism: .%s button state %#x: %w", class, state, err)
+				return fmt.Errorf("prism: .%s %s state %#x: %w", cell.class, cell.kind, state, err)
 			}
 			states &= states - 1
 		}

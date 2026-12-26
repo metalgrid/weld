@@ -154,7 +154,7 @@ func (i *dropdownInput) Layout(context *ui.LayoutContext, constraints ui.Constra
 
 // LayoutResolved uses the dropdown's shared focus and composition state.
 func (i *dropdownInput) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return i.layoutWithStyle(context, constraints, i.currentPreedit(), i.dropdown.searchFocused(), &style)
+	return i.layoutWithStyle(context, constraints, i.currentPreedit(), i.dropdown.searchFocused(), &style, nil)
 }
 
 func (i *dropdownInput) Paint(context *ui.PaintContext) {

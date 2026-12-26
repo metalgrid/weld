@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 	. "github.com/onsi/ginkgo/v2"
@@ -49,13 +50,25 @@ var _ = Describe("Prism file-themed input", Ordered, func() {
 		for _, palette := range palettes {
 			for _, c := range cases {
 				By(palette.name + ": " + c.name)
-				frame := c.paintGallery(frames[palette.mode], layout, bounds)
+				frame := c.paintReference(frames[palette.mode], layout, bounds)
 				c.checkReference(frame, bounds, palette.mark)
 			}
 		}
 	})
 
-	It("uses the 36px natural height and matches the gallery editor", func() {
+	It("matches the independent reference through the actual gallery editor", func() {
+		for _, palette := range palettes {
+			for _, c := range cases {
+				By(palette.name + ": " + c.name)
+				want := c.paintReference(frames[palette.mode], layout, bounds)
+				got := c.paintEditor(frames[palette.mode], layout, bounds, newEditor(inputParityID), (*galleryView).editor)
+				Expect(got.visibleCommands()).To(Equal(want.visibleCommands()), "ordered visible commands, with exact geometry and clips")
+				Expect(got.area).To(Equal(want.area), "IME candidate area, including its cursor and presence")
+			}
+		}
+	})
+
+	It("uses the 36px natural height and matches the independent reference through public InputBox", func() {
 		text := widget.NewTextState()
 		box := widget.NewInputBox(inputParityID, text, widget.DefaultStyle(), nil)
 		box.SetStyleClasses("input")
@@ -72,7 +85,7 @@ var _ = Describe("Prism file-themed input", Ordered, func() {
 
 			for _, c := range cases {
 				By(palette.name + ": " + c.name)
-				want := c.paintGallery(frames[palette.mode], layout, bounds)
+				want := c.paintReference(frames[palette.mode], layout, bounds)
 				text.SetText(c.text)
 				box.SetStateMetadata(ui.StateMetadata{})
 				box.SetStateMetadata(c.state)
@@ -116,10 +129,14 @@ func (c inputParityCase) applyPreedit(box *widget.InputBox) {
 	}
 }
 
-func (c inputParityCase) paintGallery(frame styledFrame, layout *ui.LayoutContext, bounds ui.Rect) inputParityFrame {
+func (c inputParityCase) paintReference(frame styledFrame, layout *ui.LayoutContext, bounds ui.Rect) inputParityFrame {
 	text := widget.NewTextState()
-	text.SetText(c.text)
 	ed := &editor{text: text, box: widget.NewInputBox(inputParityID, text, widget.DefaultStyle(), nil)}
+	return c.paintEditor(frame, layout, bounds, ed, (*galleryView).referenceEditor)
+}
+
+func (c inputParityCase) paintEditor(frame styledFrame, layout *ui.LayoutContext, bounds ui.Rect, ed *editor, paint func(*galleryView, ui.ID, ui.Rect)) inputParityFrame {
+	ed.text.SetText(c.text)
 	g := &gallery{editors: map[ui.ID]*editor{inputParityID: ed}}
 	if c.state.Focus {
 		g.setFocus(inputParityID, false)
@@ -132,9 +149,44 @@ func (c inputParityCase) paintGallery(frame styledFrame, layout *ui.LayoutContex
 	v := galleryView{g: g, painter: &painter{
 		styledFrame: frame, ctx: ctx, effectsClip: c.clip, layout: *layout,
 	}}
-	v.editor(inputParityID, bounds)
+	paint(&v, inputParityID, bounds)
 	Expect(v.err).NotTo(HaveOccurred())
 	return captureInputParityFrame(ctx)
+}
+
+// referenceEditor freezes the former Prism layout and well paint. Keep it independent of the gallery editor.
+func (v *galleryView) referenceEditor(id ui.ID, r ui.Rect) {
+	if !valid(r) {
+		return
+	}
+	g := v.g
+	s := v.state(id, 0)
+	v.surface(r, "input", s)
+	binding := v.binding("input", s)
+	style := binding.Slots(presentation.Host)
+	ed := g.editors[id]
+	// The reusable input owns composition, grapheme edits, shaping, and the
+	// platform caret area; the surrounding well is painted from Prism CSS.
+	font := v.textSize(style, 14)
+	in := widget.Style{
+		TextColor:      style.RGBA("color"),
+		SelectionColor: binding.Slots(presentation.Mark).RGBA("background-color"),
+		FontSize:       font,
+		Padding:        min(r.Width/3, style.Pixels("padding-left", 9), max(0, (r.Height-font*1.35)/2)),
+	}
+	if ed.box == nil {
+		ed.box = widget.NewInputBox(id, ed.text, widget.DefaultStyle(), nil)
+		ed.box.SetPlaceholder("Type here")
+	}
+	ed.box.SetStateMetadata(ui.StateMetadata{Focus: g.focus == id})
+	dim := ui.Size{Width: r.Width, Height: r.Height}
+	if _, err := ed.box.LayoutResolved(&v.layout, ui.Constraints{Min: dim, Max: dim}, in); err != nil {
+		v.err = err
+		return
+	}
+	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
+	ed.box.Paint(ctx)
+	v.ctx.Append(ctx.Commands())
 }
 
 type inputParityFrame struct {
@@ -153,7 +205,7 @@ func captureInputParityFrame(ctx *ui.PaintContext) inputParityFrame {
 func (f inputParityFrame) visibleCommands() []ui.PaintCommand {
 	var visible []ui.PaintCommand
 	for _, cmd := range f.commands {
-		// The gallery's LayoutResolved path emits transparent solid rectangles
+		// The reference's LayoutResolved path emits transparent solid rectangles
 		// over the CSS well. Ignore only alpha-zero solid rectangles: gradients
 		// and images can still draw with zero command alpha.
 		if cmd.Type == ui.PaintRect && cmd.Color.A == 0 {

@@ -8,7 +8,6 @@ import (
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
-	"github.com/metalgrid/weld/ui/widget"
 )
 
 const (
@@ -32,15 +31,20 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 		layout: ui.LayoutContext{Measure: measure, Shape: shape}, measured: make(map[textKey]ui.Size),
 	}
 	v := galleryView{painter: p, g: g}
-	if v.draw(size) {
+	if v.draw(size) && p.err == nil {
 		p.ctx = ui.NewPaintContext(ui.Point{})
 		p.fontCount = 0
 		v.draw(size)
 	}
-	g.paintContext = p.ctx
 	if p.err != nil {
+		// Neither pass of a failed frame provides usable input geometry.
+		g.hits = g.hits[:0]
+		g.body, g.levelTrack = ui.Rect{}, ui.Rect{}
+		g.maxScroll = 0
+		g.paintContext = nil
 		return nil, fmt.Errorf("prism: lay out gallery: %w", p.err)
 	}
+	g.paintContext = p.ctx
 	return p.ctx.Commands(), nil
 }
 
@@ -402,7 +406,6 @@ func (v *galleryView) fields(r ui.Rect) float32 {
 	w, h := (r.Width-gap)/2, v.height("input", 36)
 	for i, id := range [...]ui.ID{"sample", "editor"} {
 		b := rect(r.X+float32(i)*(w+gap), r.Y, w, h)
-		v.add(id, b, nil)
 		v.editor(id, b)
 	}
 	return r.Y + h
@@ -412,31 +415,20 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 	if !valid(r) {
 		return
 	}
-	g := v.g
-	s := v.state(id, 0)
-	v.surface(r, "input", s)
-	binding := v.binding("input", s)
-	style := binding.Slots(presentation.Host)
-	ed := g.editors[id]
-	// The reusable input owns composition, grapheme edits, shaping, and the
-	// platform caret area; the surrounding well is painted from Prism CSS.
-	font := v.textSize(style, 14)
-	in := widget.Style{
-		TextColor:      style.RGBA("color"),
-		SelectionColor: binding.Slots(presentation.Mark).RGBA("background-color"),
-		FontSize:       font,
-		Padding:        min(r.Width/3, style.Pixels("padding-left", 9), max(0, (r.Height-font*1.35)/2)),
+	ed := v.g.editors[id]
+	binding := v.binding("input", v.state(id, 0))
+	style := presentation.LayoutStyle{
+		Binding:           binding,
+		TextColorFallback: v.style("window", 0).RGBA("color"),
+		FontSize:          v.textSize(binding.Slots(presentation.Host), editorFontSize),
 	}
-	if ed.box == nil {
-		ed.box = widget.NewInputBox(id, ed.text, widget.DefaultStyle(), nil)
-		ed.box.SetPlaceholder("Type here")
-	}
-	ed.box.SetStateMetadata(ui.StateMetadata{Focus: g.focus == id})
-	dim := ui.Size{Width: r.Width, Height: r.Height}
-	if _, err := ed.box.LayoutResolved(&v.layout, ui.Constraints{Min: dim, Max: dim}, in); err != nil {
-		v.err = err
+	if err := ed.layoutInCell(&v.layout, ui.Size{Width: r.Width, Height: r.Height}, style); err != nil {
+		if v.err == nil {
+			v.err = err
+		}
 		return
 	}
+	v.add(id, r, nil)
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	ed.box.Paint(ctx)
 	v.ctx.Append(ctx.Commands())
