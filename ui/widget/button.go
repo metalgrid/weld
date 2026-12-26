@@ -7,8 +7,6 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-type bindingSlot = presentation.LayoutSlot
-
 // Button invokes its callback on pointer-up or Enter activation.
 // A nil callback still consumes activation events.
 type Button struct {
@@ -45,18 +43,9 @@ func (*Button) TabStop() bool { return true }
 // the failing widget.
 func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	if scoped, ok := presentation.TakeLayoutStyle(b, context); ok {
-		slots := scoped.Binding.Slots(presentation.Host)
-		defaults := b.defaultStyle
-		defaults.TextColor = scoped.TextColorFallback
-		style, err := defaults.withHostSlotsFor(slots, b.typeName)
+		style, err := b.resolveScopedHostStyle(b.ID(), scoped)
 		if err != nil {
-			return ui.Size{}, fmt.Errorf("widget: resolve style %.32q: %w", b.ID(), err)
-		}
-		if scoped.FixedBorderBox && style.layoutInsets() != (ui.Edges{}) {
-			return ui.Size{}, fmt.Errorf("widget: button %.32q: fixed border box does not support nonzero margin or outward host shadow", b.ID())
-		}
-		if scoped.FontSize > 0 {
-			style.FontSize = scoped.FontSize
+			return ui.Size{}, err
 		}
 		return b.layoutCSS(context, constraints, style, scoped.Binding, true)
 	}
