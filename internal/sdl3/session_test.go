@@ -163,16 +163,18 @@ var _ = Describe("SDL session ownership", func() {
 	It("leaves quit-on-last-window policy to the shared session caller", func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		Expect(sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "1", sdl.HintOverride)).To(BeTrue())
+		const hint = sdl.HintQuitOnLastWindowClose
+		GinkgoT().Setenv(hint, "1")
+		Expect(sdl.GetHint(hint)).To(Equal("1"), "SDL must see the environment baseline")
 		withSDLSession(func(_ *Session) {
-			Expect(sdl.GetHintBoolean(sdl.HintQuitOnLastWindowClose, true)).To(BeFalse())
+			Expect(sdl.GetHint(hint)).To(Equal("0"))
 		})()
 
-		Expect(sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "1", sdl.HintOverride)).To(BeTrue())
+		Expect(sdl.GetHint(hint)).To(Equal("1"), "shared shutdown must clear the override")
 		standalone, err := NewPlatform("standalone", 64, 48)
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { Expect(standalone.Close()).To(Succeed()) }()
-		Expect(sdl.GetHintBoolean(sdl.HintQuitOnLastWindowClose, true)).To(BeTrue())
+		Expect(sdl.GetHint(hint)).To(Equal("1"))
 	})
 
 	It("closes all windows and releases the session even when text input cleanup fails", withSDLSession(func(session *Session) {
