@@ -40,11 +40,10 @@ func NewPlatformWithBackend(title string, width, height int32, backend Backend) 
 	if err := backend.validate(); err != nil {
 		return nil, err
 	}
-	s, err := OpenSession()
+	s, err := openSession(true)
 	if err != nil {
 		return nil, err
 	}
-	s.standalone = true
 	p, err := s.newPlatform(title, width, height, backend)
 	if err != nil {
 		return nil, errors.Join(err, s.Close())

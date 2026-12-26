@@ -1,6 +1,7 @@
 package sdl3
 
 import (
+	"errors"
 	"image"
 	"image/png"
 	"os"
@@ -34,13 +35,6 @@ var _ = Describe("SDL session ownership", func() {
 				count := ttf.WasInit()
 				first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
 				Expect(err).NotTo(HaveOccurred())
-				second, err := session.NewPlatform("second", 80, 60, BackendAuto)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(second.Backend()).To(Equal(BackendRenderer))
-				Expect(second.FallbackReason()).To(HaveOccurred())
-				Expect(second.windowID).NotTo(Equal(first.windowID))
-				Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
-
 				path := filepath.Join(GinkgoT().TempDir(), "image.png")
 				file, err := os.Create(path)
 				Expect(err).NotTo(HaveOccurred())
@@ -50,10 +44,27 @@ var _ = Describe("SDL session ownership", func() {
 					{Type: ui.PaintNineTile, Rect: ui.Rect{Width: 32, Height: 24}, NineTile: &ui.NineTile{Path: path, Slice: ui.Edges{Left: 3, Right: 3, Top: 3, Bottom: 3}}},
 					{Type: ui.PaintText, Text: "cached", FontSize: 16, Color: ui.Color{A: 255}},
 				}
-				for _, p := range []*Platform{first, second} {
-					Expect(p.Render(commands)).To(Succeed())
-					Expect(p.Present()).To(Succeed())
-				}
+				Expect(first.Render(commands)).To(Succeed())
+				Expect(first.Present()).To(Succeed())
+
+				Expect(sdl.SetHintWithPriority(sdl.HintRenderDriver, "weld-no-renderer", sdl.HintOverride)).To(BeTrue())
+				failed, err := session.NewPlatform("failed second renderer", 64, 48, BackendRenderer)
+				Expect(sdl.ResetHint(sdl.HintRenderDriver)).To(BeTrue())
+				Expect(err).To(MatchError(ContainSubstring("create window and renderer")))
+				Expect(failed).To(BeNil())
+				Expect(sdl.GetWindows()).To(ConsistOf(first.window))
+				Expect(ttf.WasInit()).To(Equal(count + 1))
+				Expect(first.Render(commands)).To(Succeed())
+				Expect(first.Present()).To(Succeed())
+
+				second, err := session.NewPlatform("second", 80, 60, BackendAuto)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(second.Backend()).To(Equal(BackendRenderer))
+				Expect(second.FallbackReason()).To(HaveOccurred())
+				Expect(second.windowID).NotTo(Equal(first.windowID))
+				Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
+				Expect(second.Render(commands)).To(Succeed())
+				Expect(second.Present()).To(Succeed())
 				Expect(first.images[path]).NotTo(BeIdenticalTo(second.images[path]))
 
 				for _, backend := range []Backend{BackendRenderer, BackendAuto, BackendGPU, "unknown"} {
@@ -63,13 +74,6 @@ var _ = Describe("SDL session ownership", func() {
 					Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
 					Expect(sdl.GetCurrentVideoDriver()).To(Equal("dummy"))
 				}
-
-				Expect(sdl.SetHintWithPriority(sdl.HintRenderDriver, "weld-no-renderer", sdl.HintOverride)).To(BeTrue())
-				failed, err := session.NewPlatform("failed renderer", 64, 48, BackendRenderer)
-				Expect(sdl.ResetHint(sdl.HintRenderDriver)).To(BeTrue())
-				Expect(err).To(MatchError(ContainSubstring("create window and renderer")))
-				Expect(failed).To(BeNil())
-				Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
 
 				closing, survivor := second, first
 				if closeFirst {
@@ -156,6 +160,49 @@ var _ = Describe("SDL session ownership", func() {
 		Expect(p).To(BeNil())
 	}))
 
+	It("leaves quit-on-last-window policy to the shared session caller", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		Expect(sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "1", sdl.HintOverride)).To(BeTrue())
+		withSDLSession(func(_ *Session) {
+			Expect(sdl.GetHintBoolean(sdl.HintQuitOnLastWindowClose, true)).To(BeFalse())
+		})()
+
+		Expect(sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "1", sdl.HintOverride)).To(BeTrue())
+		standalone, err := NewPlatform("standalone", 64, 48)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(standalone.Close()).To(Succeed()) }()
+		Expect(sdl.GetHintBoolean(sdl.HintQuitOnLastWindowClose, true)).To(BeTrue())
+	})
+
+	It("closes all windows and releases the session even when text input cleanup fails", withSDLSession(func(session *Session) {
+		baseline := ttf.WasInit()
+		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := session.NewPlatform("second", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second.MeasureText("session text", "", 16)).Error().NotTo(HaveOccurred())
+		for _, p := range []*Platform{first, second} {
+			p.windowFocused = true
+			Expect(p.SetTextInput(ui.TextInputIntent{Owner: "field", Mode: ui.TextInputText})).To(Succeed())
+		}
+		clearErr := errors.New("test: clear composition failed")
+		stopErr := errors.New("test: stop text input failed")
+		first.textInput.clear = func() error { return clearErr }
+		second.textInput.stop = func() error { return stopErr }
+
+		closeErr := session.Close()
+		Expect(closeErr).To(MatchError(clearErr))
+		Expect(closeErr).To(MatchError(stopErr))
+		for _, p := range []*Platform{first, second} {
+			Expect(p.Present()).To(MatchError("sdl3: Platform is closed"))
+			Expect(p.Wake()).To(MatchError("sdl3: Platform is closed"))
+		}
+		Expect(ttf.WasInit()).To(Equal(baseline))
+		Expect(sdl.GetCurrentVideoDriver()).To(BeEmpty())
+		withSDLSession(func(_ *Session) {})()
+	}))
+
 	It("releases the process lock when video initialization fails", func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -238,11 +285,13 @@ var _ = Describe("SDL session ownership", func() {
 			<-ready
 		}
 		firstClose := first.Close()
+		staleWake := first.Wake()
 		siblingWake := second.Wake()
 		closeErr := session.Close()
 		wg.Wait()
 		close(results)
 		Expect(firstClose).To(Succeed())
+		Expect(staleWake).To(MatchError("sdl3: Platform is closed"))
 		Expect(siblingWake).To(Succeed())
 		Expect(closeErr).To(Succeed())
 		for err := range results {

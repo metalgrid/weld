@@ -32,28 +32,40 @@ type Session struct {
 }
 
 // OpenSession initializes SDL video. It requires exclusive use of SDL and
-// stays open even when there are no windows. Call Close on the same thread.
-func OpenSession() (*Session, error) {
+// stays open even when there are no windows. The caller decides when window
+// closure ends the session. Call Close on the same thread.
+func OpenSession() (*Session, error) { return openSession(false) }
+
+func openSession(standalone bool) (_ *Session, err error) {
 	if !sessionInUse.CompareAndSwap(false, true) {
 		return nil, errors.New("sdl3: a Session already owns SDL")
 	}
+	defer func() {
+		if err != nil {
+			sdl.Quit()
+			sessionInUse.Store(false)
+		}
+	}()
 	if !sdl.Init(sdl.InitVideo) {
-		err := fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
-		sdl.Quit()
-		sessionInUse.Store(false)
-		return nil, err
+		return nil, fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
+	}
+	// SDL would otherwise post a global quit for a native close request on
+	// the last window, bypassing the shared session caller's close policy.
+	if !standalone && !sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "0", sdl.HintOverride) {
+		return nil, errors.New("sdl3: disable automatic quit on last window close")
 	}
 	wakeEvent := registerWakeEvent()
 	if wakeEvent == 0 {
-		sdl.Quit()
-		sessionInUse.Store(false)
 		return nil, errors.New("sdl3: allocate wake event type")
 	}
-	return &Session{platforms: make(map[sdl.WindowID]*Platform), wakeEvent: wakeEvent}, nil
+	return &Session{
+		platforms: make(map[sdl.WindowID]*Platform), standalone: standalone, wakeEvent: wakeEvent,
+	}, nil
 }
 
 // NewPlatform opens one window. A failed open does not close the Session or
 // any existing windows. Only BackendAuto falls back to the SDL renderer.
+// A shared Platform does not consume events; the queue belongs to the Session.
 func (s *Session) NewPlatform(title string, width, height int32, backend Backend) (*Platform, error) {
 	if s.wakeEvent == 0 {
 		return nil, errors.New("sdl3: Session is closed")
