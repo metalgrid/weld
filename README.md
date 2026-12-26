@@ -283,7 +283,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
-| Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`; only `background-color` on `::part(track)` and `::part(thumb)` changes their fills. |
+| Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
 | Slider (`slider`), ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
 | List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
 | Dropdown (`dropdown`) | `color`, `font-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
@@ -294,8 +294,9 @@ selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
-imply a widget uses the property: only Button, InputBox, PasswordBox, and
-Checkbox use width and border fields, and flex slots do not configure layout.
+imply a widget uses the property: only Button, InputBox, PasswordBox,
+Checkbox, and Switch use width and border fields, and flex slots do not configure
+layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. Set font paths and
 nine-slice images through typed styles, not CSS.
@@ -357,6 +358,34 @@ takes precedence over the checked `selection-color` fallback.
 callback or requiring a layout. Geometry, caption metrics, palette and
 interaction styling still come from the last successful layout. A successful
 `LayoutResolved` restores plain paint until the next successful ordinary layout.
+
+Switch `width` and `height` prefer the size of the **track**, not the row.
+Absent or `auto` height uses the larger of `indicator-size` and the measured
+caption height; absent or `auto` width is twice that track height. `min-height`
+prefers a minimum for the padded row, excluding margin and host shadow space.
+The parent can constrain both dimensions. The caption fits in the remaining
+width; input and accessibility bounds cover the whole row. A visible border,
+optional surface layer, explicit track dimension or row minimum, or mark color
+or padding in either checked state enables this layout. A host gradient, host
+shadow, or named track or thumb fill alone keeps the original plain layout.
+
+In the CSS layout, Switch draws the [surface layers](docs/css-effects.md#surface-parts)
+on the track. `::part(mark)` padding insets the round thumb from the track's
+edges; absent sides have no inset. The thumb sits at the left when unchecked
+and the right when checked. Fill precedence, from highest to lowest, is:
+
+- Track: `::part(track)` background, host background, checked `selection-color`,
+  then the typed default for the current checked state. This is the bottom stop
+  when `::part(top)` supplies a top stop; otherwise the host gradient can overlay it.
+- Thumb: `::part(thumb)` background, `::part(mark)` background, then caption
+  color. An explicit transparent color is not a fallback. A typed nine-slice
+  image still replaces the fills on both parts.
+
+Paint reads the current palette and checked state together without forcing
+layout. Track and thumb geometry, caption metrics, and interaction state come
+from the last successful layout. `SwitchState.SetChecked` does not fire the
+callback. `LayoutResolved` uses plain typed paint until the next successful
+ordinary layout.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
