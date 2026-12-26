@@ -69,6 +69,20 @@ for app in prism demo; do
     [[ ! -e "$app missing.png" ]] || fail "$app wrote a screenshot after failing to load CSS"
 done
 
+[[ -s "$root/themes/catppuccin/LICENSE" ]] || fail "missing Catppuccin license"
+for palette in light dark; do
+    png="catppuccin $palette.png"
+    run_for 30s "$root/prism" --backend renderer --theme-dir "$root/themes/catppuccin" \
+        --theme "$palette" --screenshot "$png" --smoke-test
+    [[ $(file -b -- "$png") == "PNG image data,"* ]] || fail "expected PNG: $png"
+    if cmp -s -- "$png" "prism $palette.png"; then
+        fail "Catppuccin $palette matches the default Prism theme"
+    fi
+done
+if cmp -s -- "catppuccin light.png" "catppuccin dark.png"; then
+    fail "Latte and Mocha screenshots are identical"
+fi
+
 # Demo rejects an explicit empty theme-dir as a flag error; omission uses the
 # packaged default. Verify that the launcher does not discard an empty value.
 expect_status 2 run_for 15s "$root/demo" --theme-dir= 2> 'demo flag.log'

@@ -26,6 +26,8 @@ error it removes the new, incomplete output. On success it leaves:
   exact `base.css`, `light.css`, and `dark.css`; SplitBill's are under
   `examples/splitbill/theme`. The bundle includes the root license and notices
   and `internal/icons/LICENSE.txt` for the embedded Font Awesome font.
+  The optional Prism theme in `themes/catppuccin` includes Latte, Mocha and
+  the Catppuccin MIT license.
 - `weld-linux-amd64.tar.gz`: the archive of that tree. It contains no native
   libraries, build logs, test artifacts, or other checkout files. The Go builds
   use `-trimpath -buildvcs=false` and the archive uses numeric owners.
@@ -43,6 +45,7 @@ working directory:
 ```sh
 bundle="$output/weld-linux-amd64"
 "$bundle/prism" --help
+"$bundle/prism" --theme-dir "$bundle/themes/catppuccin" --theme dark
 SDL_VIDEODRIVER=dummy "$bundle/demo" --backend renderer --theme dark \
     --theme-dir 'my CSS' --screenshot 'demo dark.png'
 ```

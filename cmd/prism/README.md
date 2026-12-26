@@ -9,6 +9,18 @@ go run ./cmd/prism --backend gpu --theme dark --width 960 --height 684 --screens
 
 `gpu` requires the SDL hardware Vulkan backend; `auto` reports a startup fallback to `renderer`. `--screenshot` saves the startup client area at the drawable pixel size, which can differ from the logical window size on scaled displays. With both flags, Prism writes the screenshot **before** running smoke; it does not save the final smoke state. Either flag on its own runs its check and exits.
 
+## Catppuccin
+
+Prism uses `themes/prism` by default. To try [Catppuccin](../../themes/catppuccin/README.md),
+start with Latte or Mocha:
+
+```sh
+go run ./cmd/prism --theme-dir themes/catppuccin --theme light
+go run ./cmd/prism --theme-dir themes/catppuccin --theme dark
+```
+
+Press **F6** to switch palettes and **F5** to reload the selected theme directory.
+
 ## What smoke verifies
 
 `--smoke-test` requires the selected backend to report a presented frame before and after the interaction sequence. A skipped frame is retried at roughly 16 ms intervals for up to five seconds per presentation wait. A window close, draw or synchronization error, or exhausted wait fails the command.
