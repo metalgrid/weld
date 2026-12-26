@@ -8,7 +8,7 @@ go run ./examples/splitbill
 go run ./examples/splitbill -backend renderer -theme-dir /path/to/theme
 ```
 
-Click an editor or use **Tab** / **Shift+Tab** to move between controls. Type or paste into the focused editor and use **Backspace** to remove text from the end. Use **Enter** or click to activate a button. Results update on committed edits; an invalid field replaces the results with a prompt instead of leaving a stale split on screen. **Reset** restores the sample check ($84.50, 3 people, 18%) without changing the theme.
+Press **Tab** to focus the bill amount first, then use **Tab** / **Shift+Tab** to move between controls. You can also click an editor to focus it. Committed text is appended to the focused field; **Backspace** removes text from the end. Use **Enter** or click to activate a button. Results update on committed edits; an invalid field replaces the results with a prompt instead of leaving a stale split on screen. **Reset** restores the sample check ($84.50, 3 people, 18%) without changing the theme.
 
 ## Exact cents
 

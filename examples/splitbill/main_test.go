@@ -54,6 +54,19 @@ func TestFocusAndClipping(t *testing.T) {
 		}
 	}
 
+	// The native window owns Tab dispatch. Exercise the public router from
+	// the first declared stop without a pointer event or a fake Tab walker.
+	if got := a.router.Focused(); got != "" {
+		t.Fatalf("initial focus = %q; want none", got)
+	}
+	a.focus(a.stops[0])
+	if got := a.router.TextInput(); got != (ui.TextInputIntent{Owner: "amount", Mode: ui.TextInputText}) {
+		t.Fatalf("first tab stop did not request text input: %+v", got)
+	}
+	a.key("Backspace")
+	a.route(ui.Event{Type: ui.EventTextInput, Text: "9"})
+	a.wantText("84.59", "Total $99.82   /   Tip $15.23", "$33.27")
+
 	full, ok := a.frame().AccessibilityBounds("people")
 	if !ok {
 		t.Fatal("people editor has no bounds at startup size")
