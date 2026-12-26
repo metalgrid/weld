@@ -65,6 +65,8 @@ type window struct {
 	frameHidden bool
 	viewport    ui.Size
 	pointerDown bool // An accepted native down still awaiting an up.
+
+	preeditOwner ui.ID // The native session with preedit delivered to logical focus.
 }
 
 // newWindow retains the caller's tree and discovers input IDs from root.
@@ -161,7 +163,12 @@ func (w *window) schedule(key string, at time.Time, fn func(time.Time) error) bo
 		if err := fn(now); err != nil {
 			return fmt.Errorf("window: timed callback: %w", err)
 		}
-		return nil
+		// Close during the callback leaves native input cleanup to teardown.
+		if !w.mailbox.Claim() {
+			return nil
+		}
+		// The next callback or native event can arrive before another draw.
+		return w.syncTextInput()
 	})
 }
 
@@ -378,9 +385,19 @@ func (w *window) route(event ui.Event) error {
 		}
 		return nil
 	}
+	var preeditOwner ui.ID
+	if event.Type == ui.EventTextEditing && event.Text != "" {
+		// Capture ownership before the editing handler can move focus.
+		if intent := w.router.TextInput(); intent.Mode == ui.TextInputText {
+			preeditOwner = intent.Owner
+		}
+	}
 	handled, err := w.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("window: route event: %w", err)
+	}
+	if handled && (event.Type == ui.EventTextEditing || event.Type == ui.EventTextInput) {
+		w.preeditOwner = preeditOwner
 	}
 	if event.Type == ui.EventPointerDown {
 		w.pointerDown = handled
@@ -508,12 +525,25 @@ func (w *window) syncTextInput() error {
 		return err
 	}
 	if w.frameHidden {
+		if w.preeditOwner != "" {
+			if intent := w.router.TextInput(); intent.Mode == ui.TextInputText && intent.Owner == w.preeditOwner {
+				// Once native input stops, SDL cannot cancel this preedit on
+				// focus loss. Send cancellation to logical focus, not to the
+				// native owner, which may be shared by multiple focus targets.
+				if err := w.route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}); err != nil {
+					return err
+				}
+			}
+		}
 		return w.setTextInput(ui.TextInputIntent{})
 	}
 	return w.setTextInput(w.router.TextInput())
 }
 
 func (w *window) setTextInput(intent ui.TextInputIntent) error {
+	if intent.Mode != ui.TextInputText || intent.Owner != w.preeditOwner {
+		w.preeditOwner = ""
+	}
 	if err := w.platform.SetTextInput(intent); err != nil {
 		return fmt.Errorf("window: sync text input: %w", err)
 	}
