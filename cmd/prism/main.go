@@ -250,19 +250,19 @@ func (p *prism) runSmoke() error {
 	// The gallery owns its interactions but uses the platform for real frames.
 	// Establish layout and a presented frame before it starts, then redraw the
 	// final state after its interactions (including a screenshot+smoke run).
-	if err := p.frame(); err != nil {
-		return err
+	if _, err := p.waitForFrame(false, frameTimeout); err != nil {
+		return fmt.Errorf("prism: smoke: present startup frame: %w", err)
 	}
 	if err := p.gallery.smoke(); err != nil {
 		return err
 	}
-	p.dirty = true
-	return p.frame()
-}
-
-func (p *prism) frame() error {
-	_, err := p.waitForFrame(false, frameTimeout)
-	return err
+	// The synthetic layout replaced gallery hit bounds without updating the
+	// platform viewport. Refresh them before routing any queued native input.
+	p.layoutDirty = true
+	if _, err := p.waitForFrame(false, frameTimeout); err != nil {
+		return fmt.Errorf("prism: smoke: present final frame: %w", err)
+	}
+	return nil
 }
 
 func (p *prism) waitForFrame(capture bool, timeout time.Duration) (sdl3.FrameResult, error) {
