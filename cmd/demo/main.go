@@ -476,7 +476,7 @@ func (d *demo) routeNative(result sdl3.EventResult) error {
 	if result.SuppressKeyboard {
 		return d.syncTextInput()
 	}
-	return d.routeWithKeys(event, result.EditorModifiers())
+	return d.routeWithKeys(event, result.EditorKeys(d.platform, d.router.TextInput))
 }
 
 // frame requires a presentation before smoke advances to its next action.

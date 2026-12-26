@@ -47,10 +47,34 @@ type EventResult struct {
 func (r EventResult) EditorModifiers() editor.Modifiers {
 	const plain = sdl.KeymodShift | sdl.KeymodCtrl | sdl.KeymodCaps | sdl.KeymodNum | sdl.KeymodScroll
 	return editor.Modifiers{
-		Shift: r.Modifiers&sdl.KeymodShift != 0,
-		Ctrl:  r.Modifiers&sdl.KeymodCtrl != 0,
-		Other: r.Modifiers & ^plain != 0,
+		Repeat: r.Repeat,
+		Shift:  r.Modifiers&sdl.KeymodShift != 0,
+		Ctrl:   r.Modifiers&sdl.KeymodCtrl != 0,
+		Other:  r.Modifiers & ^plain != 0,
 	}
+}
+
+// EditorKeys grants clipboard access only for a fresh, exact editor chord.
+// The owner must still have keyboard focus when a transfer finishes.
+func (r EventResult) EditorKeys(platform any, intent func() ui.TextInputIntent) editor.Modifiers {
+	mods := r.EditorModifiers()
+	if r.Event.Type != ui.EventKeyDown || r.SuppressKeyboard || mods.Repeat || !mods.ClipboardShortcut(string(r.Event.Key)) {
+		return mods
+	}
+	clipboard, ok := platform.(editor.Clipboard)
+	if !ok {
+		return mods
+	}
+	focus, native := platform.(interface{ KeyboardFocused() bool })
+	mods.Clipboard = clipboard
+	mods.Current = func(owner string) bool {
+		if owner == "" || (native && !focus.KeyboardFocused()) {
+			return false
+		}
+		current := intent()
+		return string(current.Owner) == owner && (current.Mode == ui.TextInputText || current.Mode == ui.TextInputPassword)
+	}
+	return mods
 }
 
 // PollEvent returns the next UI event, if a native event was pending. A native

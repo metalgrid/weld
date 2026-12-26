@@ -257,6 +257,27 @@ These methods differ from typing and deleting in the editor, which act on
 the selection or caret. Password masking affects display only. Do not log
 password text or expose it in labels or accessibility names.
 
+### Clipboard editing
+
+A focused, enabled InputBox or open dropdown search handles Ctrl+C, Ctrl+X
+and Ctrl+V before window shortcuts. PasswordBox accepts paste but never
+copies or cuts. A disabled editor does not handle clipboard commands.
+Weld has no separate read-only editor mode. A custom control that requests
+text input does not automatically receive clipboard access.
+
+Copy and cut require a selection. Cut removes it only after the clipboard
+write succeeds. Paste replaces the selection with the first line only.
+It preserves ordinary spaces and removes tabs, other ASCII controls and DEL.
+CR, LF, NEL and Unicode line and paragraph separators end the first line.
+
+The 1 MiB limit applies to the whole UTF-8 transfer, before line splitting.
+An empty first line, invalid UTF-8, an oversized transfer or a clipboard
+error leaves the editor unchanged. Clipboard shortcuts do not repeat or
+interrupt IME composition. If focus or the selection changes during a
+transfer, Weld does not apply the edit to the new target. A successful
+write can still change the clipboard. Only a text change invokes the
+editor's change callback.
+
 ## Keyboard shortcuts
 
 Register keyboard actions on the window that should receive them. Use

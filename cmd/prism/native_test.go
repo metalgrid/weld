@@ -18,6 +18,22 @@ import (
 
 // nativePlatform models SDL's focus gating and its separate presented-area
 // state. Switching owners clears the old area, even before the next draw.
+type galleryClipboard struct {
+	*nativePlatform
+	value string
+	reads int
+}
+
+func (c *galleryClipboard) ReadClipboard() (string, error) {
+	c.reads++
+	return c.value, nil
+}
+
+func (c *galleryClipboard) WriteClipboard(value string) error {
+	c.value = value
+	return nil
+}
+
 type nativePlatform struct {
 	ui.LayoutContext
 	size     ui.Size
@@ -184,6 +200,28 @@ var _ = Describe("Prism native routing", func() {
 		route(ui.Event{Type: ui.EventPointerMove, Pointer: start})
 		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "!"})
 		Expect(g.editors["editor"].text.Text()).To(Equal("F!"))
+	})
+
+	It("routes clipboard chords once to the visible editor and leaves later text events intact", func() {
+		clipboard := &galleryClipboard{nativePlatform: n, value: "  🍓  \r\nnext"}
+		p.platform = clipboard
+		present()
+		state := g.editors["editor"].text
+		press := func(k ui.Key, repeat bool) {
+			Expect(p.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: k}, Modifiers: sdl.KeymodRCtrl, Repeat: repeat})).To(Succeed())
+		}
+		press("A", false)
+		press("V", false)
+		press("V", true)
+		Expect(clipboard.reads).To(Equal(1))
+		Expect(state.Text()).To(Equal("  🍓  "))
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "v"})
+		press("A", false)
+		press("X", false)
+		Expect(state.Text()).To(BeEmpty())
+		Expect(clipboard.value).To(Equal("  🍓  v"))
+		press("V", false)
+		Expect(state.Text()).To(Equal(clipboard.value))
 	})
 
 	It("replaces Ctrl+A and Shift-arrow selections without leaking modifiers or using suppressed keys", func() {

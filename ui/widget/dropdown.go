@@ -703,6 +703,21 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != d.id && !fromInput {
 		return false
 	}
+	if event.Type == ui.EventKeyDown {
+		keys := editor.Keys(context)
+		if keys.ClipboardShortcut(string(event.Key)) && d.canSearch(context) {
+			menu, revision := d.state, d.state.menuRevision
+			focus := ui.StateMetadataProvider(d)
+			if fromInput {
+				focus = input
+			}
+			input.editClipboard(event.Key, keys, d.id, func() bool {
+				return d.state == menu && menu.menuRevision == revision && d.input == input &&
+					d.canSearch(context) && focus.StateMetadata().Focus && input.currentPreedit().text == ""
+			})
+			return true
+		}
+	}
 	if input != nil && input.pressTarget != "" {
 		switch event.Type {
 		case ui.EventPointerCancel, ui.EventPointerDown:

@@ -195,7 +195,7 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 		scroll, tab, theme := g.scroll, g.tabs.Selected(), g.theme.current()
 		galleryOpen, controlsOpen := g.galleryOpen, g.controlsOpen
 		hover := g.hover
-		if g.eventWithModifiers(event, result.EditorModifiers()) {
+		if g.eventWithModifiers(event, result.EditorKeys(p.platform, g.intent)) {
 			p.dirty = true
 			// Refresh before the next event if an edit, reset, or selection
 			// could have changed the text geometry. Editor hover can also

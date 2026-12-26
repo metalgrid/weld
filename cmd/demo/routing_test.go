@@ -26,6 +26,46 @@ var routingTabs = []struct {
 	{id: "gallery", label: "Gallery"},
 }
 
+type demoClipboard struct {
+	blinkPlatform
+	reads, writes int
+}
+
+func (p *demoClipboard) ReadClipboard() (string, error) {
+	p.reads++
+	return " 例 \nsecond", nil
+}
+
+func (p *demoClipboard) WriteClipboard(string) error {
+	p.writes++
+	return nil
+}
+
+var _ = Describe("Demo clipboard", func() {
+	It("requires native focus and never exports a password", func() {
+		d := newRoutingDemo()
+		d.tabState.Select("inputs")
+		d.layoutRouting(routingSizes[0])
+		p := &demoClipboard{}
+		d.platform = p
+		Expect(d.router.Focus("password")).To(Succeed())
+		press := func(key ui.Key) {
+			Expect(d.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: key}, Modifiers: sdl.KeymodLCtrl})).To(Succeed())
+		}
+		press("V")
+		Expect(p.reads).To(BeZero())
+		p.focus = true
+		press("A")
+		press("V")
+		Expect(p.reads).To(Equal(1))
+		press("A")
+		press("C")
+		press("X")
+		Expect(p.writes).To(BeZero())
+		Expect(d.passwordState.Text()).To(Equal(" 例 "))
+	})
+})
+
 func newRoutingDemo() *demo {
 	d := &demo{}
 	Expect(d.prepare("light", "", "")).To(Succeed())

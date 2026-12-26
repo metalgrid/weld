@@ -62,6 +62,9 @@ func (s *TextState) updateSelection(anchor, active int, textChanged bool) {
 	if textChanged || s.active != active {
 		s.revision++
 	}
+	if s.anchor != anchor || s.active != active {
+		s.selectionRevision++
+	}
 	s.anchor, s.active = anchor, active
 }
 
