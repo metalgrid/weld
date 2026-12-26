@@ -193,9 +193,10 @@ func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
 // the active palette and current selector state. It uses the ID, classes, and
 // defaults frozen by LoadFileTheme.
 // The snapshot excludes named parts and host properties not represented by
-// Style, such as width, height, and border width/color. For Button, InputBox,
-// and PasswordBox, unequal effective padding projects to the constructor's
-// scalar padding; ordinary Layout uses the resolved CSS edges.
+// Style, such as width, height, alignment, and border width/color. For Button,
+// InputBox, PasswordBox, and Label with explicit justify-content, unequal
+// effective padding projects to the constructor's scalar padding; ordinary
+// Layout uses the resolved CSS edges.
 //
 // Call HostStyle on the UI thread. It does not lay out the widget, measure
 // text, or visit children. You may edit the result and pass it to LayoutResolved
