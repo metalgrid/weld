@@ -1,9 +1,5 @@
 // Package textfit selects and measures a label for a shared width budget. It
 // leaves font resolution, placement, clipping, and paint commands to callers.
-// To match Prism, a retained Button should place and round the label in absolute
-// logical window coordinates, after including parent and content offsets. Keep
-// the content clip unrounded and in the same space. Do not pass an absolute
-// position to PaintContext.Add with a nonzero origin; it translates positions.
 package textfit
 
 import (

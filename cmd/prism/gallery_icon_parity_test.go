@@ -87,10 +87,10 @@ var _ = Describe("Prism retained icon button paint", func() {
 					ref := galleryButtonView(g, c.clip, measure)
 					ref.slider(rect(12.375, 70.75, c.sliderWidth, 34))
 					ref.referenceButton(c.cells[0], "level-down", "button", "", icons.IconMinus, 0, nil)
-					ref.text(c.cells[1], "68%", "title", 0, center)
+					ref.referenceText(c.cells[1], "68%", "title", 0, center)
 					ref.referenceButton(c.cells[2], "level-up", "button", "", icons.IconPlus, 0, nil)
 					ref.progress(rect(12.375, 113.75, c.width-48, 14), .68)
-					ref.text(rect(12.375+c.width-40, 109.75, 40, 22), "68%", "muted", 0, right)
+					ref.referenceText(rect(12.375+c.width-40, 109.75, 40, 22), "68%", "muted", 0, right)
 					Expect(ref.err).NotTo(HaveOccurred())
 					want := ref.ctx.Commands()
 					glyphs := 0

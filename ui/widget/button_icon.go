@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/textcell"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -16,22 +17,11 @@ type buttonRun struct {
 }
 
 func (r buttonRun) paint(context *ui.PaintContext, leftAligned bool) {
-	if r.text == "" {
-		return
+	a := textcell.Center
+	if leftAligned {
+		a = textcell.Left
 	}
-	x := r.box.X
-	if !leftAligned {
-		x += (r.box.Width - r.size.Width) / 2
-	}
-	label := context.Child(ui.Point{})
-	label.SetClip(r.box)
-	label.AddPixelAligned(ui.PaintCommand{
-		Type: ui.PaintText,
-		Rect: ui.Rect{X: x, Y: r.box.Y + (r.box.Height-r.size.Height)/2,
-			Width: r.size.Width, Height: r.size.Height},
-		Color: r.color, Text: r.text, FontPath: r.font, FontSize: r.fontSize,
-	})
-	context.Append(label.Commands())
+	textcell.Run{Text: r.text, Font: r.font, FontSize: r.fontSize, Color: r.color, Size: r.size}.Paint(context, r.box, a, textcell.SnapWindow)
 }
 
 type buttonIcon struct {

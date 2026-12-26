@@ -1,21 +1,20 @@
 package main
 
 import (
-	"math"
-
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
+	"github.com/metalgrid/weld/internal/textcell"
 	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 )
 
-type align uint8
+type align = textcell.Align
 
 const (
-	left align = iota
-	center
-	right
+	left   = textcell.Left
+	center = textcell.Center
+	right  = textcell.Right
 )
 
 type painter struct {
@@ -164,17 +163,5 @@ func (p *painter) label(r ui.Rect, text, font string, size float32, c ui.Color, 
 		return p.measure(text, font, size), nil
 	})
 	text, m, _ := measure.Fit(text, font, size, r.Width)
-	if text == "" {
-		return
-	}
-	x := r.X
-	switch a {
-	case center:
-		x += (r.Width - m.Width) / 2
-	case right:
-		x += r.Width - m.Width
-	}
-	y := r.Y + (r.Height-m.Height)/2
-	p.ctx.Add(ui.PaintCommand{Type: ui.PaintText, Rect: rect(float32(math.Round(float64(x))), float32(math.Round(float64(y))), m.Width, m.Height),
-		Color: c, Text: text, FontPath: font, FontSize: size, Clip: &r})
+	textcell.Run{Text: text, Font: font, FontSize: size, Color: c, Size: m}.Paint(p.ctx, r, a, textcell.SnapLocal)
 }
