@@ -103,12 +103,8 @@ func (t *textRenderer) initialize(renderer *sdl.Renderer) error {
 	if t.engine != nil {
 		return nil
 	}
-	if !ttf.Init() {
-		return fmt.Errorf("sdl3: initialize SDL_ttf: %w", errors.New(sdl.GetError()))
-	}
 	t.engine = ttf.CreateRendererTextEngine(renderer)
 	if t.engine == nil {
-		ttf.Quit()
 		return fmt.Errorf("sdl3: create renderer text engine: %w", errors.New(sdl.GetError()))
 	}
 	return nil
@@ -138,13 +134,7 @@ func (t *textRenderer) font(path string, size float32) (*ttf.Font, error) {
 	return font.font, nil
 }
 
-func (t *textRenderer) render(renderer *sdl.Renderer, command ui.PaintCommand) error {
-	if command.FontSize <= 0 {
-		return errors.New("sdl3: text font size must be positive")
-	}
-	if err := t.initialize(renderer); err != nil {
-		return err
-	}
+func (t *textRenderer) render(command ui.PaintCommand) error {
 	font, err := t.font(command.FontPath, command.FontSize)
 	if err != nil {
 		return err
@@ -171,16 +161,28 @@ func (t *textRenderer) close() {
 	for _, font := range t.fonts {
 		font.close()
 	}
-	ttf.Quit()
 	t.engine = nil
 	t.fonts = nil
 }
 
 func (p *Platform) renderText(command ui.PaintCommand) error {
+	if command.FontSize <= 0 {
+		return errors.New("sdl3: text font size must be positive")
+	}
+	if err := p.initializeText(); err != nil {
+		return err
+	}
+	return p.text.render(command)
+}
+
+func (p *Platform) initializeText() error {
 	if p.text == nil {
 		p.text = &textRenderer{}
 	}
-	return p.text.render(p.renderer, command)
+	if err := p.session.ensureTTF(); err != nil {
+		return err
+	}
+	return p.text.initialize(p.renderer)
 }
 
 // MeasureText measures text in logical window units with the selected backend.
@@ -194,10 +196,7 @@ func (p *Platform) MeasureText(text, fontPath string, fontSize float32) (ui.Size
 	if fontSize <= 0 {
 		return ui.Size{}, errors.New("sdl3: text font size must be positive")
 	}
-	if p.text == nil {
-		p.text = &textRenderer{}
-	}
-	if err := p.text.initialize(p.renderer); err != nil {
+	if err := p.initializeText(); err != nil {
 		return ui.Size{}, err
 	}
 	font, err := p.text.font(fontPath, fontSize)

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/jupiterrider/purego-sdl3/ttf"
 )
 
 // SDL_Quit is process-wide; only one Session may own it at a time.
@@ -24,6 +25,7 @@ var registerWakeEvent = sync.OnceValue(func() sdl.EventType {
 type Session struct {
 	platforms  map[sdl.WindowID]*Platform
 	standalone bool
+	ttfReady   bool // One reference held until all window text resources are closed.
 
 	wakeMu    sync.Mutex // Protects wakeEvent and each child's wakeEnabled.
 	wakeEvent sdl.EventType
@@ -78,7 +80,21 @@ func (s *Session) Close() error {
 		err = errors.Join(err, p.closeWindow())
 	}
 	s.platforms = nil
+	if s.ttfReady {
+		ttf.Quit()
+		s.ttfReady = false
+	}
 	sdl.Quit()
 	sessionInUse.Store(false)
 	return err
+}
+
+func (s *Session) ensureTTF() error {
+	if !s.ttfReady {
+		if !ttf.Init() {
+			return fmt.Errorf("sdl3: initialize SDL_ttf: %w", errors.New(sdl.GetError()))
+		}
+		s.ttfReady = true
+	}
+	return nil
 }

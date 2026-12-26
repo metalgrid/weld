@@ -101,6 +101,30 @@ var _ = Describe("SDL session ownership", func() {
 		Entry("second window closes first", false),
 	)
 
+	It("holds one lazy SDL_ttf reference across all windows and returns it at shutdown", withSDLSession(func(session *Session) {
+		baseline := ttf.WasInit()
+		Expect(ttf.Init()).To(BeTrue(), "an independent client already has a reference")
+		defer ttf.Quit()
+		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := session.NewPlatform("second", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ttf.WasInit()).To(Equal(baseline+1), "opening windows does not need SDL_ttf yet")
+		for _, p := range []*Platform{first, second} {
+			Expect(p.MeasureText("session text", "", 16)).Error().NotTo(HaveOccurred())
+		}
+		Expect(ttf.WasInit()).To(Equal(baseline+2), "both renderers borrow the same reference")
+		Expect(first.Close()).To(Succeed())
+		Expect(second.Close()).To(Succeed())
+		Expect(ttf.WasInit()).To(Equal(baseline+2), "the session still owns the reference with no windows")
+		reopened, err := session.NewPlatform("reopened", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reopened.MeasureText("reopened", "", 16)).Error().NotTo(HaveOccurred())
+		Expect(ttf.WasInit()).To(Equal(baseline + 2))
+		Expect(session.Close()).To(Succeed())
+		Expect(ttf.WasInit()).To(Equal(baseline+1), "the independent reference remains")
+	}))
+
 	It("keeps exclusive ownership even when empty and releases it on session close", withSDLSession(func(session *Session) {
 		attempt := make(chan error, 1)
 		go func() {

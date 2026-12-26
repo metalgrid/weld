@@ -37,10 +37,7 @@ func (p *Platform) ShapeText(text, fontPath string, fontSize float32) (ui.TextGe
 	if !(fontSize > 0 && fontSize <= math.MaxFloat32) {
 		return ui.TextGeometry{}, errors.New("sdl3: text font size must be positive and finite")
 	}
-	if p.text == nil {
-		p.text = &textRenderer{}
-	}
-	if err := p.text.initialize(p.renderer); err != nil {
+	if err := p.initializeText(); err != nil {
 		return ui.TextGeometry{}, err
 	}
 	font, err := p.text.font(fontPath, fontSize)

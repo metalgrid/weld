@@ -28,6 +28,7 @@ type cachedWorkloadSDL struct {
 	workload *scrollWorkload
 	text     textRenderer
 	labels   [workloadLabels]*ttf.Text
+	ownsTTF  bool // The offscreen benchmark has no Platform session.
 }
 
 // prepareWorkloadSDL builds and updates one renderer text object per label.
@@ -73,6 +74,16 @@ func prepareWorkloadSDLTarget(p *Platform, workload *scrollWorkload, target *sdl
 			baseline.close()
 		}
 	}()
+	if p.session != nil {
+		if err := p.session.ensureTTF(); err != nil {
+			return nil, err
+		}
+	} else {
+		if !ttf.Init() {
+			return nil, fmt.Errorf("sdl3 workload: initialize SDL_ttf: %s", sdl.GetError())
+		}
+		baseline.ownsTTF = true
+	}
 	if err := baseline.text.initialize(p.renderer); err != nil {
 		return nil, err
 	}
@@ -244,6 +255,10 @@ func (b *cachedWorkloadSDL) close() {
 		}
 	}
 	b.text.close()
+	if b.ownsTTF {
+		ttf.Quit()
+		b.ownsTTF = false
+	}
 	b.platform = nil
 	b.workload = nil
 }
@@ -263,7 +278,7 @@ var _ = Describe("Cached SDL scrolling baseline", func() {
 		baseline, err := prepareWorkloadSDL(p, workload)
 		Expect(err).NotTo(HaveOccurred())
 		defer baseline.close()
-		Expect(ttf.WasInit()).To(Equal(initCount + 1))
+		Expect(ttf.WasInit()).To(Equal(initCount), "the baseline borrows the platform session's SDL_ttf reference")
 		labels := baseline.labels
 		seen := make(map[*ttf.Text]bool, workloadLabels)
 		for _, label := range labels {
