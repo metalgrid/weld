@@ -44,13 +44,13 @@ changing only its color or gradient does not affect that layout space.
 
 ## Surface parts
 
-A file-themed Button, InputBox, PasswordBox, Checkbox, or standalone Radio can
-add these optional layers. Checkbox and Radio apply them to the indicator, not
-the whole row. Put a state selector on the host, for example
-`radio:focus::part(glow)`.
+A file-themed Button, InputBox, PasswordBox, Checkbox, standalone Radio, or Switch can add these optional layers.
+Checkbox and Radio apply them to the indicator. Switch applies them to the track.
+Put a state selector on the host, for example `switch:focus::part(glow)`.
 
 - `::part(top)` uses `background-color` as the top stop of a vertical gradient;
-  the resolved host `background-color` is the bottom stop.
+  the underlying surface fill is the bottom stop. Switch can override that
+  fill with the background of `::part(track)`.
 - `::part(highlight)` uses `background-color` for an inner top rim and `height`
   for its thickness (default 1 pixel).
 - `::part(shadow)` and `::part(glow)` use `background-color` for their color,
@@ -69,6 +69,6 @@ gradient. Otherwise a declared top stop takes precedence over the host
 explicit transparent top color still defines a gradient stop; a missing or
 transparent shadow, glow, or highlight color emits no corresponding layer.
 None of these widgets paint `::part(fill)`. `::part(mark)` is not a surface
-layer: InputBox uses it for the IME preedit selection, Checkbox uses it for the
-check icon, and Radio uses it for the selected dot. See
+layer. InputBox uses it for the IME preedit selection, Checkbox for the check
+icon, Radio for the selected dot, and Switch for the thumb’s fill and inset. See
 [choice sizing and paint](../README.md#file-themes).

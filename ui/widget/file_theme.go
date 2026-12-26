@@ -99,7 +99,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *InputBox, *PasswordBox, *Checkbox, *Radio:
 			decorations = true
 		case *Switch:
-			parts = switchParts
+			parts, decorations = switchParts, true
 		case *List, *Tree:
 			optionalParts = rowParts
 		case *Tabs:
