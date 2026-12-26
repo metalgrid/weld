@@ -4,14 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/metalgrid/weld/ui"
 )
 
-// applicationPlatform is one window owned by an application session. Its Wake
-// must notify the shared dispatcher, and Close must not close the session.
-// The opener owns its partial resources on error; otherwise the application
-// takes ownership of the returned platform.
+// applicationPlatform is one window owned by an application session. Each
+// open must return a distinct platform pointer, used for event identity. Close
+// must not close the session. The opener owns its partial resources on error.
 type applicationPlatform interface {
 	platform
 	Close() error
@@ -38,6 +38,7 @@ type application struct {
 	mu      sync.Mutex
 	state   applicationState
 	windows map[*Handle]*applicationWindow
+	closing map[*applicationWindow]struct{}
 	primary *applicationWindow
 
 	// These flags belong to the UI thread. The shared wake can be called from
@@ -48,6 +49,11 @@ type application struct {
 	onThread func() bool
 	wake     func() error
 	open     func(applicationWindowOptions) (applicationPlatform, error)
+
+	// Only the UI thread adds or removes entries in these dispatcher indexes.
+	sharedWake *applicationWake
+	targets    map[applicationPlatform]*applicationWindow
+	live       []*applicationWindow
 }
 
 // applicationWindow tracks lifetime independently of the platform's native
@@ -61,10 +67,19 @@ type applicationWindow struct {
 	// The application mutex protects these flags, including during build.
 	committed bool
 	closing   bool
+
+	// Scheduling state belongs to the UI thread.
+	queue      *applicationMailbox
+	slot       int
+	retryAt    time.Time
+	probeFrame bool
 }
 
 func newApplication(open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *application {
-	return &application{open: open, wake: wake, onThread: onThread, windows: make(map[*Handle]*applicationWindow)}
+	return &application{
+		open: open, wake: wake, onThread: onThread,
+		windows: make(map[*Handle]*applicationWindow), closing: make(map[*applicationWindow]struct{}),
+	}
 }
 
 // run gives an outer dispatcher ownership of event processing after setup. It
@@ -160,7 +175,13 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if isNil(p) {
 		return nil, errors.New("window: missing application platform")
 	}
-	entry := &applicationWindow{app: a, platform: p, core: newWindowCore(p), handle: &Handle{}}
+	entry := &applicationWindow{app: a, platform: p, handle: &Handle{}}
+	if a.sharedWake != nil {
+		entry.queue = &applicationMailbox{wake: a.sharedWake}
+		entry.core = newWindowWithMailbox(p, entry.queue)
+	} else {
+		entry.core = newWindowCore(p)
+	}
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
@@ -201,6 +222,11 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 		return nil, errors.New("window: application is shutting down")
 	}
 	entry.committed = true
+	if a.sharedWake != nil {
+		a.targets[p] = entry
+		entry.slot = len(a.live)
+		a.live = append(a.live, entry)
+	}
 	if options.primary {
 		a.primary = entry
 		if entry.closing {
@@ -236,7 +262,7 @@ func (entry *applicationWindow) requestClose() error {
 	if err := entry.core.mailbox.Close(); err != nil {
 		return err
 	}
-	entry.closing = true
+	a.enqueueCloseLocked(entry)
 	if a.primary == entry {
 		a.stopLocked()
 	}
@@ -253,7 +279,7 @@ func (a *application) nativeClose(handle *Handle) error {
 		if entry == nil || !entry.committed || entry.closing {
 			return nil
 		}
-		entry.closing = true
+		a.enqueueCloseLocked(entry)
 		entry.core.mailbox.Stop()
 		if a.primary == entry {
 			a.stopLocked()
@@ -283,11 +309,18 @@ func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) erro
 	})
 }
 
+func (a *application) enqueueCloseLocked(entry *applicationWindow) {
+	entry.closing = true
+	a.closing[entry] = struct{}{}
+}
+
 func (a *application) stopLocked() {
 	a.state = applicationStopping
 	for _, entry := range a.windows {
-		entry.closing = true
-		entry.core.mailbox.Stop()
+		if !entry.closing {
+			a.enqueueCloseLocked(entry)
+			entry.core.mailbox.Stop()
+		}
 	}
 }
 
@@ -306,11 +339,9 @@ func (a *application) reap() (err error) {
 	a.reaping = true
 	defer func() { a.reaping = false }()
 	a.mu.Lock()
-	for _, entry := range a.windows {
-		if entry.closing {
-			a.detachLocked(entry)
-			defer func() { err = errors.Join(err, entry.dispose()) }()
-		}
+	for entry := range a.closing {
+		a.detachLocked(entry)
+		defer func() { err = errors.Join(err, entry.dispose()) }()
 	}
 	if a.state == applicationActive && len(a.windows) == 0 {
 		a.state = applicationStopping
@@ -324,6 +355,15 @@ func (a *application) detachLocked(entry *applicationWindow) {
 	entry.core.mailbox.Stop()
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)
+	delete(a.closing, entry)
+	if a.sharedWake != nil && entry.committed {
+		delete(a.targets, entry.platform)
+		last := len(a.live) - 1
+		a.live[last].slot = entry.slot
+		a.live[entry.slot] = a.live[last]
+		a.live[last] = nil
+		a.live = a.live[:last]
+	}
 	if a.primary == entry {
 		a.primary = nil
 	}
