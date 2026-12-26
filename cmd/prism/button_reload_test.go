@@ -49,7 +49,7 @@ var _ = Describe("Prism button CSS reload", func() {
 		}
 		bounds := rect(12, 20, 85, 38)
 		g.body = bounds
-		view.actionButton(bounds, button)
+		view.actionButton(bounds, button, button.ID() == "latched" && g.latched)
 		Expect(view.err).NotTo(HaveOccurred())
 		geometry, visible := ctx.AccessibilityBounds(button.ID())
 		Expect(visible).To(BeTrue())

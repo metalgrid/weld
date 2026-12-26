@@ -206,9 +206,9 @@ func (v *galleryView) toolbar(r ui.Rect) {
 	g.reloadButton.SetText(reload)
 	g.resetButton.SetText(reset)
 	g.themeButton.SetText(theme)
-	v.actionButton(rect(12, y, min(bw, (r.Width-40)/3), h), g.reloadButton)
-	v.actionButton(rect(19+bw, y, min(bw, (r.Width-40)/3), h), g.resetButton)
-	v.actionButton(rect(r.Width-tw-12, y, tw, h), g.themeButton)
+	v.actionButton(rect(12, y, min(bw, (r.Width-40)/3), h), g.reloadButton, false)
+	v.actionButton(rect(19+bw, y, min(bw, (r.Width-40)/3), h), g.resetButton, false)
+	v.actionButton(rect(r.Width-tw-12, y, tw, h), g.themeButton, false)
 	if r.Width >= 610 {
 		v.separator(rect(220, y+5, 1, h-10))
 		v.paintChromeLabel(rect(233, y, r.Width-tw-260, h), g.toolbarSamples)
@@ -397,7 +397,7 @@ func (v *galleryView) actions(r ui.Rect, gap float32) float32 {
 	h := v.height("primary", 38)
 	for i, b := range v.g.buttons {
 		x, y := r.X+float32(i%cols)*(w+gap), r.Y+float32(i/cols)*(h+gap)
-		v.actionButton(rect(x, y, w, h), b)
+		v.actionButton(rect(x, y, w, h), b, b.ID() == "latched" && v.g.latched)
 	}
 	return r.Y + float32(4/cols)*h + float32(4/cols-1)*gap
 }

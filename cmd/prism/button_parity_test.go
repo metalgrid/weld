@@ -214,7 +214,7 @@ func (c buttonParityCase) paintGallery(bounds ui.Rect, clip *ui.Rect, action boo
 	if action {
 		button := newActionButton(id, c.class, parityButtonLabel, nil)
 		button.SetStateMetadata(ui.StateMetadata{Disabled: c.state.Disabled})
-		v.actionButton(bounds, button)
+		v.actionButton(bounds, button, c.latched)
 	} else {
 		v.referenceButton(bounds, id, c.class, parityButtonLabel, 0, base, nil)
 	}

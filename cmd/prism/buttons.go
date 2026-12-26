@@ -13,24 +13,25 @@ const actionFontSize = 14
 
 type actionButton struct {
 	*widget.Button
-	class string
+	class                   string
+	iconOnlyUsesHostPadding bool
 }
 
 func newActionButton(id ui.ID, class, label string, onClick func()) actionButton {
 	return actionButton{Button: widget.NewButton(id, label, widget.Style{FontSize: actionFontSize}, onClick), class: class}
 }
 
-func newIconButton(id ui.ID, name string, glyph rune, onClick func()) actionButton {
-	button := newActionButton(id, "button", "", onClick)
+func newIconButton(id ui.ID, class, name string, glyph rune, onClick func()) actionButton {
+	button := newActionButton(id, class, "", onClick)
 	button.SetIcon(icons.FontIdentifier, glyph)
 	button.SetAccessibleName(name)
 	return button
 }
 
 func (g *gallery) initButtons() {
-	g.reloadButton = newIconButton("reload", "Reload styles", reloadGlyph, g.reloadTheme)
-	g.resetButton = newIconButton("reset", "Reset samples", resetGlyph, g.reset)
-	g.themeButton = newIconButton("theme", "Switch color theme", icons.IconCircleHalf, g.switchTheme)
+	g.reloadButton = newIconButton("reload", "button", "Reload styles", reloadGlyph, g.reloadTheme)
+	g.resetButton = newIconButton("reset", "button", "Reset samples", resetGlyph, g.reset)
+	g.themeButton = newIconButton("theme", "button", "Switch color theme", icons.IconCircleHalf, g.switchTheme)
 	g.initStepperButtons()
 
 	g.buttons = [4]actionButton{
@@ -56,8 +57,8 @@ func (g *gallery) initButtons() {
 }
 
 func (g *gallery) initStepperButtons() {
-	g.levelDown = newIconButton("level-down", "Decrease level by 5", icons.IconMinus, func() { g.adjustLevel(-5) })
-	g.levelUp = newIconButton("level-up", "Increase level by 5", icons.IconPlus, func() { g.adjustLevel(5) })
+	g.levelDown = newIconButton("level-down", "button", "Decrease level by 5", icons.IconMinus, func() { g.adjustLevel(-5) })
+	g.levelUp = newIconButton("level-up", "button", "Increase level by 5", icons.IconPlus, func() { g.adjustLevel(5) })
 }
 
 func (g *gallery) adjustLevel(delta float32) {
@@ -68,18 +69,19 @@ func (g *gallery) adjustLevel(delta float32) {
 // Palette validation and rendering both use this layout contract.
 func (b actionButton) layoutInCell(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
 	style.FixedBorderBox = true
+	style.IconOnlyUsesHostPadding = b.iconOnlyUsesHostPadding
 	_, err := presentation.LayoutBound(b.Button, ctx, ui.Constraints{Min: box, Max: box}, style)
 	return err
 }
 
-func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
+func (v *galleryView) actionButton(r ui.Rect, b actionButton, isChecked bool) {
 	if !valid(r) {
 		return
 	}
 	id := b.ID()
 	base := disabled
 	if !b.StateMetadata().Disabled {
-		base = on(id == "latched" && v.g.latched)
+		base = on(isChecked)
 	}
 	binding := v.binding(b.class, v.state(id, base))
 	if v.sizeButtonIcon == nil {
