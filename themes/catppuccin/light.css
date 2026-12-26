@@ -1,0 +1,61 @@
+/* Catppuccin Latte v1.8.0. See README.md for provenance. */
+:root {
+  --rosewater: #dc8a78;
+  --flamingo: #dd7878;
+  --pink: #ea76cb;
+  --mauve: #8839ef;
+  --red: #d20f39;
+  --maroon: #e64553;
+  --peach: #fe640b;
+  --yellow: #df8e1d;
+  --green: #40a02b;
+  --teal: #179299;
+  --sky: #04a5e5;
+  --sapphire: #209fb5;
+  --blue: #1e66f5;
+  --lavender: #7287fd;
+  --text: #4c4f69;
+  --subtext1: #5c5f77;
+  --subtext0: #6c6f85;
+  --overlay2: #7c7f93;
+  --overlay1: #8c8fa1;
+  --overlay0: #9ca0b0;
+  --surface2: #acb0be;
+  --surface1: #bcc0cc;
+  --surface0: #ccd0da;
+  --base: #eff1f5;
+  --mantle: #e6e9ef;
+  --crust: #dce0e8;
+
+  /* Derived Mauve tints and stronger inks for pale surfaces. */
+  --well-rest: #f8f8fc;
+  --well-hover: var(--mantle);
+  --well-active: #dcd7ed;
+  --well-selected: #e7dff4;
+  --edge: var(--surface1);
+  --control-edge: var(--overlay2);
+  --control-hover: var(--subtext0);
+  --focus: #6226a8;
+  --accent-hover: #782fdb;
+  --accent-active: #6927c7;
+  --on-accent: var(--base);
+  --accent-ink: #7329d6;
+  --progress-fill: #267a72;
+  --ready-ink: #286729;
+  --sync-ink: #215b9e;
+  --pause-ink: #76501d;
+  --error-ink: #a01736;
+}
+
+/* Optional widget selectors are absent from Prism's registry. Weld needs a
+   matching target to validate var(), so the collection colors are literals. */
+list, tree, dropdown, radio-group { color: #4c4f69; background-color: #eff1f5; }
+list::part(row), tree::part(row), dropdown::part(option), radio-group::part(option) { color: #4c4f69; }
+list::part(selection), tree::part(selection), dropdown::part(selection) { color: #eff1f5; background-color: #8839ef; }
+dropdown::part(search) { color: #4c4f69; background-color: #f8f8fc; }
+radio-group { selection-color: #8839ef; }
+list:focus::part(row), tree:focus::part(row), dropdown:focus::part(option),
+dropdown:focus::part(search), radio-group:focus::part(option) { color: #6226a8; }
+data-table { color: #4c4f69; background-color: #eff1f5; }
+data-table::part(header) { color: #5c5f77; background-color: #e6e9ef; }
+data-table::part(cell) { color: #4c4f69; background-color: #f8f8fc; }

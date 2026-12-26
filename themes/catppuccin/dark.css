@@ -1,0 +1,60 @@
+/* Catppuccin Mocha v1.8.0. See README.md for provenance. */
+:root {
+  --rosewater: #f5e0dc;
+  --flamingo: #f2cdcd;
+  --pink: #f5c2e7;
+  --mauve: #cba6f7;
+  --red: #f38ba8;
+  --maroon: #eba0ac;
+  --peach: #fab387;
+  --yellow: #f9e2af;
+  --green: #a6e3a1;
+  --teal: #94e2d5;
+  --sky: #89dceb;
+  --sapphire: #74c7ec;
+  --blue: #89b4fa;
+  --lavender: #b4befe;
+  --text: #cdd6f4;
+  --subtext1: #bac2de;
+  --subtext0: #a6adc8;
+  --overlay2: #9399b2;
+  --overlay1: #7f849c;
+  --overlay0: #6c7086;
+  --surface2: #585b70;
+  --surface1: #45475a;
+  --surface0: #313244;
+  --base: #1e1e2e;
+  --mantle: #181825;
+  --crust: #11111b;
+
+  /* Match the role of each Latte token, not its lightness. */
+  --well-rest: var(--mantle);
+  --well-hover: var(--surface0);
+  --well-active: #423650;
+  --well-selected: #38304a;
+  --edge: var(--surface1);
+  --control-edge: var(--overlay0);
+  --control-hover: var(--overlay2);
+  --focus: #e8d4ff;
+  --accent-hover: #d7b8fa;
+  --accent-active: #b48cdf;
+  --on-accent: var(--crust);
+  --accent-ink: var(--mauve);
+  --progress-fill: var(--teal);
+  --ready-ink: var(--green);
+  --sync-ink: var(--blue);
+  --pause-ink: var(--peach);
+  --error-ink: var(--red);
+}
+
+/* Optional widget colors are literals for the same reason as in light.css. */
+list, tree, dropdown, radio-group { color: #cdd6f4; background-color: #1e1e2e; }
+list::part(row), tree::part(row), dropdown::part(option), radio-group::part(option) { color: #cdd6f4; }
+list::part(selection), tree::part(selection), dropdown::part(selection) { color: #11111b; background-color: #cba6f7; }
+dropdown::part(search) { color: #cdd6f4; background-color: #181825; }
+radio-group { selection-color: #cba6f7; }
+list:focus::part(row), tree:focus::part(row), dropdown:focus::part(option),
+dropdown:focus::part(search), radio-group:focus::part(option) { color: #e8d4ff; }
+data-table { color: #cdd6f4; background-color: #1e1e2e; }
+data-table::part(header) { color: #bac2de; background-color: #181825; }
+data-table::part(cell) { color: #cdd6f4; background-color: #181825; }

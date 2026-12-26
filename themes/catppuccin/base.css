@@ -1,0 +1,152 @@
+/* Shared Prism gallery geometry and styling for Latte and Mocha. */
+
+.window { border-width: 1px; border-radius: 12px; }
+.header { height: 47px; padding: 0 14px; }
+.toolbar { height: 41px; padding: 0 12px; gap: 8px; }
+.sidebar { width: 192px; padding: 10px; gap: 6px; }
+.panel { padding: 13px; gap: 12px; border-width: 1px; border-radius: 9px; }
+.tab { width: 102px; height: 37px; padding: 0 3px; border-radius: 7px; justify-content: center; }
+.tab:focus { border-width: 2px; }
+.tab::part(fill) { height: 3px; margin: 0 5px; border-radius: 1.5px; }
+.nav { height: 34px; padding: 0; border-width: 1px; border-radius: 6px; }
+.nav::part(icon) { width: 24px; gap: 5px; font-size: 14px; }
+.nav::part(label) { padding: 0 5px; }
+.nav-group::part(label) { padding-right: 24px; }
+.primary { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
+.button { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
+.primary::part(label), .button::part(label) { padding: 0 5px; }
+.button::part(icon) { width: 21px; padding: 0 2px; gap: 3px; font-size: 14px; }
+.input { height: 36px; padding: 8.55px; border-width: 1px; border-radius: 6px; }
+.check { width: 18px; height: 18px; min-height: 28px; padding: 0; gap: 9px; border-width: 1px; border-radius: 4px; }
+.check::part(mark) { font-size: 11.34px; }
+.radio { width: 18px; height: 18px; padding: 0; gap: 9px; min-height: 28px; border-width: 1px; border-radius: 9px; }
+.radio::part(mark) { indicator-size: 8.46px; }
+.switch { width: 35px; height: 18px; min-height: 28px; padding: 0; gap: 9px; border-width: 1px; border-radius: 9px; }
+.switch::part(mark) { padding: 2px; }
+.slider { padding: 0; height: 34px; }
+.track, .slider::part(track) { height: 6px; padding: 1px; border-width: 1px; border-radius: 3px; }
+.progress { height: 14px; padding: 1px; border-width: 1px; border-radius: 7px; }
+.thumb, .slider::part(thumb) { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
+.table { border-width: 1px; border-radius: 7px; }
+.column { height: 29px; padding: 0 8px; }
+.row { height: 29px; padding: 0 4px 0 8px; }
+.row:checked { border-width: 1px; }
+.nav:focus, .primary:focus, .button:focus, .input:focus, .check:focus,
+.radio:focus, .switch:focus, .track:focus, .thumb:focus,
+.slider:focus::part(track), .slider:focus::part(thumb),
+.column:focus, .row:focus { border-width: 2px; }
+.statusbar { height: 34px; padding: 0 12px; }
+.line { height: 1px; }
+.icon { width: 18px; height: 18px; }
+.prism { width: 24px; height: 24px; border-width: 1px; border-radius: 7px; }
+
+/* Ordinary text is 14px; the two display styles override it below. */
+.window, .header, .toolbar, .sidebar, .panel, .tab, .nav, .primary,
+.button, .input, .check, .radio, .switch, .track, .progress, .thumb,
+.table, .column, .row, .statusbar, .line, .muted, .title, .caption,
+.icon, .prism, .ready, .syncing, .paused, .error { font-size: 14px; }
+.title, .muted { justify-content: start; }
+.title { font-size: 17px; }
+.caption { font-size: 11px; justify-content: end; }
+
+/* Crust frames the gallery, Mantle groups its chrome, and Base lifts the
+   working panel. A single seam replaces the glass rims and global glow. */
+.window { color: var(--text); background-color: var(--crust); border-color: var(--edge); }
+.header, .sidebar { color: var(--text); }
+.header, .sidebar, .statusbar { background-color: var(--mantle); }
+.toolbar, .panel, .table { color: var(--text); background-color: var(--base); border-color: var(--edge); }
+.line { background-color: var(--edge); }
+.title { color: var(--text); }
+.caption, .muted, .icon, .statusbar { color: var(--subtext1); }
+.prism { color: var(--accent-ink); background-color: var(--well-selected); border-color: var(--edge); }
+
+/* A solid top stop follows the local well in every state. This keeps both
+   gradient painters flat and prevents the focus rim from filling the well. */
+.tab, .nav, .primary, .button, .input, .check, .radio, .switch, .column, .row,
+.track, .progress, .thumb, .slider::part(track), .slider::part(thumb),
+.tab::part(top), .nav::part(top), .primary::part(top), .button::part(top),
+.input::part(top), .check::part(top), .radio::part(top), .switch::part(top),
+.column::part(top), .row::part(top), .track::part(top), .progress::part(top),
+.thumb::part(top), .slider::part(track-top), .slider::part(thumb-top) {
+  background-color: var(--well);
+}
+
+/* Navigation rests on its parent; only interaction reveals a well. */
+.tab, .nav { --well: transparent; color: var(--subtext1); border-color: transparent; }
+.tab:focus, .nav:focus, .tab:hover, .nav:hover { --well: var(--well-hover); color: var(--text); }
+.tab:active, .nav:active { --well: var(--well-active); }
+.tab:checked, .nav:checked { --well: var(--well-selected); color: var(--text); }
+.tab:checked:active, .nav:checked:active { --well: var(--well-active); }
+.nav:checked { border-color: var(--accent-ink); }
+.tab::part(fill) { background-color: var(--accent-ink); }
+
+/* Mauve is reserved for the primary action, toggles, and selection. */
+.primary { --well: var(--mauve); color: var(--on-accent); border-color: var(--mauve); }
+.primary:hover { --well: var(--accent-hover); border-color: var(--accent-hover); }
+.primary:active { --well: var(--accent-active); border-color: var(--accent-active); }
+.button, .input, .check, .radio { --well: var(--well-rest); color: var(--text); border-color: var(--control-edge); }
+.button:hover { --well: var(--well-hover); }
+.button:active { --well: var(--well-active); }
+.button:checked { --well: var(--well-selected); border-color: var(--accent-ink); }
+.button:checked:active { --well: var(--well-active); }
+.button:hover, .input:hover, .check:hover, .radio:hover, .switch:hover { border-color: var(--control-hover); }
+.button:checked:hover { border-color: var(--accent-ink); }
+.input:active, .check:active, .radio:active, .switch:active { --well: var(--well-hover); }
+.input::part(fill) { background-color: var(--well-rest); }
+.input::part(mark) { background-color: var(--well-active); }
+
+.switch { --well: var(--surface0); color: var(--text); border-color: var(--control-edge); }
+.switch::part(mark) { background-color: var(--subtext1); }
+.check:checked, .radio:checked, .switch:checked { --well: var(--mauve); border-color: var(--mauve); }
+.check:checked:hover, .radio:checked:hover, .switch:checked:hover { --well: var(--accent-hover); border-color: var(--accent-hover); }
+.check:checked:active, .radio:checked:active, .switch:checked:active { --well: var(--accent-active); border-color: var(--accent-active); }
+.check:checked::part(mark), .radio:checked::part(mark), .switch:checked::part(mark) { background-color: var(--on-accent); }
+
+/* Slider parts inherit the host variables, then pick their own track/thumb
+   wells. These parts alone use separate names for their two surface stops. */
+.track, .progress { --well: var(--surface0); }
+.slider { --track-well: var(--surface0); }
+.thumb, .slider { --thumb-well: var(--well-rest); }
+.slider::part(track), .slider::part(track-top) { --well: var(--track-well); }
+.thumb, .slider::part(thumb), .slider::part(thumb-top) { --well: var(--thumb-well); }
+.track, .progress, .slider::part(track) { border-color: var(--control-edge); }
+.track:hover, .slider:hover::part(track) { border-color: var(--control-hover); }
+.track::part(fill), .slider::part(range) { color: var(--accent-ink); background-color: var(--accent-ink); }
+.progress::part(fill) { color: var(--progress-fill); background-color: var(--progress-fill); }
+.thumb, .slider::part(thumb) { border-color: var(--accent-ink); }
+.thumb:hover, .slider:hover { --thumb-well: var(--well-selected); }
+.thumb:active, .slider:active { --thumb-well: var(--well-active); }
+
+.column { --well: var(--mantle); color: var(--subtext1); }
+.column:hover, .row:hover { --well: var(--well-hover); color: var(--text); }
+.column:active, .row:active { --well: var(--well-active); color: var(--text); }
+.row { --well: var(--well-rest); color: var(--text); }
+.row:checked { --well: var(--well-selected); border-color: var(--accent-ink); }
+.row:checked:active { --well: var(--well-active); }
+.ready { color: var(--ready-ink); }
+.syncing { color: var(--sync-ink); }
+.paused { color: var(--pause-ink); }
+.error { color: var(--error-ink); }
+
+/* Focus uses a wider solid rim, including on selected and pressed controls. */
+.tab:focus, .nav:focus, .primary:focus, .button:focus, .input:focus,
+.check:focus, .radio:focus, .switch:focus, .track:focus, .thumb:focus,
+.slider:focus::part(track), .slider:focus::part(thumb),
+.column:focus, .row:focus { border-color: var(--focus); }
+.button:checked:focus, .check:checked:focus, .radio:checked:focus, .switch:checked:focus {
+  border-color: var(--focus);
+}
+
+/* Disabled surfaces suppress accents even when a value remains checked. */
+.primary:disabled, .button:disabled, .check:disabled, .radio:disabled, .switch:disabled {
+  --well: var(--mantle);
+  color: var(--overlay2);
+  border-color: var(--edge);
+  border-width: 1px;
+}
+.check:checked:disabled, .radio:checked:disabled, .switch:checked:disabled {
+  --well: var(--surface0);
+  border-color: var(--edge);
+}
+.check:checked:disabled::part(mark), .radio:checked:disabled::part(mark),
+.switch:disabled::part(mark), .switch:checked:disabled::part(mark) { background-color: var(--overlay2); }
