@@ -95,6 +95,53 @@ require any particular frame rate, GC count, allocation rate, or latency.
   not RSS, native SDL or GPU memory, or a leak test. Startup, warmup, sample
   sorting and teardown are not part of the timed workloads.
 
+## Multiwindow dispatcher (M11 #175, #176, #178)
+
+```sh
+WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=dummy \
+  go test -count=1 -p=1 -v -timeout=70s ./internal/window -run '^TestMultiwindowMeasure$'
+```
+
+For GPU evidence, change the mode to `wayland` and set `XDG_RUNTIME_DIR`
+and `WAYLAND_DISPLAY` to a private Weston instance on the target machine.
+Keep all windows visible and untouched, and record the compositor/adapter
+alongside the raw `-v` output. This mode requires Vulkan; it does not fall
+back to the SDL renderer. The dummy mode verifies SDL's software renderer.
+The child uses one actual SDL session and dispatcher on the startup OS
+thread. It does not configure accessibility or contact real buses.
+
+The fixture opens identical 480×240 retained windows: first one, then two.
+The pair must spend one second in a single untimed SDL wait, with no draws
+or events. For the next five seconds the producer posts at 60 Hz to the
+first window only. The run requires a present after a producer update and
+no draw calls on the idle sibling. It then verifies another clean idle
+interval, briefly grows the settled set to four, removes the extra pair,
+and closes and reopens the sibling twice. Close requests for the sibling go
+through SDL's real event queue; stale handles must reject posts and close
+harmlessly. A live set is settled after all its windows have presented and
+the dispatcher has spent at least 500 ms in an untimed wait. A contaminated
+idle or an unexpected sibling redraw fails the run with the observed counts.
+There are no frame-rate or draw-latency pass thresholds.
+
+- `native_events` counts all dequeued non-wake SDL events, including the
+  test's native close requests and `unmapped_events`. Per-window counts are
+  only for events SDL actually mapped to that window. `untimed_wait_entries`
+  counts entries during the phase; it is zero when an already in-flight wait
+  covers a clean idle interval.
+- Draw wall p50/p95 (nearest rank) and max cover completed native `DrawFrame`
+  calls, including any skips. Call entries and completions may differ at a
+  phase boundary. A new window also reports its first call duration. These
+  are not GPU completion times. Sizes are SDL logical and drawable sizes at
+  the last successful present.
+- `process_pss` is a whole-child `/proc/self/smaps_rollup` snapshot: at the
+  settled counts and idle phases, and near the midpoint of the busy phase.
+  It is not a per-window allocation or a leak measurement; later phases
+  share process history, including allocator and driver caches. i915 memory
+  fields, when available, are reported raw from each `/proc/self/fdinfo`
+  entry with its client ID. Multiple descriptors may refer to the same
+  client and allocations may be shared. Do not sum those fields across
+  descriptors or add them to PSS. An unavailable metric is not zero.
+
 Metric bookkeeping tests (no SDL window):
 
 ```sh
