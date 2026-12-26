@@ -49,6 +49,14 @@ stylesheet aliases are not gallery hit or paint targets. The slider keeps
 capture when dragged outside its cell, and the progress bar reads the same
 value state.
 
+The four gallery tabs share fitted caption and selected underline paint with
+`widget.Tabs`, not its strip, wrapping, or panel layout. The gallery keeps its
+single strip, equal-width hit cells, and independent hover, focus, press, and
+selection styles. `.tab` uses `padding` and `justify-content` for the caption;
+`.tab::part(fill)` uses `background-color`, `height`, horizontal margins, and
+`border-radius` for the selected underline. Caption and underline edits do not
+move the hit cells.
+
 The Prism sheets are not a drop-in theme for generic widgets. Both palettes
 share the gallery's table background, heading colors, and cell colors with the
 public `DataTable` when attached through [`widget.LoadFileTheme`](../../README.md#file-themes).
