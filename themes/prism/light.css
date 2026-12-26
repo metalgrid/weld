@@ -128,25 +128,25 @@
 .switch:disabled::part(fill) { background-color: #c5c9d4; }
 .switch:disabled::part(mark) { background-color: #f7f8fb; }
 
-.track { color: #2162e8; background-color: #c6d9ed; border-color: #7284a1; }
-.track::part(top) { background-color: #c6d9ed; }
-.track::part(fill) { color: #2162e8; background-color: #174fc5; }
-.track:hover { border-color: #5e7397; }
-.track:disabled { background-color: #e6e8ef; border-color: #d4d7e1; }
-.track:disabled::part(top) { background-color: #e6e8ef; }
-.track:disabled::part(fill) { color: #c5c9d4; background-color: #aeb5c4; }
+.track, .slider::part(track) { color: #2162e8; background-color: #c6d9ed; border-color: #7284a1; }
+.track::part(top), .slider::part(track-top) { background-color: #c6d9ed; }
+.track::part(fill), .slider::part(range) { color: #2162e8; background-color: #174fc5; }
+.track:hover, .slider:hover::part(track) { border-color: #5e7397; }
+.track:disabled, .slider:disabled::part(track) { background-color: #e6e8ef; border-color: #d4d7e1; }
+.track:disabled::part(top), .slider:disabled::part(track-top) { background-color: #e6e8ef; }
+.track:disabled::part(fill), .slider:disabled::part(range) { color: #c5c9d4; background-color: #aeb5c4; }
 .progress { color: #2162e8; background-color: #c6d9ed; border-color: #7284a1; }
 .progress::part(top) { background-color: #c6d9ed; }
 .progress::part(fill) { color: #2162e8; background-color: #174fc5; }
 .progress:disabled { background-color: #e6e8ef; border-color: #d4d7e1; }
 .progress:disabled::part(top) { background-color: #e6e8ef; }
 .progress:disabled::part(fill) { color: #c5c9d4; background-color: #aeb5c4; }
-.thumb { background-color: #ffffff; border-color: #2456bb; }
-.thumb::part(top) { background-color: #ffffff; }
+.thumb, .slider::part(thumb) { background-color: #ffffff; border-color: #2456bb; }
+.thumb::part(top), .slider::part(thumb-top) { background-color: #ffffff; }
 .thumb::part(fill) { background-color: #2162e8; }
-.thumb:hover { border-color: #20479a; }
-.thumb:disabled { background-color: #e6e8ef; border-color: #c5c9d4; }
-.thumb:disabled::part(top) { background-color: #f0f1f5; }
+.thumb:hover, .slider:hover::part(thumb) { border-color: #20479a; }
+.thumb:disabled, .slider:disabled::part(thumb) { background-color: #e6e8ef; border-color: #c5c9d4; }
+.thumb:disabled::part(top), .slider:disabled::part(thumb-top) { background-color: #f0f1f5; }
 .thumb:disabled::part(fill) { background-color: #c5c9d4; }
 
 .table { color: #292d4b; background-color: #edf5fd; border-color: #b8cfe8; }
@@ -213,10 +213,12 @@
 .nav:focus::part(top) { background-color: #f2f8ff; }
 .tab:focus, .nav:focus, .primary:focus, .button:focus, .input:focus,
 .check:focus, .radio:focus, .switch:focus, .track:focus, .thumb:focus,
+.slider:focus::part(track), .slider:focus::part(thumb),
 .column:focus, .row:focus { border-color: #44318f; }
 .primary:focus::part(glow), .button:focus::part(glow), .input:focus::part(glow),
 .check:focus::part(glow), .radio:focus::part(glow), .switch:focus::part(glow),
-.track:focus::part(glow), .thumb:focus::part(glow) { background-color: #514bb43a; }
+.track:focus::part(glow), .thumb:focus::part(glow),
+.slider:focus::part(track-glow), .slider:focus::part(thumb-glow) { background-color: #514bb43a; }
 
 /* A disabled radio keeps its disabled rim even with stale focus metadata. */
 .radio:disabled { color: #a0a5b5; background-color: #e6e8ef; border-color: #d4d7e1; border-width: 1px; }

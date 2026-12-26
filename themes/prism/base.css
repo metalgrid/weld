@@ -19,15 +19,17 @@
 .radio::part(mark) { indicator-size: 8.46px; }
 .switch { width: 35px; height: 18px; min-height: 28px; padding: 0; gap: 9px; border-width: 1px; border-radius: 9px; }
 .switch::part(mark) { padding: 2px; }
-.track { height: 6px; border-width: 1px; border-radius: 3px; }
+.slider { padding: 0; height: 34px; }
+.track, .slider::part(track) { height: 6px; padding: 1px; border-width: 1px; border-radius: 3px; }
 .progress { height: 14px; border-width: 1px; border-radius: 7px; }
-.thumb { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
+.thumb, .slider::part(thumb) { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
 .table { border-width: 1px; border-radius: 7px; }
 .column { height: 29px; padding: 0 8px; }
 .row { height: 29px; padding: 0 8px; }
 .row:checked { border-width: 1px; }
 .nav:focus, .primary:focus, .button:focus, .input:focus, .check:focus,
 .radio:focus, .switch:focus, .track:focus, .thumb:focus,
+.slider:focus::part(track), .slider:focus::part(thumb),
 .column:focus, .row:focus { border-width: 2px; }
 .statusbar { height: 34px; padding: 0 12px; }
 .line { height: 1px; }
@@ -55,6 +57,7 @@
 .primary::part(shadow), .button::part(shadow), .input::part(shadow),
 .check::part(shadow), .radio::part(shadow), .switch::part(shadow),
 .track::part(shadow), .progress::part(shadow), .thumb::part(shadow),
+.slider::part(track-shadow), .slider::part(thumb-shadow),
 .column::part(shadow), .row::part(shadow) { height: 6px; margin-top: 2px; }
 
 .window::part(glow), .header::part(glow), .toolbar::part(glow),
@@ -62,5 +65,6 @@
 .nav::part(glow), .primary::part(glow), .button::part(glow),
 .input::part(glow), .check::part(glow), .radio::part(glow),
 .switch::part(glow), .track::part(glow), .progress::part(glow),
-.thumb::part(glow), .table::part(glow), .column::part(glow),
+.thumb::part(glow), .slider::part(track-glow), .slider::part(thumb-glow),
+.table::part(glow), .column::part(glow),
 .row::part(glow), .statusbar::part(glow), .prism::part(glow) { height: 4px; }
