@@ -491,6 +491,21 @@ The Demo sheets are scoped to the Demo's attached hosts: a variable-dependent
 rule needs at least one matching host or part when compiled, even if its
 `var()` has a fallback.
 
+DataTable opts into fitted, single-line captions independently for each part
+that explicitly declares `justify-content`:
+
+```css
+data-table::part(header) { justify-content: center; padding: 1px 6px; }
+data-table::part(cell) { justify-content: start; padding: 1px 4px; }
+```
+
+Part padding insets the caption inside its existing cell; omitted sides use
+the table's usual cell padding. Fitting does not change column widths, row
+heights, fills, or viewport clipping. A viewport can still crop a fitted
+caption. Without explicit alignment (including with a color-only theme),
+the part retains its original caption paint. A successful `LayoutResolved`
+also restores plain caption paint. DataTable remains display-only.
+
 Tabs can opt into fitted, single-line captions by explicitly setting
 `justify-content` on `::part(tab)`. The caption fits within the tab's visible
 width. Part `padding` sets caption insets without resizing the tab; omitted

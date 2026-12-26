@@ -12,8 +12,7 @@ import (
 
 // Style contains the resolved decoration of an already allocated tab cell.
 type Style struct {
-	padding   ui.Edges
-	align     textcell.Align
+	caption   textcell.CaptionStyle
 	underline underline
 }
 
@@ -25,22 +24,8 @@ type underline struct {
 // NewStyle reads caption alignment/insets and underline geometry from compiled
 // slots. A fill without positive height and visible color does not paint.
 func NewStyle(caption, fill presentation.Slots, padding ui.Edges, align textcell.Align) Style {
-	if justify, explicit := caption.Alignment("justify-content"); explicit {
-		switch justify {
-		case "center", "space-around", "space-evenly":
-			align = textcell.Center
-		case "end":
-			align = textcell.Right
-		default:
-			align = textcell.Left
-		}
-	}
 	return Style{
-		padding: ui.Edges{
-			Top: caption.Pixels("padding-top", padding.Top), Right: caption.Pixels("padding-right", padding.Right),
-			Bottom: caption.Pixels("padding-bottom", padding.Bottom), Left: caption.Pixels("padding-left", padding.Left),
-		},
-		align: align,
+		caption: textcell.NewCaptionStyle(caption, padding, align),
 		underline: underline{
 			color: fill.RGBA("background-color"), left: fill.Pixels("margin-left", 0), right: fill.Pixels("margin-right", 0),
 			height: fill.Pixels("height", 0), radius: fill.Pixels("border-radius", 0),
@@ -50,53 +35,29 @@ func NewStyle(caption, fill presentation.Slots, padding ui.Edges, align textcell
 
 // Cell holds paint data for one tab.
 type Cell struct {
-	caption ui.Rect
+	caption textcell.Caption
 	bounds  ui.Rect
-	style   Style
-	run     textcell.Run
+	style   underline
 }
 
 // Place allocates the caption box inside the caller's tab bounds. The run
 // supplies the unfitted caption and its effective font and color.
 func (s Style) Place(bounds ui.Rect, run textcell.Run) Cell {
-	return Cell{
-		caption: ui.Rect{
-			X: bounds.X + s.padding.Left, Y: bounds.Y + s.padding.Top,
-			Width: max(0, bounds.Width-s.padding.Horizontal()), Height: max(0, bounds.Height-s.padding.Vertical()),
-		},
-		bounds: bounds, style: s, run: run,
-	}
+	return Cell{caption: s.caption.Place(bounds, run), bounds: bounds, style: s.underline}
 }
 
 // Fit selects the caption run, using measured full-text metrics when supplied.
 func (c *Cell) Fit(measure textfit.Measurer, full *ui.Size) error {
-	if c.caption.Width <= 0 || c.caption.Height <= 0 || c.run.Color.A == 0 {
-		c.run.Text = ""
-		return nil
-	}
-	run := &c.run
-	var err error
-	if full == nil {
-		run.Text, run.Size, err = measure.Fit(run.Text, run.Font, run.FontSize, c.caption.Width)
-	} else {
-		width := c.caption.Width
-		// Subtracting fractional padding can lose precision even when the box
-		// is wide enough for the measured run plus both insets.
-		if c.bounds.Width >= full.Width+c.style.padding.Horizontal() {
-			width = max(width, full.Width)
-		}
-		run.Text, run.Size, err = measure.FitMeasured(run.Text, run.Font, run.FontSize, width, *full)
-	}
-	return err
+	return c.caption.Fit(measure, full)
 }
 
 // Paint draws the fitted caption followed by the optional selected underline.
 func (c Cell) Paint(context *ui.PaintContext, snap textcell.Snap, selected bool) {
-	c.run.Paint(context, c.caption, c.style.align, snap)
+	c.caption.Paint(context, snap)
 	if !selected {
 		return
 	}
-	u := c.style.underline
+	u := c.style
 	height := min(u.height, c.bounds.Height)
 	// The CSS compiler rejects negative margins, so the insets can only
 	// shrink the underline. Do not draw it if either dimension is empty.
