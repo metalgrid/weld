@@ -2,6 +2,14 @@ package presentation
 
 import "github.com/metalgrid/weld/ui"
 
+// SliderParts names the flat slider surfaces shared by widget themes and
+// gallery paint. Slice this array when registering optional presentation parts.
+var SliderParts = [...]string{
+	"track", "range", "thumb",
+	"track-top", "track-highlight", "track-shadow", "track-glow",
+	"thumb-top", "thumb-highlight", "thumb-shadow", "thumb-glow",
+}
+
 // LayoutStyle supplies an already resolved binding and the composing frame's
 // text defaults. A zero FontSize leaves the validated CSS font size unchanged.
 type LayoutStyle struct {
