@@ -139,6 +139,17 @@ var _ = Describe("Mailbox", func() {
 		Expect(m.queue).To(BeZero())
 	})
 
+	It("permits unqueued claims until a close wake succeeds", func() {
+		Expect(m.Claim()).To(BeTrue())
+		Expect(wakeCall).To(BeZero())
+		wakeErr = errors.New("platform wake failed")
+		Expect(m.Close()).To(MatchError(wakeErr))
+		Expect(m.Claim()).To(BeTrue())
+		wakeErr = nil
+		Expect(m.Close()).To(Succeed())
+		Expect(m.Claim()).To(BeFalse())
+	})
+
 	It("preserves queued work after a failed close and allows a retry", func() {
 		ran := false
 		Expect(m.Post(func() error { ran = true; return nil })).To(Succeed())

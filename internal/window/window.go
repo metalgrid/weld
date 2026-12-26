@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
@@ -38,6 +39,7 @@ type windowMailbox interface {
 	Close() error
 	Stop()
 	Drain() (quit bool, err error)
+	Claim() bool
 }
 
 type window struct {
@@ -56,9 +58,11 @@ type window struct {
 	input    inputTree
 	filter   func(ui.ID) bool
 
+	deadlines   runloop.Deadlines
 	ran         bool
 	dirty       bool
 	layoutDirty bool
+	frameHidden bool
 	viewport    ui.Size
 	pointerDown bool // An accepted native down still awaiting an up.
 }
@@ -139,6 +143,25 @@ func (w *window) Post(fn func() error) error {
 		// A later callback in this wake can reopen the same editor. Stop
 		// any stale native session before the mailbox runs that callback.
 		return w.syncTextInput()
+	})
+}
+
+// schedule is for code already on the window thread. Timed work is not a
+// mailbox wake and only invalidates paint or layout if the callback asks.
+func (w *window) schedule(key string, at time.Time, fn func(time.Time) error) bool {
+	if fn == nil || !w.mailbox.Claim() {
+		return false
+	}
+	return w.deadlines.Schedule(key, at, func(now time.Time) error {
+		// Close can arrive between any two timed callbacks, including
+		// while one is already running. A claim starts only this callback.
+		if !w.mailbox.Claim() {
+			return nil
+		}
+		if err := fn(now); err != nil {
+			return fmt.Errorf("window: timed callback: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -396,7 +419,9 @@ func (w *window) frameSize() (ui.Size, error) {
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("window: frame size: %w", err)
 	}
-	if size == (ui.Size{}) {
+	w.frameHidden = size.Width <= 0 || size.Height <= 0
+	if w.frameHidden {
+		size = ui.Size{}
 		w.cancelPointer()
 	}
 	if a := w.a11y; a != nil {
@@ -475,6 +500,9 @@ func (w *window) draw(size ui.Size) (bool, error) {
 func (w *window) syncTextInput() error {
 	if err := w.reconcileInput(); err != nil {
 		return err
+	}
+	if w.frameHidden {
+		return w.setTextInput(ui.TextInputIntent{})
 	}
 	return w.setTextInput(w.router.TextInput())
 }

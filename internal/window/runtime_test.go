@@ -2,6 +2,7 @@ package window
 
 import (
 	"errors"
+	"time"
 
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -46,14 +47,19 @@ var _ = Describe("Window runtime adapter", func() {
 		Expect(handle.Close()).To(Succeed())
 	})
 
-	It("stops the mailbox and detaches the handle when discovery rejects the tree", func() {
+	It("retires the mailbox and deadlines when discovery rejects the tree", func() {
 		p := &fakePlatform{}
 		var handle *Handle
+		var core *window
+		at := time.Unix(1, 0)
 		Expect(runWindow(p, ui.Color{A: 255}, accessibilityOptions{}, func(h *Handle) (ui.Element, error) {
-			handle = h
+			handle, core = h, h.core.Load()
 			Expect(h.Post(func() error { Fail("callback escaped failed discovery"); return nil })).To(Succeed())
+			Expect(core.schedule("build", at, func(time.Time) error { Fail("timer escaped failed discovery"); return nil })).To(BeTrue())
 			return ui.NewColumn("root", &testElement{id: "duplicate"}, &testElement{id: "duplicate"}), nil
 		})).To(MatchError(ContainSubstring(`duplicate element ID "duplicate"`)))
+		Expect(core.deadlines.Next()).To(BeZero())
+		Expect(core.deadlines.Schedule("stale", at, func(time.Time) error { return nil })).To(BeFalse())
 		Expect(handle.core.Load()).To(BeNil())
 		Expect(handle.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
 		Expect(p.frames).To(BeZero())

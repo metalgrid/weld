@@ -101,6 +101,12 @@ func (m *applicationMailbox) Close() error {
 	return nil
 }
 
+func (m *applicationMailbox) Claim() bool {
+	m.wake.mu.Lock()
+	defer m.wake.mu.Unlock()
+	return !m.closed
+}
+
 func (m *applicationMailbox) Stop() {
 	m.wake.mu.Lock()
 	defer m.wake.mu.Unlock()
