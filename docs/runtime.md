@@ -235,6 +235,22 @@ offsets past the end, and positions inside a grapheme. An error leaves the
 selection unchanged. Equal offsets place the caret without selecting text.
 Each malformed byte counts as one grapheme.
 
+Click to place the caret. Drag to select text. Shift+click and Shift with
+Left, Right, Home or End extend the selection from its anchor. Ctrl+A selects
+all text in the focused editor before a window shortcut can run. In a
+searchable dropdown, Up and Down still move through the options.
+
+Typing replaces a selection. Backspace and Delete remove a selection or
+one adjacent grapheme. An IME preview does not change committed text or
+selection until the text arrives. Escape cancels the preview in a standalone
+editor and closes a dropdown search. Losing focus hides the selection but
+keeps its offsets. Canceling a drag stops movement without undoing it.
+
+The display window contains at most 256 bytes. The caret stays in view even
+when the anchor falls outside that window. Pointer placement uses visible
+grapheme boundaries. Within a ligature, Weld spaces the positions evenly
+between the shaped edges. This does not add bidirectional text layout.
+
 `SetText` moves the caret to the end when the value changes. `Append` and
 `Backspace` still act at the end of the value, regardless of the selection.
 These methods differ from typing and deleting in the editor, which act on
