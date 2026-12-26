@@ -294,9 +294,8 @@ func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
 				event.Pointer = local
 				event.Target = content.ID()
-				if event.Type == ui.EventPointerDown && !context.IsDisabled(content) {
-					_ = context.Focus(t.id)
-				}
+				// Let the panel handle focus. Focusing Tabs first would clear
+				// an editor's composition even when the editor keeps focus.
 				return context.HandleEvent(content, event)
 			}
 		}

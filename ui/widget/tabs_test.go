@@ -259,6 +259,87 @@ var _ = ginkgo.Describe("Tabs", func() {
 		Expect(state.Selected()).To(Equal(ui.ID("two")))
 	})
 
+	ginkgo.Context("with a text input in the selected panel", func() {
+		var state *TextState
+		var field *InputBox
+		var tabs *Tabs
+		var router ui.Router
+		var panelPoint ui.Point
+		var changes []string
+		layout := func() {
+			Expect(tabs.Layout(nil, ui.Constraints{Max: ui.Size{Width: 400, Height: 200}})).Error().NotTo(HaveOccurred())
+		}
+		route := func(event ui.Event) {
+			Expect(router.Route(event)).To(BeTrue())
+		}
+		ginkgo.BeforeEach(func() {
+			state = NewTextState()
+			state.SetText("abcde")
+			Expect(state.SetSelection(4, 1)).To(Succeed())
+			changes = nil
+			field = NewInputBox("field", state, DefaultStyle(), func(text string) { changes = append(changes, text) })
+			tabs = NewTabs("tabs", []TabItem{
+				{ID: "one", Label: "One", Content: field},
+				{ID: "two", Label: "Two"},
+			}, NewTabState(), DefaultStyle(), nil)
+			router = ui.Router{}
+			Expect(router.Register(tabs)).To(Succeed())
+			Expect(router.Register(field)).To(Succeed())
+			layout()
+			origin := tabs.style.contentOrigin()
+			panelPoint = ui.Point{X: origin.X + tabs.contentRect.X + 1, Y: origin.Y + tabs.contentRect.Y + 1}
+		})
+
+		ginkgo.It("protects the composing selection from Delete after a click in the same editor", func() {
+			Expect(router.Focus(field.ID())).To(Succeed())
+			intent := ui.TextInputIntent{Owner: field.ID(), Mode: ui.TextInputText}
+			edit := preedit{text: "候補", start: 1, length: 1}
+			route(ui.Event{Type: ui.EventTextEditing, Text: edit.text, EditStart: edit.start, EditLength: edit.length})
+			layout()
+			Expect(field.preedit).To(Equal(edit))
+			Expect(router.TextInput()).To(Equal(intent))
+
+			route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: panelPoint})
+			// With active composition there is no editor selection gesture to release.
+			Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: panelPoint})).To(BeFalse())
+			Expect(router.Focused()).To(Equal(field.ID()))
+			Expect(router.TextInput()).To(Equal(intent))
+			route(ui.Event{Type: ui.EventKeyDown, Key: "Delete"})
+
+			Expect(state.Text()).To(Equal("abcde"))
+			Expect(changes).To(BeEmpty())
+			Expect(field.preedit).To(Equal(edit))
+			anchor, active := state.Selection()
+			Expect(anchor).To(Equal(4))
+			Expect(active).To(Equal(1))
+		})
+
+		ginkgo.It("transfers focus to the panel editor and blurs it on a header press", func() {
+			other := NewInputBox("other", NewTextState(), DefaultStyle(), nil)
+			Expect(router.Register(other)).To(Succeed())
+			Expect(router.Focus(other.ID())).To(Succeed())
+			route(ui.Event{Type: ui.EventTextEditing, Text: "候"})
+			Expect(other.preedit.text).To(Equal("候"))
+
+			route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: panelPoint})
+			Expect(router.Focused()).To(Equal(field.ID()))
+			Expect(router.TextInput()).To(Equal(ui.TextInputIntent{Owner: field.ID(), Mode: ui.TextInputText}))
+			Expect(other.preedit).To(BeZero())
+			route(ui.Event{Type: ui.EventTextEditing, Text: "補"})
+			Expect(field.preedit.text).To(Equal("補"))
+
+			origin := tabs.style.contentOrigin()
+			header := tabs.tabRects[1]
+			headerPoint := ui.Point{X: origin.X + header.X + 1, Y: origin.Y + header.Y + 1}
+			route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: headerPoint})
+			Expect(router.Focused()).To(Equal(tabs.ID()))
+			Expect(router.TextInput()).To(BeZero())
+			Expect(field.preedit).To(BeZero())
+			route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: headerPoint})
+			Expect(tabs.state.Selected()).To(Equal(ui.ID("two")))
+		})
+	})
+
 	ginkgo.It("routes header and content pointers using their painted boundaries", func() {
 		content := NewLabel(ui.ID("content"), "panel", DefaultStyle())
 		state := NewTabState()
@@ -293,7 +374,7 @@ var _ = ginkgo.Describe("Tabs", func() {
 		handled, err = router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: contentPointer})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(handled).To(BeFalse())
-		Expect(router.Focused()).To(Equal(tabs.ID()))
+		Expect(router.Focused()).To(BeEmpty())
 		boundary := ui.Point{X: header.X + header.Width + 1, Y: panel.Y - 1}
 		handled, err = router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: boundary})
 		Expect(err).NotTo(HaveOccurred())
