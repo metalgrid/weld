@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -51,6 +52,8 @@ type Slider struct {
 	width       float32
 	height      float32
 	track       ui.Rect
+	thumb       ui.Rect // Thumb at the minimum value, in content coordinates.
+	cssPaint    sliderCSSPaint
 	dragging    bool
 }
 
@@ -156,74 +159,85 @@ func (s *Slider) layout(constraints ui.Constraints, resolved *Style) (ui.Size, e
 	if err := s.validateRange(); err != nil {
 		return ui.Size{}, err
 	}
-	var trackColors, rangeColors, thumbColors partColors
-	if resolved == nil {
-		binding, err := s.resolveStyleWithParts(s, &s.style)
-		if err != nil {
-			return ui.Size{}, err
-		}
-		if err := s.style.validate(); err != nil {
-			return ui.Size{}, err
-		}
-		trackColors = newPartColors(binding, "track")
-		rangeColors = newPartColors(binding, "range")
-		thumbColors = newPartColors(binding, "thumb")
-	} else {
-		style, err := resolved.resolvedCopy()
-		if err != nil {
-			return ui.Size{}, err
-		}
-		s.style = style
+	var (
+		style   Style
+		binding presentation.Binding
+		err     error
+	)
+	switch {
+	case resolved != nil:
+		style, err = resolved.resolvedCopy()
+	case s.hostBinding != nil:
+		style, binding, err = s.resolveHostAndParts(s, false)
+	default:
+		style, err = s.defaultStyle.resolvedCopy()
 	}
-	contentConstraints := s.style.contentConstraints(constraints)
-	thumb := max(0, s.style.IndicatorSize)
-	contentSize := ui.Size{
-		Width:  max(160, 4*thumb+2*s.style.Padding),
-		Height: max(thumb, 4) + 2*s.style.Padding,
-	}.Constrain(contentConstraints)
-	size := s.style.outerSize(contentSize).Constrain(constraints)
-	insets := s.style.layoutInsets()
-	s.width = max(0, size.Width-insets.Horizontal())
-	s.height = max(0, size.Height-insets.Vertical())
-	trackWidth := max(0, s.width-2*s.style.Padding-thumb)
-	trackHeight := min(thumb, 4)
-	s.track = ui.Rect{
-		X:      s.style.Padding + thumb/2,
-		Y:      (s.height - trackHeight) / 2,
-		Width:  trackWidth,
+	if err != nil {
+		return ui.Size{}, err
+	}
+
+	css := newSliderCSS(binding, style)
+	preferred := css.preferred
+	if !finite(preferred.Width) || !finite(preferred.Height) {
+		return ui.Size{}, errors.New("widget: slider preferred size must be finite")
+	}
+	size := style.outerSize(preferred.Constrain(style.contentConstraints(constraints))).Constrain(constraints)
+	insets := style.layoutInsets()
+	width, height := max(0, size.Width-insets.Horizontal()), max(0, size.Height-insets.Vertical())
+	if !finite(size.Width) || !finite(size.Height) || !finite(width) || !finite(height) {
+		return ui.Size{}, errors.New("widget: slider layout size must be finite")
+	}
+	padX := min(style.Padding, width/2)
+	innerWidth := width - 2*padX
+	thumbWidth, thumbHeight := min(css.thumb.Width, innerWidth), min(css.thumb.Height, height)
+	trackHeight := min(css.trackHeight, height)
+	track := ui.Rect{
+		X:      padX + thumbWidth/2,
+		Y:      (height - trackHeight) / 2,
+		Width:  innerWidth - thumbWidth,
 		Height: trackHeight,
 	}
-	s.trackColors, s.rangeColors, s.thumbColors = trackColors, rangeColors, thumbColors
+	thumb := ui.Rect{X: padX, Y: (height - thumbHeight) / 2, Width: thumbWidth, Height: thumbHeight}
+
+	// Publish the paint and pointer geometry together, only after layout succeeds.
+	s.style, s.width, s.height, s.track, s.thumb = style, width, height, track, thumb
+	s.trackColors = newPartColors(binding, "track")
+	s.rangeColors = newPartColors(binding, "range")
+	s.thumbColors = newPartColors(binding, "thumb")
+	s.cssPaint = css.paint
 	return size, nil
 }
 
-// Paint emits a track, the selected portion, and a thumb inside the content
-// clip. The thumb position reflects the normalized external value.
+// Paint emits the track, selected portion, and thumb at the live value.
 func (s *Slider) Paint(context *ui.PaintContext) {
-	contentContext := context.Child(s.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: s.width, Height: s.height})
-	trackContext := contentContext.Child(ui.Point{X: s.track.X, Y: s.track.Y})
-	s.trackColors.paintFill(trackContext, ui.Rect{Width: s.track.Width, Height: s.track.Height}, s.style, s.style.BackgroundColor)
-	contentContext.Append(trackContext.Commands())
-
 	fraction := float64(0)
 	if s.max > s.min {
 		fraction = (float64(s.normalize(s.state.Value())) - float64(s.min)) / (float64(s.max) - float64(s.min))
 	}
-	fillWidth := float32(float64(s.track.Width) * fraction)
-	if fillWidth > 0 {
-		fillContext := contentContext.Child(ui.Point{X: s.track.X, Y: s.track.Y})
-		s.rangeColors.paintFill(fillContext, ui.Rect{Width: fillWidth, Height: s.track.Height}, s.style, s.style.SelectionColor)
-		contentContext.Append(fillContext.Commands())
+	thumb := s.thumb
+	thumb.X += float32(float64(s.track.Width) * fraction)
+	content := context.Child(s.style.contentOrigin())
+	if s.cssPaint.enabled {
+		s.paintCSS(content, thumb, float32(fraction))
+	} else {
+		content.SetClip(ui.Rect{Width: s.width, Height: s.height})
+		s.paintPlain(content, thumb, fraction)
 	}
-	thumb := max(0, s.style.IndicatorSize)
-	thumbContext := contentContext.Child(ui.Point{
-		X: s.track.X + fillWidth - thumb/2,
-		Y: s.track.Y + s.track.Height/2 - thumb/2,
-	})
-	s.thumbColors.paintFill(thumbContext, ui.Rect{Width: thumb, Height: thumb}, s.style, s.style.SelectionColor)
-	contentContext.Append(thumbContext.Commands())
-	context.Append(contentContext.Commands())
+	context.Append(content.Commands())
+}
+
+func (s *Slider) paintPlain(context *ui.PaintContext, thumb ui.Rect, fraction float64) {
+	if s.track.Width > 0 && s.track.Height > 0 {
+		s.trackColors.paintFill(context, s.track, s.style, s.style.BackgroundColor)
+		fill := s.track
+		fill.Width = float32(float64(fill.Width) * fraction)
+		if fill.Width > 0 {
+			s.rangeColors.paintFill(context, fill, s.style, s.style.SelectionColor)
+		}
+	}
+	if thumb.Width > 0 && thumb.Height > 0 {
+		s.thumbColors.paintFill(context, thumb, s.style, s.style.SelectionColor)
+	}
 }
 
 func (s *Slider) updateFromPointer(pointer ui.Point) {

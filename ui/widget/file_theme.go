@@ -39,7 +39,10 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // and attaches the light palette to elements. It snapshots IDs, classes, and
 // style defaults. Only the listed elements are attached; tab panels keep
 // their own styles unless explicitly attached. Up to 4,096 elements can be
-// registered, subject to the stylesheet compiler's resource limits. If
+// registered, subject to the stylesheet compiler's resource limits. A Slider
+// reserves 11 optional part names in the 32,768-part aggregate budget. Rules
+// targeting those parts can also use more of the 1,024 representative slots,
+// so themes with many Sliders can reach a limit before 4,096 elements. If
 // loading fails, all previous attachments are left intact.
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
@@ -66,7 +69,12 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	tableParts := []string{"header", "cell"}
 	dropdownParts := []string{"option", "search"}
 	radioGroupParts := []string{"option"}
-	rangeParts := []string{"track", "range", "thumb"}
+	sliderParts := []string{
+		"track", "range", "thumb",
+		"track-top", "track-highlight", "track-shadow", "track-glow",
+		"thumb-top", "thumb-highlight", "thumb-shadow", "thumb-glow",
+	}
+	progressParts := []string{"track", "range"}
 	buttonParts := []string{"label"}
 	for i, element := range elements {
 		meta, err := fileThemeMetadata(element)
@@ -114,9 +122,9 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *RadioGroup:
 			optionalParts = radioGroupParts
 		case *Slider:
-			optionalParts = rangeParts
+			optionalParts = sliderParts
 		case *ProgressBar:
-			optionalParts = rangeParts[:2]
+			optionalParts = progressParts
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
