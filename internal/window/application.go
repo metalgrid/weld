@@ -40,10 +40,11 @@ type application struct {
 	windows map[*Handle]*applicationWindow
 	primary *applicationWindow
 
-	// The UI thread owns both flags. The shared wake can be called from any
-	// thread and must not wait for, or call back into, the application.
+	// These flags belong to the UI thread. The shared wake can be called from
+	// any thread and must not wait for, or call back into, the application.
 	inTurn   bool
 	building bool
+	reaping  bool
 	onThread func() bool
 	wake     func() error
 	open     func(applicationWindowOptions) (applicationPlatform, error)
@@ -101,7 +102,7 @@ func (a *application) run(setup, dispatch func() error) (err error) {
 // code returns, so a callback can replace the last ordinary window. A shared
 // wake with no window work still needs a turn to settle requested closes.
 func (a *application) turn(fn func() error) error {
-	if a.inTurn {
+	if a.inTurn || a.reaping {
 		return errors.New("window: recursive application dispatch")
 	}
 	if !a.running() {
@@ -273,7 +274,9 @@ func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) erro
 			return nil
 		}
 		err := dispatch(entry.core)
-		if errors.Is(err, errCloseRequested) {
+		// Only the internal close signal is graceful; a callback may return
+		// an error that matches it through wrapping or a custom Is method.
+		if err == errCloseRequested {
 			return nil
 		}
 		return err
@@ -298,7 +301,10 @@ func (a *application) shutdown() error {
 
 // reap detaches all selected handles before running UI cleanup. A cleanup
 // handler can call a handle method or panic without leaking sibling windows.
+// Cleanup is not a dispatch callback and cannot start another turn.
 func (a *application) reap() (err error) {
+	a.reaping = true
+	defer func() { a.reaping = false }()
 	a.mu.Lock()
 	for _, entry := range a.windows {
 		if entry.closing {

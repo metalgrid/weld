@@ -65,6 +65,12 @@ func (f *lifecycleFixture) service(a *application, h *Handle) error {
 	})
 }
 
+type closeMatchingCallbackError struct{}
+
+func (closeMatchingCallbackError) Error() string { return "test callback failure with custom Is" }
+
+func (closeMatchingCallbackError) Is(target error) bool { return target == errCloseRequested }
+
 var _ = Describe("Application lifecycle", func() {
 	var f *lifecycleFixture
 	var a *application
@@ -363,6 +369,110 @@ var _ = Describe("Application lifecycle", func() {
 		Expect(a.Quit()).To(Succeed())
 		Expect(h.Close()).To(Succeed())
 		Expect(f.wakes.Load()).To(Equal(before))
+	})
+
+	joinedCause := errors.New("test joined callback failure")
+	DescribeTable("returns callback errors that match the close sentinel",
+		func(callbackErr, cause error) {
+			var h, sibling *Handle
+			err := a.run(func() error {
+				h = f.openWindow(a, false)
+				sibling = f.openWindow(a, false)
+				return h.Post(func() error { return callbackErr })
+			}, func() error { return f.service(a, h) })
+			Expect(err).To(MatchError(cause))
+			Expect(err.Error()).To(ContainSubstring("callback failed"))
+			Expect(h.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
+			Expect(sibling.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
+			Expect(f.platforms[0].closed).To(Equal(1))
+			Expect(f.platforms[1].closed).To(Equal(1))
+		},
+		Entry("when joined with another error", errors.Join(errCloseRequested, joinedCause), joinedCause),
+		Entry("when matched by a custom Is method", closeMatchingCallbackError{}, closeMatchingCallbackError{}),
+	)
+
+	DescribeTable("rejects dispatch and window creation from input cleanup",
+		func(shutdown bool, openError string) {
+			var closing, sibling *Handle
+			cancelled := false
+			called := false
+			Expect(a.run(func() error {
+				sibling = f.openWindow(a, false)
+				Expect(sibling.Post(func() error { called = true; return nil })).To(Succeed())
+				h, err := a.newWindow(applicationWindowOptions{}, func(*Handle) (ui.Element, error) {
+					return &testElement{id: "root", event: func(_ *ui.EventContext, event ui.Event) bool {
+						if event.Type == ui.EventPointerCancel {
+							cancelled = true
+							Expect(f.service(a, sibling)).To(MatchError(ContainSubstring("recursive application dispatch")))
+							Expect(called).To(BeFalse())
+							_, err := a.newWindow(applicationWindowOptions{}, f.build)
+							Expect(err).To(MatchError(ContainSubstring(openError)))
+						}
+						return true
+					}}, nil
+				})
+				closing = h
+				return err
+			}, func() error {
+				f.platforms[1].size = testViewport
+				Expect(a.dispatchWindow(closing, func(w *window) error {
+					return w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown}})
+				})).To(Succeed())
+				if shutdown {
+					return nil
+				}
+				Expect(a.nativeClose(closing)).To(Succeed())
+				Expect(cancelled).To(BeTrue())
+				Expect(f.service(a, sibling)).To(Succeed())
+				Expect(called).To(BeTrue())
+				return nil
+			})).To(Succeed())
+			Expect(cancelled).To(BeTrue())
+			Expect(f.platforms).To(HaveLen(2))
+		},
+		Entry("while reaping one window with a live sibling", false, "setup or callback"),
+		Entry("while shutting down the app", true, "shutting down"),
+	)
+
+	It("accepts one wake when Quit races with primary Close", func() {
+		var primary, sibling *Handle
+		Expect(a.run(func() error {
+			primary = f.openWindow(a, true)
+			sibling = f.openWindow(a, false)
+			for _, h := range []*Handle{primary, sibling} {
+				Expect(h.Post(func() error {
+					Fail("pending callback survived shutdown")
+					return nil
+				})).To(Succeed())
+			}
+			return nil
+		}, func() error {
+			before := f.wakes.Load()
+			ready := make(chan struct{}, 2)
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for _, request := range []func() error{a.Quit, primary.Close} {
+				go func() {
+					ready <- struct{}{}
+					<-start
+					results <- request()
+				}()
+			}
+			<-ready
+			<-ready
+			close(start)
+			for range 2 {
+				Expect(<-results).To(Succeed())
+			}
+			Expect(f.wakes.Load() - before).To(Equal(int32(1)))
+			Expect(a.running()).To(BeFalse())
+			Expect(primary.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
+			Expect(sibling.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
+			Expect(f.service(a, primary)).To(Succeed())
+			return f.service(a, sibling)
+		})).To(Succeed())
+		Expect(f.platforms[0].closed).To(Equal(1))
+		Expect(f.platforms[1].closed).To(Equal(1))
 	})
 
 	It("ignores a stale handle during a later application and joins runtime and cleanup errors", func() {
