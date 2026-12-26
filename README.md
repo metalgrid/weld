@@ -489,8 +489,10 @@ Tabs can opt into fitted, single-line captions by explicitly setting
 width. Part `padding` sets caption insets without resizing the tab; omitted
 sides keep the usual tab padding. Optionally style `::part(fill)` with a
 visible `background-color` and positive `height` to draw a bottom underline
-on the selected tab. `margin-left` and `margin-right` inset the underline,
-and `border-radius` rounds it.
+on the selected tab. `margin-left` and `margin-right` inset the underline; negative margins are not
+supported. The underline is limited to the tab's height and is omitted if it
+has no area. `border-radius` is capped at half the underline's smaller
+dimension and at 64 logical pixels.
 
 ```css
 tabs::part(tab) { justify-content: center; padding: 0 3px; }

@@ -54,8 +54,10 @@ The four gallery tabs share fitted caption and selected underline paint with
 single strip, equal-width hit cells, and independent hover, focus, press, and
 selection styles. `.tab` uses `padding` and `justify-content` for the caption;
 `.tab::part(fill)` uses `background-color`, `height`, horizontal margins, and
-`border-radius` for the selected underline. Caption and underline edits do not
-move the hit cells.
+`border-radius` for the selected underline. The underline stays inside its
+cell: negative margins are rejected, empty underlines are skipped, and the
+radius is capped at half its smaller dimension and at 64 logical pixels.
+Caption and underline edits do not move the hit cells.
 
 The Prism sheets are not a drop-in theme for generic widgets. Both palettes
 share the gallery's table background, heading colors, and cell colors with the
