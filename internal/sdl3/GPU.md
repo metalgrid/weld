@@ -1,5 +1,8 @@
 # SDL3 GPU backend
 
+For strict Vulkan process and DRM memory snapshots across startup, drawing,
+resize and teardown, see [GPU memory accounting](../../docs/gpu-memory-accounting.md).
+
 ## Run the legacy demo
 
 `cmd/demo` still defaults to the SDL renderer. `--backend renderer` makes
