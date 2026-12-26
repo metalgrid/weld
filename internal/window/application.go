@@ -38,6 +38,7 @@ type application struct {
 	mu      sync.Mutex
 	state   applicationState
 	windows map[*Handle]*applicationWindow
+	closing map[*applicationWindow]struct{}
 	primary *applicationWindow
 
 	// These flags belong to the UI thread. The shared wake can be called from
@@ -64,7 +65,10 @@ type applicationWindow struct {
 }
 
 func newApplication(open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *application {
-	return &application{open: open, wake: wake, onThread: onThread, windows: make(map[*Handle]*applicationWindow)}
+	return &application{
+		open: open, wake: wake, onThread: onThread,
+		windows: make(map[*Handle]*applicationWindow), closing: make(map[*applicationWindow]struct{}),
+	}
 }
 
 // run gives an outer dispatcher ownership of event processing after setup. It
@@ -236,7 +240,7 @@ func (entry *applicationWindow) requestClose() error {
 	if err := entry.core.mailbox.Close(); err != nil {
 		return err
 	}
-	entry.closing = true
+	a.enqueueCloseLocked(entry)
 	if a.primary == entry {
 		a.stopLocked()
 	}
@@ -253,7 +257,7 @@ func (a *application) nativeClose(handle *Handle) error {
 		if entry == nil || !entry.committed || entry.closing {
 			return nil
 		}
-		entry.closing = true
+		a.enqueueCloseLocked(entry)
 		entry.core.mailbox.Stop()
 		if a.primary == entry {
 			a.stopLocked()
@@ -283,11 +287,18 @@ func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) erro
 	})
 }
 
+func (a *application) enqueueCloseLocked(entry *applicationWindow) {
+	entry.closing = true
+	a.closing[entry] = struct{}{}
+}
+
 func (a *application) stopLocked() {
 	a.state = applicationStopping
 	for _, entry := range a.windows {
-		entry.closing = true
-		entry.core.mailbox.Stop()
+		if !entry.closing {
+			a.enqueueCloseLocked(entry)
+			entry.core.mailbox.Stop()
+		}
 	}
 }
 
@@ -306,11 +317,9 @@ func (a *application) reap() (err error) {
 	a.reaping = true
 	defer func() { a.reaping = false }()
 	a.mu.Lock()
-	for _, entry := range a.windows {
-		if entry.closing {
-			a.detachLocked(entry)
-			defer func() { err = errors.Join(err, entry.dispose()) }()
-		}
+	for entry := range a.closing {
+		a.detachLocked(entry)
+		defer func() { err = errors.Join(err, entry.dispose()) }()
 	}
 	if a.state == applicationActive && len(a.windows) == 0 {
 		a.state = applicationStopping
@@ -324,6 +333,7 @@ func (a *application) detachLocked(entry *applicationWindow) {
 	entry.core.mailbox.Stop()
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)
+	delete(a.closing, entry)
 	if a.primary == entry {
 		a.primary = nil
 	}
