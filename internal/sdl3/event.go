@@ -43,21 +43,52 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 }
 
 // PollEventResult removes and processes one pending native event without waiting.
+// A shared Platform never polls the session-wide native queue.
 func (p *Platform) PollEventResult() (EventResult, bool) {
 	var raw sdl.Event
-	if !p.ownsSDL || !sdl.PollEvent(&raw) {
+	if p.window == nil || !p.session.standalone || !sdl.PollEvent(&raw) {
 		return EventResult{}, false
 	}
 	return p.processEvent(&raw), true
 }
 
+// eventWindowID identifies events scoped to a window. Global and unhandled
+// events return false so keyboard routing keeps its existing suppression policy.
+func eventWindowID(raw *sdl.Event) (sdl.WindowID, bool) {
+	typ := raw.Type()
+	if typ >= sdl.EventWindowFirst && typ <= sdl.EventWindowLast {
+		return raw.Window().WindowID, true
+	}
+	switch typ {
+	case sdl.EventKeyDown, sdl.EventKeyUp:
+		return raw.Key().WindowID, true
+	case sdl.EventTextEditing:
+		return raw.Edit().WindowID, true
+	case sdl.EventTextInput:
+		return raw.Text().WindowID, true
+	case sdl.EventMouseMotion:
+		return raw.Motion().WindowID, true
+	case sdl.EventMouseButtonDown, sdl.EventMouseButtonUp:
+		return raw.Button().WindowID, true
+	case sdl.EventMouseWheel:
+		return raw.Wheel().WindowID, true
+	default:
+		return 0, false
+	}
+}
+
 func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	typ := raw.Type()
-	if p.wakeEvent != 0 && typ == p.wakeEvent {
+	if p.session != nil && p.session.wakeEvent != 0 && typ == p.session.wakeEvent {
 		return EventResult{Wake: true}
 	}
-	if typ >= sdl.EventWindowFirst && typ <= sdl.EventWindowLast && raw.Window().WindowID != p.windowID {
-		return EventResult{}
+	if id, targeted := eventWindowID(raw); targeted && id != p.windowID {
+		switch typ {
+		case sdl.EventKeyDown, sdl.EventKeyUp:
+			// Preserve the standalone adapter’s SuppressKeyboard result.
+		default:
+			return EventResult{}
+		}
 	}
 	intent := p.textInput.current
 	switch typ {

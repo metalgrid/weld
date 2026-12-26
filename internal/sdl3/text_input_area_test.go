@@ -87,6 +87,22 @@ var _ = Describe("Native text input area", func() {
 		query(sdl.Rect{}, 0)
 	})
 
+	It("ignores text input and geometry updates after shutdown", withIdleEventPlatform(func(p *Platform) {
+		p.windowFocused = true
+		Expect(p.SetTextInput(text)).To(Succeed())
+		frame := ui.NewPaintContext(ui.Point{})
+		frame.ReportTextInputArea(ui.TextInputArea{Owner: text.Owner, Bounds: ui.Rect{Width: 10, Height: 10}, Cursor: 5})
+		Expect(p.SyncTextInputArea(frame)).To(Succeed())
+		Expect(p.Close()).To(Succeed())
+
+		Expect(p.SetTextInput(text)).To(Succeed())
+		Expect(p.SyncTextInputArea(frame)).To(Succeed())
+		Expect(p.SetTextInput(ui.TextInputIntent{})).To(Succeed())
+		Expect(p.SyncTextInputArea(nil)).To(Succeed())
+		Expect(p.textInput.current).To(BeZero())
+		Expect(p.textInput.areaSet).To(BeFalse())
+	}))
+
 	It("propagates native set and clear failures and retries cleanup before giving geometry to another owner", func() {
 		setErr, clearErr := errors.New("set area failed"), errors.New("clear area failed")
 		var set, clear error

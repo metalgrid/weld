@@ -4,20 +4,16 @@ package sdl3
 import (
 	"errors"
 	"fmt"
-	"sync"
-	"sync/atomic"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
 )
 
-// SDL_Quit is process-wide; only one Platform may own it at a time.
-var platformInUse atomic.Bool
-
 // Platform owns one SDL window and one rendering backend. Except for Wake,
 // use it serially on the SDL main thread with the caller locked to that thread.
+// A Platform must not be copied.
 type Platform struct {
-	ownsSDL       bool
+	session       *Session // Set before publication and never changed.
 	window        *sdl.Window
 	windowID      sdl.WindowID
 	windowFocused bool
@@ -29,8 +25,7 @@ type Platform struct {
 	images        map[string]*sdl.Texture
 	textInput     textInputSession
 
-	wakeMu    sync.Mutex // Serializes wake producers and disables them before SDL teardown.
-	wakeEvent sdl.EventType
+	wakeEnabled bool // Protected by session.wakeMu.
 }
 
 // NewPlatform initializes SDL video and creates a resizable window with the SDL renderer.
@@ -38,47 +33,48 @@ func NewPlatform(title string, width, height int32) (*Platform, error) {
 	return NewPlatformWithBackend(title, width, height, BackendRenderer)
 }
 
-// NewPlatformWithBackend selects the rendering backend before returning.
-// Only BackendAuto falls back to the SDL renderer on GPU startup failure.
-// The caller must lock the SDL main thread before creating and using a Platform.
+// NewPlatformWithBackend opens a standalone window that owns a private
+// Session. Closing the window also closes that Session. Only BackendAuto
+// falls back to the SDL renderer. Call on the locked SDL main thread.
 func NewPlatformWithBackend(title string, width, height int32, backend Backend) (*Platform, error) {
-	switch backend {
-	case BackendRenderer, BackendGPU, BackendAuto:
-	default:
-		return nil, fmt.Errorf("sdl3: unknown rendering backend %q", backend)
+	if err := backend.validate(); err != nil {
+		return nil, err
 	}
-	if !platformInUse.CompareAndSwap(false, true) {
-		return nil, errors.New("sdl3: a Platform already owns SDL")
+	s, err := openSession(true)
+	if err != nil {
+		return nil, err
 	}
-	p := &Platform{ownsSDL: true}
-	if !sdl.Init(sdl.InitVideo) {
-		err := fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
-		return nil, errors.Join(err, p.Close())
+	p, err := s.newPlatform(title, width, height, backend)
+	if err != nil {
+		return nil, errors.Join(err, s.Close())
 	}
+	return p, nil
+}
+
+func (s *Session) newPlatform(title string, width, height int32, backend Backend) (*Platform, error) {
+	p := &Platform{session: s}
 	if backend != BackendRenderer {
 		if err := p.startGPU(title, width, height); err == nil {
 			p.backend = BackendGPU
 		} else if backend == BackendGPU {
-			return nil, errors.Join(err, p.Close())
+			return nil, errors.Join(err, p.closeWindow())
 		} else {
 			p.fallback = err
 		}
 	}
 	if p.backend != BackendGPU {
 		if err := p.startRenderer(title, width, height); err != nil {
-			return nil, errors.Join(p.fallback, err, p.Close())
+			return nil, errors.Join(p.fallback, err, p.closeWindow())
 		}
 		p.backend = BackendRenderer
-	}
-	p.wakeEvent = sdl.EventType(sdl.RegisterEvents(1))
-	if p.wakeEvent == 0 {
-		return nil, errors.Join(errors.New("sdl3: allocate wake event type"), p.Close())
 	}
 	p.windowFocused = sdl.GetKeyboardFocus() == p.window
 	p.textInput = textInputSession{
 		start: p.startTextInput, clear: p.clearComposition,
 		stop: p.stopTextInput, discard: p.discardTextEvents,
 	}
+	s.platforms[p.windowID] = p
+	p.wakeEnabled = true // No producer can see p until it is returned.
 	return p, nil
 }
 
@@ -93,15 +89,24 @@ func (p *Platform) startRenderer(title string, width, height int32) error {
 	return nil
 }
 
-// Close ends text entry and shuts down SDL even if text input cleanup fails.
-// Closing an already closed Platform has no effect.
+// Close releases the window and its resources even if text input cleanup
+// fails. It shuts down SDL only for a standalone Platform. Closing an already
+// closed Platform has no effect.
 func (p *Platform) Close() error {
-	if !p.ownsSDL {
+	if p.window == nil {
 		return nil
 	}
-	p.wakeMu.Lock()
-	p.wakeEvent = 0
-	p.wakeMu.Unlock()
+	if p.session.standalone {
+		return p.session.Close()
+	}
+	delete(p.session.platforms, p.windowID)
+	return p.closeWindow()
+}
+
+func (p *Platform) closeWindow() error {
+	p.session.wakeMu.Lock()
+	p.wakeEnabled = false
+	p.session.wakeMu.Unlock()
 
 	err := p.textInput.sync(ui.TextInputIntent{})
 	p.textInput = textInputSession{}
@@ -124,14 +129,14 @@ func (p *Platform) Close() error {
 	}
 	p.windowID = 0
 	p.windowFocused = false
-	sdl.Quit()
-	p.ownsSDL = false
-	platformInUse.Store(false)
 	return err
 }
 
-// WindowSize returns the current window client size.
+// WindowSize returns the current window client size, or an error after Close.
 func (p *Platform) WindowSize() (ui.Size, error) {
+	if p.window == nil {
+		return ui.Size{}, errors.New("sdl3: Platform is closed")
+	}
 	var width int32
 	var height int32
 	if !sdl.GetWindowSize(p.window, &width, &height) {
@@ -167,7 +172,7 @@ func (p *Platform) FrameSize() (ui.Size, error) {
 }
 
 func (p *Platform) requireRenderer(operation string) error {
-	if !p.ownsSDL {
+	if p.window == nil {
 		return errors.New("sdl3: Platform is closed")
 	}
 	if p.renderer == nil {

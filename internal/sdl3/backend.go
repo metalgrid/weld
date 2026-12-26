@@ -1,6 +1,10 @@
 package sdl3
 
-import "github.com/metalgrid/weld/ui"
+import (
+	"fmt"
+
+	"github.com/metalgrid/weld/ui"
+)
 
 // Backend selects how a Platform draws frames.
 type Backend string
@@ -15,6 +19,15 @@ const (
 	// BackendAuto tries BackendGPU first and falls back only during startup.
 	BackendAuto Backend = "auto"
 )
+
+func (b Backend) validate() error {
+	switch b {
+	case BackendRenderer, BackendGPU, BackendAuto:
+		return nil
+	default:
+		return fmt.Errorf("sdl3: unknown rendering backend %q", b)
+	}
+}
 
 // Backend reports the backend selected at startup, never BackendAuto.
 func (p *Platform) Backend() Backend { return p.backend }

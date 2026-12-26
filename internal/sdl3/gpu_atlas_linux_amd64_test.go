@@ -17,6 +17,24 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+var _ = Describe("GPU atlas SDL_ttf ownership", func() {
+	It("does not consume the session reference during partial atlas cleanup", withSDLSession(func(session *Session) {
+		baseline := ttf.WasInit()
+		var first, second, isolated gpuAtlasResources
+		Expect(first.openTTF(session)).To(Succeed())
+		Expect(second.openTTF(session)).To(Succeed())
+		Expect(ttf.WasInit()).To(Equal(baseline + 1))
+		Expect(isolated.openTTF(nil)).To(Succeed())
+		defer isolated.close()
+		Expect(ttf.WasInit()).To(Equal(baseline + 2))
+		first.close()
+		second.close()
+		Expect(ttf.WasInit()).To(Equal(baseline + 2))
+		isolated.close()
+		Expect(ttf.WasInit()).To(Equal(baseline + 1))
+	}))
+})
+
 var _ = Describe("offscreen atlas geometry", func() {
 	It("matches the shader's float2, float2, float4 vertex layout", func() {
 		var v gpuAtlasVertex

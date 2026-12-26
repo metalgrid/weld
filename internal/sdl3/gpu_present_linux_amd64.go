@@ -33,7 +33,7 @@ type gpuPresenter struct {
 	paint  *gpuPaintRenderer
 }
 
-func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sourceWidth, sourceHeight int) (*gpuPresenter, error) {
+func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sourceWidth, sourceHeight int, session *Session) (*gpuPresenter, error) {
 	if abi == nil || device == nil || window == nil {
 		return nil, errors.New("sdl3 gpu: presenter requires an adapter, device and window")
 	}
@@ -56,7 +56,7 @@ func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sou
 	}
 	frame, err := api.newTarget(device, sourceWidth, sourceHeight, sdl.GPUTextureUsageColorTarget|sdl.GPUTextureUsageSampler)
 	if err == nil {
-		p.paint, err = newGPUPaintRendererForFrame(abi, frame)
+		p.paint, err = newGPUPaintRendererForFrame(abi, frame, session)
 	}
 	if err != nil {
 		p.close()

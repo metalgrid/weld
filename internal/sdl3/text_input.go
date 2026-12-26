@@ -24,6 +24,7 @@ type textInputSession struct {
 
 // SetTextInput synchronizes the SDL session with the router's intent. The
 // native session is suspended while the window has no keyboard focus.
+// Calls after Close are no-ops; Close already cleared the text input state.
 func (p *Platform) SetTextInput(want ui.TextInputIntent) error {
 	if !p.windowFocused {
 		want = ui.TextInputIntent{}
@@ -35,6 +36,7 @@ func (p *Platform) SetTextInput(want ui.TextInputIntent) error {
 // SetTextInput and painting. Pass the current frame's paint context, or nil to
 // clear the area. An unfocused window or missing owner report clears any area
 // previously set by this platform without changing the text session.
+// Calls after Close are no-ops; there is no native area left to update.
 func (p *Platform) SyncTextInputArea(frame *ui.PaintContext) error {
 	s := &p.textInput
 	if !p.windowFocused || s.current.Mode == ui.TextInputNone || frame == nil {
