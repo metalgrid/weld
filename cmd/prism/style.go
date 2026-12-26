@@ -36,7 +36,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		{"primary", hovered | focused | pressed | disabled}, {"button", hovered | focused | pressed | checked | disabled},
 		{"input", hovered | focused | pressed}, {"check", hovered | focused | pressed | checked | disabled},
 		{"radio", hovered | focused | pressed | checked | disabled}, {"switch", hovered | focused | pressed | checked | disabled},
-		{"track", hovered | focused | pressed}, {"progress", 0}, {"thumb", hovered | focused | pressed},
+		{"slider", hovered | focused | pressed}, {"progress", 0},
 		{"table", 0}, {"column", hovered | focused | pressed}, {"row", hovered | focused | pressed | checked},
 		{"statusbar", 0}, {"line", 0}, {"muted", 0}, {"title", 0}, {"caption", 0}, {"icon", 0},
 		{"prism", 0}, {"ready", 0}, {"syncing", 0}, {"paused", 0}, {"error", 0},
@@ -49,6 +49,10 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 			// These controls consume surface decorations, not Fill or Mark.
 			// Leave those targets out so the label fits the cascade budget.
 			spec = spec.WithSurfaceParts()
+		}
+		if class.name == "slider" {
+			spec.Parts = presentation.SliderParts[:]
+			spec.OmitDecorations = true
 		}
 		for state := visualState(1); state < disabled*2; state++ {
 			if state & ^class.states != 0 || state&pressed != 0 && state&hovered == 0 || state&disabled != 0 && state & ^(disabled|checked) != 0 {
@@ -73,6 +77,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 // palette can be published or any frame can allocate font keys.
 func validateFixedCells(frame presentation.Frame) error {
 	fallback := styledFrame{frame}.style("window", 0).RGBA("color")
+	slider := newGallerySlider(widget.NewSliderState())
 	progress := newGalleryProgress(0)
 	for _, cell := range [...]struct {
 		class, kind string
@@ -84,6 +89,11 @@ func validateFixedCells(frame presentation.Frame) error {
 		{"check", "checkbox", choiceCellValidator(widget.NewCheckbox("theme-validation", "", widget.NewCheckboxState(), widget.DefaultStyle(), nil))},
 		{"radio", "radio", choiceCellValidator(widget.NewRadio("theme-validation", widget.NewRadioGroupState(), "", widget.DefaultStyle(), nil))},
 		{"switch", "switch", choiceCellValidator(widget.NewSwitch("theme-validation", "", widget.NewSwitchState(), widget.DefaultStyle(), nil))},
+		{"slider", "slider", func(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
+			style.FixedBorderBox = true
+			_, err := presentation.LayoutBound(slider, ctx, ui.Constraints{Min: box, Max: box}, style)
+			return err
+		}},
 		{"progress", "progress bar", func(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
 			style.FixedBorderBox = true
 			_, err := presentation.LayoutBound(progress, ctx, ui.Constraints{Min: box, Max: box}, style)

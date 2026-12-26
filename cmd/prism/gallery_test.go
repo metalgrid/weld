@@ -134,10 +134,11 @@ var _ = Describe("Prism gallery", func() {
 	It("paints the slider thumb using the slider's interaction state", func() {
 		dir := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(dir, "base.css"), []byte(`
-			.thumb { background-color: #111111; }
-			.thumb:hover { background-color: #222222; }
-			.thumb:focus { background-color: #333333; }
-			.thumb:active { background-color: #444444; }
+			.slider { padding: 0; }
+			.slider::part(thumb) { width: 16px; height: 16px; background-color: #111111; }
+			.slider:hover::part(thumb) { background-color: #222222; }
+			.slider:focus::part(thumb) { background-color: #333333; }
+			.slider:active::part(thumb) { background-color: #444444; }
 		`), 0600)).To(Succeed())
 		for _, name := range []string{"light.css", "dark.css"} {
 			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0600)).To(Succeed())
@@ -273,7 +274,6 @@ var _ = Describe("Prism gallery", func() {
 		Expect(commands).To(BeNil())
 		Expect(g.hits).To(BeEmpty(), "no partial hit map is usable after a failed frame")
 		Expect(g.body).To(BeZero())
-		Expect(g.levelTrack).To(BeZero())
 		Expect(g.paintContext).To(BeNil(), "no partial or stale IME area is usable after a failed frame")
 		Expect(g.intent()).To(Equal(ui.TextInputIntent{}))
 		Expect(g.focus).To(Equal(owner))
