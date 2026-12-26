@@ -1,0 +1,102 @@
+# Native window runtime measurements (Linux/amd64)
+
+Run from the repository root with the project's SDL3 and SDL_ttf libraries
+installed. The test is opt-in. Run the targets sequentially (`-p=1`); don't
+run other benchmarks, CPU/heap profiles, tracing or the race detector during
+these measurements. `-count=1` disables test-result caching.
+
+Headless SDL dummy video with the **software SDL renderer**:
+
+```sh
+WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=dummy \
+  go test -count=1 -p=1 -v -timeout=70s ./internal/window ./cmd/prism -run '^TestRuntimeMeasure$'
+```
+
+Real SDL window with the **strict Vulkan GPU backend**, in a working Wayland
+session on a supported hardware adapter:
+
+```sh
+WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=wayland \
+  go test -count=1 -p=1 -v -timeout=70s ./internal/window ./cmd/prism -run '^TestRuntimeMeasure$'
+```
+
+There is no auto fallback. In Wayland mode, leave each window visible and
+untouched; don't move, minimize, resize, or focus another window while it runs.
+Record the revision, Go/SDL versions, hardware and driver, compositor, scaling,
+refresh rate, and relevant environment (e.g. `GOMAXPROCS`, `GOGC`, `GOMEMLIMIT`)
+when comparing runs. Dummy is useful for repeatable headless checks, not a
+proxy for a compositor or GPU.
+
+Each target runs on the startup OS thread in its own supervised child, with a
+60s per-child deadline and a required completion marker. The harness disables
+accessibility and points the child's bus addresses to nonexistent sockets.
+
+## Workload
+
+- **Retained window:** a fixed column with a label and a button at 480×240.
+  Posts alternate two preexisting strings on the label through the real
+  mailbox, triggering layout and paint. This measures the window runtime loop
+  behind `weld.Run` through the existing internal `runWindow` entry point; it
+  does **not** measure the public entry point, startup, build or teardown. The
+  actual public API is exercised separately by the one-window sample and
+  runtime/registry proofs.
+- **Prism:** the default 960×684 light gallery with its real event loop, theme,
+  native routing, text work, and painting. SDL wakes invalidate it in the same
+  way as other wake events. This is not the Prism smoke scenario, a scripted
+  user interaction or a screenshot workload.
+
+After an initial nonempty present and first blocking wait, the producer warms
+with up to 30 paced invalidations and allows a half-second for settling. Next
+come five seconds with **no** producer events and five seconds of scheduled
+active invalidations (300 absolute slots at 60 Hz). The producer skips expired
+slots instead of catching up in bursts. A slow backend can coalesce many
+successfully issued invalidations into one native wake and draw; the report
+separates slots, issued requests, observed wakes and wake-driven presents. The
+test requires actual native blocking in idle and at least one successful,
+nonempty, wake-driven present entirely inside the active interval. It does not
+require any particular frame rate, GC count, allocation rate, or latency.
+
+## Reading the report
+
+- **Idle status:** `clean-blocking-idle` means a single native untimed wait
+  covered the entire five seconds with no draws, polling, retries or events.
+  `contaminated` is recorded if the loop did something else; don't compare
+  that result to clean idle. `external_events` counts all dequeued non-wake
+  SDL events (including events with no Weld mapping), not just user input.
+  Event counts are attributed at return from the native call. Waits are
+  counted in each phase they overlap; wait wall time and longest wait are
+  clipped to that phase. Retry waits are counted separately and excluded from
+  untimed wait wall time. Time in SDL's wait call is not a measurement of OS
+  thread sleep or a claim that SDL consumed zero CPU.
+- **Draws:** these are actual calls to SDL `Platform.DrawFrame`, attributed
+  at entry, with `FrameResult.Presented`, skips and errors counted unchanged.
+  A zero drawable can suspend the loop without calling the platform, so that
+  isn't counted as a submitted draw or skip. A call crossing the phase end
+  is an overrun. Active p50/p95 (nearest rank) and max are wall durations of
+  successful nonempty native draws completed in the active interval after a
+  wake, up to the next present for that wake. These samples include native
+  rendering and present/submission work, not the preceding event routing,
+  layout and paint-command generation, pacing delay, GPU completion or
+  compositor scanout. They are not frame-to-frame or invalidation-to-screen
+  latencies. The harness does not add GPU fences or screenshot readbacks.
+- **Resources:** elapsed, user/system CPU (`RUSAGE_SELF`), Go allocated
+  bytes/objects (`TotalAlloc`/`Mallocs`) and GC counters are whole-process
+  deltas, including measurement overhead, not UI-thread-only costs. Go
+  snapshots briefly stop the world at boundaries. Resource snapshots bracket
+  the nominal windows and may extend slightly past the five-second deadlines
+  due to scheduling and sampling. Pause total is the `PauseTotalNs` delta;
+  maximum comes from the ring of completed cycles when the interval fits its
+  256 entries. A cycle can straddle a boundary, and `0s` with no completed
+  cycles is not evidence that the program never pauses. Per-cycle entries
+  can sum more than one stop-the-world pause.
+- **Retained Go heap:** `HeapAlloc` after a forced GC before idle and after
+  active (once the live loop is at an untimed wait). Forced collections are
+  outside both measured intervals. This is a whole-process Go heap estimate,
+  not RSS, native SDL or GPU memory, or a leak test. Startup, warmup, sample
+  sorting and teardown are not part of the timed workloads.
+
+Metric bookkeeping tests (no SDL window):
+
+```sh
+go test ./testdata/runtimemeasure
+```
