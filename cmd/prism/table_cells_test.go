@@ -49,7 +49,7 @@ var _ = Describe("Prism file table captions", func() {
 		Expect(after).NotTo(Equal(before))
 		Expect(slices.DeleteFunc(slices.Clone(after), nonCaption)).To(Equal(slices.DeleteFunc(slices.Clone(before), nonCaption)))
 		Expect(after).To(ContainElements(
-			And(HaveField("Text", "Name"), HaveField("Rect.X", float32(123)), HaveField("Rect.Y", float32(8))),
+			And(HaveField("Text", "Name"), HaveField("Rect.X", float32(121)), HaveField("Rect.Y", float32(8))),
 			And(HaveField("Text", "Fjord"), HaveField("Rect.X", float32(90)), HaveField("Rect.Y", float32(66))),
 		))
 		Expect(g.hits).To(HaveLen(len(hits)))
@@ -63,4 +63,69 @@ var _ = Describe("Prism file table captions", func() {
 		Expect(g.theme.current()).To(Equal(published))
 		Expect(paint()).To(Equal(after))
 	})
+
+	DescribeTable("keeps reduced caption padding outside the fixed sort and status glyph boxes",
+		func(padding string) {
+			dir := GinkgoT().TempDir()
+			for _, name := range []string{"base.css", "light.css", "dark.css"} {
+				data, err := os.ReadFile(filepath.Join(testThemeDir, name))
+				Expect(err).NotTo(HaveOccurred())
+				if name == "light.css" {
+					data = append(data, []byte("\n.column { justify-content: end; padding: "+padding+"; }\n.row { padding: "+padding+"; }")...)
+				}
+				Expect(os.WriteFile(filepath.Join(dir, name), data, 0o600)).To(Succeed())
+			}
+			g, err := newGallery(dir, css.ThemeLight)
+			Expect(err).NotTo(HaveOccurred())
+			g.sortBy, g.descending = 3, true
+
+			paint := func(width float32, measure ui.TextMeasurer) []ui.PaintCommand {
+				g.hits = nil
+				v := galleryButtonView(g, nil, measure)
+				v.fileTable(rect(2.375, .75, width, 0))
+				Expect(v.err).NotTo(HaveOccurred())
+				return v.ctx.Commands()
+			}
+			run := func(commands []ui.PaintCommand, text, font string) ui.PaintCommand {
+				i := slices.IndexFunc(commands, func(c ui.PaintCommand) bool { return c.Text == text && c.FontPath == font })
+				Expect(i).To(BeNumerically(">=", 0), "missing %q", text)
+				Expect(commands[i].Clip).NotTo(BeNil())
+				return commands[i]
+			}
+
+			wide := paint(515.125, chromeMetrics)
+			sortGlyph := run(wide, string(icons.IconChevronDown), icons.FontIdentifier)
+			heading := run(wide, "Status", "")
+			Expect(heading.Clip.X + heading.Clip.Width).To(BeNumerically("<=", sortGlyph.Clip.X))
+			Expect(heading.Clip.X + heading.Clip.Width).To(BeNumerically("~", sortGlyph.Clip.X, .0001))
+			for _, file := range samples {
+				glyph := run(wide, string(file.symbol), icons.FontIdentifier)
+				caption := run(wide, file.status, "")
+				Expect(caption.Clip.X).To(Equal(glyph.Clip.X + glyph.Clip.Width))
+			}
+
+			// A status column narrower than either clearance can still paint its
+			// fixed glyphs, but not even an ellipsis beside them.
+			narrow := paint(51, func(text, font string, size float32) (ui.Size, error) {
+				m, err := chromeMetrics(text, font, size)
+				if font == "" {
+					m.Width *= .25
+				}
+				return m, err
+			})
+			run(narrow, string(icons.IconChevronDown), icons.FontIdentifier)
+			for _, file := range samples {
+				run(narrow, string(file.symbol), icons.FontIdentifier)
+			}
+			var captions []string
+			for _, c := range narrow {
+				if c.Type == ui.PaintText && c.FontPath == "" {
+					captions = append(captions, c.Text)
+				}
+			}
+			Expect(captions).To(ConsistOf("Name", "Aster", "Cirrus", "Fjord", "Meridian"))
+		},
+		Entry("with zero padding", "0"),
+		Entry("with fractional padding", "0 .625px"),
+	)
 })

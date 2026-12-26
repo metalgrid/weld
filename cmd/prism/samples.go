@@ -108,6 +108,13 @@ var samples = [...]fileSample{
 }
 
 func (v *galleryView) fileTable(r ui.Rect) float32 {
+	const (
+		glyphWidth       = 16
+		sortGlyphInset   = 23
+		sortReserve      = 15
+		statusGlyphInset = 8
+		statusReserve    = 21
+	)
 	g := v.g
 	rowH, headH := v.height("row", 30), v.height("column", 30)
 	table := rect(r.X, r.Y, r.Width, headH+float32(len(samples))*rowH+2)
@@ -168,18 +175,25 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 		binding := v.binding("column", s)
 		v.surfacePainter().Surface(b, binding.Surface())
 		sorted := g.sortBy == c.key && c.key != 0
+		sortBox := rect(b.X+b.Width-sortGlyphInset, b.Y, glyphWidth, b.Height)
 		if sorted {
 			glyph := icons.IconChevronUp
 			if g.descending {
 				glyph = icons.IconChevronDown
 			}
-			v.glyph(rect(b.X+b.Width-23, b.Y, 16, b.Height), glyph, "muted", 0)
+			v.glyph(sortBox, glyph, "muted", 0)
 		}
-		style, run := v.tableCaption(binding)
+		slots := binding.Slots(presentation.Host)
+		style, run := v.tableCaption(slots)
 		run.Text = c.name
 		caption := style.Place(b, run)
 		if sorted {
-			caption.Reserve(0, 15)
+			caption.Reserve(0, sortReserve)
+			// Only clamp when the CSS inset and reserve do not cover the
+			// fixed glyph box. Keep the shipped fractional arithmetic.
+			if slots.Pixels("padding-right", 0) < sortGlyphInset-sortReserve {
+				caption.LimitHorizontal(b.X, sortBox.X)
+			}
 		}
 		v.paintTableCaption(caption)
 		if x > inner.X {
@@ -196,15 +210,21 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 		binding := v.binding("row", s)
 		v.surfacePainter().Surface(b, binding.Surface())
 		v.separator(rect(inner.X, y, inner.Width, 1))
-		style, run := v.tableCaption(binding)
+		slots := binding.Slots(presentation.Host)
+		style, run := v.tableCaption(slots)
+		clearStatus := slots.Pixels("padding-left", 0) < statusGlyphInset+glyphWidth-statusReserve
 		file := samples[i]
 		x := inner.X
 		for _, c := range columns {
 			run.Text = c.value(i, file)
 			caption := style.Place(rect(x, y, c.width, rowH), run)
 			if c.key == 3 {
-				v.glyph(rect(x+8, y, 16, rowH), file.symbol, file.skin, 0)
-				caption.Reserve(21, 0)
+				statusBox := rect(x+statusGlyphInset, y, glyphWidth, rowH)
+				v.glyph(statusBox, file.symbol, file.skin, 0)
+				caption.Reserve(statusReserve, 0)
+				if clearStatus {
+					caption.LimitHorizontal(statusBox.X+statusBox.Width, x+c.width)
+				}
 			}
 			v.paintTableCaption(caption)
 			x += c.width
@@ -213,8 +233,7 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 	return table.Y + table.Height
 }
 
-func (v *galleryView) tableCaption(binding presentation.Binding) (textcell.CaptionStyle, textcell.Run) {
-	slots := binding.Slots(presentation.Host)
+func (v *galleryView) tableCaption(slots presentation.Slots) (textcell.CaptionStyle, textcell.Run) {
 	color, ok := slots.Color("color")
 	if !ok {
 		color = v.style("window", 0).RGBA("color")
