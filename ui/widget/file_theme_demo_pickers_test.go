@@ -188,14 +188,15 @@ var _ = ginkgo.Describe("Public pickers with the Demo file theme", func() {
 			paint := ui.NewPaintContext(ui.Point{X: 10, Y: 20})
 			paint.SetClip(ui.Rect{X: 11, Y: 4, Width: 50, Height: 16})
 			tc.element.Paint(paint)
-			// The Demo shadow leaves a 38x22 surface at (17,23). The parent clips its left, top, and bottom.
-			clip := ui.Rect{X: 21, Y: 24, Width: 34, Height: 16}
-			text := And(HaveField("Type", ui.PaintText), HaveField("Clip", &clip))
+			// The parent clips the 38x22 picker surface on the left, top, and bottom.
+			// The caption is also clipped on the right, where the marker starts.
+			hostClip := ui.Rect{X: 21, Y: 24, Width: 34, Height: 16}
+			captionClip := ui.Rect{X: 21, Y: 24, Width: 18, Height: 16}
 			Expect(paint.Commands()).To(ContainElements(
-				And(text, HaveField("Text", tc.caption), HaveField("Rect", ui.Rect{
+				And(HaveField("Type", ui.PaintText), HaveField("Text", tc.caption), HaveField("Clip", &captionClip), HaveField("Rect", ui.Rect{
 					X: 25, Y: 26, Width: float32(len(tc.caption)) * 8, Height: 16,
 				})),
-				And(text, HaveField("Text", "v")),
+				And(HaveField("Type", ui.PaintText), HaveField("Text", "v"), HaveField("Clip", &hostClip)),
 			), "clipped paint for %s", tc.element.ID())
 		}
 	})

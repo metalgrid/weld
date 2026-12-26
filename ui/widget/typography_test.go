@@ -89,6 +89,76 @@ var _ = ginkgo.Describe("Typography controls", func() {
 		})),
 	)
 
+	for _, path := range []string{"plain", "typed", "file"} {
+		ginkgo.DescribeTable("keeps the caption out of the marker region using "+path+" layout",
+			func(makeControl makePicker) {
+				const caption = "Long caption"
+				style := DefaultStyle()
+				style.Padding = 3
+				state := NewSelectionState()
+				state.Select(1)
+				picker := makeControl(state, style, nil)
+				if path == "file" {
+					_, err := newFileThemePaths(`font-picker, font-size-picker { padding: 3px; }`, "", "").load(picker)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				var measured []string
+				layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+					measured = append(measured, text)
+					return ui.Size{Width: float32(len(text)) * 5, Height: 16}, nil
+				}}
+				for _, tc := range []struct {
+					name                  string
+					maxWidth, width       float32
+					markerX               float32
+					parent                *ui.Rect
+					hostClip, captionClip ui.Rect
+				}{
+					{"natural", 200, 82, 81, nil,
+						ui.Rect{X: 10, Y: 20, Width: 82, Height: 22}, ui.Rect{X: 10, Y: 20, Width: 82, Height: 22}},
+					{"caption fits exactly", 74, 74, 73, nil,
+						ui.Rect{X: 10, Y: 20, Width: 74, Height: 22}, ui.Rect{X: 10, Y: 20, Width: 74, Height: 22}},
+					{"parent clips the left", 40, 40, 39, new(ui.Rect{X: 8, Y: 2, Width: 80, Height: 17}),
+						ui.Rect{X: 18, Y: 22, Width: 32, Height: 17}, ui.Rect{X: 18, Y: 22, Width: 21, Height: 17}},
+					{"parent clips the right", 40, 40, 39, new(ui.Rect{Width: 34, Height: 60}),
+						ui.Rect{X: 10, Y: 20, Width: 34, Height: 22}, ui.Rect{X: 10, Y: 20, Width: 29, Height: 22}},
+					{"tiny width", 4, 4, 10, nil,
+						ui.Rect{X: 10, Y: 20, Width: 4, Height: 22}, ui.Rect{X: 10, Y: 20, Width: 0, Height: 22}},
+				} {
+					ginkgo.By(tc.name)
+					measured = nil
+					constraints := ui.Constraints{Max: ui.Size{Width: tc.maxWidth, Height: 100}}
+					var size ui.Size
+					var err error
+					if path == "typed" {
+						size, err = picker.LayoutResolved(layout, constraints, style)
+					} else {
+						size, err = picker.Layout(layout, constraints)
+					}
+					Expect(err).NotTo(HaveOccurred())
+					Expect(size).To(Equal(ui.Size{Width: tc.width, Height: 22}))
+					paint := ui.NewPaintContext(ui.Point{X: 10, Y: 20})
+					if tc.parent != nil {
+						paint.SetClip(*tc.parent)
+					}
+					picker.Paint(paint)
+					Expect(measured).To(Equal([]string{"Short", caption}))
+					Expect(paint.Commands()).To(Equal([]ui.PaintCommand{
+						{Type: ui.PaintRect, Rect: ui.Rect{X: 10, Y: 20, Width: tc.width, Height: 22}, Color: style.BackgroundColor, Clip: &tc.hostClip},
+						{Type: ui.PaintText, Text: "v", Rect: ui.Rect{X: tc.markerX, Y: 23, Width: 8, Height: 16}, Color: style.TextColor, FontSize: 16, Clip: &tc.hostClip},
+						{Type: ui.PaintText, Text: caption, Rect: ui.Rect{X: 13, Y: 23, Width: 60, Height: 16}, Color: style.TextColor, FontSize: 16, Clip: &tc.captionClip},
+					}))
+				}
+			},
+			ginkgo.Entry("FontPicker", makePicker(func(state *SelectionState, style Style, _ func()) resolvedTextWidget {
+				return NewFontPickerWithOptions("font", []FontOption{{Label: "Short", Path: "regular.ttf"}, {Label: "Long caption", Path: "mono.ttf"}}, state, style, nil)
+			})),
+			ginkgo.Entry("FontSizePicker", makePicker(func(state *SelectionState, style Style, _ func()) resolvedTextWidget {
+				return NewFontSizePickerWithOptions("size", []FontSizeOption{{Label: "Short", Value: 12}, {Label: "Long caption", Value: 24}}, state, style, nil)
+			})),
+		)
+	}
+
 	ginkgo.It("changes font and size selections", func() {
 		state := NewSelectionState()
 		var font string
