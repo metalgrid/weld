@@ -131,6 +131,16 @@ func (v inputSelectionLayout) scrollToCaret(prior inputSelectionLayout, active i
 	return min(caretX, max(scroll, caretX-max(0, viewWidth-1)))
 }
 
+// scrollLimit includes both the painted text and room for the rightmost caret.
+// At a fixed width, a sliding window may scroll farther to pin a shared edge.
+func (v inputSelectionLayout) scrollLimit(caretX, textWidth, viewWidth float32) float32 {
+	endX := caretX
+	if len(v.stops) > 0 {
+		endX = v.stops[len(v.stops)-1].caret.X
+	}
+	return max(0, textWidth-viewWidth, endX-max(0, viewWidth-1))
+}
+
 // selectionHit maps an element-local X to the nearest committed grapheme edge
 // in the last successful layout. Selection-only changes leave offsets valid.
 func (b *textBox) selectionHit(x float32) (int, bool) {
@@ -140,12 +150,21 @@ func (b *textBox) selectionHit(x float32) (int, bool) {
 		return 0, false
 	}
 	x -= b.style.contentOrigin().X + b.viewport.X - v.scroll
+	offset := v.nearestOffset(x)
+	// Replacing a TextState in place can leave the revision unchanged.
+	if !b.state.selectionBoundaries(0, offset) {
+		return 0, false
+	}
+	return offset, true
+}
+
+func (v inputSelectionLayout) nearestOffset(x float32) int {
 	if x < v.stops[0].caret.X {
-		return v.stops[0].source, true
+		return v.stops[0].source
 	}
 	last := v.stops[len(v.stops)-1]
 	if x >= last.caret.X {
-		return last.source, true
+		return last.source
 	}
 	nearest, distance := last.source, float32(math.Abs(float64(last.caret.X-x)))
 	for _, stop := range v.stops {
@@ -154,5 +173,5 @@ func (b *textBox) selectionHit(x float32) (int, bool) {
 			nearest, distance = stop.source, d
 		}
 	}
-	return nearest, true
+	return nearest
 }

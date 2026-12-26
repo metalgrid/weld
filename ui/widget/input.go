@@ -248,6 +248,9 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
+	// Shape and measure callbacks can edit the state during layout.
+	value, valueRevision := b.state.Text(), b.state.valueRevision
+	anchor, active := b.state.Selection()
 	var style Style
 	var binding presentation.Binding
 	var err error
@@ -266,8 +269,6 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if err != nil {
 		return ui.Size{}, err
 	}
-	value := b.state.Text()
-	anchor, active := b.state.Selection()
 	empty := value == ""
 	composing := focused && !b.mask && edit.text != ""
 	needSelection := !composing || anchor != len(value) || active != len(value)
@@ -281,7 +282,8 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	}
 	display := committed.text
 	if empty {
-		display = b.displayText() // The placeholder is not editable text.
+		// The placeholder is not editable text.
+		display = makeInputWindow("", preedit{text: b.placeholder, start: 0}, false).text
 	}
 	if display == "" {
 		display = " "
@@ -370,8 +372,11 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 		}
 		*cssSurface = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
 	}
-	selectionView.valueRevision = b.state.valueRevision
+	selectionView.valueRevision = valueRevision
 	selectionView.scroll = selectionView.scrollToCaret(b.selectionView, active, caret.X, view.Width)
+	if view.Width > b.viewport.Width {
+		selectionView.scroll = min(selectionView.scroll, selectionView.scrollLimit(caret.X, textSize.Width, view.Width))
+	}
 	selectionView.composing = composing
 
 	// Keep the previous frame intact until style, measurement and shaping succeed.
