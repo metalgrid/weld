@@ -79,6 +79,62 @@ var _ = Describe("SDL frames", func() {
 		Entry("translucent with a caller blend mode", uint8(128), sdl.BlendMode(sdl.BlendModeAdd), color.RGBA{R: 128, B: 127, A: 255}),
 	)
 
+	It("captures the whole resized frame even when the window drawable is still short", func() {
+		Expect(sdl.SetWindowSize(platform.window, 28, 40)).To(BeTrue(), sdl.GetError())
+		// Simulate the short window readback without requiring an EGL surface.
+		// Only the window target is constrained; the capture target has the new size.
+		short := sdl.Rect{W: 28, H: 24}
+		Expect(sdl.SetRenderViewport(platform.renderer, &short)).To(BeTrue(), sdl.GetError())
+		commands := []ui.PaintCommand{
+			{Type: ui.PaintRect, Rect: ui.Rect{Width: 28, Height: 10}, Color: ui.Color{R: 255, A: 128}},
+			{Type: ui.PaintRect, Rect: ui.Rect{Y: 30, Width: 28, Height: 10}, Color: ui.Color{G: 255, A: 255}},
+		}
+		img, err := platform.captureOffscreenFrame(ui.Color{B: 255, A: 128}, commands)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(img.Bounds()).To(Equal(image.Rect(0, 0, 28, 40)))
+		blended := img.RGBAAt(4, 4)
+		Expect(blended.R).To(BeNumerically("~", 128, 1))
+		Expect(blended.B).To(BeNumerically("~", 127, 1))
+		Expect(blended.A).To(BeNumerically("~", 192, 1))
+		Expect(img.RGBAAt(4, 20)).To(Equal(color.RGBA{B: 255, A: 128}))
+		Expect(img.RGBAAt(4, 36)).To(Equal(color.RGBA{G: 255, A: 255}))
+
+		Expect(sdl.GetRenderTarget(platform.renderer)).To(BeNil())
+		var viewport sdl.Rect
+		Expect(sdl.GetRenderViewport(platform.renderer, &viewport)).To(BeTrue())
+		Expect(viewport).To(Equal(short))
+		windowPixels, err := platform.captureScreenshot()
+		Expect(err).NotTo(HaveOccurred())
+		// The blit fits the capture into the window viewport without blending it again.
+		Expect(windowPixels.RGBAAt(4, 2).R).To(Equal(blended.R))
+		Expect(windowPixels.RGBAAt(4, 21).G).To(Equal(uint8(255)))
+	})
+
+	It("restores the window target on an offscreen paint error", func() {
+		img, err := platform.captureOffscreenFrame(clear, []ui.PaintCommand{{Type: 255}})
+		Expect(err).To(MatchError(ContainSubstring("sdl3: unknown paint command")))
+		Expect(img).To(BeNil())
+		Expect(sdl.GetRenderTarget(platform.renderer)).To(BeNil())
+		result, err := platform.DrawFrame(clear, nil, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Presented).To(BeTrue())
+		Expect(result.Screenshot.RGBAAt(0, 0)).To(Equal(color.RGBA(clear)))
+	})
+
+	It("reports a failed capture target bind without painting into the window", func() {
+		Expect(platform.Clear(clear.R, clear.G, clear.B, clear.A)).To(Succeed())
+		target := sdl.CreateTexture(platform.renderer, sdl.PixelFormatRGBA32, sdl.TextureAccessStatic, 32, 24)
+		Expect(target).NotTo(BeNil(), sdl.GetError())
+		DeferCleanup(sdl.DestroyTexture, target)
+		img, err := platform.paintCaptureTarget(target, ui.Color{R: 255, A: 255}, nil)
+		Expect(err).To(MatchError(ContainSubstring("sdl3: select capture target")))
+		Expect(img).To(BeNil())
+		Expect(sdl.GetRenderTarget(platform.renderer)).To(BeNil())
+		img, err = platform.captureScreenshot()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(img.RGBAAt(0, 0)).To(Equal(color.RGBA(clear)))
+	})
+
 	It("presents without reading pixels unless capture was requested", func() {
 		// An empty viewport leaves nothing for SDL to read, but can still present.
 		Expect(sdl.SetRenderViewport(platform.renderer, &sdl.Rect{})).To(BeTrue())
