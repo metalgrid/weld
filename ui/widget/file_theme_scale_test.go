@@ -283,6 +283,7 @@ func TestFileThemeScale4096ButtonsWithOptionalParts(t *testing.T) {
 	files.write(t, `
 		button.scale { padding: 1px 2px; height: 24px; }
 		button.scale::part(label) { padding: 0; }
+		button.scale::part(icon) { width: 10px; }
 		button.scale:focus::part(glow) { background-color: #abc; }
 	`, "", "")
 	theme := files.load(t, buttons)

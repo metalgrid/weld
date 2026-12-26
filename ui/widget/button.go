@@ -14,14 +14,18 @@ type Button struct {
 	bindingSlot
 	accessibleName *string
 
-	id       ui.ID
-	text     string
-	style    Style
-	onClick  func()
-	width    float32
-	height   float32
-	textSize ui.Size
-	cssPaint *buttonCSSPaint
+	id          ui.ID
+	text        string
+	iconText    string
+	iconFont    string
+	style       Style
+	onClick     func()
+	width       float32
+	height      float32
+	paintedText string
+	textSize    ui.Size
+	cssPaint    *buttonCSSPaint
+	iconPaint   *buttonRun
 }
 
 // NewButton retains the supplied style and callback; a nil callback makes the
@@ -33,6 +37,21 @@ func NewButton(id ui.ID, text string, style Style, onClick func()) *Button {
 // ID provides the stable routing key used for event targets and focus.
 func (b *Button) ID() ui.ID {
 	return b.id
+}
+
+// SetText sets the caption and its default accessible name. The painted
+// caption changes on the next successful layout.
+func (b *Button) SetText(text string) { b.text = text }
+
+// SetIcon sets a single glyph in fontPath, which may be empty for the default
+// font. A zero glyph clears the icon. The painted icon changes on the next
+// successful layout. It never supplies the accessible name.
+func (b *Button) SetIcon(fontPath string, glyph rune) {
+	if glyph == 0 {
+		b.iconFont, b.iconText = "", ""
+		return
+	}
+	b.iconFont, b.iconText = fontPath, string(glyph)
 }
 
 // TabStop reports that this control participates in keyboard focus traversal.
@@ -74,15 +93,38 @@ func (b *Button) LayoutResolved(context *ui.LayoutContext, constraints ui.Constr
 }
 
 func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style, css *buttonCSSBox) (ui.Size, error) {
-	textSize, err := context.MeasureText(b.text, style.FontPath, style.FontSize)
-	if err != nil {
-		return ui.Size{}, fmt.Errorf("widget: measure button %q: %w", b.id, err)
+	var textSize ui.Size
+	// Keep the empty caption's line metrics unless a glyph replaces it.
+	if b.text != "" || b.iconText == "" {
+		var err error
+		textSize, err = context.MeasureText(b.text, style.FontPath, style.FontSize)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: measure button %q: %w", b.id, err)
+		}
 	}
 	padding := uniformPadding(style.Padding)
+	var iconSlots presentation.Slots
 	if css != nil {
-		padding = css.padding
+		padding, iconSlots = css.padding, css.icon
 	}
-	preferred := ui.Size{Width: textSize.Width + padding.Horizontal(), Height: textSize.Height + padding.Vertical()}
+	var icon buttonIcon
+	if b.iconText != "" {
+		var err error
+		icon, err = b.measureIcon(context, style, iconSlots)
+		if err != nil {
+			return ui.Size{}, err
+		}
+	}
+	content := textSize
+	if icon.text != "" {
+		if b.text == "" {
+			content = icon.size
+		} else {
+			content.Width += icon.advance()
+			content.Height = max(content.Height, icon.size.Height)
+		}
+	}
+	preferred := ui.Size{Width: content.Width + padding.Horizontal(), Height: content.Height + padding.Vertical()}
 	if css != nil {
 		if css.width >= 0 {
 			preferred.Width = css.width
@@ -95,17 +137,20 @@ func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, s
 	insets := style.layoutInsets()
 	width := max(0, size.Width-insets.Horizontal())
 	height := max(0, size.Height-insets.Vertical())
+	if css == nil && b.iconText != "" {
+		css = &buttonCSSBox{labelPadding: padding}
+	}
 	if css == nil {
-		b.cssPaint = nil
-	} else if err := b.fitLabel(context, style, css, width, height, textSize); err != nil {
+		b.cssPaint, b.iconPaint = nil, nil
+	} else if err := b.fitLabel(context, style, css, width, height, textSize, icon); err != nil {
 		return ui.Size{}, err
 	}
-	b.style, b.textSize, b.width, b.height = style, textSize, width, height
+	b.style, b.paintedText, b.textSize, b.width, b.height = style, b.text, textSize, width, height
 	return size, nil
 }
 
-// Paint emits the button surface and its clipped, centered label. Layout must
-// precede painting to provide valid dimensions.
+// Paint emits the button surface and clipped content from the last successful
+// layout.
 func (b *Button) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(b.style.contentOrigin())
 	borderBox := ui.Rect{Width: b.width, Height: b.height}
@@ -125,7 +170,7 @@ func (b *Button) Paint(context *ui.PaintContext) {
 		Type:     ui.PaintText,
 		Rect:     ui.Rect{Width: b.textSize.Width, Height: b.textSize.Height},
 		Color:    b.style.TextColor,
-		Text:     b.text,
+		Text:     b.paintedText,
 		FontPath: b.style.FontPath,
 		FontSize: b.style.FontSize,
 	})

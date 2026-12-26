@@ -315,7 +315,7 @@ like `gap`. An explicit zero differs from an absent declaration.
 Button `width` and `height` prefer a fixed border box, subject to the parent's
 minimum and maximum constraints. Margin and the host `shadow`'s outward
 space are outside that box. Missing or `auto` dimensions use the measured
-label plus the host padding on both sides of that axis. Borders are painted
+content plus the host padding on both sides of that axis. Borders are painted
 inside the box when both a positive width and visible color are supplied.
 Button does not use CSS `min-*`, `max-*`, or `:checked`.
 
@@ -328,6 +328,31 @@ pixels. Fitting adds an ellipsis for the default font; an overlong custom-font
 label is omitted instead. Plain themes without these Button declarations keep
 the original centered, clipped label. See
 [surface parts](docs/css-effects.md#surface-parts) for optional paint layers.
+
+Use `button.SetText("Reload")` to change the caption and
+`button.SetIcon(fontPath, glyph)` to set a single glyph in a separate font
+run. An empty font path uses the default font; a zero rune clears the icon.
+These methods work with typed styles and file themes and do not require
+reattachment. Paint keeps the last successful layout, including both runs,
+if any measurement fails. The caption supplies the default accessible name,
+not the glyph; use `SetAccessibleName` to name an icon-only button or retain
+an explicit name across caption changes.
+
+The optional `button::part(icon)` styles a glyph, not a child or a separate
+hit target. `font-size` and `color` default to the host text style. An explicit
+zero font size or width, or a transparent color, hides the glyph without
+reserving space. With a caption, `width` defaults to the measured glyph
+width. `padding-left`, `padding-right`, and `gap` default to zero and add to
+the mixed icon's advance before the left-aligned caption. The mixed icon
+is suppressed unless the label inset has room beyond that advance plus
+another `padding-right` of trailing reserve. When the mixed icon slot is
+reserved but the glyph is too wide, the caption still starts after the slot
+and the glyph is omitted. An icon-only button centers the glyph in the full
+label inset, ignoring positive width and spacing values. The caption fits as
+above; the glyph is never ellipsized or scaled
+to fit. Both runs keep their own clips and align to whole window pixels.
+CSS cannot select the font path or glyph, and the icon part does not paint
+its own surface.
 
 InputBox and PasswordBox also use `width` and `height` as border-box preferences,
 subject to parent constraints. Missing or `auto` dimensions use the editor's

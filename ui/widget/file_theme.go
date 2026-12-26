@@ -70,7 +70,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	dropdownParts := []string{"option", "search"}
 	radioGroupParts := []string{"option"}
 	progressParts := []string{"track", "range"}
-	buttonParts := []string{"label"}
+	buttonParts := []string{"label", "icon"}
 	for i, element := range elements {
 		meta, err := fileThemeMetadata(element)
 		if err != nil {
