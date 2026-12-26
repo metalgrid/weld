@@ -165,6 +165,9 @@ func (p *prism) runEventLoop() error {
 
 func (p *prism) routeNative(result sdl3.EventResult) error {
 	event := result.Event
+	if result.SuppressKeyboard && (event.Type == ui.EventKeyDown || event.Type == ui.EventKeyUp) {
+		event = ui.Event{}
+	}
 	cancelPointer := result.FocusLost || result.CancelPointer
 	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !cancelPointer && !result.Wake {
 		return nil
@@ -176,8 +179,8 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 	g := p.gallery
 	// Deliver SDL's cancellation before refreshing geometry or stopping native
 	// input. It applies to the logical editor even if it is now invisible.
-	if result.FocusLost {
-		g.cancelPreedit()
+	if result.FocusLost && g.cancelPreedit() {
+		p.layoutDirty = true
 	}
 	if cancelPointer {
 		p.stopBlink()
@@ -191,11 +194,18 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 	if event.Type != ui.EventNone {
 		scroll, tab, theme := g.scroll, g.tabs.Selected(), g.theme.current()
 		galleryOpen, controlsOpen := g.galleryOpen, g.controlsOpen
-		if g.event(event) {
+		hover := g.hover
+		if g.eventWithModifiers(event, result.EditorModifiers()) {
 			p.dirty = true
+			// Refresh before the next event if an edit, reset, or selection
+			// could have changed the text geometry. Editor hover can also
+			// change the field insets, even without an active selection.
+			if event.Type != ui.EventPointerMove || g.editors[g.press] != nil ||
+				g.editors[hover] != nil || g.editors[g.hover] != nil {
+				p.layoutDirty = true
+			}
 		}
-		// A focus change alone can use the current hit bounds. Refresh only
-		// if the event moved controls before reconciling the native owner.
+		// Refresh moved controls now, before reconciling the native owner.
 		if p.viewport != (ui.Size{}) && (g.scroll != scroll || g.tabs.Selected() != tab ||
 			g.theme.current() != theme || g.galleryOpen != galleryOpen || g.controlsOpen != controlsOpen) {
 			p.layoutDirty = true

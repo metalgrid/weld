@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
@@ -127,6 +128,115 @@ var _ = Describe("Prism native routing", func() {
 		route(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
 		route(ui.Event{Type: ui.EventPointerUp, Pointer: pos})
 	}
+
+	editorTextRun := func() ui.Rect {
+		GinkgoHelper()
+		text := g.editors["editor"].text.Text()
+		i := slices.IndexFunc(n.drawn, func(c ui.PaintCommand) bool { return c.Type == ui.PaintText && c.Text == text })
+		Expect(i).To(BeNumerically(">=", 0))
+		return n.drawn[i].Rect
+	}
+
+	It("places the caret and refreshes text geometry before another click without a new frame", func() {
+		n.Measure = func(text, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 8 * float32(utf8.RuneCountInString(text)), Height: 14}, nil
+		}
+		present()
+		run := editorTextRun()
+		clickAt := func(offset float32) {
+			pos := ui.Point{X: run.X + 8*offset, Y: run.Y + run.Height/2}
+			route(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
+			route(ui.Event{Type: ui.EventPointerUp, Pointer: pos})
+		}
+		clickAt(1)
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "0123456789"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("F0123456789ocused input"))
+		clickAt(16) // Past the old text's right edge, but inside the edited text.
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "!"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("F0123456789ocuse!d input"))
+
+		click("reset") // The editor is not focused when Reset changes its text.
+		clickAt(1)
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "?"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("F?ocused input"))
+	})
+
+	It("extends a drag through release outside the editor without activating the release target", func() {
+		n.Measure = func(text, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 8 * float32(utf8.RuneCountInString(text)), Height: 14}, nil
+		}
+		present()
+		run := editorTextRun()
+		start := ui.Point{X: run.X + 8, Y: run.Y + run.Height/2}
+		middle := ui.Point{X: run.X + 32, Y: start.Y}
+		route(ui.Event{Type: ui.EventPointerDown, Pointer: start})
+		Expect(g.press).To(Equal(ui.ID("editor")))
+		route(ui.Event{Type: ui.EventPointerMove, Pointer: middle})
+		present()
+		Expect(n.area.Cursor).To(Equal(middle.X))
+		// Release above the editor (over another control) but to the right of
+		// its text. The release location extends the same editor's selection.
+		outside := point("theme")
+		Expect(outside.X).To(BeNumerically(">", run.X+run.Width))
+		route(ui.Event{Type: ui.EventPointerUp, Pointer: outside})
+		Expect(g.press).To(BeEmpty())
+		Expect(g.theme.current().ActiveTheme()).To(Equal(css.ThemeLight))
+		route(ui.Event{Type: ui.EventPointerMove, Pointer: start})
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "!"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("F!"))
+	})
+
+	It("replaces Ctrl+A and Shift-arrow selections without leaking modifiers or using suppressed keys", func() {
+		present()
+		modifiedKey := func(name ui.Key, mods sdl.Keymod, suppressed bool) {
+			Expect(p.routeNative(sdl3.EventResult{
+				Event: ui.Event{Type: ui.EventKeyDown, Key: name}, Modifiers: mods, SuppressKeyboard: suppressed,
+			})).To(Succeed())
+		}
+		modifiedKey("A", sdl.KeymodCtrl, false)
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "abcd"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("abcd"))
+		modifiedKey("A", sdl.KeymodCtrl, true)
+		modifiedKey("A", sdl.KeymodCtrl|sdl.KeymodAlt, false)
+		modifiedKey("ArrowLeft", sdl.KeymodShift, false)
+		modifiedKey("ArrowLeft", sdl.KeymodShift, false)
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "X"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("abX"))
+		modifiedKey("ArrowLeft", sdl.KeymodShift, false)
+		key("ArrowLeft") // Without Shift, collapse to the selection's start.
+		n.text(p, ui.Event{Type: ui.EventTextInput, Text: "!"})
+		Expect(g.editors["editor"].text.Text()).To(Equal("ab!X"))
+	})
+
+	DescribeTable("cancels the captured editor when it loses focus or becomes invisible",
+		func(change string) {
+			n.size.Height = 430
+			present()
+			run := editorTextRun()
+			start := ui.Point{X: run.X, Y: run.Y + run.Height/2}
+			route(ui.Event{Type: ui.EventPointerDown, Pointer: start})
+			Expect(g.press).To(Equal(ui.ID("editor")))
+			switch change {
+			case "Tab":
+				key("Tab")
+				Expect(g.focus).NotTo(Equal(ui.ID("editor")))
+			case "PageDown":
+				key("PageDown")
+				Expect(n.intent.Owner).To(BeEmpty())
+				Expect(g.focus).To(Equal(ui.ID("editor")))
+			case "FocusLost":
+				n.focused = false
+				Expect(p.routeNative(sdl3.EventResult{FocusLost: true})).To(Succeed())
+				Expect(n.intent.Owner).To(BeEmpty())
+			}
+			Expect(g.press).To(BeEmpty())
+			route(ui.Event{Type: ui.EventPointerUp, Pointer: point("reset")})
+			Expect(g.message).NotTo(Equal("Samples reset"))
+		},
+		Entry("on logical focus transfer", "Tab"),
+		Entry("on clipping by scroll", "PageDown"),
+		Entry("on native focus loss", "FocusLost"),
+	)
 
 	It("presents both smoke frames at platform size, retrying skipped presents before advancing", func() {
 		n.size = ui.Size{Width: 350, Height: 300}
