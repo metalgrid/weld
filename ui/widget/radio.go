@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -44,6 +45,7 @@ type Radio struct {
 	width    float32
 	height   float32
 	textSize ui.Size
+	cssPaint *radioCSSPaint
 }
 
 // NewRadio creates a radio option with shared group state.
@@ -63,7 +65,7 @@ func (r *Radio) indicatorSize() float32 {
 	return max(r.style.IndicatorSize, r.textSize.Height)
 }
 
-// Layout measures the radio option and applies its margin.
+// Layout measures the whole radio row and commits its style and geometry on success.
 func (r *Radio) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	return r.layout(context, constraints, nil)
 }
@@ -87,46 +89,98 @@ func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, re
 	if err != nil {
 		return ui.Size{}, err
 	}
-	if resolved == nil {
-		if err := r.resolveStyleWithChecked(r, &r.style, checked); err != nil {
-			return ui.Size{}, err
-		}
-		if err := r.style.validate(); err != nil {
-			return ui.Size{}, err
-		}
-	} else {
+	if resolved != nil {
 		style, err := resolved.resolvedCopy()
 		if err != nil {
 			return ui.Size{}, err
 		}
-		r.style = style
+		return r.layoutPlain(context, constraints, style)
 	}
-	contentConstraints := r.style.contentConstraints(constraints)
-	textSize, err := context.MeasureText(r.label, r.style.FontPath, r.style.FontSize)
+	if r.hostBinding != nil {
+		return r.layoutCSS(context, constraints, checked)
+	}
+	style := r.defaultStyle.clone()
+	if err := style.validate(); err != nil {
+		return ui.Size{}, err
+	}
+	return r.layoutPlain(context, constraints, style)
+}
+
+func (r *Radio) layoutPlain(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	textSize, err := context.MeasureText(r.label, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure radio %q: %w", r.id, err)
 	}
-	r.textSize = textSize
-	indicator := r.indicatorSize()
-	contentSize := ui.Size{
-		Width:  2*r.style.Padding + indicator + r.style.ItemGap + textSize.Width,
-		Height: 2*r.style.Padding + indicator,
-	}.Constrain(contentConstraints)
-	r.width = contentSize.Width
-	r.height = contentSize.Height
-	return r.style.outerSize(contentSize).Constrain(constraints), nil
+	indicator := max(style.IndicatorSize, textSize.Height)
+	size, row := choiceRow(style, constraints, ui.Size{
+		Width:  2*style.Padding + indicator + style.ItemGap + textSize.Width,
+		Height: 2*style.Padding + indicator,
+	})
+	r.style, r.textSize, r.width, r.height = style, textSize, row.Width, row.Height
+	r.cssPaint = nil
+	return size, nil
 }
 
-// Paint records the radio indicator and label commands.
+type radioCSSPaint struct {
+	choiceCSSPaint
+	dot      ui.Rect
+	dotColor ui.Color
+}
+
+func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool) (ui.Size, error) {
+	layout := choiceCSSLayout{id: r.id, kind: r.typeName}
+	if err := layout.resolve(&r.styleMetadata, checked, "indicator-size"); err != nil {
+		return ui.Size{}, err
+	}
+	style := layout.styles[layout.active]
+	if !layout.decorated() {
+		return r.layoutPlain(context, constraints, style)
+	}
+	size, row, paint, err := layout.layout(context, constraints, r.label)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	indicator := paint.indicator
+	mark := layout.slots[1]
+	room := min(indicator.Width, indicator.Height)
+	diameter := mark.markSize
+	if diameter < 0 {
+		diameter = room / 2
+	}
+	// Keep the dot circular without exceeding the backend's radius limit.
+	const maxDotRadius = 64
+	diameter = min(diameter, room, 2*maxDotRadius)
+	dot := ui.Rect{
+		X: indicator.X + (indicator.Width-diameter)/2, Y: indicator.Y + (indicator.Height-diameter)/2,
+		Width: diameter, Height: diameter,
+	}
+	if r.cssPaint == nil {
+		r.cssPaint = new(radioCSSPaint)
+	}
+	*r.cssPaint = radioCSSPaint{choiceCSSPaint: paint, dot: dot, dotColor: mark.markColor}
+	r.style, r.width, r.height = style, row.Width, row.Height
+	return size, nil
+}
+
+// Paint uses the live selection with geometry from the last successful layout.
 func (r *Radio) Paint(context *ui.PaintContext) {
 	r.paint(context, r.style.TextColor)
 }
 
 func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
-	contentContext := context.Child(r.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: r.width, Height: r.height})
+	content := context.Child(r.style.contentOrigin())
+	row := ui.Rect{Width: r.width, Height: r.height}
+	if paint := r.cssPaint; paint != nil {
+		content.ReportAccessibilityBounds(r.id, row)
+		paint.paint(content, row, r.style, r.group.Selected() == r.id, func(painter surface.Painter) {
+			painter.Solid(paint.dot, paint.dotColor, paint.dot.Width/2)
+		})
+		context.Append(content.Commands())
+		return
+	}
+	content.SetClip(row)
 	indicator := r.indicatorSize()
-	indicatorContext := contentContext.Child(ui.Point{
+	indicatorContext := content.Child(ui.Point{
 		X: r.style.Padding,
 		Y: (r.height - indicator) / 2,
 	})
@@ -144,7 +198,7 @@ func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
 		FontPath: r.style.FontPath,
 		FontSize: r.style.FontSize,
 	})
-	labelContext := contentContext.Child(ui.Point{
+	labelContext := content.Child(ui.Point{
 		X: r.style.Padding + indicator + r.style.ItemGap,
 		Y: (r.height - r.textSize.Height) / 2,
 	})
@@ -156,9 +210,9 @@ func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
 		FontPath: r.style.FontPath,
 		FontSize: r.style.FontSize,
 	})
-	contentContext.Append(indicatorContext.Commands())
-	contentContext.Append(labelContext.Commands())
-	context.Append(contentContext.Commands())
+	content.Append(indicatorContext.Commands())
+	content.Append(labelContext.Commands())
+	context.Append(content.Commands())
 }
 
 // HandleEvent selects the radio option and updates focus.
