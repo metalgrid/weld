@@ -111,6 +111,23 @@ var _ = Describe("Compile cascade", func() {
 		Expect(root.values["width"]).To(Equal(lengthValue{px: 1}))
 	})
 
+	It("charges selector scans only against the exact part bucket", func() {
+		subjects := []Subject{{Root: true}}
+		for i := range MaxSubjects / 2 {
+			subjects = append(subjects, Subject{Type: "knob", ID: fmt.Sprintf("knob-%d-%s", i, strings.Repeat("x", 512))})
+		}
+		r := mustRegistry(subjects...)
+		const declaration = `knob { color: #123; }`
+		styles, err := Compile(r, []Source{{"parts.css", strings.Repeat(`knob::part(unregistered), `, 32) + declaration}}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		style, _ := styles.Style(1)
+		Expect(style.values["color"]).To(Equal(rgbaValue{0x11, 0x22, 0x33, 255}))
+
+		styles, err = Compile(r, []Source{{"hosts.css", strings.Repeat(`other, `, 32) + declaration}}, nil)
+		Expect(styles).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("cascade work limit exceeded")))
+	})
+
 	It("charges nested variable syntax scans even in unregistered declarations", func() {
 		r := mustRegistry(Subject{Root: true})
 		const depth = 24
