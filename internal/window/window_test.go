@@ -77,6 +77,9 @@ func (p *fakePlatform) WaitEventTimeout(timeout time.Duration) (sdl3.EventResult
 	Expect(timeout).To(BeNumerically("<=", 16*time.Millisecond))
 	p.retries++
 	Expect(p.area).To(BeZero(), "a skipped frame must discard prior geometry before retrying")
+	if p.waitErr == nil {
+		time.Sleep(timeout)
+	}
 	return sdl3.EventResult{}, false, p.waitErr
 }
 

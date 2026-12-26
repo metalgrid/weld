@@ -44,6 +44,9 @@ func (p *loopPlatform) WaitEventTimeout(timeout time.Duration) (sdl3.EventResult
 	Expect(timeout).To(BeNumerically(">", 0))
 	Expect(timeout).To(BeNumerically("<=", 16*time.Millisecond))
 	result, ok := p.timedWait(timeout)
+	if !ok {
+		time.Sleep(timeout)
+	}
 	return result, ok, nil
 }
 

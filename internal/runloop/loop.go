@@ -4,6 +4,7 @@ package runloop
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -25,27 +26,41 @@ type EventSource interface {
 // Frame connects the scheduler to the caller's rendering state. The caller
 // sets Dirty to request a frame, including the initial frame. Draw reports
 // whether it presented; it is also called for a zero size so the caller can
-// clear native state without painting.
+// clear native state without painting. The optional Deadlines set belongs to
+// the UI thread and closes when Run exits. Its callbacks must set Dirty if
+// they need a redraw.
 type Frame struct {
-	Dirty *bool
-	Size  func() (ui.Size, error)
-	Draw  func(ui.Size) (presented bool, err error)
+	Dirty     *bool
+	Size      func() (ui.Size, error)
+	Draw      func(ui.Size) (presented bool, err error)
+	Deadlines *Deadlines
 }
 
 // Loop routes events and schedules frames synchronously on the calling thread.
 type Loop struct {
 	source EventSource
 	route  func(sdl3.EventResult) error
+	now    func() time.Time
 }
 
 // New connects a window's event source to its native event router.
 func New(source EventSource, route func(sdl3.EventResult) error) Loop {
-	return Loop{source: source, route: route}
+	return Loop{source: source, route: route, now: time.Now}
 }
 
-// Run processes events until quit or error. Name prefixes wait errors; routing
-// and frame errors are returned unchanged.
+// BoundedWait caps a positive wait to SDL's signed 32-bit millisecond limit.
+// Keep the original deadline and recheck the clock after the wait.
+func BoundedWait(remaining time.Duration) time.Duration {
+	return min(remaining, math.MaxInt32*time.Millisecond)
+}
+
+// Run processes events until quit or error. Each turn drains native events,
+// runs one due callback batch, then attempts a frame if needed. Name prefixes
+// wait errors; routing, callback, and frame errors are returned unchanged.
 func (l Loop) Run(name string, frame Frame) error {
+	if frame.Deadlines != nil {
+		defer frame.Deadlines.Close()
+	}
 	var first *sdl3.EventResult
 	var retryAt time.Time
 	for {
@@ -54,46 +69,80 @@ func (l Loop) Run(name string, frame Frame) error {
 			return err
 		}
 		first = nil
-		if *frame.Dirty {
-			size, err := frame.Size()
+
+		var deadlineAt time.Time
+		if frame.Deadlines != nil {
+			deadlineAt = frame.Deadlines.Next()
+		}
+		if *frame.Dirty || !deadlineAt.IsZero() && !l.now().Before(deadlineAt) {
+			retryAt, err = l.runFrame(frame, retryAt)
 			if err != nil {
 				return err
 			}
-			// Check visibility even during a retry. A missing drawable
-			// suspends frame attempts until a new event invalidates it.
-			if size == (ui.Size{}) || !time.Now().Before(retryAt) {
-				presented, err := frame.Draw(size)
-				if err != nil {
-					return err
-				}
-				*frame.Dirty = size != (ui.Size{}) && !presented
-				retryAt = time.Time{}
-				if *frame.Dirty {
-					retryAt = time.Now().Add(retryDelay)
-				}
+			if frame.Deadlines != nil {
+				deadlineAt = frame.Deadlines.Next()
 			}
 		}
 		if full {
 			continue
 		}
-		if retryAt.IsZero() {
+
+		wakeAt, waitFor := retryAt, "wait to retry frame"
+		if !deadlineAt.IsZero() && (wakeAt.IsZero() || deadlineAt.Before(wakeAt)) {
+			wakeAt, waitFor = deadlineAt, "wait for deadline"
+		}
+		if wakeAt.IsZero() {
 			result, err := l.source.WaitEvent()
 			if err != nil {
 				return fmt.Errorf("%s: wait for event: %w", name, err)
 			}
-			first = &result
-		} else if remaining := time.Until(retryAt); remaining > 0 {
-			result, ok, err := l.source.WaitEventTimeout(remaining)
+			first = new(result)
+		} else if remaining := wakeAt.Sub(l.now()); remaining > 0 {
+			result, ok, err := l.source.WaitEventTimeout(BoundedWait(remaining))
 			if err != nil {
-				return fmt.Errorf("%s: wait to retry frame: %w", name, err)
+				return fmt.Errorf("%s: %s: %w", name, waitFor, err)
 			}
 			if ok {
-				first = &result
-			} else {
-				retryAt = time.Time{}
+				first = new(result)
+			}
+			// A timeout alone does not establish that either deadline elapsed.
+		}
+	}
+}
+
+func (l Loop) runFrame(frame Frame, retryAt time.Time) (time.Time, error) {
+	size, err := frame.Size()
+	if err != nil {
+		return time.Time{}, err
+	}
+	// Probe visibility before callbacks or a retry. Without a drawable,
+	// only native cleanup runs; the next invalidation probes again.
+	visible := size != (ui.Size{})
+	if frame.Deadlines != nil {
+		frame.Deadlines.SetSuspended(!visible)
+		if visible {
+			if err := frame.Deadlines.RunDue(l.now()); err != nil {
+				return time.Time{}, err
 			}
 		}
 	}
+	if visible {
+		if !*frame.Dirty {
+			return time.Time{}, nil
+		}
+		if !retryAt.IsZero() && l.now().Before(retryAt) {
+			return retryAt, nil
+		}
+	}
+	presented, err := frame.Draw(size)
+	if err != nil {
+		return time.Time{}, err
+	}
+	*frame.Dirty = visible && !presented
+	if *frame.Dirty {
+		return l.now().Add(retryDelay), nil
+	}
+	return time.Time{}, nil
 }
 
 // Drain routes one bounded batch without waiting. An event already read by a
