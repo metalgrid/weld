@@ -14,8 +14,8 @@ Click the **Light/Dark** control or press **F6** to switch palettes without rese
 
 The stylesheets are external. `--theme-dir` points to a trusted local directory containing `base.css`, `light.css`, and `dark.css`; the default is `themes/prism`. Reload uses Weld’s typed CSS compiler, not a browser or a second parser. The app supplies structure and reflow; the sheets supply colors, control sizes, type sizes, borders, radius and styling for control states. Surface parts use `::part(top)` for the gradient’s upper stop, `::part(highlight)` for the inner edge and `::part(shadow)` / `::part(glow)` for bounded soft effects (`height` is blur, `width` is spread, and `margin-top` is vertical offset). The slider’s `::part(range)` and the progress bar’s `::part(fill)` use `color` and `background-color` as the upper and lower stops. An invalid edit keeps the previously published palettes, with a diagnostic on stderr.
 
-The action, toolbar, and stepper buttons, both editors, the slider, and the
-checkbox, radio, and switch rows use their full grid cells for layout and hit testing. Editor padding adjusts
+The action, toolbar, stepper, and sidebar buttons, both editors, the slider,
+and the checkbox, radio, and switch rows use their full grid cells for layout and hit testing. Editor padding adjusts
 the text viewport, and choice padding and gap adjust the indicator and caption
 inside the row, not the hit area. Disabled choice rows are painted but are not
 hits. The progress bar is non-interactive and uses its full cell for layout;
@@ -31,6 +31,21 @@ or for slot width, horizontal padding, and gap next to a caption. Use
 `::part(label)` for the content inset. None of these edits move the hit cells. Below width 390 the toolbar switches to glyph-only;
 otherwise the palette button shows the active palette. All five buttons keep
 their accessible names regardless of the visible caption.
+
+The sidebar uses six persistent `widget.Button` instances styled by `.nav`;
+Gallery and Components also match `.nav-group`. Those two buttons expand or
+collapse their own children. The four leaf buttons select the same pages as
+the tabs and use the `.nav:checked` / `.nav:selected` visual state. Each row
+is a single hit and focus target. The trailing chevron shares the group row's
+hit area and is not a separate control.
+
+Use `.nav::part(icon)` for glyph size, color, and the icon slot beside the
+caption. `.nav::part(label)` sets the caption inset; the group rule reserves
+extra space on the right so the caption doesn't overlap the chevron. Both
+palettes validate the reachable navigation states on reload. Below width 660
+only the centered glyphs remain, using host padding rather than the caption
+inset. Below width 370 the sidebar is hidden. All six buttons keep their
+accessible names when the captions are hidden.
 
 Four non-interactive chrome labels use persistent `widget.Label` instances in
 fixed cells: the header title (`.title`), header caption (`.caption`), toolbar

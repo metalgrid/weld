@@ -9,7 +9,10 @@
 .tab { width: 102px; height: 37px; padding: 0 3px; border-radius: 7px; justify-content: center; }
 .tab:focus { border-width: 2px; }
 .tab::part(fill) { height: 3px; margin: 0 5px; border-radius: 1.5px; }
-.nav { height: 34px; padding: 0 10px; gap: 8px; border-width: 1px; border-radius: 6px; }
+.nav { height: 34px; padding: 0; border-width: 1px; border-radius: 6px; }
+.nav::part(icon) { width: 24px; gap: 5px; font-size: 14px; }
+.nav::part(label) { padding: 0 5px; }
+.nav-group::part(label) { padding-right: 24px; }
 .primary { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
 .button { height: 38px; padding: 0 14px; border-width: 1px; border-radius: 7px; }
 .primary::part(label), .button::part(label) { padding: 0 5px; }

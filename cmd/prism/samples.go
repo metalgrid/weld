@@ -22,9 +22,9 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 	buttonW := min(32, numberW*.28)
 	v.slider(rect(r.X, r.Y, r.Width-numberW-13, buttonH))
 	x := r.X + r.Width - numberW
-	v.actionButton(rect(x, r.Y, buttonW, buttonH), g.levelDown)
+	v.actionButton(rect(x, r.Y, buttonW, buttonH), g.levelDown, false)
 	v.text(rect(x+buttonW, r.Y, numberW-2*buttonW, buttonH), fmt.Sprintf("%.0f%%", value), "title", 0, center)
-	v.actionButton(rect(x+numberW-buttonW, r.Y, buttonW, buttonH), g.levelUp)
+	v.actionButton(rect(x+numberW-buttonW, r.Y, buttonW, buttonH), g.levelUp, false)
 	progressH := min(28, v.height("progress", 13))
 	b := rect(r.X, r.Y+buttonH+9, r.Width-48, progressH)
 	v.progress(b, value/100)

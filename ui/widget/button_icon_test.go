@@ -210,6 +210,37 @@ var _ = ginkgo.Describe("Button icon and caption", func() {
 			And(HaveField("Text", "Save"), HaveField("FontSize", style.FontSize))))
 	})
 
+	ginkgo.It("uses host padding for a scoped icon-only cell without losing the caption inset", func() {
+		const base = `button { padding: 0 2px; color: #123; }
+			button::part(icon) { width: 8px; gap: 2px; }
+			button::part(label) { padding: 0 14px 0 4px; }`
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: "action", Type: "button", Parts: []string{"icon", "label"}}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload([]css.Source{{Name: "caption inset", Text: base}}, nil, nil)).To(Succeed())
+		frame, ok := bindings.Snapshot()
+		Expect(ok).To(BeTrue())
+		binding, ok := frame.Lookup("action", 0)
+		Expect(ok).To(BeTrue())
+		button.SetIcon(iconFont, '★')
+		box := ui.Size{Width: 48, Height: 32}
+		paint := func(hostPadding bool) []ui.PaintCommand {
+			ginkgo.GinkgoHelper()
+			Expect(presentation.LayoutBound(button, context, ui.Constraints{Min: box, Max: box}, presentation.LayoutStyle{
+				Binding: binding, IconOnlyUsesHostPadding: hostPadding,
+			})).To(Equal(box))
+			return buttonRuns(button)
+		}
+		Expect(paint(true)).To(ConsistOf(
+			And(HaveField("Text", "★"), HaveField("Clip", new(ui.Rect{X: 4, Width: 8, Height: 32}))),
+			And(HaveField("Text", "Save"), HaveField("Clip", new(ui.Rect{X: 14, Width: 20, Height: 32}))),
+		))
+		button.SetText("")
+		Expect(paint(true)).To(ConsistOf(And(HaveField("Text", "★"), HaveField("Rect.X", float32(22)),
+			HaveField("Clip", new(ui.Rect{X: 2, Width: 44, Height: 32})))))
+		Expect(paint(false)).To(ConsistOf(And(HaveField("Text", "★"), HaveField("Rect.X", float32(17)),
+			HaveField("Clip", new(ui.Rect{X: 4, Width: 30, Height: 32})))))
+	})
+
 	ginkgo.It("paints fitted runs with unrounded clips and window-rounded origins", func() {
 		const base = `button { width: 75.5px; height: 32.5px; font-size: 17px; color: #123; }
 			button::part(label) { padding: 3.25px 4.25px 2.25px 2.375px; }

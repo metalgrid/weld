@@ -36,7 +36,7 @@ var _ = Describe("Prism palette contrast", func() {
 					check.against(pair.ink+" on "+pair.surface, palette.style(pair.ink, 0).RGBA("color"), palette.stops(pair.surface, 0))
 				}
 				for _, control := range []struct{ class, parent string }{
-					{"tab", "panel"}, {"nav", "sidebar"}, {"primary", "panel"},
+					{"tab", "panel"}, {"nav", "sidebar"}, {"nav-group", "sidebar"}, {"primary", "panel"},
 					{"button", "panel"}, {"button", "toolbar"}, {"input", "panel"},
 					{"check", "panel"}, {"radio", "panel"}, {"switch", "panel"},
 					{"row", "table"}, {"column", "table"},
@@ -75,7 +75,8 @@ var _ = Describe("Prism palette contrast", func() {
 					{"primary", "panel", true}, {"button", "panel", true}, {"button", "toolbar", true},
 					{"input", "panel", true}, {"check", "panel", true}, {"radio", "panel", true}, {"switch", "panel", true},
 					{"progress", "panel", true},
-					{"tab", "panel", false}, {"nav", "sidebar", false}, {"row", "table", false}, {"column", "table", false},
+					{"tab", "panel", false}, {"nav", "sidebar", false}, {"nav-group", "sidebar", false},
+					{"row", "table", false}, {"column", "table", false},
 				} {
 					for _, state := range palette.enabledStates(control.class) {
 						name := fmt.Sprintf("%s on %s (state %05b)", control.class, control.parent, state)
@@ -99,7 +100,19 @@ var _ = Describe("Prism palette contrast", func() {
 							if state&checked != 0 || control.class == "switch" {
 								marks.against(name, palette.binding(control.class, state).Slots(presentation.Mark).RGBA("background-color"), inside)
 							}
-						case "button", "nav", "row":
+						case "nav", "nav-group":
+							icon, ok := palette.binding(control.class, state).PartSlots("icon")
+							Expect(ok).To(BeTrue(), name)
+							ink, hasInk := icon.Color("color")
+							if !hasInk {
+								ink = style.RGBA("color")
+							}
+							marks.against(name+" icon", ink, inside)
+							if control.class == "nav-group" {
+								marks.against(name+" chevron", palette.style("muted", 0).RGBA("color"), inside)
+							}
+							fallthrough
+						case "button", "row":
 							if state&checked != 0 {
 								marks.against(name+" selected rim", border, inside)
 							}

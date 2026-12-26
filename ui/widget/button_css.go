@@ -35,6 +35,9 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	padding, _ := paddingFromSlots(slots, uniform)
 	labelSlots, _ := binding.PartSlots("label")
 	labelPadding, hasLabelPadding := paddingFromSlots(labelSlots, padding)
+	if scoped != nil && scoped.IconOnlyUsesHostPadding && b.text == "" && b.iconText != "" {
+		labelPadding = padding
+	}
 	// Negative sentinels denote absent/auto preferences; CSS lengths are nonnegative.
 	width, height := slots.Pixels("width", -1), slots.Pixels("height", -1)
 	layers := binding.Surface()
