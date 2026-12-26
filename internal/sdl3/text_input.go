@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
+	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
@@ -163,7 +165,29 @@ func (p *Platform) stopTextInput() error {
 	return nil
 }
 
+// Register one callback for all windows: purego cannot free callbacks, and
+// SDL_FilterEvents uses the supplied context only during the call.
+var keepOtherTextEvents = sync.OnceValue(func() sdl.EventFilter {
+	return sdl.NewEventFilter(func(windowID unsafe.Pointer, raw *sdl.Event) bool {
+		id := *(*sdl.WindowID)(windowID)
+		switch raw.Type() {
+		case sdl.EventTextEditing:
+			return raw.Edit().WindowID != id
+		case sdl.EventTextInput:
+			return raw.Text().WindowID != id
+		default:
+			return true
+		}
+	})
+})
+
 func (p *Platform) discardTextEvents() {
-	sdl.FlushEvent(sdl.EventTextEditing)
-	sdl.FlushEvent(sdl.EventTextInput)
+	if p.session.standalone {
+		sdl.FlushEvent(sdl.EventTextEditing)
+		sdl.FlushEvent(sdl.EventTextInput)
+		return
+	}
+	// The queue is shared. Invalidate only this window's old IME owner.
+	id := p.windowID
+	sdl.FilterEvents(keepOtherTextEvents(), unsafe.Pointer(&id))
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
@@ -167,6 +168,34 @@ var _ = Describe("SDL session ownership", func() {
 			Expect(sdl.GetCurrentVideoDriver()).To(Equal("dummy"))
 		})()
 	})
+
+	It("does not discard a sibling's queued text events when a window closes", withSDLSession(func(session *Session) {
+		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := session.NewPlatform("second", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		for _, p := range []*Platform{first, second} {
+			p.windowFocused = true
+			Expect(p.SetTextInput(ui.TextInputIntent{Owner: "field", Mode: ui.TextInputText})).To(Succeed())
+		}
+		sdl.FlushEvents(sdl.EventTextEditing, sdl.EventTextInput)
+		for _, typ := range []sdl.EventType{sdl.EventTextEditing, sdl.EventTextInput} {
+			for _, id := range []sdl.WindowID{first.windowID, second.windowID} {
+				var raw sdl.Event
+				e := (*rawTextEvent)(unsafe.Pointer(&raw))
+				e.Type, e.windowID = typ, id
+				Expect(sdl.PushEvent(&raw)).To(BeTrue())
+			}
+		}
+		Expect(first.Close()).To(Succeed())
+		Expect(sdl.TextInputActive(second.window)).To(BeTrue())
+		var raw [4]sdl.Event
+		Expect(sdl.PeepEvents(&raw[0], int32(len(raw)), sdl.GetEvent, sdl.EventTextEditing, sdl.EventTextInput)).To(Equal(int32(2)))
+		Expect(raw[0].Type()).To(Equal(sdl.EventTextEditing))
+		Expect(raw[0].Edit().WindowID).To(Equal(second.windowID))
+		Expect(raw[1].Type()).To(Equal(sdl.EventTextInput))
+		Expect(raw[1].Text().WindowID).To(Equal(second.windowID))
+	}))
 
 	It("coalesces wakes across windows and rejects stale producers through teardown", withSDLSession(func(session *Session) {
 		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
