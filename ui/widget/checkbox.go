@@ -38,6 +38,9 @@ func (s *CheckboxState) Toggle() {
 
 // Checkbox is an element that toggles shared state and notifies its callback.
 // A nil callback still allows the state to change.
+//
+// Keep the pointer returned by NewCheckbox; do not copy a Checkbox after
+// first use. Multiple distinct checkboxes may share a *CheckboxState.
 type Checkbox struct {
 	styleMetadata
 	accessibleName *string
