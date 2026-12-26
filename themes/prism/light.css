@@ -18,7 +18,11 @@
 .sidebar::part(top) { background-color: #edf8ff; }
 .sidebar::part(highlight) { background-color: #ffffffb8; }
 .sidebar::part(shadow) { background-color: #29466b12; }
-.panel { color: #292d4b; background-color: #e3f1fe; border-color: #b8cfe8; }
+.panel, list, tree, dropdown, radio-group { background-color: #e3f1fe; }
+.panel, list, tree, dropdown, radio-group,
+list::part(row), tree::part(row), dropdown::part(option), radio-group::part(option) { color: #292d4b; }
+.panel { border-color: #b8cfe8; }
+radio-group { selection-color: #3363c8; }
 .panel::part(top) { background-color: #f7fcff; }
 .panel::part(highlight) { background-color: #ffffffc8; }
 .panel::part(shadow) { background-color: #29466b1b; }
@@ -29,7 +33,9 @@
 .tab::part(mark) { background-color: transparent; }
 .tab:hover { color: #263b68; background-color: #d8e9fb; }
 .tab:active { color: #263b68; background-color: #c6dff8; }
-.tab:focus { color: #263b68; }
+.tab:focus, dropdown:focus,
+list:focus::part(row), tree:focus::part(row), dropdown:focus::part(option),
+dropdown:focus::part(search), radio-group:focus::part(option) { color: #263b68; }
 .tab:checked { color: #263b68; background-color: #d8e9fb; }
 .tab:checked::part(top) { background-color: #eaf4ff; }
 .tab:checked::part(fill) { background-color: #426fcd; }
@@ -45,7 +51,8 @@
 .nav:checked::part(top) { background-color: #eaf4ff; }
 .nav:disabled { color: #9aa7ba; background-color: transparent; border-color: #c9d9ec; }
 
-.primary { color: #f7fbff; background-color: #214fb9; border-color: #214bb0; }
+.primary, list::part(selection), tree::part(selection), dropdown::part(selection) { color: #f7fbff; background-color: #214fb9; }
+.primary { border-color: #214bb0; }
 .primary::part(top) { background-color: #3267d6; }
 .primary::part(highlight) { background-color: #ffffff55; }
 .primary::part(fill) { background-color: #2162e8; }
@@ -71,7 +78,8 @@
 .button:disabled::part(top) { background-color: #f0f1f5; }
 .button:disabled::part(fill) { background-color: #e6e8ef; }
 
-.input { color: #292d4b; background-color: #fbfcfe; border-color: #7785a0; }
+.input, dropdown::part(search) { color: #292d4b; background-color: #fbfcfe; }
+.input { border-color: #7785a0; }
 .input::part(top) { background-color: #ffffff; }
 .input::part(highlight) { background-color: #ffffffc0; }
 .input::part(fill) { background-color: #ffffff; }

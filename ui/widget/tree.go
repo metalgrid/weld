@@ -79,6 +79,7 @@ type Tree struct {
 	state          *TreeState
 	style          Style
 	rowColors      partColors
+	selectedColors partColors
 	onSelect       func(ui.ID)
 	width          float32
 	height         float32
@@ -244,6 +245,7 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		}
 	}
 	t.rowColors = newPartColors(binding, "row")
+	t.selectedColors = newPartColors(binding, "selection")
 	return t.style.outerSize(viewport).Constrain(constraints), nil
 }
 
@@ -257,11 +259,23 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 		row := t.rows[i]
 		rect := t.rowRects[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
-		t.rowColors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style, t.state.Selected() == row.node.ID)
+		selected := t.state.Selected() == row.node.ID
+		colors := t.rowColors
+		if selected {
+			colors = colors.withOverrides(t.selectedColors)
+		}
+		ink := colors.textColor(t.style.TextColor)
+		colors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, t.style, selected)
 		indent := float32(row.depth) * 16
 		if len(row.node.Children) > 0 {
 			disclosureContext := rowContext.Child(ui.Point{Y: t.style.Padding})
-			t.style.paintRect(disclosureContext, ui.Rect{Width: 8, Height: 8}, t.style.SelectionColor)
+			mark := ui.Rect{Width: 8, Height: 8}
+			if t.selectedColors.hasText {
+				// Use solid row ink so the mark stays distinct from either row fill.
+				partColors{fill: ink, hasFill: true}.paintFill(disclosureContext, mark, t.style, ui.Color{})
+			} else {
+				t.style.paintRect(disclosureContext, mark, t.style.SelectionColor)
+			}
 			rowContext.Append(disclosureContext.Commands())
 			indent += 16
 		}
@@ -273,7 +287,7 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: textSize.Width, Height: textSize.Height},
-			Color:    t.rowColors.textColor(t.style.TextColor),
+			Color:    ink,
 			Text:     row.node.Label,
 			FontPath: t.style.FontPath,
 			FontSize: t.style.FontSize,

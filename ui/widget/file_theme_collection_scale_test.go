@@ -106,6 +106,80 @@ func TestFileThemeCollectionScale(t *testing.T) {
 	checkBoth("removed row rule", false)
 }
 
+func TestFileThemeCollectionSelectionPart(t *testing.T) {
+	state := widget.NewListState()
+	state.Select(0)
+	list := widget.NewList("list", []string{"First", "Other"}, state, widget.DefaultStyle(), nil)
+	files := newFileThemeScaleFiles(t)
+	const base = `list { gradient: linear-gradient(to right, #f70, #f90); }
+		list::part(row) { color: #234; background-color: #456; }
+		list::part(selection) { color: #abc; }
+		list:disabled::part(selection) { color: transparent; background-color: transparent; }`
+	const dark = `list::part(selection) { background-color: #567; }`
+	files.write(t, base, "", dark)
+	theme := files.load(t, []ui.Element{list})
+	layout, constraints := newFileThemeScaleLayout()
+	frame := func() []ui.PaintCommand {
+		t.Helper()
+		if _, err := list.Layout(layout, constraints); err != nil {
+			t.Fatal(err)
+		}
+		paint := ui.NewPaintContext(ui.Point{})
+		list.Paint(paint)
+		return paint.Commands()
+	}
+	check := func(label string, selectedFill, selectedInk ui.Color, showFill bool) {
+		t.Helper()
+		got := frame()
+		want := []ui.PaintCommand{{Type: ui.PaintGradient}}
+		for i, item := range []string{"First", "Other"} {
+			fill, ink := collectionColor(0x445566), collectionColor(0x223344)
+			if i == state.Selected() {
+				fill, ink = selectedFill, selectedInk
+			}
+			if i != state.Selected() || showFill {
+				want = append(want, ui.PaintCommand{Type: ui.PaintRect, Color: fill})
+			}
+			want = append(want, ui.PaintCommand{Type: ui.PaintText, Text: item, Color: ink})
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%s: Paint emitted %d commands, want %d: %+v", label, len(got), len(want), got)
+		}
+		for i, command := range want {
+			if got[i].Type != command.Type || (i > 0 && (got[i].Text != command.Text || got[i].Color != command.Color)) {
+				t.Fatalf("%s: command %d = %+v, want type %v color %v text %q", label, i, got[i], command.Type, command.Color, command.Text)
+			}
+		}
+	}
+	check("light inherits row fill", collectionColor(0x445566), collectionColor(0xaabbcc), true)
+	if err := theme.SetDark(true); err != nil {
+		t.Fatal(err)
+	}
+	check("dark overrides fill", collectionColor(0x556677), collectionColor(0xaabbcc), true)
+	list.SetStateMetadata(ui.StateMetadata{Disabled: true})
+	check("transparent disabled selection suppresses row fill", ui.Color{}, ui.Color{}, false)
+	list.SetStateMetadata(ui.StateMetadata{})
+	state.Select(1)
+	files.write(t, base, `list::part(selection) { color: invalid; }`, `list::part(selection) { background-color: #765; }`)
+	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "light") {
+		t.Fatalf("Reload() = %v; want an inactive light palette error", err)
+	}
+	check("rejected reload keeps the dark palette and current selection", collectionColor(0x556677), collectionColor(0xaabbcc), true)
+	files.write(t, base, "", `list::part(selection) { background-color: #765; }`)
+	if err := theme.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if state.Selected() != 1 {
+		t.Fatalf("Reload changed the selection to %d", state.Selected())
+	}
+	check("successful reload keeps dark active", collectionColor(0x776655), collectionColor(0xaabbcc), true)
+	files.write(t, `list::part(row) { color: #234; background-color: #456; } list { gradient: linear-gradient(to right, #f70, #f90); }`, "", "")
+	if err := theme.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	check("removing selection rules restores the old row paint", collectionColor(0x445566), collectionColor(0x223344), true)
+}
+
 func TestFileThemeCollectionLongHostIdentity(t *testing.T) {
 	list := widget.NewList(ui.ID(strings.Repeat("x", 4092)), []string{"Item"}, widget.NewListState(), widget.DefaultStyle(), nil)
 	files := newFileThemeScaleFiles(t)
@@ -119,9 +193,11 @@ func TestFileThemeCollectionLongHostIdentity(t *testing.T) {
 	}
 
 	// Focus is currently off, but a rule targeting a reachable state must count.
-	files.write(t, `list { color: #456; }`, "", `list:focus::part(row) { color: #789; }`)
-	if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "part name size limit") {
-		t.Fatalf("Reload() = %v; want a part name size limit error", err)
+	for _, part := range []string{"row", "selection"} {
+		files.write(t, `list { color: #456; }`, "", `list:focus::part(`+part+`) { color: #789; }`)
+		if err := theme.Reload(); err == nil || !strings.Contains(err.Error(), "part name size limit") {
+			t.Fatalf("Reload() targeting %s = %v; want a part name size limit error", part, err)
+		}
 	}
 	if got, err := theme.HostStyle(list); err != nil || got.TextColor != (ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}) {
 		t.Fatalf("HostStyle() after rejected reload = %+v, %v; want original light color", got, err)

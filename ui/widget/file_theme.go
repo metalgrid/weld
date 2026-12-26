@@ -64,10 +64,10 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	subjects := make([]presentation.SubjectSpec, len(elements))
 	ids := make(map[ui.ID]int, len(elements))
 	switchParts := []string{"track", "thumb"}
-	rowParts := []string{"row"}
+	rowParts := []string{"row", "selection"}
 	tabParts := []string{"tab"}
 	tableParts := []string{"header", "cell"}
-	dropdownParts := []string{"option", "search"}
+	dropdownParts := []string{"option", "selection", "search"}
 	radioGroupParts := []string{"option"}
 	progressParts := []string{"track", "range"}
 	buttonParts := []string{"label", "icon"}
@@ -111,7 +111,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *DataTable:
 			optionalParts = tableParts
 		case *Dropdown:
-			optionalParts = dropdownParts[:1]
+			optionalParts = dropdownParts[:2]
 			if widget.Searchable() {
 				optionalParts = dropdownParts
 			}

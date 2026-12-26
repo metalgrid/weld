@@ -86,6 +86,17 @@ heading still reserves 15px at the trailing edge of the caption, and each
 status caption reserves 21px at its leading edge. The gallery switches from
 two to four columns at 325px table width and from four to five at 515px.
 
+The palettes also share panel, editor, focus, and accent colors with attached
+`List`, `Tree`, `Dropdown`, and `RadioGroup` widgets. They leave those controls'
+geometry and behavior unchanged. Row and option rules set ink only; the
+`::part(selection)` rules provide a high-contrast solid fill and ink for
+selected rows and the active Dropdown option. Tree disclosure uses the
+current row's ink, and the checked RadioGroup mark uses the group's
+`selection-color`. The searchable Dropdown's `::part(search)` colors its text
+and inner well; focus selectors use the
+Dropdown host's focus, not the nested editor's. These rules do not change the
+Prism gallery layout or substitute generic widgets for its gallery controls.
+
 Prism uses native window management through SDL and the reusable Weld input
 editor for committed text and IME. Buttons, editors, and choice widgets report
 clipped cell bounds when accessibility bounds collection is enabled on the paint

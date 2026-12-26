@@ -462,19 +462,27 @@ ordinary layout.
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
 Dropdown and RadioGroup expose `::part(option)` for menu rows and radio options,
-respectively. Searchable Dropdowns also expose `::part(search)`.
-For example, `list#results:focus::part(row) { color: #123; }` changes the
+respectively. List, Tree, and Dropdown expose `::part(selection)` for the
+selected row or the active (highlighted) menu option; the Dropdown's committed
+value and header are not affected. Searchable Dropdowns also expose
+`::part(search)`. For example, `list#results:focus::part(row) { color: #123; }` changes the
 text of every visible row when the List has focus. Put interaction states on
 the host, before `::part(...)`. Parts share the host's hover, focus, active,
 and disabled states; there is no per-item state or `:selected` selector.
 
 These parts use `color` for text and `background-color` for fill. An omitted
-property leaves existing paint unchanged, including selection fills.
-A declared fill applies to selected and unselected items alike and replaces
-any gradient or image on the item fill. `background-color: transparent`
+property leaves existing paint unchanged, including selection fills. For
+`row`, `tab`, and `option`, a declared fill applies to selected and unselected
+items alike. A declared fill replaces any gradient or image on the item fill. `background-color: transparent`
 reveals the host background rather than restoring the usual selection fill.
-It does not remove an existing shadow. Tree disclosure marks, RadioGroup
-option marks, and Tabs panel styles are unchanged. Table fills cover existing cells,
+It does not remove an existing shadow. On a selected item, `::part(selection)`
+replaces only the declared fields of `row` or `option`: set its `background-color`
+for a solid highlight even over a host gradient, and its `color` for selected
+text. Unselected items keep their row or option colors. When a Tree's selection
+part declares `color`, each disclosure uses a solid fill in its row's effective
+text color, selected or not. Otherwise Tree disclosure keeps the original host
+paint. RadioGroup option marks and Tabs panel styles are unchanged by part
+colors. Table fills cover existing cells,
 including empty ones, but not missing cells in ragged rows. Dropdown option
 colors do not affect the header. Search colors affect the editor text and
 inner fill, not its outer well, caret, IME underline, or IME selection.
@@ -483,6 +491,13 @@ Focusing the nested search field keeps editing active without matching
 committed by successful ordinary layout and cleared by successful
 `LayoutResolved`. The color overrides do not change geometry, hit testing, or
 text clipping.
+
+The shipped Demo sheets use `:root` variables for row, option, search, and
+focused text. Their selection part sets a high-contrast solid fill and text
+without replacing the host or search gradients. To compile the shipped Demo
+sheets with a subset of controls, the collection rules need at least one List
+or Tree and one searchable Dropdown. Each variable-dependent rule needs a
+matching host or part even if its `var()` has a fallback.
 
 DataTable opts into fitted, single-line captions independently for each part
 that explicitly declares `justify-content`:

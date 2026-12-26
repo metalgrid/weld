@@ -44,6 +44,7 @@ type List struct {
 	state          *ListState
 	style          Style
 	rowColors      partColors
+	selectedColors partColors
 	onSelect       func(int)
 	width          float32
 	height         float32
@@ -177,6 +178,7 @@ func (l *List) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		}
 	}
 	l.rowColors = newPartColors(binding, "row")
+	l.selectedColors = newPartColors(binding, "selection")
 	return l.style.outerSize(viewport).Constrain(constraints), nil
 }
 
@@ -190,12 +192,17 @@ func (l *List) Paint(context *ui.PaintContext) {
 		item := l.items[i]
 		rect := l.rowRects[i]
 		rowContext := contentContext.Child(ui.Point{X: rect.X, Y: rect.Y})
-		l.rowColors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, l.style, l.state.Selected() == i)
+		selected := l.state.Selected() == i
+		colors := l.rowColors
+		if selected {
+			colors = colors.withOverrides(l.selectedColors)
+		}
+		colors.paintSelectableFill(rowContext, ui.Rect{Width: rect.Width, Height: rect.Height}, l.style, selected)
 		textContext := rowContext.Child(ui.Point{Y: l.style.Padding})
 		textContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: l.textSizes[i].Width, Height: l.textSizes[i].Height},
-			Color:    l.rowColors.textColor(l.style.TextColor),
+			Color:    colors.textColor(l.style.TextColor),
 			Text:     item,
 			FontPath: l.style.FontPath,
 			FontSize: l.style.FontSize,

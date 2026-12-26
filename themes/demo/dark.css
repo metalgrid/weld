@@ -2,8 +2,13 @@
   --ink: #eef2ff;
   --surface: #17202e;
   --selection: #294b7a;
+  --collection-selected-fill: #b8d2ff;
+  --collection-selected-ink: #17202e;
   --gradient-direction: to right;
   --gradient-start: #2b3952;
   --gradient-end: var(--surface);
   --shadow-ink: #00000048;
 }
+
+/* Only the checked glyph uses this accent. The host keeps its gradient. */
+radio-group { selection-color: #b8d2ff; }
