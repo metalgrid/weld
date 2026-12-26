@@ -201,18 +201,21 @@ var _ = Describe("Application window deadlines", func() {
 	})
 
 	It("gives input and sibling timers and frames a turn before draining a timer flood", func() {
-		var timers, input, sibling int
+		var timers, input, sibling, timersAtSiblingPaint int
 		f.source.idle = func() (applicationEvent, error) {
 			Expect(timers).To(Equal(100))
 			Expect(input).To(Equal(applicationEventBatch * 2))
 			Expect(sibling).To(Equal(1))
+			Expect(f.platforms[1].frames).To(Equal(1))
+			Expect(timersAtSiblingPaint).To(BeNumerically(">", 0))
+			Expect(timersAtSiblingPaint).To(BeNumerically("<", 100))
 			return applicationEvent{quit: true}, nil
 		}
 		Expect(f.dispatcher.run(func() error {
 			a := f.openWindow(false, &testElement{id: "root", event: func(*ui.EventContext, ui.Event) bool { input++; return true }}).core.Load()
 			b := f.openWindow(false, &testElement{id: "root", paint: func(*ui.PaintContext) {
 				Expect(sibling).To(Equal(1))
-				Expect(timers).To(BeNumerically("<", 100))
+				timersAtSiblingPaint = timers
 			}}).core.Load()
 			for range applicationEventBatch * 2 {
 				f.source.push(applicationEvent{target: f.platforms[0], result: sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyUp, Key: "A", Target: "root"}}})

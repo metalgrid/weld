@@ -98,7 +98,15 @@ func TestLongDeadlineRechecksAfterCappedWaits(t *testing.T) {
 		s.mark("callback")
 		return nil
 	})
-	s.run(idleSource{}, nil, Frame{
+	// Each poll must follow a wait, except for the initial event drain.
+	var lastPoll time.Time
+	s.run(idleSource{poll: func() (sdl3.EventResult, bool) {
+		if lastPoll.Equal(s.now) {
+			t.Fatal("clean window polled twice without waiting for its deadline")
+		}
+		lastPoll = s.now
+		return sdl3.EventResult{}, false
+	}}, nil, Frame{
 		Dirty: new(false), Deadlines: &timers,
 		Size: func() (ui.Size, error) { return ui.Size{Width: 1, Height: 1}, nil },
 		Draw: func(ui.Size) (bool, error) { t.Fatal("callback did not request a draw"); return false, nil },
