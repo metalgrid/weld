@@ -14,11 +14,12 @@ Click the **Light/Dark** control or press **F6** to switch palettes without rese
 
 The stylesheets are external. `--theme-dir` points to a trusted local directory containing `base.css`, `light.css`, and `dark.css`; the default is `themes/prism`. Reload uses Weld’s typed CSS compiler, not a browser or a second parser. The app supplies structure and reflow; the sheets supply colors, control sizes, type sizes, borders, radius and styling for control states. Surface parts use `::part(top)` for the gradient’s upper stop, `::part(highlight)` for the inner edge and `::part(shadow)` / `::part(glow)` for bounded soft effects (`height` is blur, `width` is spread, and `margin-top` is vertical offset). Track `::part(fill)` uses `color` and `background-color` as the upper and lower stops. An invalid edit keeps the previously published palettes, with a diagnostic on stderr.
 
-The four action buttons use their full grid cells for drawing and hit testing.
-Prism rejects either palette if an action button state sets a nonzero host
-`margin` or an outward host `shadow`. Zero margins and host shadows with no
-outset are allowed. Use `::part(shadow)` or `::part(glow)` for effects that
-extend beyond the button without changing its layout or hit area.
+The four action buttons and both editors use their full grid cells for drawing
+and hit testing. Editor CSS padding adjusts the text viewport, not the hit
+area. Prism rejects either palette if a button or editor state sets a nonzero
+host `margin` or an outward host `shadow`. Zero margins and host shadows with
+no outset are allowed. Use `::part(shadow)` or `::part(glow)` for effects that
+extend beyond the cell without changing its layout or hit area.
 
 These selectors and parts belong to the Prism app. Its CSS files are not a
 portable palette for generic widgets; use the [public file-theme API](../../README.md#file-themes)
