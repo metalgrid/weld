@@ -12,9 +12,9 @@ const (
 	applicationCallbackBatch   = 16
 )
 
-// applicationWake publishes one native notification for an entire group of
-// callbacks. A notification must be consumed before its callbacks may run.
-// This also gives reentrant posts to another window a later wake generation.
+// applicationWake publishes one native notification for a group of callbacks
+// and accessibility actions. A notification must be consumed before its work
+// may run. Reentrant posts use a later wake generation.
 // The mutex protects both generations and every mailbox in this group; it is
 // never held while calling an application callback or acquiring app.mu.
 type applicationWake struct {
@@ -40,13 +40,17 @@ func (w *applicationWake) notifyLocked() error {
 	return nil
 }
 
-func (w *applicationWake) consume() {
+// consume returns the generation served by this notification, or zero if it
+// did not acknowledge a pending wake.
+func (w *applicationWake) consume() uint64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.pending {
-		w.pending = false
-		w.served++
+	if !w.pending {
+		return 0
 	}
+	w.pending = false
+	w.served++
+	return w.served
 }
 
 type applicationCallback struct {
@@ -113,6 +117,13 @@ func (m *applicationMailbox) ready() bool {
 	m.wake.mu.Lock()
 	defer m.wake.mu.Unlock()
 	return m.readyLocked()
+}
+
+// hasPending includes callbacks admitted for a later wake generation.
+func (m *applicationMailbox) hasPending() bool {
+	m.wake.mu.Lock()
+	defer m.wake.mu.Unlock()
+	return m.size != 0
 }
 
 func (m *applicationMailbox) readyLocked() bool {

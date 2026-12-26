@@ -170,6 +170,39 @@ var _ = Describe("Application accessibility", func() {
 		}, func() error { return nil })).To(Succeed())
 	})
 
+	It("does not capture an action admitted between wake consumption and capture", func(ctx SpecContext) {
+		a.sharedWake = &applicationWake{signal: a.wake}
+		a.wake = a.sharedWake.notify
+		a.targets = make(map[applicationPlatform]*applicationWindow)
+		var h *Handle
+		Expect(a.run(func() error {
+			var err error
+			h, err = a.newWindow(applicationWindowOptions{accessibilityName: "App"}, func(*Handle) (ui.Element, error) {
+				return widget.NewButton("button", "Act", widget.DefaultStyle(), func() {}), nil
+			})
+			return err
+		}, func() error {
+			entry := a.windows[h]
+			size := ui.Size{Width: 250, Height: 125}
+			entry.platform.(*lifecyclePlatform).size = size
+			_, err := entry.core.draw(size)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(a.wake()).To(Succeed())
+			older := a.sharedWake.consume()
+			id := probe.snapshot.Children(probe.snapshot.Roots()[0])[0]
+			result := make(chan bool, 1)
+			go func() { result <- probe.dispatch(ctx, id, semantics.ActionActivate) }()
+			Eventually(entry.core.a11y.handoff.CapturePending).ShouldNot(BeZero())
+			entry.captureAccessibility(older)
+			Expect(entry.pendingAction).To(BeZero())
+			entry.captureAccessibility(a.sharedWake.consume())
+			Expect(entry.readyAccessibility()).To(BeTrue())
+			Expect(entry.dispatchAccessibility()).To(Succeed())
+			Eventually(result).Should(Receive(BeTrue()))
+			return nil
+		})).To(Succeed())
+	})
+
 	It("routes only to the scoped target and retires queued and stale targets without closing siblings", func(ctx SpecContext) {
 		local := ui.ID(strings.Repeat("a", semantics.MaxIDBytes-1) + "/")
 		var first, second *Handle

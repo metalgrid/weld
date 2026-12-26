@@ -53,13 +53,13 @@ func (d *applicationDispatcher) run(setup func() error) error {
 
 func (d *applicationDispatcher) loop() error {
 	var first applicationEvent
-	var hasFirst, moreEvents, callbacksReady bool
+	var hasFirst, moreEvents, wakeReady bool
 	var round []*applicationWindow
 	for d.app.running() {
 		var err error
 		// Finish the consumed wake in bounded window rounds before reading
 		// later native input or advancing to the next wake generation.
-		if !callbacksReady {
+		if !wakeReady {
 			var quit bool
 			moreEvents, quit, err = d.drainEvents(first, hasFirst)
 			if quit || err != nil {
@@ -85,8 +85,8 @@ func (d *applicationDispatcher) loop() error {
 		}
 		var frameReady bool
 		var deadline time.Time
-		callbacksReady, frameReady, deadline = d.nextWork()
-		if moreEvents || callbacksReady || frameReady {
+		wakeReady, frameReady, deadline = d.nextWork()
+		if moreEvents || wakeReady || frameReady {
 			continue
 		}
 		if deadline.IsZero() {
@@ -122,7 +122,11 @@ func (d *applicationDispatcher) drainEvents(first applicationEvent, hasFirst boo
 			return false, true, nil
 		}
 		if first.result.Wake {
-			d.app.sharedWake.consume()
+			if generation := d.app.sharedWake.consume(); generation != 0 {
+				for _, entry := range d.app.live {
+					entry.captureAccessibility(generation)
+				}
+			}
 			// A control-only wake still settles requested closes. Yield to
 			// window work before consuming another wake generation.
 			return true, false, d.app.turn(func() error { return nil })
@@ -144,9 +148,12 @@ func (d *applicationDispatcher) drainEvents(first applicationEvent, hasFirst boo
 
 func (d *applicationDispatcher) service(entry *applicationWindow) error {
 	if entry.queue.ready() {
-		if err := d.app.dispatchWindow(entry.handle, func(w *window) error {
-			return w.routeNative(sdl3.EventResult{Wake: true})
-		}); err != nil {
+		if err := d.app.dispatchWindow(entry.handle, (*window).serviceApplicationCallbacks); err != nil {
+			return err
+		}
+	}
+	if entry.readyAccessibility() {
+		if err := entry.dispatchAccessibility(); err != nil {
 			return err
 		}
 	}
@@ -179,11 +186,11 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 	})
 }
 
-func (d *applicationDispatcher) nextWork() (callbacksReady, frameReady bool, deadline time.Time) {
+func (d *applicationDispatcher) nextWork() (wakeReady, frameReady bool, deadline time.Time) {
 	// Use the current live set, not the snapshot. A turn may have closed a
 	// retrying window or opened one that has not had a first frame yet.
 	for _, entry := range d.app.live {
-		if entry.queue.ready() {
+		if entry.queue.ready() || entry.readyAccessibility() {
 			// No wait is needed, regardless of which frames are ready.
 			return true, false, time.Time{}
 		}

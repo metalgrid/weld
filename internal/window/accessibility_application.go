@@ -163,9 +163,59 @@ func (entry *applicationWindow) prepareAccessibility(options applicationWindowOp
 	if options.accessibilityName != "" {
 		entry.core.a11y = &windowAccessibility{
 			options: accessibilityOptions{name: strings.Clone(options.accessibilityName)},
-			handoff: semantics.NewActionHandoff(entry.app.wake),
+			handoff: semantics.NewActionHandoff(entry.wakeAccessibility),
 		}
 	}
+}
+
+func (entry *applicationWindow) wakeAccessibility() error {
+	shared := entry.app.sharedWake
+	if shared == nil {
+		return entry.app.wake()
+	}
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	if err := shared.notifyLocked(); err != nil {
+		return err
+	}
+	// The handoff still holds its own lock, so the request cannot be
+	// captured before its generation has been published.
+	entry.actionGeneration.Store(shared.served + 1)
+	return nil
+}
+
+func (entry *applicationWindow) captureAccessibility(generation uint64) {
+	a := entry.core.a11y
+	if a == nil || a.transport == nil {
+		return
+	}
+	pending := a.handoff.CapturePending()
+	// Do not hold the shared wake lock while capturing: producers acquire
+	// the handoff lock first. Read the generation after the identity so a
+	// request admitted just after consume cannot borrow the older wake.
+	if entry.actionGeneration.Load() > generation {
+		pending = semantics.PendingAction{}
+	}
+	entry.pendingAction = pending
+}
+
+func (entry *applicationWindow) readyAccessibility() bool {
+	pending := entry.pendingAction
+	return pending != (semantics.PendingAction{}) && !entry.queue.hasPending() &&
+		pending == entry.core.applicationAccessibilityPending()
+}
+
+func (entry *applicationWindow) dispatchAccessibility() error {
+	return entry.app.dispatchWindow(entry.handle, func(w *window) error {
+		// A producer may post while the UI thread enters the turn. Leave the
+		// captured action for later if that callback was admitted first.
+		if entry.queue.hasPending() {
+			return nil
+		}
+		pending := entry.pendingAction
+		entry.pendingAction = semantics.PendingAction{}
+		return w.drainAccessibility(pending)
+	})
 }
 
 func (entry *applicationWindow) initialAccessibility(title string) (semantics.Snapshot, error) {
