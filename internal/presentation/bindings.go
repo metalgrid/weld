@@ -573,6 +573,24 @@ func (b Binding) Fill() surface.Fill {
 	return b.data.palettes.paint[b.data.active][b.host].fill
 }
 
+// PartSurface resolves a named surface and its flat decorative parts.
+func (b Binding) PartSurface(name string) surface.Style {
+	base, _ := b.PartSlots(name)
+	top, _ := b.PartSlots(name + "-top")
+	highlight, _ := b.PartSlots(name + "-highlight")
+	shadow, _ := b.PartSlots(name + "-shadow")
+	glow, _ := b.PartSlots(name + "-glow")
+	return surface.NewStyle(base.style, surface.Parts{
+		Top: top.style, Highlight: highlight.style, Shadow: shadow.style, Glow: glow.style,
+	})
+}
+
+// PartFill resolves the gradient stops and radius of a named fill.
+func (b Binding) PartFill(name string) surface.Fill {
+	slots, _ := b.PartSlots(name)
+	return surface.NewFill(slots.style)
+}
+
 // Slots returns the compiled slot values for the host or a built-in part.
 // An unregistered part returns empty slots.
 func (b Binding) Slots(part Part) Slots {
