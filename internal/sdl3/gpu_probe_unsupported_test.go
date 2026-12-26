@@ -28,6 +28,10 @@ func TestGPUPresent(t *testing.T) {
 	unsupportedGPU(t)
 }
 
+func TestGPUSession(t *testing.T) {
+	unsupportedGPU(t)
+}
+
 func unsupportedGPU(t *testing.T) {
 	t.Helper()
 	if os.Getenv("WELD_GPU_TEST") == "" {

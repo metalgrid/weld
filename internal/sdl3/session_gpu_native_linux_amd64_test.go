@@ -1,0 +1,180 @@
+package sdl3
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"runtime"
+	"testing"
+
+	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/ui"
+)
+
+const (
+	gpuSessionChild = "weld-gpu-session-child"
+	gpuSessionPass  = "WELD_GPU_SESSION_VALIDATED"
+)
+
+var gpuSessionError error
+
+func TestGPUSession(t *testing.T) {
+	if !superviseGPU(t, gpuSessionChild, gpuSessionPass) {
+		return
+	}
+	if gpuSessionError != nil {
+		t.Fatal(gpuSessionError)
+	}
+	fmt.Println(gpuSessionPass)
+}
+
+func checkGPUSession() (err error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	session, err := OpenSession()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, session.Close()) }()
+	renderer, err := session.NewPlatform("Weld shared session renderer", 180, 130, BackendRenderer)
+	if err != nil {
+		return err
+	}
+	if session.gpuDevice.device != nil || session.gpuDevice.leases != 0 {
+		return errors.New("sdl3 gpu: opening the renderer eagerly allocated a Vulkan device")
+	}
+	if err := checkSessionRenderer(renderer); err != nil {
+		return err
+	}
+	for _, closeFirst := range []bool{true, false} {
+		if err := session.checkGPUPair(closeFirst); err != nil {
+			return fmt.Errorf("sdl3 gpu: close first-opened window first = %t: %w", closeFirst, err)
+		}
+		if err := checkSessionRenderer(renderer); err != nil {
+			return err
+		}
+	}
+
+	reopened, err := session.NewPlatform("Weld final GPU window", 210, 135, BackendGPU)
+	if err != nil {
+		return err
+	}
+	if _, err := drawGPUPlatformFrame(reopened, nil, false); err != nil {
+		return err
+	}
+	device := session.gpuDevice.device
+	if err := session.Close(); err != nil {
+		return err
+	}
+	if session.gpuDevice.device != nil || device.device != nil || device.abi != nil ||
+		reopened.window != nil || reopened.gpu != nil || renderer.window != nil || sdl.GetCurrentVideoDriver() != "" {
+		return errors.New("sdl3 gpu: mixed session shutdown left native resources alive")
+	}
+	return nil
+}
+
+func (s *Session) checkGPUPair(closeFirst bool) error {
+	first, err := s.NewPlatform("Weld shared GPU first", 240, 150, BackendGPU)
+	if err != nil {
+		return err
+	}
+	device := s.gpuDevice.device
+	second, err := s.NewPlatform("Weld shared GPU second", 260, 170, BackendAuto)
+	if err != nil {
+		return err
+	}
+	a, firstOK := first.gpu.(*platformGPUBackend)
+	b, secondOK := second.gpu.(*platformGPUBackend)
+	if !firstOK || !secondOK || second.FallbackReason() != nil || s.gpuDevice.device != device || s.gpuDevice.leases != 2 ||
+		a.presenter.device != device.device || b.presenter.device != device.device || a.presenter.window == b.presenter.window ||
+		a.presenter.paint.atlas == b.presenter.paint.atlas || a.presenter.paint.frame == b.presenter.paint.frame {
+		return fmt.Errorf("sdl3 gpu: windows did not share exactly the device; auto fallback: %v", second.FallbackReason())
+	}
+	firstColor, secondColor := ui.Color{R: 224, G: 65, B: 18, A: 255}, ui.Color{R: 18, G: 65, B: 224, A: 255}
+	beforeA, err := checkSessionGPUFrame(first, firstColor)
+	if err != nil {
+		return err
+	}
+	beforeB, err := checkSessionGPUFrame(second, secondColor)
+	if err != nil {
+		return err
+	}
+	oldA, oldB := a.presenter.paint.frame, b.presenter.paint.frame
+	atlasA, atlasB := a.presenter.paint.atlas, b.presenter.paint.atlas
+
+	if !sdl.SetWindowSize(first.window, 340, 220) || !sdl.SyncWindow(first.window) {
+		return gpuFailure("resize and sync first shared GPU window", sdl.GetError())
+	}
+	afterA, err := checkSessionGPUFrame(first, firstColor)
+	if err != nil {
+		return err
+	}
+	afterB, err := checkSessionGPUFrame(second, secondColor)
+	if err != nil {
+		return err
+	}
+	if afterA == beforeA || afterB != beforeB || a.presenter.paint.frame == oldA || oldA.target != nil || oldA.transfer != nil ||
+		b.presenter.paint.frame != oldB || a.presenter.paint.atlas != atlasA || b.presenter.paint.atlas != atlasB {
+		return errors.New("sdl3 gpu: resizing one window did not replace only its own target")
+	}
+
+	closing, survivor, survivorColor := second, first, firstColor
+	closingBackend, survivingBackend := b, a
+	if closeFirst {
+		closing, survivor, survivorColor = first, second, secondColor
+		closingBackend, survivingBackend = a, b
+	}
+	if err := closing.Close(); err != nil {
+		return err
+	}
+	if closingBackend.presenter != nil || s.gpuDevice.device != device || device.abi == nil || s.gpuDevice.leases != 1 {
+		return errors.New("sdl3 gpu: closing one window did not preserve the device for its sibling")
+	}
+	if _, err := checkSessionGPUFrame(survivor, survivorColor); err != nil {
+		return err
+	}
+	if err := survivor.Close(); err != nil {
+		return err
+	}
+	if survivingBackend.presenter != nil || s.gpuDevice.device != nil || s.gpuDevice.leases != 0 || device.device != nil || device.abi != nil {
+		return errors.New("sdl3 gpu: last GPU window did not release the session device and ABI")
+	}
+	return nil
+}
+
+func checkSessionRenderer(p *Platform) error {
+	_, err := p.MeasureText("renderer sibling", "", 16)
+	if err != nil {
+		return err
+	}
+	frame, err := p.DrawFrame(platformGPUClear, nil, false)
+	if err != nil {
+		return err
+	}
+	if !frame.Presented || p.Backend() != BackendRenderer || p.gpu != nil {
+		return errors.New("sdl3 gpu: renderer sibling did not present with its original backend")
+	}
+	return nil
+}
+
+func checkSessionGPUFrame(p *Platform, fill ui.Color) (image.Point, error) {
+	commands := []ui.PaintCommand{
+		{Type: ui.PaintRect, Rect: ui.Rect{Width: 8, Height: 8}, Color: fill},
+		{Type: ui.PaintText, Rect: ui.Rect{X: 12, Y: 16}, Text: "shared device", FontSize: 16, Color: fill},
+	}
+	frame, err := drawGPUPlatformFrame(p, commands, true)
+	if err != nil {
+		return image.Point{}, err
+	}
+	var w, h int32
+	if !sdl.GetWindowSizeInPixels(p.window, &w, &h) {
+		return image.Point{}, gpuFailure("query shared window drawable size", sdl.GetError())
+	}
+	want := image.Pt(int(w), int(h))
+	if frame.Screenshot == nil || frame.Screenshot.Bounds().Size() != want || frame.Screenshot.RGBAAt(0, 0) != color.RGBA(fill) {
+		return image.Point{}, fmt.Errorf("sdl3 gpu: window %d did not capture its own %v drawable and color", p.windowID, want)
+	}
+	return want, nil
+}
