@@ -209,9 +209,14 @@ func (w *window) run() (err error) {
 		return err
 	}
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
-		Dirty:     &w.dirty,
-		Size:      w.frameSize,
-		Draw:      w.draw,
+		Dirty: &w.dirty,
+		Size:  w.frameSize,
+		Draw: func(size ui.Size) (bool, error) {
+			if !w.mailbox.Claim() {
+				return false, errCloseRequested
+			}
+			return w.draw(size)
+		},
 		Deadlines: &w.deadlines,
 	})
 	if err == errCloseRequested {
