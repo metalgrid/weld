@@ -26,6 +26,47 @@ var _ = Describe("Prism gallery", func() {
 		Expect(g.smoke()).To(Succeed())
 	})
 
+	DescribeTable("reads edited theme files during smoke rather than resetting to bundled palettes",
+		func(edit string, wantError bool) {
+			dir := GinkgoT().TempDir()
+			for _, name := range []string{"base.css", "light.css", "dark.css"} {
+				data, err := os.ReadFile(filepath.Join(testThemeDir, name))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.WriteFile(filepath.Join(dir, name), data, 0600)).To(Succeed())
+			}
+			g, err := newGallery(dir, css.ThemeDark)
+			Expect(err).NotTo(HaveOccurred())
+			path := filepath.Join(dir, "light.css")
+			original, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			edited := append(original, edit...)
+			Expect(os.WriteFile(path, edited, 0600)).To(Succeed())
+
+			err = g.smoke()
+			if wantError {
+				Expect(err).To(MatchError(ContainSubstring("reload did not publish")))
+				Expect(g.problem).To(BeTrue())
+				Expect(g.slider.Value()).To(Equal(float32(30)), "failed reload must not proceed to reset")
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(g.theme.current().ActiveTheme()).To(Equal(css.ThemeLight))
+				Expect(g.theme.current().style("window", 0).RGBA("background-color")).To(Equal(ui.Color{R: 18, G: 52, B: 86, A: 255}))
+				Expect(g.message).To(Equal("Samples reset"))
+			}
+			Expect(os.ReadFile(path)).To(Equal(edited))
+		},
+		Entry("with a valid local edit", "\n.window { background-color: #123456; }\n", false),
+		Entry("with a rejected local edit", "\n.input { margin-top: 1px; }\n", true),
+	)
+
+	It("rejects missing and clipped smoke targets rather than clicking an arbitrary point", func() {
+		g := &gallery{}
+		Expect(g.smokeClick("missing")).To(MatchError(ContainSubstring(`missing hit "missing"`)))
+		g.hits = []hit{{id: "clipped", rect: rect(0, 0, 20, 20), content: true}}
+		g.body = rect(0, 20, 100, 100)
+		Expect(g.smokeClick("clipped")).To(MatchError(ContainSubstring(`hit "clipped" is clipped or covered`)))
+	})
+
 	It("routes slider keys only while the slider has Tab focus without a prior pointer press", func() {
 		g, err := newGallery(testThemeDir, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
