@@ -126,7 +126,8 @@ func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpu
 // instance. The clear color must be opaque. The caller pumps events and can
 // try again after a skipped frame.
 func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintCommand, screenshot bool) (gpuPresentation, error) {
-	if p.paint == nil {
+	paint := p.paint
+	if paint == nil {
 		return gpuPresentation{}, errors.New("sdl3 gpu: presenter is closed")
 	}
 	if clear.A != 255 {
@@ -136,14 +137,22 @@ func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintComm
 	if err != nil || scale.physical == (image.Point{}) {
 		return gpuPresentation{}, err
 	}
-	draws, err := prepareGPUPaint(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale)
-	if err != nil {
+
+	prep := &paint.preparation
+	if prep.inUse || paint.painting {
+		return gpuPresentation{}, errors.New("sdl3 gpu: paint is already in use")
+	}
+	prep.inUse = true
+	// Keep the borrowed CPU draws until presentation returns, including
+	// resize, recording and the existing submission/fence cleanup path.
+	defer prep.reset()
+	if err := prep.prepare(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale); err != nil {
 		return gpuPresentation{}, err
 	}
 	if err := p.resizeTarget(scale.physical); err != nil {
 		return gpuPresentation{}, err
 	}
-	return p.presentPrepared(sdlColor(clear), draws, screenshot, true)
+	return p.presentPrepared(sdlColor(clear), prep.draws, screenshot, true)
 }
 
 // measureLogicalText uses the current drawable scale, not the last target's
