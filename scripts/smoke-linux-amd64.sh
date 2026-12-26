@@ -21,7 +21,7 @@ mv -- "$work/extract here/$bundle" "$root"
 (cd -- "$root" && sha256sum --strict -c SHA256SUMS)
 cd -- "$work/unrelated cwd"
 
-export LC_ALL=C SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software
+export LC_ALL=C SDL_VIDEODRIVER=dummy SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software
 # SplitBill opts in to AT-SPI. Point every bus at a missing socket in
 # private scratch space; escape address separators and spaces in TMPDIR.
 bus_dir=${work//%/%25}
