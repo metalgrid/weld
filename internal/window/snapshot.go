@@ -108,6 +108,11 @@ func (n inputNode) accessibilityLeaf(parent, focused ui.ID, bounds ui.Rect) (sem
 		node.Role = semantics.RoleTextField
 	case ui.RolePasswordField:
 		node.Role = semantics.RolePasswordField
+	case ui.RoleLabel:
+		if metadata.Focusable || metadata.Activatable {
+			return semantics.Node{}, errors.New("label cannot advertise focus or activation")
+		}
+		node.Role = semantics.RoleLabel
 	default:
 		return semantics.Node{}, fmt.Errorf("unknown accessibility role %d", metadata.Role)
 	}

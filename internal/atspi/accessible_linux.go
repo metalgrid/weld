@@ -103,6 +103,8 @@ func (v objectView) role() (uint32, string) {
 		return 79, "entry"
 	case semantics.RolePasswordField:
 		return 40, "password text"
+	case semantics.RoleLabel:
+		return 29, "label"
 	default:
 		return 67, "unknown"
 	}
