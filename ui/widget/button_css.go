@@ -24,7 +24,7 @@ type buttonCSSBox struct {
 	surface               surface.Style
 }
 
-func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style, binding presentation.Binding) (ui.Size, error) {
+func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style, binding presentation.Binding, fitLabel bool) (ui.Size, error) {
 	slots := binding.Slots(presentation.Host)
 	// The scalar projection leaves constructor padding in place when the
 	// sides differ. Reapply the slots here to get the actual layout edges.
@@ -35,7 +35,7 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	// Negative sentinels denote absent/auto preferences; CSS lengths are nonnegative.
 	width, height := slots.Pixels("width", -1), slots.Pixels("height", -1)
 	layers := binding.Surface()
-	if padding == uniform && !hasLabelPadding && width < 0 && height < 0 && !layers.HasLayers() {
+	if !fitLabel && padding == uniform && !hasLabelPadding && width < 0 && height < 0 && !layers.HasLayers() {
 		return b.layout(context, constraints, style, nil)
 	}
 	box := buttonCSSBox{padding: padding, labelPadding: labelPadding, width: width, height: height, surface: layers}

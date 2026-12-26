@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -74,6 +75,71 @@ var _ = Describe("Prism action buttons", func() {
 		g.setFocus("latched", true)
 		Expect(key("Enter")).To(BeTrue())
 		Expect(g.latched).To(BeFalse())
+	})
+
+	It("emits neither paint nor a hit when fixed-cell layout rejects a binding", func() {
+		// Bypass the gallery's publication validator to exercise the runtime guard.
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{
+			{Key: "primary", Classes: []string{"primary"}},
+		}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload([]css.Source{{Name: "unchecked", Text: `.primary { margin: 20px; }`}}, nil, nil)).To(Succeed())
+		frame, ok := bindings.Snapshot()
+		Expect(ok).To(BeTrue())
+		bounds := rect(0, 0, 120, 38)
+		g := &gallery{body: bounds}
+		ctx := ui.NewPaintContext(ui.Point{})
+		ctx.EnableAccessibilityBounds()
+		v := galleryView{g: g, content: true, painter: &painter{styledFrame: styledFrame{frame}, ctx: ctx, measured: make(map[textKey]ui.Size)}}
+		button := newActionButton("primary", "primary", "Primary", nil)
+		v.actionButton(bounds, button)
+		Expect(v.err).To(MatchError(ContainSubstring("fixed border box")))
+		Expect(ctx.Commands()).To(BeEmpty())
+		_, visible := ctx.AccessibilityBounds(button.ID())
+		Expect(visible).To(BeFalse())
+		Expect(g.hits).To(BeEmpty())
+	})
+
+	It("uses the frame font limits, measurement cache, and window text fallback", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.theme.Reload([]css.Source{{Name: "button-fonts", Text: `
+			.window { color: #123456; }
+			.primary { font-size: 90px; }
+			.button { font-size: 1px; }
+			.button:disabled { color: transparent; }
+		`}}, nil, nil)).To(Succeed())
+		var sizes []float32
+		view := galleryView{g: g, painter: &painter{
+			styledFrame: g.theme.current(), ctx: ui.NewPaintContext(ui.Point{}), measured: make(map[textKey]ui.Size),
+			layout: ui.LayoutContext{Measure: func(_ string, font string, size float32) (ui.Size, error) {
+				Expect(font).To(BeEmpty())
+				sizes = append(sizes, size)
+				return ui.Size{Width: 30, Height: 20}, nil
+			}},
+		}}
+		bounds := rect(0, 0, 120, 40)
+		view.actionButton(bounds, g.buttons[0])
+		view.actionButton(bounds, g.buttons[0]) // As on a redraw after a scroll clamp.
+		view.actionButton(bounds, g.buttons[1])
+		Expect(sizes).To(Equal([]float32{64, 6}))
+		Expect(view.ctx.Commands()).To(ContainElement(And(HaveField("Text", "Primary"), HaveField("FontSize", float32(64)),
+			HaveField("Color", ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 0xff}))))
+		view.actionButton(bounds, g.buttons[2])
+		Expect(view.ctx.Commands()).NotTo(ContainElement(HaveField("Text", "Disabled")))
+
+		// With a full key budget, a Button uses the nearest already used size
+		// for both measurement and paint instead of introducing a seventeenth key.
+		view.ctx = ui.NewPaintContext(ui.Point{})
+		view.fontCount = 0
+		for size := float32(15); size <= 28; size++ {
+			view.fontSize("", size)
+		}
+		view.actionButton(bounds, g.buttons[0])
+		Expect(view.err).NotTo(HaveOccurred())
+		Expect(view.fontCount).To(Equal(16))
+		Expect(sizes[len(sizes)-1]).To(Equal(float32(28)))
+		Expect(view.ctx.Commands()).To(ContainElement(And(HaveField("Text", "Primary"), HaveField("FontSize", float32(28)))))
 	})
 
 	DescribeTable("matches the existing CSS label and surface paint at the same hit geometry", func(width float32, label string) {

@@ -3,13 +3,17 @@ package widget
 import (
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
+
+type bindingSlot = presentation.LayoutSlot
 
 // Button invokes its callback on pointer-up or Enter activation.
 // A nil callback still consumes activation events.
 type Button struct {
 	styleMetadata
+	bindingSlot
 	accessibleName *string
 
 	id       ui.ID
@@ -40,12 +44,28 @@ func (*Button) TabStop() bool { return true }
 // Measurement errors are returned with the button ID so callers can identify
 // the failing widget.
 func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if scoped, ok := presentation.TakeLayoutStyle(b, context); ok {
+		slots := scoped.Binding.Slots(presentation.Host)
+		defaults := b.defaultStyle
+		defaults.TextColor = scoped.TextColorFallback
+		style, err := defaults.withHostSlotsFor(slots, b.typeName)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: resolve style %.32q: %w", b.ID(), err)
+		}
+		if scoped.FixedBorderBox && style.layoutInsets() != (ui.Edges{}) {
+			return ui.Size{}, fmt.Errorf("widget: button %.32q: fixed border box does not support nonzero margin or outward host shadow", b.ID())
+		}
+		if scoped.FontSize > 0 {
+			style.FontSize = scoped.FontSize
+		}
+		return b.layoutCSS(context, constraints, style, scoped.Binding, true)
+	}
 	if b.hostBinding != nil {
 		style, binding, err := b.resolveHostAndParts(b, false)
 		if err != nil {
 			return ui.Size{}, err
 		}
-		return b.layoutCSS(context, constraints, style, binding)
+		return b.layoutCSS(context, constraints, style, binding, false)
 	}
 	style := b.defaultStyle.clone()
 	if err := style.validate(); err != nil {

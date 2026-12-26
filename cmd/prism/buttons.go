@@ -3,18 +3,20 @@ package main
 import (
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 )
 
+const actionFontSize = 14
+
 type actionButton struct {
 	*widget.Button
 	class string
-	label string
 }
 
 func newActionButton(id ui.ID, class, label string, onClick func()) actionButton {
-	return actionButton{Button: widget.NewButton(id, label, widget.DefaultStyle(), onClick), class: class, label: label}
+	return actionButton{Button: widget.NewButton(id, label, widget.Style{FontSize: actionFontSize}, onClick), class: class}
 }
 
 func (g *gallery) initButtons() {
@@ -40,41 +42,43 @@ func (g *gallery) initButtons() {
 	g.buttons[2].SetStateMetadata(ui.StateMetadata{Disabled: true})
 }
 
+// layoutInCell keeps the Button border box equal to Prism's fixed hit cell.
+// Palette validation and rendering both use this layout contract.
+func (b actionButton) layoutInCell(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
+	style.FixedBorderBox = true
+	_, err := presentation.LayoutBound(b.Button, ctx, ui.Constraints{Min: box, Max: box}, style)
+	return err
+}
+
 func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
-	id := b.ID()
-	var base visualState
-	if b.StateMetadata().Disabled {
-		base = disabled
-	} else {
-		v.addElement(r, b.Button, "Enter")
-		base = on(id == "latched" && v.g.latched)
-	}
-	state := v.state(id, base)
-	v.surface(r, b.class, state)
-	inner := inset(r, 5, 0)
-	slots := v.style(b.class, state)
-	color, ok := slots.Color("color")
-	if !ok {
-		color, _ = v.style("window", 0).Color("color")
-	}
-	font := v.textSize(slots, 14)
-	if !valid(inner) || color.A == 0 {
+	if !valid(r) {
 		return
 	}
-
-	// Prism owns ellipsis fitting, pixel rounding and the CSS surface. Share
-	// the widget's measured run with the label painter, including a redraw
-	// after a scroll clamp, without asking the backend to measure it again.
+	id := b.ID()
+	base := disabled
+	if !b.StateMetadata().Disabled {
+		base = on(id == "latched" && v.g.latched)
+	}
+	binding := v.binding(b.class, v.state(id, base))
+	style := presentation.LayoutStyle{
+		Binding:           binding,
+		TextColorFallback: v.style("window", 0).RGBA("color"),
+		FontSize:          v.textSize(binding.Slots(presentation.Host), actionFontSize),
+	}
 	layout := ui.LayoutContext{Measure: v.measureButtonText}
-	box := ui.Size{Width: inner.Width, Height: inner.Height}
-	style := widget.Style{FontSize: font, TextColor: color}
-	if _, err := b.LayoutResolved(&layout, ui.Constraints{Min: box, Max: box}, style); err != nil {
+	box := ui.Size{Width: r.Width, Height: r.Height}
+	if err := b.layoutInCell(&layout, box, style); err != nil {
 		if v.err == nil {
 			v.err = err
 		}
 		return
 	}
-	v.label(inner, b.label, "", font, color, center)
+	if base&disabled == 0 {
+		v.addElement(r, b.Button, "Enter")
+	}
+	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
+	b.Paint(ctx)
+	v.ctx.Append(ctx.Commands())
 }
 
 func (v *galleryView) measureButtonText(text, font string, size float32) (ui.Size, error) {
