@@ -88,10 +88,12 @@ two to four columns at 325px table width and from four to five at 515px.
 
 The palettes also share panel, editor, focus, and accent colors with attached
 `List`, `Tree`, `Dropdown`, and `RadioGroup` widgets. They leave those controls'
-geometry and behavior unchanged. Row and option rules set ink only; host
-`selection-color` still paints selected rows, the active Dropdown option,
-Tree disclosure, and the checked RadioGroup mark. The searchable Dropdown's
-`::part(search)` colors its text and inner well; focus selectors use the
+geometry and behavior unchanged. Row and option rules set ink only; the
+`::part(selection)` rules provide a high-contrast solid fill and ink for
+selected rows and the active Dropdown option. Tree disclosure uses the
+current row's ink, and the checked RadioGroup mark uses the group's
+`selection-color`. The searchable Dropdown's `::part(search)` colors its text
+and inner well; focus selectors use the
 Dropdown host's focus, not the nested editor's. These rules do not change the
 Prism gallery layout or substitute generic widgets for its gallery controls.
 
