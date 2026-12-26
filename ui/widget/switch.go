@@ -53,6 +53,7 @@ type Switch struct {
 	textSize ui.Size
 	track    ui.Size
 	laidOut  bool
+	cssPaint *switchCSSPaint
 
 	// Paint uses the binding and interaction from the last successful layout,
 	// even if a different host is now attached.
@@ -117,7 +118,8 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 			return ui.Size{}, fmt.Errorf("widget: resolve switch style %.32q: %w", s.id, err)
 		}
 		// Paint can flip the checked bit without laying out again.
-		if _, err := host.lookup(frame, state^presentation.Checked); err != nil {
+		other, err := host.lookup(frame, state^presentation.Checked)
+		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: resolve switch paint pair %.32q: %w", s.id, err)
 		}
 		defaults := host.defaultStyle(s.defaultStyle)
@@ -135,6 +137,10 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		if defaults.Gradient != nil {
 			style.Gradient = new(*defaults.Gradient)
 		}
+		slots := switchSlots(binding)
+		if slots.decorated() || switchSlots(other).decorated() {
+			return s.layoutCSS(context, constraints, style, slots, host, interaction)
+		}
 		paintBinding = host
 	default:
 		style = s.defaultStyle.clone()
@@ -142,7 +148,6 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 			return ui.Size{}, err
 		}
 	}
-	contentConstraints := style.contentConstraints(constraints)
 	textSize, err := context.MeasureText(s.label, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure switch %q: %w", s.id, err)
@@ -159,21 +164,18 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	if err := style.validateSwitchTrackHeight(trackHeight); err != nil {
 		return ui.Size{}, fmt.Errorf("widget: switch %q track height %g: %w", s.id, trackHeight, err)
 	}
-	size := style.outerSize(contentSize.Constrain(contentConstraints)).Constrain(constraints)
-	insets := style.layoutInsets()
-
-	s.paintBinding = paintBinding
-	s.paintInteraction = interaction
-	s.style = style
-	s.textSize = textSize
-	s.track = track
-	s.width = max(0, size.Width-insets.Horizontal())
-	s.height = max(0, size.Height-insets.Vertical())
-	s.laidOut = true
+	size, row := choiceRow(style, constraints, contentSize)
+	s.commitLayout(style, row, paintBinding, interaction)
+	s.textSize, s.track, s.cssPaint = textSize, track, nil
 	return size, nil
 }
 
-// Both parts use half the full track height as their radius, even when clipped.
+func (s *Switch) commitLayout(style Style, row ui.Rect, binding *hostCSSBinding, interaction presentation.State) {
+	s.style, s.width, s.height = style, row.Width, row.Height
+	s.paintBinding, s.paintInteraction, s.laidOut = binding, interaction, true
+}
+
+// Both plain parts use half the full track height as their radius, even when clipped.
 func (s Style) validateSwitchTrackHeight(height float32) error {
 	radius := height / 2
 	// An image replaces the rounded fill, but not a shadow that inherits its radius.
@@ -199,6 +201,11 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(s.style.contentOrigin())
 	borderBox := ui.Rect{Width: s.width, Height: s.height}
 	contentContext.ReportAccessibilityBounds(s.id, borderBox)
+	if s.cssPaint != nil {
+		s.paintCSS(contentContext, borderBox)
+		context.Append(contentContext.Commands())
+		return
+	}
 	contentContext.SetClip(borderBox)
 	track := s.track
 	trackContext := contentContext.Child(ui.Point{
