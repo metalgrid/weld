@@ -148,6 +148,156 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		Expect(hostPaintCommands(full)).To(Equal(defaults))
 	})
 
+	ginkgo.It("uses CSS border-box preferences while distinguishing zero from auto", func() {
+		bar := NewProgressBar("progress", .5, DefaultStyle())
+		paths := newFileThemePaths(`
+			progress-bar { padding: 3px; margin: 2px; width: 40px; height: 12px; }
+			progress-bar:hover { width: auto; height: auto; }
+			progress-bar:disabled { width: 0px; height: 0px; }
+		`, "", "")
+		_, err := paths.load(bar)
+		Expect(err).NotTo(HaveOccurred())
+		loose := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(bar.Layout(nil, loose)).To(Equal(ui.Size{Width: 44, Height: 16}))
+		commands := hostPaintCommands(bar)
+		Expect(commands).To(HaveLen(2))
+		Expect(commands[0].Rect).To(Equal(ui.Rect{X: 2, Y: 2, Width: 40, Height: 12}))
+		Expect(commands[1].Rect).To(Equal(ui.Rect{X: 5, Y: 5, Width: 17, Height: 6}))
+		limits := ui.Constraints{Min: ui.Size{Width: 10, Height: 30}, Max: ui.Size{Width: 32, Height: 36}}
+		Expect(bar.Layout(nil, limits)).To(Equal(ui.Size{Width: 32, Height: 30}))
+		bar.SetStateMetadata(ui.StateMetadata{Hover: true})
+		Expect(bar.Layout(nil, loose)).To(Equal(ui.Size{Width: 130, Height: 26}))
+		bar.SetStateMetadata(ui.StateMetadata{Disabled: true})
+		Expect(bar.Layout(nil, loose)).To(Equal(ui.Size{Width: 4, Height: 4}))
+		Expect(hostPaintCommands(bar)).To(BeEmpty())
+		Expect(bar.Layout(nil, limits)).To(Equal(limits.Min))
+	})
+
+	ginkgo.It("lets named fills replace the corresponding CSS interior, including with transparency", func() {
+		bar := NewProgressBar("progress", .5, DefaultStyle())
+		paths := newFileThemePaths(`
+			progress-bar { width: 40px; height: 12px; padding: 1px; border-width: 1px; border-color: #111; background-color: #222; }
+			progress-bar::part(top) { background-color: #333; }
+			progress-bar::part(fill) { color: #444; background-color: #555; }
+			progress-bar:hover::part(track) { background-color: #666; }
+			progress-bar:active::part(range) { background-color: #777; }
+		`, "", `
+			progress-bar::part(track) { background-color: transparent; }
+			progress-bar::part(range) { background-color: transparent; }
+		`)
+		theme, err := paths.load(bar)
+		Expect(err).NotTo(HaveOccurred())
+		bounds := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(bar.Layout(nil, bounds)).Error().NotTo(HaveOccurred())
+		decorated := hostPaintCommands(bar)
+		Expect(decorated).To(HaveLen(3))
+		Expect(decorated[1].Type).To(Equal(ui.PaintGradient))
+		Expect(decorated[2].Type).To(Equal(ui.PaintGradient))
+		bar.SetStateMetadata(ui.StateMetadata{Hover: true})
+		Expect(bar.Layout(nil, bounds)).Error().NotTo(HaveOccurred())
+		track := decorated[1]
+		track.Type, track.Gradient, track.Color = ui.PaintRect, ui.Gradient{}, ui.Color{R: 0x66, G: 0x66, B: 0x66, A: 255}
+		Expect(hostPaintCommands(bar)).To(Equal([]ui.PaintCommand{decorated[0], track, decorated[2]}))
+		bar.SetStateMetadata(ui.StateMetadata{Active: true})
+		Expect(bar.Layout(nil, bounds)).Error().NotTo(HaveOccurred())
+		fill := decorated[2]
+		fill.Type, fill.Gradient, fill.Color = ui.PaintRect, ui.Gradient{}, ui.Color{R: 0x77, G: 0x77, B: 0x77, A: 255}
+		fill.RoundedRect = ui.RoundedRect{}
+		fill.Clip = new(ui.Rect{X: 1, Y: 1, Width: 38, Height: 10})
+		Expect(hostPaintCommands(bar)).To(Equal([]ui.PaintCommand{decorated[0], decorated[1], fill}))
+		bar.SetStateMetadata(ui.StateMetadata{})
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(bar.Layout(nil, bounds)).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(bar)).To(Equal(decorated[:1]))
+	})
+
+	ginkgo.It("retains committed geometry and paint until layout succeeds, including across reload and typed reset", func() {
+		defaults := DefaultStyle()
+		bar := NewProgressBar("progress", .5, defaults)
+		paths := newFileThemePaths(`progress-bar { padding: 1px; width: 40px; height: 12px; }`,
+			`progress-bar::part(fill) { background-color: #123; }`,
+			`progress-bar:disabled { width: 50px; }
+			 progress-bar:disabled::part(fill) { background-color: #456; }`)
+		theme, err := paths.load(bar)
+		Expect(err).NotTo(HaveOccurred())
+		bounds := ui.Constraints{Max: ui.Size{Width: 200, Height: 100}}
+		Expect(bar.Layout(nil, bounds)).To(Equal(ui.Size{Width: 40, Height: 12}))
+		light := hostPaintCommands(bar)
+		Expect(light).To(HaveLen(2))
+		Expect(light[1].Color).To(Equal(ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}))
+		bar.SetStateMetadata(ui.StateMetadata{Disabled: true})
+		Expect(theme.SetDark(true)).To(Succeed())
+		badStyle := defaults
+		badStyle.FontSize = -1
+		Expect(bar.LayoutResolved(nil, bounds, badStyle)).Error().To(MatchError(ContainSubstring("font size")))
+		Expect(bar.Layout(nil, ui.Constraints{Max: ui.Size{Width: -1}})).Error().To(MatchError(ContainSubstring("maximum width")))
+		Expect(hostPaintCommands(bar)).To(Equal(light))
+		Expect(bar.Layout(nil, bounds)).To(Equal(ui.Size{Width: 50, Height: 12}))
+		dark := hostPaintCommands(bar)
+		Expect(dark).To(HaveLen(2))
+		Expect(dark[1].Color).To(Equal(ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}))
+		writeThemeCSS(paths.dark, `progress-bar:disabled { width: 60px; }
+			progress-bar:disabled::part(fill) { background-color: #789; }`)
+		Expect(theme.Reload()).To(Succeed())
+		Expect(hostPaintCommands(bar)).To(Equal(dark))
+		Expect(bar.Layout(nil, bounds)).To(Equal(ui.Size{Width: 60, Height: 12}))
+		reloaded := hostPaintCommands(bar)
+		Expect(reloaded).To(HaveLen(2))
+		Expect(reloaded[1].Color).To(Equal(ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}))
+		writeThemeCSS(paths.light, `progress-bar::part(fill) { background-color: bogus; }`)
+		Expect(theme.Reload()).To(MatchError(ContainSubstring("background-color")))
+		Expect(bar.Layout(nil, bounds)).To(Equal(ui.Size{Width: 60, Height: 12}))
+		Expect(hostPaintCommands(bar)).To(Equal(reloaded))
+		Expect(theme.SetDark(false)).To(Succeed())
+		Expect(bar.Layout(nil, bounds)).To(Equal(ui.Size{Width: 40, Height: 12}))
+		Expect(hostPaintCommands(bar)).To(Equal(light))
+
+		plain := NewProgressBar("plain", .5, defaults)
+		Expect(plain.Layout(nil, bounds)).To(Equal(ui.Size{Width: 136, Height: 32}))
+		Expect(bar.LayoutResolved(nil, bounds, defaults)).To(Equal(ui.Size{Width: 136, Height: 32}))
+		Expect(hostPaintCommands(bar)).To(Equal(hostPaintCommands(plain)))
+		Expect(bar.Layout(nil, bounds)).To(Equal(ui.Size{Width: 40, Height: 12}))
+		Expect(hostPaintCommands(bar)).To(Equal(light))
+	})
+
+	ginkgo.It("clips CSS effects to the inherited viewport and omits the range when padding consumes the box", func() {
+		bar := NewProgressBar("progress", 1, DefaultStyle())
+		paths := newFileThemePaths(`
+			progress-bar { padding: 2px; width: 30px; height: 10px; border-radius: 5px; background-color: #111; }
+			progress-bar::part(shadow) { background-color: #123; height: 2px; }
+			progress-bar::part(fill) { background-color: #456; }
+		`, "", "")
+		_, err := paths.load(bar)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bar.Layout(nil, ui.Constraints{Max: ui.Size{Width: 100, Height: 100}})).To(Equal(ui.Size{Width: 30, Height: 10}))
+		for _, tc := range []struct {
+			clip ui.Rect
+			want []ui.PaintCommandType
+		}{
+			{ui.Rect{X: 5, Y: 5, Width: 40, Height: 20}, []ui.PaintCommandType{ui.PaintShadow, ui.PaintRoundedRect, ui.PaintRoundedRect}},
+			{ui.Rect{X: 8, Y: 7, Width: 40, Height: 20}, []ui.PaintCommandType{ui.PaintRoundedRect, ui.PaintRoundedRect}},
+			{ui.Rect{X: 13, Y: 12, Width: .25, Height: .25}, []ui.PaintCommandType{ui.PaintRoundedRect, ui.PaintRoundedRect}},
+			{ui.Rect{X: 13, Y: 12, Width: 0, Height: 1}, nil},
+			{ui.Rect{X: 40, Y: 25, Width: 10, Height: 10}, nil},
+		} {
+			root := ui.NewPaintContext(ui.Point{})
+			root.SetClip(tc.clip)
+			child := root.Child(ui.Point{X: 8.5, Y: 7.25})
+			bar.Paint(child)
+			commands := child.Commands()
+			Expect(commands).To(HaveLen(len(tc.want)), "viewport: %+v", tc.clip)
+			for i, command := range commands {
+				Expect(command.Type).To(Equal(tc.want[i]))
+				Expect(command.Clip).To(Equal(new(tc.clip)))
+			}
+		}
+		Expect(bar.Layout(nil, ui.Constraints{Max: ui.Size{Width: 3, Height: 10}})).To(Equal(ui.Size{Width: 3, Height: 10}))
+		tiny := hostPaintCommands(bar)
+		Expect(tiny).To(HaveLen(2))
+		Expect(tiny[1].Rect).To(Equal(ui.Rect{Width: 3, Height: 10}))
+		Expect(tiny[1].RoundedRect.Radius).To(Equal(float32(1.5)))
+	})
+
 	ginkgo.It("validates resolved dimensions and preserves progress-specific constraints", func() {
 		style := DefaultStyle()
 		progress := NewProgressBar("progress", 0.5, style)

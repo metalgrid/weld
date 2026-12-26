@@ -75,6 +75,14 @@ func (s Style) WithBackground(color ui.Color, radius float32, gradient *ui.Gradi
 	return s
 }
 
+// WithSolidBackground replaces the surface's interior fill, including its
+// top stop, without changing its border, highlight, or effects.
+func (s Style) WithSolidBackground(color ui.Color) Style {
+	s.background, s.hasBackground = color, true
+	s.hasTop, s.gradient, s.image = false, nil, nil
+	return s
+}
+
 // HasLayers reports whether a visible CSS border or decorative part needs the
 // surface painter. Host-only backgrounds and typed host shadows stay with the
 // widget, which can paint them without the richer surface path.
@@ -118,6 +126,9 @@ func NewFill(s css.Style) Fill {
 	bottom, hasBottom := s.Color("background-color")
 	return Fill{ui.Color(top), ui.Color(bottom), hasTop, hasBottom, min(64, pixels(s, "border-radius", 64))}
 }
+
+// HasStops reports whether either fill stop was explicitly set, even to transparent.
+func (f Fill) HasStops() bool { return f.hasTop || f.hasBottom }
 
 // Painter appends commands to Context, which translates and clips them. Set
 // EffectsClip in the same coordinate space as the draw bounds to omit shadows

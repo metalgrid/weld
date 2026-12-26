@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
@@ -14,9 +15,9 @@ type checkboxCSSPaint struct {
 	mark choiceText
 }
 
-func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool) (ui.Size, error) {
+func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool, scoped presentation.LayoutStyle) (ui.Size, error) {
 	layout := choiceCSSLayout{id: c.id, kind: c.typeName}
-	decorated, err := layout.resolve(&c.styleMetadata, checked, "font-size")
+	decorated, err := layout.resolve(&c.styleMetadata, checked, "font-size", scoped)
 	if err != nil {
 		return ui.Size{}, err
 	}
@@ -24,7 +25,7 @@ func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constrain
 	if !decorated {
 		return c.layoutPlain(context, constraints, style)
 	}
-	size, row, paint, err := layout.layout(context, constraints, c.label)
+	size, row, paint, err := layout.layout(context, constraints, choiceCaption(c.label, scoped))
 	if err != nil {
 		return ui.Size{}, err
 	}
@@ -44,6 +45,9 @@ func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constrain
 			}
 		}
 		if icon.fontSize > 0 {
+			if scoped.Choice != nil && scoped.Choice.SizeMarkFont != nil {
+				icon.fontSize = scoped.Choice.SizeMarkFont(icon.fontSize)
+			}
 			measure := textfit.Measurer(context.MeasureText)
 			icon.text, icon.size, err = measure.Fit(string(icons.IconCheck), icon.font, icon.fontSize, indicator.Width)
 			if err != nil {

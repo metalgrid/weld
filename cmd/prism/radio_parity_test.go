@@ -64,11 +64,13 @@ var _ = Describe("Prism standalone file-themed radio", Ordered, ContinueOnFailur
 		Context(p.name, func() {
 			for _, c := range cases {
 				It("pins the gallery reference: "+c.name, func() {
-					got, _ := c.paintGallery(frames[p.mode], layout, nil)
+					got, _ := c.paintGallery(frames[p.mode], layout, nil, false)
+					actual, _ := c.paintGallery(frames[p.mode], layout, nil, true)
+					Expect(actual).To(Equal(got), "shared gallery Radio versus frozen reference")
 					Expect(got).To(Equal(c.expectedCommands(p)), "ordered gallery commands with exact geometry, colors and clips")
 				})
 				It("matches through public Radio: "+c.name, func() {
-					want, _ := c.paintGallery(frames[p.mode], layout, nil)
+					want, _ := c.paintGallery(frames[p.mode], layout, nil, false)
 					_, radio := c.radio(nil)
 					theme, err := widget.LoadFileTheme(filepath.Join(testThemeDir, "base.css"),
 						filepath.Join(testThemeDir, "light.css"), filepath.Join(testThemeDir, "dark.css"), radio)
@@ -87,7 +89,7 @@ var _ = Describe("Prism standalone file-themed radio", Ordered, ContinueOnFailur
 		})
 	}
 
-	It("routes the gallery reference's whole row to the radio and excludes a disabled row", func() {
+	It("routes the shared gallery's whole row to the radio and excludes a disabled row", func() {
 		c := radioParityCase{}
 		row := c.row()
 		// Use blank space near the trailing bottom corner, outside both the indicator and caption.
@@ -96,7 +98,7 @@ var _ = Describe("Prism standalone file-themed radio", Ordered, ContinueOnFailur
 			c.state.Disabled = disabled
 			var selections []ui.ID
 			state, radio := c.radio(func(id ui.ID) { selections = append(selections, id) })
-			_, g := c.paintGallery(frames[css.ThemeLight], layout, radio)
+			_, g := c.paintGallery(frames[css.ThemeLight], layout, radio, true)
 			down := ui.Event{Type: ui.EventPointerDown, Pointer: point}
 			up := ui.Event{Type: ui.EventPointerUp, Pointer: point}
 			if disabled {
@@ -164,7 +166,7 @@ func (c radioParityCase) paintContext() *ui.PaintContext {
 	return ctx
 }
 
-func (c radioParityCase) paintGallery(frame styledFrame, layout ui.LayoutContext, radio *widget.Radio) ([]ui.PaintCommand, *gallery) {
+func (c radioParityCase) paintGallery(frame styledFrame, layout ui.LayoutContext, radio *widget.Radio, shared bool) ([]ui.PaintCommand, *gallery) {
 	GinkgoHelper()
 	if radio == nil {
 		_, radio = c.radio(nil)
@@ -183,8 +185,13 @@ func (c radioParityCase) paintGallery(frame styledFrame, layout ui.LayoutContext
 	v := galleryView{g: g, painter: &painter{
 		styledFrame: frame, ctx: ctx, layout: layout, effectsClip: c.clip, measured: make(map[textKey]ui.Size),
 	}}
-	// The reference paints the CSS itself; the target is present only for hit routing.
-	v.choice(c.row(), radio, "radio", radioParityLabel, "", c.selected)
+	if shared {
+		ctx.EnableAccessibilityBounds()
+		v.choice(c.row(), radio, "radio", radioParityLabel, "", c.selected)
+		checkChoicePaintBounds(ctx, radio.ID(), c.row(), c.clip)
+	} else {
+		v.referenceChoice(c.row(), radio, "radio", radioParityLabel, "", c.selected)
+	}
 	Expect(v.err).NotTo(HaveOccurred())
 	return ctx.Commands(), g
 }

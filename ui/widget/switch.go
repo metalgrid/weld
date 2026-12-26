@@ -44,6 +44,7 @@ func (s *SwitchState) Toggle() {
 // Multiple distinct switches may share a *SwitchState.
 type Switch struct {
 	styleMetadata
+	bindingSlot
 	accessibleName *string
 
 	id       ui.ID
@@ -102,6 +103,11 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	if err != nil {
 		return ui.Size{}, err
 	}
+	if resolved == nil {
+		if scoped, ok := presentation.TakeLayoutStyle(s, context); ok {
+			return s.layoutScopedCSS(context, constraints, checked, scoped)
+		}
+	}
 	var style Style
 	var interaction presentation.State
 	var paintBinding *hostCSSBinding
@@ -132,17 +138,10 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		}
 		// Paint reads colors and gradients live. Keep their constructor
 		// fallbacks here, but retain the resolved shadow geometry for layout.
-		style.TextColor = defaults.TextColor
-		style.BackgroundColor = defaults.BackgroundColor
-		style.SelectionColor = defaults.SelectionColor
-		style.ShadowColor = defaults.ShadowColor
-		style.Gradient = nil
-		if defaults.Gradient != nil {
-			style.Gradient = new(*defaults.Gradient)
-		}
+		style = style.withSwitchPaintDefaults(defaults)
 		slots := switchSlots(binding)
 		if slots.decorated() || switchSlots(other).decorated() {
-			return s.layoutCSS(context, constraints, style, slots, host, interaction)
+			return s.layoutCSS(context, constraints, style, slots, host, interaction, nil)
 		}
 		paintBinding = host
 	default:

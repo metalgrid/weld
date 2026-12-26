@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
@@ -39,6 +40,7 @@ func (s *RadioGroupState) Select(id ui.ID) {
 // Multiple distinct radios may share a *RadioGroupState.
 type Radio struct {
 	styleMetadata
+	bindingSlot
 	id       ui.ID
 	group    *RadioGroupState
 	label    string
@@ -99,8 +101,12 @@ func (r *Radio) layout(context *ui.LayoutContext, constraints ui.Constraints, re
 		}
 		return r.layoutPlain(context, constraints, style)
 	}
-	if r.hostBinding != nil {
-		return r.layoutCSS(context, constraints, checked)
+	scoped, bound := presentation.TakeLayoutStyle(r, context)
+	if bound && scoped.Choice == nil {
+		return ui.Size{}, errors.New("widget: scoped radio layout requires choice bindings")
+	}
+	if bound || r.hostBinding != nil {
+		return r.layoutCSS(context, constraints, checked, scoped)
 	}
 	style := r.defaultStyle.clone()
 	if err := style.validate(); err != nil {
@@ -130,9 +136,9 @@ type radioCSSPaint struct {
 	dotColor ui.Color
 }
 
-func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool) (ui.Size, error) {
+func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool, scoped presentation.LayoutStyle) (ui.Size, error) {
 	layout := choiceCSSLayout{id: r.id, kind: r.typeName}
-	decorated, err := layout.resolve(&r.styleMetadata, checked, "indicator-size")
+	decorated, err := layout.resolve(&r.styleMetadata, checked, "indicator-size", scoped)
 	if err != nil {
 		return ui.Size{}, err
 	}
@@ -140,7 +146,7 @@ func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 	if !decorated {
 		return r.layoutPlain(context, constraints, style)
 	}
-	size, row, paint, err := layout.layout(context, constraints, r.label)
+	size, row, paint, err := layout.layout(context, constraints, choiceCaption(r.label, scoped))
 	if err != nil {
 		return ui.Size{}, err
 	}

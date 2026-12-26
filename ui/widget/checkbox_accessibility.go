@@ -11,6 +11,9 @@ func (c *Checkbox) SetAccessibleName(name string) {
 // Accessibility reports the checkbox's name and current action availability.
 func (c *Checkbox) Accessibility() ui.Accessibility {
 	name := c.label
+	if c.cssPaint != nil {
+		name = c.cssPaint.label.caption
+	}
 	if c.accessibleName != nil {
 		name = *c.accessibleName
 	}

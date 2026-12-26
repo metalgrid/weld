@@ -44,6 +44,28 @@ var _ = Describe("PaintContext", func() {
 		Expect(empty).To(Equal(Rect{X: 50, Width: 0, Height: 10}))
 	})
 
+	It("clips appended commands without rewriting the source or exposing its command slice", func() {
+		context := NewPaintContext(Point{X: 10, Y: 20})
+		context.SetClip(Rect{Width: 20, Height: 20})
+		context.Add(PaintCommand{Type: PaintRect})
+		source := []PaintCommand{{
+			Type: PaintText, Rect: Rect{X: 15, Y: 25, Width: 12, Height: 5}, Text: "caption",
+			Clip: new(Rect{X: 12, Y: 24, Width: 30, Height: 14}),
+		}}
+		original := source[0]
+		context.Append(source)
+		Expect(source[0]).To(Equal(original))
+		source[0].Text = "changed source"
+
+		commands := context.Commands()
+		Expect(commands).To(HaveLen(2))
+		Expect(commands[0].Clip).To(Equal(new(Rect{X: 10, Y: 20, Width: 20, Height: 20})))
+		Expect(commands[1].Rect).To(Equal(original.Rect))
+		Expect(commands[1].Clip).To(Equal(new(Rect{X: 12, Y: 24, Width: 18, Height: 14})))
+		commands[1].Text = "changed snapshot"
+		Expect(context.Commands()[1].Text).To(Equal(original.Text))
+	})
+
 	It("rounds only the command origin after applying all parent offsets", func() {
 		context := NewPaintContext(Point{X: 0.25, Y: -2.25})
 		context.SetClip(Rect{Width: 9.5, Height: 7.5})

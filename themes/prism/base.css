@@ -21,7 +21,7 @@
 .switch::part(mark) { padding: 2px; }
 .slider { padding: 0; height: 34px; }
 .track, .slider::part(track) { height: 6px; padding: 1px; border-width: 1px; border-radius: 3px; }
-.progress { height: 14px; border-width: 1px; border-radius: 7px; }
+.progress { height: 14px; padding: 1px; border-width: 1px; border-radius: 7px; }
 .thumb, .slider::part(thumb) { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
 .table { border-width: 1px; border-radius: 7px; }
 .column { height: 29px; padding: 0 8px; }

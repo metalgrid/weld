@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -43,6 +44,7 @@ func (s *CheckboxState) Toggle() {
 // first use. Multiple distinct checkboxes may share a *CheckboxState.
 type Checkbox struct {
 	styleMetadata
+	bindingSlot
 	accessibleName *string
 
 	id       ui.ID
@@ -81,8 +83,12 @@ func (c *Checkbox) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 	if err != nil {
 		return ui.Size{}, err
 	}
-	if c.hostBinding != nil {
-		return c.layoutCSS(context, constraints, checked)
+	scoped, bound := presentation.TakeLayoutStyle(c, context)
+	if bound && scoped.Choice == nil {
+		return ui.Size{}, errors.New("widget: scoped checkbox layout requires choice bindings")
+	}
+	if bound || c.hostBinding != nil {
+		return c.layoutCSS(context, constraints, checked, scoped)
 	}
 	style := c.defaultStyle.clone()
 	if err := style.validate(); err != nil {

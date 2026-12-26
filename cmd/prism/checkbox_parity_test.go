@@ -121,7 +121,7 @@ func (c checkboxParityCase) context() *ui.PaintContext {
 	return ctx
 }
 
-func (c checkboxParityCase) gallery(frame styledFrame, layout *ui.LayoutContext) ([]ui.PaintCommand, *gallery, *widget.CheckboxState) {
+func (c checkboxParityCase) gallery(frame styledFrame, layout *ui.LayoutContext, shared bool) ([]ui.PaintCommand, *gallery, *widget.CheckboxState) {
 	GinkgoHelper()
 	state := widget.NewCheckboxState()
 	state.SetChecked(c.checked)
@@ -145,14 +145,23 @@ func (c checkboxParityCase) gallery(frame styledFrame, layout *ui.LayoutContext)
 	v := galleryView{g: g, content: true, painter: &painter{
 		styledFrame: frame, ctx: ctx, effectsClip: c.clip, layout: *layout, measured: make(map[textKey]ui.Size),
 	}}
-	v.choice(c.row(), box, "check", checkboxParityLabel, "Space", c.checked)
+	if shared {
+		ctx.EnableAccessibilityBounds()
+		v.choice(c.row(), box, "check", checkboxParityLabel, "Space", c.checked)
+		checkChoicePaintBounds(ctx, box.ID(), c.row(), c.clip)
+		Expect(box.Accessibility().Name).To(Equal(checkboxParityLabel))
+	} else {
+		v.referenceChoice(c.row(), box, "check", checkboxParityLabel, "Space", c.checked)
+	}
 	Expect(v.err).NotTo(HaveOccurred())
 	return ctx.Commands(), g, state
 }
 
 func (c checkboxParityCase) checkGallery(frame styledFrame, layout *ui.LayoutContext, mode css.Theme) {
 	GinkgoHelper()
-	commands, g, state := c.gallery(frame, layout)
+	commands, _, _ := c.gallery(frame, layout, false)
+	actual, g, state := c.gallery(frame, layout, true)
+	Expect(actual).To(Equal(commands), "shared gallery Checkbox versus frozen reference")
 	kinds := []string{"rounded rectangle", "gradient", "text"}
 	if c.checked {
 		kinds = append(kinds, "text")
@@ -261,7 +270,7 @@ func (c checkboxParityCase) checkWidget(box *widget.Checkbox, state *widget.Chec
 	}
 	Expect(state.Checked() != c.checked).To(Equal(!c.state.Disabled), "only an enabled widget hit toggles the checkbox")
 
-	want, _, _ := c.gallery(frame, layout)
+	want, _, _ := c.gallery(frame, layout, false)
 	got := child.Commands()
 	Expect(checkboxPaintKinds(got)).To(Equal(checkboxPaintKinds(want)), "ordered paint layers: widget versus gallery")
 	for i, command := range got {

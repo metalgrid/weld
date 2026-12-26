@@ -124,7 +124,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *Slider:
 			optionalParts = sliderParts
 		case *ProgressBar:
-			optionalParts = progressParts
+			optionalParts, decorations = progressParts, true
 		}
 		subjects[i] = presentation.SubjectSpec{
 			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,

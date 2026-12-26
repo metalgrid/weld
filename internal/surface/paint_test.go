@@ -135,6 +135,30 @@ var _ = Describe("CSS surface painting", func() {
 		}))
 	})
 
+	It("can replace every interior background source without removing other layers", func() {
+		styles := compile(`
+			.sample { border-radius: 4px; border-width: 1px; border-color: #111; background-color: #222; }
+			.sample::part(top) { background-color: #333; }
+			.sample::part(highlight) { background-color: #444; }
+		`)
+		styled := styles.base.WithBackground(ui.Color{}, 0, &ui.Gradient{}, &ui.NineTile{Path: "track.png"})
+		r := ui.Rect{Width: 40, Height: 20}
+		ink := ui.Color{R: 0x55, G: 0x55, B: 0x55, A: 255}
+		p.Surface(r, styled.WithSolidBackground(ink))
+		commands := ctx.Commands()
+		Expect(commands).To(HaveLen(3))
+		Expect(commands[1]).To(Equal(ui.PaintCommand{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 1, Y: 1, Width: 38, Height: 18},
+			Color: ink, RoundedRect: ui.RoundedRect{Radius: 3}}))
+		p.Surface(r, styled.WithSolidBackground(ui.Color{}))
+		Expect(ctx.Commands()[3:]).To(Equal([]ui.PaintCommand{commands[0], commands[2]}))
+	})
+
+	It("distinguishes an omitted fill from either explicitly transparent stop", func() {
+		Expect(compile(`.sample {}`).fill.HasStops()).To(BeFalse())
+		Expect(compile(`.sample::part(fill) { color: transparent; }`).fill.HasStops()).To(BeTrue())
+		Expect(compile(`.sample::part(fill) { background-color: transparent; }`).fill.HasStops()).To(BeTrue())
+	})
+
 	It("reports only visible CSS decorations through HasLayers", func() {
 		Expect(surface.Style{}.HasLayers()).To(BeFalse())
 		Expect(compile(`.sample { background-color: #ffffff; border-radius: 4px; }`).base.HasLayers()).To(BeFalse())

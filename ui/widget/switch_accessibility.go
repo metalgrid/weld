@@ -11,6 +11,9 @@ func (s *Switch) SetAccessibleName(name string) {
 // Accessibility reports the switch's name and current action availability.
 func (s *Switch) Accessibility() ui.Accessibility {
 	name := s.label
+	if s.cssPaint != nil {
+		name = s.cssPaint.label.caption
+	}
 	if s.accessibleName != nil {
 		name = *s.accessibleName
 	}

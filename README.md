@@ -289,7 +289,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
 | Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height` |
-| ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
+| ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
 | Dropdown (`dropdown`) | `color`, `font-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | FontPicker (`font-picker`), FontSizePicker (`font-size-picker`) | `color`, `font-size`, `background-color`, `border-radius`; styling the display does not change option values. |
@@ -300,7 +300,7 @@ with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
 imply a widget uses the property: only Button, InputBox, PasswordBox,
-Checkbox, standalone Radio, and Switch use host width and border fields together.
+Checkbox, standalone Radio, Switch, and ProgressBar use host width and border fields together.
 Slider uses host width and height, but draws borders on its parts. Flex slots
 do not configure layout.
 For widgets that paint these effects, CSS supports
@@ -448,13 +448,30 @@ other CSS controls. Put state selectors before `::part(...)`, for example
 `slider:focus::part(thumb-glow)`.
 
 Slider themes with only named background colors keep the plain paint path.
-ProgressBar exposes `::part(track)` and `::part(range)` for background colors
-only; its track uses the full background rectangle and its range stays inside
-the padding. An explicit background color replaces the typed fill, including
-any gradient or image; `transparent` does not restore that fill. Named styles
-and Slider geometry follow the last successful ordinary layout, while the
-Slider's value is live. `LayoutResolved` clears the named styles and uses the
-supplied typed style.
+An explicit background color replaces the typed fill, including any gradient
+or image. `transparent` does not restore that fill. Named styles and Slider
+geometry follow the last successful ordinary layout. The current value stays
+live. `LayoutResolved` clears the named styles and uses the supplied typed style.
+
+ProgressBar takes a fixed normalized value at construction. File theme `width`
+and `height` prefer the track's border-box size, excluding margin and space
+reserved for a host shadow. The parent's constraints still take precedence.
+An omitted or `auto` dimension uses the natural size (120 pixels by the
+indicator size, plus padding); `0px` explicitly prefers zero on that axis.
+Padding insets the range; border width does not inset it again. The range
+covers the chosen fraction of that padded interior and is not drawn at zero.
+
+ProgressBar supports optional [surface parts](docs/css-effects.md#surface-parts)
+on the track and `::part(fill)` for the range. On the track, a declared
+`::part(track)` `background-color` replaces the interior fill, including a
+`top` gradient or host image, without removing the border or effects. For the
+range, `::part(range)` `background-color` takes precedence over `::part(fill)`.
+In either named part, `transparent` suppresses the corresponding fill rather
+than falling back. When no surface decoration or range fill is set, the
+corresponding part keeps the existing host/typed paint (including gradients,
+images, and shadows). CSS geometry and paint use the host state and palette
+of the last successful `Layout`; `LayoutResolved` clears those cached CSS
+choices on success without detaching the theme.
 
 A Dropdown's owned search field and a RadioGroup's owned options use their
 host's resolved style without its margin. They are not separate selector

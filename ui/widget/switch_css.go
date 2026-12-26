@@ -97,6 +97,7 @@ func (s Style) validateSwitchBinding(binding, other presentation.Binding) error 
 }
 
 type switchCSSPaint struct {
+	scoped      [2]presentation.Binding
 	track       ui.Rect
 	thumb       [2]ui.Rect
 	trackRadius float32
@@ -104,9 +105,49 @@ type switchCSSPaint struct {
 	label       choiceText
 }
 
+func (s *Switch) layoutScopedCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool, scoped presentation.LayoutStyle) (ui.Size, error) {
+	if scoped.Choice == nil {
+		return ui.Size{}, fmt.Errorf("widget: scoped switch %q layout requires choice bindings", s.id)
+	}
+	active := 0
+	if checked {
+		active = 1
+	}
+	scoped.Binding = scoped.Choice.Bindings[active]
+	style, err := s.resolveScopedHostStyle(s.id, scoped)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	slots := switchSlots(scoped.Binding)
+	scoped.Binding = scoped.Choice.Bindings[1-active]
+	if _, err := s.resolveScopedHostStyle(s.id, scoped); err != nil {
+		return ui.Size{}, err
+	}
+	defaults := s.defaultStyle
+	defaults.TextColor = scoped.TextColorFallback
+	style = style.withSwitchPaintDefaults(defaults)
+	return s.layoutCSS(context, constraints, style, slots, nil, 0, scoped.Choice)
+}
+
+func (s Style) withSwitchPaintDefaults(defaults Style) Style {
+	s.TextColor = defaults.TextColor
+	s.BackgroundColor = defaults.BackgroundColor
+	s.SelectionColor = defaults.SelectionColor
+	s.ShadowColor = defaults.ShadowColor
+	s.Gradient = nil
+	if defaults.Gradient != nil {
+		s.Gradient = new(*defaults.Gradient)
+	}
+	return s
+}
+
 func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style,
-	slots switchCSSSlots, binding *hostCSSBinding, interaction presentation.State) (ui.Size, error) {
-	textSize, err := context.MeasureText(s.label, style.FontPath, style.FontSize)
+	slots switchCSSSlots, binding *hostCSSBinding, interaction presentation.State, scoped *presentation.ChoiceLayoutStyle) (ui.Size, error) {
+	caption := s.label
+	if scoped != nil {
+		caption = scoped.Caption
+	}
+	textSize, err := context.MeasureText(caption, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure switch %q: %w", s.id, err)
 	}
@@ -124,9 +165,9 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	if err := slots.validateParts(style, track, thumb); err != nil {
 		return ui.Size{}, fmt.Errorf("widget: switch %q parts: %w", s.id, err)
 	}
-	label := choiceText{box: labelBox, font: style.FontPath, fontSize: style.FontSize}
+	label := choiceText{box: labelBox, caption: caption, font: style.FontPath, fontSize: style.FontSize}
 	if labelBox.Width > 0 && labelBox.Height > 0 {
-		label.text, label.size, err = textfit.Measurer(context.MeasureText).FitMeasured(s.label, label.font, label.fontSize, labelBox.Width, textSize)
+		label.text, label.size, err = textfit.Measurer(context.MeasureText).FitMeasured(caption, label.font, label.fontSize, labelBox.Width, textSize)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: fit switch %q label: %w", s.id, err)
 		}
@@ -139,6 +180,9 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 		track: track, thumb: [2]ui.Rect{thumb, slots.thumb(track, true)}, trackRadius: trackRadius,
 		surface: slots.surface.WithBackground(ui.Color{}, trackRadius, nil, nil), label: label,
 	}
+	if scoped != nil {
+		s.cssPaint.scoped = scoped.Bindings
+	}
 	s.commitLayout(style, row, binding, interaction)
 	return size, nil
 }
@@ -146,10 +190,18 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 func (s *Switch) paintCSS(context *ui.PaintContext, row ui.Rect) {
 	paint, checked := s.cssPaint, s.state.Checked()
 	style := s.style
-	b := s.paintBinding
-	// Geometry stays with the last successful layout, but every paint value
-	// comes from the same current publication and live checked state.
-	binding, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
+	var binding presentation.Binding
+	if b := s.paintBinding; b != nil {
+		// Attached file themes keep paint values live without changing the last
+		// layout's geometry.
+		binding, _ = b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
+	} else {
+		// Scoped layouts keep both states from the composing frame.
+		binding = paint.scoped[0]
+		if checked {
+			binding = paint.scoped[1]
+		}
+	}
 	host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
 	trackSlots, _ := binding.PartSlots("track")
 	thumbSlots, _ := binding.PartSlots("thumb")
