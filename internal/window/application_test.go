@@ -72,6 +72,14 @@ func (closeMatchingCallbackError) Error() string { return "test callback failure
 
 func (closeMatchingCallbackError) Is(target error) bool { return target == errCloseRequested }
 
+type openMatchingCallbackError struct{ openError error }
+
+func (*openMatchingCallbackError) Error() string {
+	return "test callback failure matching the open error"
+}
+
+func (e *openMatchingCallbackError) Is(target error) bool { return target == e.openError }
+
 var _ = Describe("Application lifecycle", func() {
 	var f *lifecycleFixture
 	var a *application
@@ -311,7 +319,7 @@ var _ = Describe("Application lifecycle", func() {
 	})
 
 	DescribeTable("ends the application even if a terminal platform open error is ignored",
-		func(fromCallback bool) {
+		func(fromCallback, matchOpenError bool) {
 			cause := errors.New("test device loss during open")
 			a.open = func(options applicationWindowOptions) (applicationPlatform, error) {
 				if options.title == "device failure" {
@@ -320,6 +328,7 @@ var _ = Describe("Application lifecycle", func() {
 				return f.open(options)
 			}
 			var sibling *Handle
+			var callbackErr *openMatchingCallbackError
 			failOpen := func() error {
 				before := f.wakes.Load()
 				h, err := a.newWindow(applicationWindowOptions{title: "device failure"}, func(*Handle) (ui.Element, error) {
@@ -330,8 +339,12 @@ var _ = Describe("Application lifecycle", func() {
 				Expect(err).To(MatchError(sdl3.ErrGPUDeviceFailed))
 				Expect(f.wakes.Load()).To(Equal(before))
 				Expect(sibling.Post(func() error { return nil })).To(MatchError(mailbox.ErrClosed))
-				_, err = a.newWindow(applicationWindowOptions{}, f.build)
-				Expect(err).To(MatchError(ContainSubstring("shutting down")))
+				_, nextErr := a.newWindow(applicationWindowOptions{}, f.build)
+				Expect(nextErr).To(MatchError(ContainSubstring("shutting down")))
+				if matchOpenError {
+					callbackErr = &openMatchingCallbackError{openError: err}
+					return callbackErr
+				}
 				return nil
 			}
 			err := a.run(func() error {
@@ -346,10 +359,14 @@ var _ = Describe("Application lifecycle", func() {
 			})
 			Expect(err).To(MatchError(sdl3.ErrGPUDeviceFailed))
 			Expect(err).To(MatchError(cause))
+			if callbackErr != nil {
+				Expect(err).To(MatchError(callbackErr))
+			}
 			Expect(f.platforms[0].closed).To(Equal(1))
 		},
-		Entry("during setup", false),
-		Entry("during a posted callback", true),
+		Entry("during setup", false, false),
+		Entry("during a posted callback", true, false),
+		Entry("when a posted callback returns an unrelated error with a matching Is", true, true),
 	)
 
 	It("rejects off-thread, out-of-callback, and repeated use", func() {
