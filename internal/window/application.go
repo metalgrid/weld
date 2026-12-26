@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -45,12 +46,13 @@ type application struct {
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
-	inTurn   bool
-	building bool
-	reaping  bool
-	onThread func() bool
-	wake     func() error
-	open     func(applicationWindowOptions) (applicationPlatform, error)
+	inTurn      bool
+	building    bool
+	reaping     bool
+	onThread    func() bool
+	wake        func() error
+	open        func(applicationWindowOptions) (applicationPlatform, error)
+	openFailure error // A terminal device failure, even if the caller ignores the open error.
 
 	accessibility applicationAccessibility
 
@@ -106,6 +108,9 @@ func (a *application) run(setup, dispatch func() error) (err error) {
 			defer panic(p) // Cleanup must not replace the application panic.
 		}
 		err = errors.Join(err, a.shutdown())
+		if a.openFailure != nil && !errors.Is(err, a.openFailure) {
+			err = errors.Join(err, a.openFailure)
+		}
 	}()
 
 	if err := a.turn(setup); err != nil {
@@ -177,7 +182,14 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 
 	p, err := a.open(options)
 	if err != nil {
-		return nil, fmt.Errorf("window: open platform: %w", err)
+		failure := fmt.Errorf("window: open platform: %w", err)
+		if errors.Is(err, sdl3.ErrGPUDeviceFailed) {
+			a.openFailure = failure
+			a.mu.Lock()
+			a.stopLocked()
+			a.mu.Unlock()
+		}
+		return nil, failure
 	}
 	if isNil(p) {
 		return nil, errors.New("window: missing application platform")
