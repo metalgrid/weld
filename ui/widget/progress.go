@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -12,13 +14,18 @@ import (
 // element is constructed; use a new element to display a different value.
 type ProgressBar struct {
 	styleMetadata
-	id          ui.ID
-	value       float32
-	style       Style
-	trackColors partColors
-	rangeColors partColors
-	width       float32
-	height      float32
+	id    ui.ID
+	value float32
+	paint progressPaint
+}
+
+type progressPaint struct {
+	style                    Style
+	trackColors, rangeColors partColors
+	track                    surface.Style
+	fill                     surface.Fill
+	decoratedTrack           bool
+	box                      ui.Rect
 }
 
 // NewProgressBar creates a progress bar with a value normalized to [0, 1].
@@ -28,7 +35,6 @@ func NewProgressBar(id ui.ID, value float32, style Style) *ProgressBar {
 	return &ProgressBar{
 		id:           id,
 		value:        clampProgressValue(value),
-		style:        style,
 		typeName:     "progress-bar",
 		defaultStyle: style,
 	}
@@ -57,9 +63,9 @@ func (p *ProgressBar) ID() ui.ID {
 	return p.id
 }
 
-// Layout validates the progress bar and caches its paintable content size.
-// The default bar is 120 units wide; layout constraints can reduce or enlarge
-// that size within their stated bounds.
+// Layout commits the bar's geometry and paint on success. File theme width
+// and height are preferred border-box sizes, subject to parent constraints.
+// Auto uses the typed defaults: 120 units by the indicator size, plus padding.
 func (p *ProgressBar) Layout(_ *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	return p.layout(constraints, nil)
 }
@@ -74,35 +80,52 @@ func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style) (ui.Si
 	if err := p.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
-	var trackColors, rangeColors partColors
+	var paint progressPaint
+	width, height := float32(-1), float32(-1)
 	if resolved == nil {
-		binding, err := p.resolveStyleWithParts(p, &p.style)
+		binding, err := p.resolveStyleWithParts(p, &paint.style)
 		if err != nil {
 			return ui.Size{}, err
 		}
-		if err := p.validateStyle(); err != nil {
+		if err := p.validateStyle(paint.style); err != nil {
 			return ui.Size{}, err
 		}
-		trackColors = newPartColors(binding, "track")
-		rangeColors = newPartColors(binding, "range")
+		host := binding.Slots(presentation.Host)
+		width, height = host.Pixels("width", -1), host.Pixels("height", -1)
+		paint.trackColors = newPartColors(binding, "track")
+		paint.rangeColors = newPartColors(binding, "range")
+		paint.track = binding.Surface()
+		paint.decoratedTrack = paint.track.HasLayers()
+		if paint.decoratedTrack {
+			s := paint.style
+			paint.track = paint.track.WithBackground(s.BackgroundColor, s.BorderRadius, s.Gradient, s.Background)
+			if paint.trackColors.hasFill {
+				paint.track = paint.track.WithSolidBackground(paint.trackColors.fill)
+			}
+		}
+		if !paint.rangeColors.hasFill {
+			paint.fill = binding.Fill()
+		}
 	} else {
-		style, err := resolved.resolvedCopy()
+		var err error
+		paint.style, err = resolved.resolvedCopy()
 		if err != nil {
 			return ui.Size{}, err
 		}
-		p.style = style
 	}
 
-	contentConstraints := p.style.contentConstraints(constraints)
-	contentSize := ui.Size{
-		Width:  120 + 2*p.style.Padding,
-		Height: p.style.IndicatorSize + 2*p.style.Padding,
-	}.Constrain(contentConstraints)
-	size := p.style.outerSize(contentSize).Constrain(constraints)
-	insets := p.style.layoutInsets()
-	p.width = max(0, size.Width-insets.Horizontal())
-	p.height = max(0, size.Height-insets.Vertical())
-	p.trackColors, p.rangeColors = trackColors, rangeColors
+	s := paint.style
+	preferred := ui.Size{Width: 120 + 2*s.Padding, Height: s.IndicatorSize + 2*s.Padding}
+	if width >= 0 {
+		preferred.Width = width
+	}
+	if height >= 0 {
+		preferred.Height = height
+	}
+	size := s.outerSize(preferred.Constrain(s.contentConstraints(constraints))).Constrain(constraints)
+	insets := s.layoutInsets()
+	paint.box = ui.Rect{Width: max(0, size.Width-insets.Horizontal()), Height: max(0, size.Height-insets.Vertical())}
+	p.paint = paint
 	return size, nil
 }
 
@@ -135,23 +158,23 @@ func (p *ProgressBar) validateConstraints(constraints ui.Constraints) error {
 	return errors.Join(errs...)
 }
 
-func (p *ProgressBar) validateStyle() error {
+func (p *ProgressBar) validateStyle(style Style) error {
 	var errs []error
-	if err := p.style.validate(); err != nil {
+	if err := style.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	dimensions := []struct {
 		name  string
 		value float32
 	}{
-		{name: "font size", value: p.style.FontSize},
-		{name: "padding", value: p.style.Padding},
-		{name: "indicator size", value: p.style.IndicatorSize},
-		{name: "item gap", value: p.style.ItemGap},
-		{name: "margin top", value: p.style.Margin.Top},
-		{name: "margin right", value: p.style.Margin.Right},
-		{name: "margin bottom", value: p.style.Margin.Bottom},
-		{name: "margin left", value: p.style.Margin.Left},
+		{name: "font size", value: style.FontSize},
+		{name: "padding", value: style.Padding},
+		{name: "indicator size", value: style.IndicatorSize},
+		{name: "item gap", value: style.ItemGap},
+		{name: "margin top", value: style.Margin.Top},
+		{name: "margin right", value: style.Margin.Right},
+		{name: "margin bottom", value: style.Margin.Bottom},
+		{name: "margin left", value: style.Margin.Left},
 	}
 	for _, dimension := range dimensions {
 		if math.IsNaN(float64(dimension.value)) || math.IsInf(float64(dimension.value), 0) {
@@ -161,27 +184,65 @@ func (p *ProgressBar) validateStyle() error {
 	return errors.Join(errs...)
 }
 
-// Paint emits the track and, when non-zero, the filled portion of the track.
-// Both operations are clipped to the laid-out content and track boundaries.
+// Paint emits the track and, for nonzero progress, the filled portion of its
+// padded interior, using the last successful layout.
 func (p *ProgressBar) Paint(context *ui.PaintContext) {
-	if context == nil || p.width <= 0 || p.height <= 0 {
+	paint := &p.paint
+	box := paint.box
+	if context == nil || box.Width <= 0 || box.Height <= 0 {
 		return
 	}
-	contentContext := context.Child(p.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: p.width, Height: p.height})
-	p.trackColors.paintFill(contentContext, ui.Rect{Width: p.width, Height: p.height}, p.style, p.style.BackgroundColor)
-
-	padding := p.style.Padding
-	trackWidth := max(0, p.width-2*padding)
-	trackHeight := max(0, p.height-2*padding)
-	fillWidth := trackWidth * p.value
-	if fillWidth > 0 && trackHeight > 0 {
-		fillContext := contentContext.Child(ui.Point{X: padding, Y: padding})
-		fillContext.SetClip(ui.Rect{Width: trackWidth, Height: trackHeight})
-		p.rangeColors.paintFill(fillContext, ui.Rect{Width: fillWidth, Height: trackHeight}, p.style, p.style.SelectionColor)
-		contentContext.Append(fillContext.Commands())
+	content := context.Child(paint.style.contentOrigin())
+	painter := surface.Painter{Context: content}
+	if paint.decoratedTrack || paint.fill.HasStops() {
+		if clip, ok := content.LocalClip(); ok {
+			if clip.Width <= 0 || clip.Height <= 0 || clip.X >= box.Width || clip.Y >= box.Height || clip.X+clip.Width <= 0 || clip.Y+clip.Height <= 0 {
+				return
+			}
+			painter.EffectsClip = &clip
+		}
 	}
-	context.Append(contentContext.Commands())
+	paint.paintTrack(painter)
+	paint.paintRange(painter, p.value)
+	context.Append(content.Commands())
+}
+
+func (p *progressPaint) paintTrack(painter surface.Painter) {
+	if !p.decoratedTrack || p.style.Shadow != nil {
+		legacy := painter.Context.Child(ui.Point{})
+		legacy.SetClip(p.box)
+		if p.decoratedTrack {
+			p.style.paintRectShadow(legacy, p.box)
+		} else {
+			p.trackColors.paintFill(legacy, p.box, p.style, p.style.BackgroundColor)
+		}
+		painter.Context.Append(legacy.Commands())
+	}
+	if p.decoratedTrack {
+		painter.Surface(p.box, p.track)
+	}
+}
+
+func (p *progressPaint) paintRange(painter surface.Painter, value float32) {
+	padding := p.style.Padding
+	width, height := p.box.Width-2*padding, p.box.Height-2*padding
+	if width <= 0 || height <= 0 || width*value <= 0 {
+		return
+	}
+	if !p.fill.HasStops() || p.style.Shadow != nil {
+		legacy := painter.Context.Child(ui.Point{X: padding, Y: padding})
+		legacy.SetClip(ui.Rect{Width: width, Height: height})
+		fill := ui.Rect{Width: width * value, Height: height}
+		if p.fill.HasStops() {
+			p.style.paintRectShadow(legacy, fill)
+		} else {
+			p.rangeColors.paintFill(legacy, fill, p.style, p.style.SelectionColor)
+		}
+		painter.Context.Append(legacy.Commands())
+	}
+	if p.fill.HasStops() {
+		painter.Fill(ui.Rect{X: padding, Y: padding, Width: width, Height: height}, p.fill, value)
+	}
 }
 
 // HandleEvent ignores input because a progress bar has no interaction state.
