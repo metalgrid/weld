@@ -57,7 +57,7 @@ func (b *platformGPUBackend) drawFrame(clear ui.Color, commands []ui.PaintComman
 	}
 	frame, err := b.presenter.presentResponsive(clear, commands, capture)
 	if err != nil {
-		if b.presenter.paint == nil || errors.Is(err, errGPUDeviceLost) {
+		if b.presenter.paint == nil || errors.Is(err, ErrGPUDeviceFailed) {
 			err = errors.Join(err, b.close())
 		}
 		return FrameResult{}, err

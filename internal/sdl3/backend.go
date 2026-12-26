@@ -1,10 +1,15 @@
 package sdl3
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/metalgrid/weld/ui"
 )
+
+// ErrGPUDeviceFailed marks a terminal GPU failure. The application must
+// shut down the Session rather than retry with a new device or renderer.
+var ErrGPUDeviceFailed = errors.New("sdl3 gpu: session device failed")
 
 // Backend selects how a Platform draws frames.
 type Backend string
