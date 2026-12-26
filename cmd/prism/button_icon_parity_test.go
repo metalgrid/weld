@@ -42,11 +42,7 @@ var _ = Describe("Prism public Button icon parity", func() {
 							Expect(err).NotTo(HaveOccurred())
 							Expect(theme.SetDark(palette.mode == css.ThemeDark)).To(Succeed())
 							button.SetStateMetadata(state.meta)
-							// Run the comparison even before SetIcon exists so the red test
-							// reports paint differences instead of a compilation failure.
-							if setter, ok := any(button).(interface{ SetIcon(string, rune) }); ok {
-								setter.SetIcon(icons.FontIdentifier, reloadGlyph)
-							}
+							button.SetIcon(icons.FontIdentifier, reloadGlyph)
 							box := ui.Size{Width: cell.Width, Height: cell.Height}
 							Expect(button.Layout(&ui.LayoutContext{Measure: iconButtonMeasure}, ui.Constraints{Min: box, Max: box})).To(Equal(box))
 							root := ui.NewPaintContext(ui.Point{})
