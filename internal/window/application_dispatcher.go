@@ -1,0 +1,190 @@
+package window
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/ui"
+)
+
+const (
+	applicationEventBatch = 64
+	applicationRetryDelay = 16 * time.Millisecond
+)
+
+// A target is the platform pointer returned by the opener, not a reusable
+// native ID. Quit and shared wakes need no target; closes always do.
+type applicationEvent struct {
+	target      applicationPlatform
+	result      sdl3.EventResult
+	quit, close bool
+}
+
+// The source is owned by the caller and used only on the locked UI thread.
+// A false poll means an empty queue, not merely an ignored native event.
+type applicationEventSource interface {
+	poll() (applicationEvent, bool)
+	wait() (applicationEvent, error)
+	waitTimeout(time.Duration) (applicationEvent, bool, error)
+}
+
+type applicationDispatcher struct {
+	app    *application
+	source applicationEventSource
+	now    func() time.Time
+}
+
+// newApplicationDispatcher binds an application to one source. The raw wake
+// hook must be goroutine-safe and deliver a shared wake to that same source.
+func newApplicationDispatcher(source applicationEventSource, open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *applicationDispatcher {
+	shared := &applicationWake{signal: wake}
+	a := newApplication(open, shared.notify, onThread)
+	a.sharedWake = shared
+	a.targets = make(map[applicationPlatform]*applicationWindow)
+	return &applicationDispatcher{app: a, source: source, now: time.Now}
+}
+
+// run gives setup, native routing, callbacks, frames, and cleanup the same
+// locked UI thread. The caller must keep the source and wake alive until return.
+func (d *applicationDispatcher) run(setup func() error) error {
+	return d.app.run(setup, d.loop)
+}
+
+func (d *applicationDispatcher) loop() error {
+	var first applicationEvent
+	var hasFirst bool
+	var round []*applicationWindow
+	for d.app.running() {
+		moreEvents, quit, err := d.drainEvents(first, hasFirst)
+		if quit || err != nil {
+			return err
+		}
+		first, hasFirst = applicationEvent{}, false
+
+		// Close and open can mutate the live list from any turn. Visit the
+		// windows that were live at the start of this round at most once.
+		round = append(round[:0], d.app.live...)
+		for _, entry := range round {
+			if err := d.service(entry); err != nil {
+				return err
+			}
+			if !d.app.running() {
+				return nil
+			}
+		}
+		clear(round)
+		if !d.app.running() {
+			return nil
+		}
+		if moreEvents {
+			continue
+		}
+
+		moreWork, deadline := d.nextWork()
+		if moreWork {
+			continue
+		}
+		if deadline.IsZero() {
+			first, err = d.source.wait()
+			if err != nil {
+				return fmt.Errorf("window: wait for application event: %w", err)
+			}
+			hasFirst = true
+		} else if remaining := deadline.Sub(d.now()); remaining > 0 {
+			first, hasFirst, err = d.source.waitTimeout(remaining)
+			if err != nil {
+				return fmt.Errorf("window: wait to retry application frame: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (d *applicationDispatcher) drainEvents(first applicationEvent, hasFirst bool) (more, quit bool, err error) {
+	for range applicationEventBatch {
+		if !d.app.running() {
+			return false, true, nil
+		}
+		if !hasFirst {
+			var ok bool
+			first, ok = d.source.poll()
+			if !ok {
+				return false, false, nil
+			}
+		}
+		hasFirst = false
+		if first.quit {
+			return false, true, nil
+		}
+		if first.result.Wake {
+			d.app.sharedWake.consume()
+			// A control-only wake still settles requested closes. Yield to
+			// window work before consuming another wake generation.
+			return true, false, d.app.turn(func() error { return nil })
+		}
+		if entry := d.app.targets[first.target]; entry != nil {
+			if first.close {
+				err = d.app.nativeClose(entry.handle)
+			} else if first.result != (sdl3.EventResult{}) {
+				entry.probeFrame = entry.probeFrame || first.result.GeometryChanged || first.result.CancelPointer || first.result.Redraw
+				err = d.app.dispatchWindow(entry.handle, func(w *window) error { return w.routeNative(first.result) })
+			}
+			if err != nil {
+				return false, false, err
+			}
+		}
+	}
+	return true, false, nil
+}
+
+func (d *applicationDispatcher) service(entry *applicationWindow) error {
+	if entry.queue.ready() {
+		if err := d.app.dispatchWindow(entry.handle, func(w *window) error {
+			return w.routeNative(sdl3.EventResult{Wake: true})
+		}); err != nil {
+			return err
+		}
+	}
+	if !entry.core.dirty {
+		return nil
+	}
+	retrying := d.now().Before(entry.retryAt)
+	if retrying && !entry.probeFrame {
+		return nil
+	}
+	return d.app.dispatchWindow(entry.handle, func(w *window) error {
+		entry.probeFrame = false
+		size, err := w.frameSize()
+		if err != nil {
+			return err
+		}
+		if retrying && size != (ui.Size{}) {
+			return nil
+		}
+		presented, err := w.draw(size)
+		if err != nil {
+			return err
+		}
+		entry.retryAt = time.Time{}
+		w.dirty = size != (ui.Size{}) && !presented
+		if w.dirty {
+			entry.retryAt = d.now().Add(applicationRetryDelay)
+		}
+		return nil
+	})
+}
+
+func (d *applicationDispatcher) nextWork() (more bool, deadline time.Time) {
+	// Use the current live set, not the snapshot. A turn may have closed a
+	// retrying window or opened one that has not had a first frame yet.
+	for _, entry := range d.app.live {
+		if entry.queue.ready() || (entry.core.dirty && entry.retryAt.IsZero()) {
+			return true, time.Time{}
+		}
+		if entry.core.dirty && (deadline.IsZero() || entry.retryAt.Before(deadline)) {
+			deadline = entry.retryAt
+		}
+	}
+	return false, deadline
+}

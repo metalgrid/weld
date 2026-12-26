@@ -4,14 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/metalgrid/weld/ui"
 )
 
-// applicationPlatform is one window owned by an application session. Its Wake
-// must notify the shared dispatcher, and Close must not close the session.
-// The opener owns its partial resources on error; otherwise the application
-// takes ownership of the returned platform.
+// applicationPlatform is one window owned by an application session. Each
+// open must return a distinct platform pointer, used for event identity. Close
+// must not close the session. The opener owns its partial resources on error.
 type applicationPlatform interface {
 	platform
 	Close() error
@@ -49,6 +49,11 @@ type application struct {
 	onThread func() bool
 	wake     func() error
 	open     func(applicationWindowOptions) (applicationPlatform, error)
+
+	// Only the UI thread adds or removes entries in these dispatcher indexes.
+	sharedWake *applicationWake
+	targets    map[applicationPlatform]*applicationWindow
+	live       []*applicationWindow
 }
 
 // applicationWindow tracks lifetime independently of the platform's native
@@ -62,6 +67,12 @@ type applicationWindow struct {
 	// The application mutex protects these flags, including during build.
 	committed bool
 	closing   bool
+
+	// Scheduling state belongs to the UI thread.
+	queue      *applicationMailbox
+	slot       int
+	retryAt    time.Time
+	probeFrame bool
 }
 
 func newApplication(open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *application {
@@ -164,7 +175,13 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if isNil(p) {
 		return nil, errors.New("window: missing application platform")
 	}
-	entry := &applicationWindow{app: a, platform: p, core: newWindowCore(p), handle: &Handle{}}
+	entry := &applicationWindow{app: a, platform: p, handle: &Handle{}}
+	if a.sharedWake != nil {
+		entry.queue = &applicationMailbox{wake: a.sharedWake}
+		entry.core = newWindowWithMailbox(p, entry.queue)
+	} else {
+		entry.core = newWindowCore(p)
+	}
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
@@ -205,6 +222,11 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 		return nil, errors.New("window: application is shutting down")
 	}
 	entry.committed = true
+	if a.sharedWake != nil {
+		a.targets[p] = entry
+		entry.slot = len(a.live)
+		a.live = append(a.live, entry)
+	}
 	if options.primary {
 		a.primary = entry
 		if entry.closing {
@@ -334,6 +356,14 @@ func (a *application) detachLocked(entry *applicationWindow) {
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)
 	delete(a.closing, entry)
+	if a.sharedWake != nil && entry.committed {
+		delete(a.targets, entry.platform)
+		last := len(a.live) - 1
+		a.live[last].slot = entry.slot
+		a.live[entry.slot] = a.live[last]
+		a.live[last] = nil
+		a.live = a.live[:last]
+	}
 	if a.primary == entry {
 		a.primary = nil
 	}
