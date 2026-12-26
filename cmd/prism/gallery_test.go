@@ -26,6 +26,38 @@ var _ = Describe("Prism gallery", func() {
 		Expect(g.smoke()).To(Succeed())
 	})
 
+	It("routes slider keys only while the slider has Tab focus without a prior pointer press", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = g.frame(ui.Size{Width: defaultWidth, Height: defaultHeight}, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		key := func(key ui.Key) bool { return g.event(ui.Event{Type: ui.EventKeyDown, Key: key}) }
+		for range len(g.hits) {
+			Expect(key("Tab")).To(BeTrue())
+			if g.focus == level {
+				break
+			}
+		}
+		Expect(g.focus).To(Equal(level))
+
+		steps := []struct {
+			key   ui.Key
+			value float32
+		}{{"ArrowRight", 69}, {"ArrowLeft", 68}, {"Home", 0}, {"End", 100}}
+		for _, step := range steps {
+			Expect(key(step.key)).To(BeTrue(), string(step.key))
+			Expect(g.slider.Value()).To(Equal(step.value), string(step.key))
+		}
+
+		Expect(key("Tab")).To(BeTrue())
+		Expect(g.focus).NotTo(Equal(level))
+		for _, step := range steps {
+			Expect(key(step.key)).To(BeFalse(), string(step.key))
+			Expect(g.slider.Value()).To(Equal(float32(100)), string(step.key))
+		}
+	})
+
 	It("keeps both previously published variants when either external sheet is rejected", func() {
 		dir := GinkgoT().TempDir()
 		for _, name := range []string{"base.css", "light.css", "dark.css"} {
