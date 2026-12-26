@@ -1,6 +1,8 @@
 package main
 
 import (
+	"math"
+	"os"
 	"path/filepath"
 
 	"github.com/metalgrid/weld/internal/css"
@@ -31,16 +33,106 @@ var _ = Describe("Prism file-themed progress bar", func() {
 	for _, p := range palettes {
 		Context(p.name, func() {
 			for _, c := range cases {
-				It("pins the gallery reference at "+c.name, func() {
-					Expect(c.galleryCommands(p.mode)).To(Equal(c.referenceCommands(p.inks)), "ordered progress paint")
-				})
-				It("matches the gallery with an ordinary ProgressBar at "+c.name, func() {
-					want := c.galleryCommands(p.mode)
-					Expect(c.widgetCommands(p.mode)).To(Equal(want), "ordered ProgressBar paint versus the gallery progress region")
+				It("matches the pinned commands in the gallery and public widget at "+c.name, func() {
+					g, err := newGallery(testThemeDir, p.mode)
+					Expect(err).NotTo(HaveOccurred())
+					g.slider.SetValue(c.percent)
+					want := c.referenceCommands(p.inks)
+					Expect(c.galleryCommands(g)).To(Equal(want), "ordered gallery progress paint")
+					Expect(c.widgetCommands(p.mode)).To(Equal(want), "ordered public ProgressBar paint")
 				})
 			}
 		})
 	}
+})
+
+var _ = Describe("Prism progress binding", func() {
+	const light, dark = "light.css", "dark.css"
+	var dir string
+	var sources map[string]string
+	var g *gallery
+	c := progressParityCase{width: 128.5, fillWidth: 47.4375}
+	lightInks := progressParityInks{0x7284a1, 0xc6d9ed, 0x2162e8, 0x174fc5}
+	darkInks := progressParityInks{0x8999bd, 0x2b3a52, 0xb7a0ff, 0x9a84e5}
+	edit := func(file, rules string) {
+		GinkgoHelper()
+		Expect(os.WriteFile(filepath.Join(dir, file), []byte(sources[file]+"\n"+rules), 0o600)).To(Succeed())
+	}
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+		sources = make(map[string]string)
+		for _, file := range []string{"base.css", light, dark} {
+			data, err := os.ReadFile(filepath.Join(testThemeDir, file))
+			Expect(err).NotTo(HaveOccurred())
+			sources[file] = string(data)
+			edit(file, "")
+		}
+		var err error
+		g, err = newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		g.slider.SetValue(37.5)
+	})
+
+	It("keeps slider progress live across paint edits and clips decorative effects to the viewport", func() {
+		Expect(c.galleryCommands(g)).To(Equal(c.referenceCommands(lightInks)))
+		edit(light, `
+			.progress { border-color: #963; }
+			.progress::part(fill) { color: #eab; background-color: #735; }
+			.progress::part(shadow) { height: 2px; margin-top: 0; background-color: #123; }
+		`)
+		before := g.theme.current()
+		g.reloadTheme()
+		Expect(g.problem).To(BeFalse())
+		Expect(g.theme.current().Generation()).To(Equal(before.Generation() + 1))
+		Expect(g.slider.Value()).To(Equal(float32(37.5)))
+
+		edited := progressParityInks{0x996633, lightInks.track, 0xeeaabb, 0x773355}
+		visible := c
+		visible.clip = new(ui.Rect{X: 5, Y: 58, Width: 145, Height: 25})
+		want := visible.referenceCommands(edited)
+		shadow := ui.PaintCommand{Type: ui.PaintShadow, Rect: want[0].Rect, Clip: visible.clip,
+			Color: ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}, Shadow: ui.Shadow{Radius: 7, Blur: 2}}
+		Expect(visible.galleryCommands(g)).To(Equal(append([]ui.PaintCommand{shadow}, want...)))
+
+		clipped := c
+		clipped.clip = new(ui.Rect{X: 5, Y: 63, Width: 145, Height: 25})
+		Expect(clipped.galleryCommands(g)).To(Equal(clipped.referenceCommands(edited)), "suppress only the shadow that crosses the viewport")
+		g.setFocus(level, true)
+		Expect(g.event(ui.Event{Type: ui.EventKeyDown, Key: "End"})).To(BeTrue())
+		clipped.fillWidth = 126.5
+		Expect(clipped.galleryCommands(g)).To(Equal(clipped.referenceCommands(edited)))
+		Expect(g.event(ui.Event{Type: ui.EventKeyDown, Key: "Home"})).To(BeTrue())
+		clipped.fillWidth = 0
+		Expect(clipped.galleryCommands(g)).To(Equal(clipped.referenceCommands(edited)))
+	})
+
+	DescribeTable("rejects fixed-cell insets in either inactive palette without publishing any edits",
+		func(mode, other css.Theme, activeFile, inactiveFile, diagnostic, rule string, activeInks, inactiveInks progressParityInks) {
+			Expect(g.theme.SwitchTheme(mode)).To(Succeed())
+			before := g.theme.current()
+			edit(activeFile, `.progress::part(fill) { background-color: #123; }`)
+			edit(inactiveFile, rule)
+			Expect(g.theme.refresh()).To(MatchError(And(ContainSubstring(diagnostic),
+				ContainSubstring(".progress progress bar state 0x0"), ContainSubstring("nonzero margin or outward host shadow"))))
+			Expect(g.theme.current()).To(Equal(before))
+			Expect(c.galleryCommands(g)).To(Equal(c.referenceCommands(activeInks)))
+			Expect(g.theme.SwitchTheme(other)).To(Succeed())
+			Expect(c.galleryCommands(g)).To(Equal(c.referenceCommands(inactiveInks)))
+		},
+		Entry("margin in dark", css.ThemeLight, css.ThemeDark, light, dark, "validate dark palette",
+			`.progress { margin: 1px; }`, lightInks, darkInks),
+		Entry("outward host shadow in light", css.ThemeDark, css.ThemeLight, dark, light, "validate light palette",
+			`.progress { shadow: 0 0 2 0 #123; }`, darkInks, lightInks),
+	)
+
+	It("records a progress layout failure without appending widget paint", func() {
+		view := galleryView{g: g, painter: &painter{styledFrame: g.theme.current(), ctx: c.context()}}
+		view.progress(ui.Rect{Width: float32(math.Inf(1)), Height: progressParityH}, .5)
+		Expect(view.err).To(MatchError(ContainSubstring("progress bar maximum width must be finite")))
+		Expect(view.ctx.Commands()).To(BeEmpty())
+		Expect(c.galleryCommands(g)).To(Equal(c.referenceCommands(lightInks)))
+	})
 })
 
 const (
@@ -66,21 +158,19 @@ func (c progressParityCase) context() *ui.PaintContext {
 	return ctx
 }
 
-func (c progressParityCase) galleryCommands(mode css.Theme) []ui.PaintCommand {
+func (c progressParityCase) galleryCommands(g *gallery) []ui.PaintCommand {
 	GinkgoHelper()
-	theme, err := newThemeStyles(testThemeDir, mode)
-	Expect(err).NotTo(HaveOccurred())
-	slider := widget.NewSliderState()
-	slider.SetValue(c.percent)
 	view := galleryView{
-		g: &gallery{slider: slider},
+		g: g,
 		painter: &painter{
-			styledFrame: theme.current(), ctx: c.context(), effectsClip: c.clip,
+			styledFrame: g.theme.current(), ctx: c.context(), effectsClip: c.clip,
 			measured: make(map[textKey]ui.Size),
 		},
 	}
 	row := ui.Rect{X: progressParityX, Y: progressParityRowY, Width: c.width + 48, Height: 70}
-	view.valueControls(row)
+	g.hits = g.hits[:0]
+	Expect(view.valueControls(row)).To(Equal(float32(progressParityY + progressParityH)))
+	Expect(view.err).NotTo(HaveOccurred())
 
 	// The progress layers are below the 34-unit slider/stepper row. Keep every
 	// non-text layer in that region, without filtering by color, shape, or clip.
