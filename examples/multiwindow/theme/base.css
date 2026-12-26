@@ -1,0 +1,46 @@
+/* Shared layout and control styling; edit these files and choose Reload CSS. */
+label {
+  color: var(--ink);
+  font-size: 16px;
+  padding: 0;
+  justify-content: start;
+}
+
+#title {
+  color: var(--accent);
+  font-size: 25px;
+  margin-bottom: 12px;
+}
+
+#count {
+  font-size: 34px;
+  margin: 8px 0 12px;
+}
+
+#status {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 14px;
+}
+
+button {
+  width: 190px;
+  height: 40px;
+  margin: 10px 8px 0 0;
+  padding: 0 8px;
+  border-width: 1px;
+  border-radius: 8px;
+  border-color: var(--edge);
+  color: var(--control-ink);
+  background-color: var(--surface);
+  font-size: 14px;
+}
+
+button:hover, button:focus {
+  border-color: var(--focus);
+  background-color: var(--hover);
+}
+
+button:active {
+  background-color: var(--pressed);
+}

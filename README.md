@@ -47,6 +47,7 @@ From the repository root, run one of these commands:
 ```sh
 go run ./cmd/prism           # Explore the widget gallery
 go run ./examples/onewindow  # Start with a single window
+go run ./examples/multiwindow # Open two independent counters
 go run ./examples/splitbill  # Try a complete bill splitter
 ```
 
@@ -62,7 +63,7 @@ uses the SDL renderer. Run `go run ./cmd/prism --backend gpu` to require Vulkan.
 
 - **Applications:** [Window lifecycle and input](docs/runtime.md) · [Linux accessibility](docs/accessibility.md)
 - **Design:** [Layout](docs/layout.md) · [CSS and widget parts](docs/styling.md) · [Gradients and shadows](docs/css-effects.md)
-- **Examples:** [OneWindow source](examples/onewindow/main.go) · [SplitBill](examples/splitbill/README.md) · [Demo](cmd/demo/README.md)
+- **Examples:** [OneWindow source](examples/onewindow/main.go) · [Multiwindow](examples/multiwindow/README.md) · [SplitBill](examples/splitbill/README.md) · [Demo](cmd/demo/README.md)
 - **Development:** [Style migration](docs/styling-migration.md) · [Performance measurements](docs/runtime-measurement.md) · [Linux packaging](docs/linux-packaging.md)
 
 ## License
