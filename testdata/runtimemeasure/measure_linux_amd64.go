@@ -56,6 +56,11 @@ func New(native *sdl3.Platform, options ChildOptions) *Platform {
 	}
 }
 
+// WithScopedLayoutText opts into the native layout scope without observing text.
+func (p *Platform) WithScopedLayoutText(layout func(ui.TextMeasurer, ui.TextShaper) error) error {
+	return sdl3.WithLayoutText(p.Platform, layout)
+}
+
 func (p *Platform) phase(at time.Time) *observations {
 	if start := p.activeStart.Load(); inPhase(at, start) {
 		return &p.active
