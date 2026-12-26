@@ -382,12 +382,15 @@ func (c *PaintContext) addAbsolute(command PaintCommand) {
 
 // Append adds commands that already have absolute coordinates.
 func (c *PaintContext) Append(commands []PaintCommand) {
-	commands = slices.Clone(commands)
-	for i := range commands {
-		commands[i].Clip = c.constrainClip(commands[i].Clip)
-		commands[i].Clip = commands[i].RenderClip()
-	}
+	start := len(c.commands)
 	c.commands = append(c.commands, commands...)
+	// Clip the destination copy without touching the caller's commands.
+	appended := c.commands[start:]
+	for i := range appended {
+		command := &appended[i]
+		command.Clip = c.constrainClip(command.Clip)
+		command.Clip = command.RenderClip()
+	}
 }
 
 // Commands returns the recorded paint commands.
