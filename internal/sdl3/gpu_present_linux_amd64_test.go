@@ -215,7 +215,7 @@ var _ = Describe("GPU presentation ownership", func() {
 		Expect(releases).To(Equal([]string{"target", "claim"}))
 		_, err := p.present(nil, false)
 		Expect(err).To(MatchError(ContainSubstring("presenter is closed")))
-		_, err = p.measureLogicalText("Ag", "", 17)
+		_, err = p.measureLogicalText("Ag", "", 17, nil)
 		Expect(err).To(MatchError(ContainSubstring("presenter is closed")))
 	})
 })
@@ -352,7 +352,7 @@ var _ = Describe("responsive GPU target", func() {
 			} else {
 				Expect(err).To(MatchError(ContainSubstring(diagnostic)))
 			}
-			size, err := p.measureLogicalText("Ag", "", 17)
+			size, err := p.measureLogicalText("Ag", "", 17, nil)
 			Expect(size).To(BeZero())
 			if diagnostic == "" {
 				diagnostic = "without a drawable viewport"
@@ -676,7 +676,7 @@ func checkNativeText(p *gpuPresenter, dst *image.RGBA, cmd ui.PaintCommand, sx, 
 	if !ttf.GetStringSize(cpu.font, cmd.Text, uint64(len(cmd.Text)), &w, &h) {
 		return gpuFailure("measure independent native-size CPU text", sdl.GetError())
 	}
-	got, err := p.measureLogicalText(cmd.Text, cmd.FontPath, cmd.FontSize)
+	got, err := p.measureLogicalText(cmd.Text, cmd.FontPath, cmd.FontSize, nil)
 	if err != nil {
 		return err
 	}

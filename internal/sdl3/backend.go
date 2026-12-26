@@ -48,3 +48,27 @@ type platformGPU interface {
 	shapeText(text, fontPath string, fontSize float32) (ui.TextGeometry, error)
 	close() error
 }
+
+type textPlatform interface {
+	MeasureText(string, string, float32) (ui.Size, error)
+	ShapeText(string, string, float32) (ui.TextGeometry, error)
+}
+
+// WithLayoutText supplies paired text services for one synchronous layout on
+// the platform's owning thread. A GPU platform can share its drawable scale
+// for that call only. Escaped callbacks and other platforms use ordinary text
+// methods. Wrappers must opt in explicitly so embedding a Platform does not
+// bypass their text methods.
+func WithLayoutText(p textPlatform, layout func(ui.TextMeasurer, ui.TextShaper) error) error {
+	switch scoped := p.(type) {
+	case *Platform:
+		if used, err := scoped.withLayoutText(layout); used {
+			return err
+		}
+	case interface {
+		WithScopedLayoutText(func(ui.TextMeasurer, ui.TextShaper) error) error
+	}:
+		return scoped.WithScopedLayoutText(layout)
+	}
+	return layout(p.MeasureText, p.ShapeText)
+}
