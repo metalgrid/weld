@@ -12,10 +12,11 @@ import (
 const inputWindowMaxBytes = 256
 
 // inputWindow contains only display text. Its offsets are UTF-8 bytes in text,
-// not offsets into either source value. For composition, preeditStart marks
-// the underline start and caret is the selection start; selectionEnd equals
-// caret when there is no visible selection. Shaping may merge these boundaries
-// into larger clusters, so callers must resolve them against the shaped run.
+// not offsets into the source. For composition, preeditStart marks the underline
+// start and caret is the selection start. For committed text, preeditStart is
+// the display end and caret and selectionEnd are the active and anchor ends.
+// Shaping may merge these boundaries into larger clusters, so callers must
+// resolve them against the shaped run.
 type inputWindow struct {
 	text                              string
 	preeditStart, caret, selectionEnd int
@@ -29,37 +30,82 @@ type inputWindow struct {
 // character each. Password windows instead show only bullets and ignore preedit.
 // Neither source string is modified.
 func makeInputWindow(committed string, edit preedit, mask bool) inputWindow {
-	if mask {
-		edit = preedit{}
+	end := len(committed)
+	if !mask && edit.text != "" {
+		window, _ := makeCompositionWindow(committed, end, end, edit)
+		return window
 	}
-	text := committed + edit.text
-	caret := len(text)
-	selectionEnd := caret
+	buffer := inputWindowBuffer{caret: end, mask: mask}
+	buffer.scan(committed)
+	return inputWindow{
+		text: buffer.displayText(), preeditStart: buffer.bytes, caret: buffer.bytes, selectionEnd: buffer.bytes,
+	}
+}
+
+// inputBoundary maps one visible grapheme edge, in UTF-8 bytes, from the
+// original committed value to the display text.
+type inputBoundary struct {
+	source, display int
+}
+
+// makeSelectionWindow keeps the active endpoint visible even when the anchor
+// is clipped. The map contains both edges of the window (one for empty text)
+// and every grapheme edge between them. The caller validates the endpoints.
+func makeSelectionWindow(committed string, anchor, active int, mask bool) (inputWindow, []inputBoundary) {
+	buffer := inputWindowBuffer{caret: active, mask: mask}
+	buffer.scan(committed)
+	window := inputWindow{
+		text:         buffer.displayText(),
+		preeditStart: buffer.bytes,
+		caret:        buffer.displayOffset(active, active > anchor),
+		selectionEnd: buffer.displayOffset(anchor, anchor > active),
+	}
+	edges := make([]inputBoundary, buffer.count+1)
+	edges[0].source = buffer.sourceStart
+	offset := 0
+	for i := range buffer.count {
+		cluster := buffer.at(i)
+		offset += len(cluster.display)
+		edges[i+1] = inputBoundary{source: cluster.end, display: offset}
+	}
+	return window, edges
+}
+
+// makeCompositionWindow previews replacing the validated range with preedit.
+// The retained suffix uses only space left in the window after preedit.
+// The returned underline end excludes that suffix, except that a grapheme
+// spanning the join is underlined whole.
+func makeCompositionWindow(committed string, anchor, active int, edit preedit) (inputWindow, int) {
+	start, end := min(anchor, active), max(anchor, active)
+	preeditEnd := start + len(edit.text)
+	caret, selectionEnd := preeditEnd, preeditEnd
 	if edit.text != "" && edit.start >= 0 {
-		caret = len(committed) + edit.byteOffset(int64(edit.start))
+		caret = start + edit.byteOffset(int64(edit.start))
 		selectionEnd = caret
 		if edit.length > 0 {
-			selectionEnd = len(committed) + edit.byteOffset(int64(edit.start)+int64(edit.length))
+			selectionEnd = start + edit.byteOffset(int64(edit.start)+int64(edit.length))
 		}
 	}
 
-	buffer := inputWindowBuffer{caret: caret, mask: mask}
-	buffer.scan(text, len(committed))
+	buffer := inputWindowBuffer{caret: caret}
+	if edit.text != "" {
+		buffer.preeditEnd = preeditEnd
+	}
+	buffer.scan(committed[:start], edit.text, committed[end:])
 	window := inputWindow{
-		preeditStart: buffer.displayOffset(len(committed), false),
+		text:         buffer.displayText(),
+		preeditStart: buffer.displayOffset(start, false),
 		caret:        buffer.displayOffset(caret, false),
 	}
 	window.selectionEnd = window.caret
 	if selectionEnd > caret {
 		window.selectionEnd = buffer.displayOffset(selectionEnd, true)
 	}
-	var display strings.Builder
-	display.Grow(buffer.bytes)
-	for i := range buffer.count {
-		display.WriteString(buffer.at(i).display)
+	underlineEnd := window.preeditStart
+	if preeditEnd > start {
+		underlineEnd = buffer.displayOffset(preeditEnd, true)
 	}
-	window.text = display.String()
-	return window
+	return window, underlineEnd
 }
 
 type inputWindowCluster struct {
@@ -74,6 +120,7 @@ type inputWindowBuffer struct {
 	first, count, bytes    int
 	sourceStart, sourceEnd int
 	caret                  int
+	preeditEnd             int // Zero when there is no preedit to protect.
 	mask                   bool
 }
 
@@ -81,13 +128,23 @@ func (b *inputWindowBuffer) at(i int) *inputWindowCluster {
 	return &b.clusters[(b.first+i)%len(b.clusters)]
 }
 
-func (b *inputWindowBuffer) scan(text string, join int) {
+func (b *inputWindowBuffer) displayText() string {
+	var display strings.Builder
+	display.Grow(b.bytes)
+	for i := range b.count {
+		display.WriteString(b.at(i).display)
+	}
+	return display.String()
+}
+
+func (b *inputWindowBuffer) scan(parts ...string) {
+	text := strings.Join(parts, "") // One committed part already is contiguous.
 	runStart := 0
-	// Check each side separately so a malformed byte is independent even if
+	// Check each part separately so a malformed byte is independent even if
 	// concatenation would turn two malformed fragments into a valid rune.
-	// Valid runs themselves may span the join and must be segmented together.
+	// Valid runs may span a join and must be segmented together.
 	base := 0
-	for _, part := range [2]string{text[:join], text[join:]} {
+	for _, part := range parts {
 		for i, r := range part {
 			if r != utf8.RuneError {
 				continue
@@ -129,8 +186,10 @@ func (b *inputWindowBuffer) add(end int, display string) bool {
 		}
 	}
 	for b.bytes+len(display) > inputWindowMaxBytes {
-		if b.sourceEnd > b.caret {
-			return false // Do not evict more left context once past the caret.
+		// A cluster starting at or after preeditEnd belongs only to the
+		// suffix, even when the caret is exactly at that boundary.
+		if b.sourceEnd > b.caret || (b.preeditEnd != 0 && b.sourceEnd >= b.preeditEnd) {
+			return false
 		}
 		oldest := b.at(0)
 		b.bytes -= len(oldest.display)

@@ -63,7 +63,7 @@ func (g *gallery) recordFrameWithDraw(size ui.Size, measure ui.TextMeasurer, sha
 		return fmt.Errorf("prism: lay out gallery: %w", p.err)
 	}
 	if g.press != "" {
-		if _, ok := g.find(g.press); !ok {
+		if _, ok := g.find(g.press); !ok || (g.editors[g.press] != nil && !g.editorVisible(g.press)) {
 			g.event(ui.Event{Type: ui.EventPointerCancel})
 		}
 	}

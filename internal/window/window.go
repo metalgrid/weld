@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
@@ -320,7 +321,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		if err := w.moveTabFocus(result.Shift || event.Key == "LeftTab"); err != nil {
 			return err
 		}
-	} else if err := w.routeInput(event, nativeShortcut(result)); err != nil {
+	} else if err := w.routeInput(event, result); err != nil {
 		return err
 	}
 	// A handler may close the window. Teardown owns native input after close.
@@ -368,10 +369,10 @@ func (w *window) moveTabFocus(reverse bool) error {
 }
 
 func (w *window) route(event ui.Event) error {
-	return w.routeInput(event, shortcutKey{})
+	return w.routeInput(event, sdl3.EventResult{})
 }
 
-func (w *window) routeInput(event ui.Event, keyboard shortcutKey) error {
+func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	if event.Type == ui.EventNone {
 		return nil
 	}
@@ -426,6 +427,7 @@ func (w *window) routeInput(event ui.Event, keyboard shortcutKey) error {
 		}
 		return nil
 	}
+	keyboard := nativeShortcut(result)
 	if w.suppressShortcutRepeat(keyboard, event.Key) {
 		return nil
 	}
@@ -438,6 +440,7 @@ func (w *window) routeInput(event ui.Event, keyboard shortcutKey) error {
 			preeditOwner = intent.Owner
 		}
 	}
+	editor.SetKeys(&w.router, result.EditorModifiers())
 	handled, err := w.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("window: route event: %w", err)

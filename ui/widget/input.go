@@ -4,20 +4,22 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
-// TextState stores editable text outside an input element.
+// TextState stores editable text and its selection outside an input element.
+// Its zero value is empty with the caret at byte offset zero.
 type TextState struct {
-	text     string
-	revision uint64
+	text           string
+	anchor, active int
+	revision       uint64
+	valueRevision  uint64
 }
 
 // NewTextState creates an empty text state.
@@ -33,56 +35,29 @@ func (s *TextState) Text() string {
 	return s.text
 }
 
-// SetText replaces the current text.
+// SetText replaces the current text. If the value changes, the selection
+// collapses at the end of the new text.
 func (s *TextState) SetText(text string) {
 	if s != nil && s.text != text {
 		s.text = text
-		s.revision++
+		s.updateSelection(len(text), len(text), true)
 	}
 }
 
-// Append adds text to the current value.
+// Append adds text at the end of the current value, regardless of the
+// selection. A nonempty append collapses the selection at the new end.
 func (s *TextState) Append(text string) {
 	if s != nil && text != "" {
 		s.SetText(s.text + text)
 	}
 }
 
-// Backspace removes the last extended grapheme cluster.
+// Backspace removes the final extended grapheme cluster, regardless of the
+// selection, and collapses the selection at the new end.
 func (s *TextState) Backspace() {
-	if s == nil || s.text == "" {
-		return
+	if s != nil && s.text != "" {
+		s.SetText(s.text[:s.graphemeBefore(len(s.text))])
 	}
-	_, lastStart := s.graphemeStats()
-	s.SetText(s.text[:lastStart])
-}
-
-// graphemeStats counts clusters and locates the last one in the original text.
-// Segment only valid UTF-8 runs; each malformed byte is a standalone unit so
-// backspace makes progress without rewriting or discarding neighboring text.
-func (s *TextState) graphemeStats() (count, lastStart int) {
-	scan := func(start, end int) {
-		iter := graphemes.FromString(s.text[start:end])
-		for iter.Next() {
-			count++
-			lastStart = start + iter.Start()
-		}
-	}
-
-	start := 0
-	for i, r := range s.text {
-		if r != utf8.RuneError {
-			continue
-		}
-		if _, size := utf8.DecodeRuneInString(s.text[i:]); size == 1 {
-			scan(start, i)
-			count++
-			lastStart = i
-			start = i + 1
-		}
-	}
-	scan(start, len(s.text))
-	return count, lastStart
 }
 
 // preedit retains SDL character offsets, including unknown values, until the
@@ -113,11 +88,6 @@ type preeditDisplay struct {
 	caret     ui.Rect
 }
 
-type textBoxCSSPaint struct {
-	viewport ui.Rect
-	surface  surface.Style
-}
-
 type textBox struct {
 	styleMetadata
 	accessibleName string
@@ -135,11 +105,15 @@ type textBox struct {
 	textSize      ui.Size
 	caret         ui.Rect
 	selection     ui.Color
-	cssPaint      *textBoxCSSPaint
+	viewport      ui.Rect
+	selectionView inputSelectionLayout
+	cssSurface    *surface.Style
 	preedit       preedit
 	composition   preeditDisplay
 	caretFocus    bool
 	caretRevision uint64
+	selecting     bool
+	selectionX    float32
 }
 
 // InputBox is an editable element backed by external text state. A nil state
@@ -183,12 +157,13 @@ func (b *textBox) TextInputIntent(*ui.EventContext) ui.TextInputIntent {
 	return ui.TextInputIntent{Owner: b.id, Mode: mode}
 }
 
-// SetStateMetadata clears composition when this editor loses focus or is disabled.
+// SetStateMetadata ends composition and pointer selection when focus is lost.
 func (b *textBox) SetStateMetadata(state ui.StateMetadata) {
 	b.styleMetadata.SetStateMetadata(state)
 	focused := b.focused()
 	b.setCaretFocus(focused)
 	if !focused {
+		b.selecting = false
 		b.clearPreedit()
 	}
 }
@@ -203,8 +178,12 @@ func (b *textBox) setCaretFocus(focused bool) {
 func (b *textBox) clearPreedit() { b.setPreedit(preedit{}) }
 
 func (b *textBox) updatePreedit(event ui.Event) {
+	if event.Text != "" {
+		b.selecting = false
+	}
 	var edit preedit
 	if event.Text != "" {
+		b.selecting = false
 		edit = preedit{text: event.Text, start: event.EditStart, length: event.EditLength}
 	}
 	b.setPreedit(edit)
@@ -250,8 +229,8 @@ func (b *InputBox) Layout(context *ui.LayoutContext, constraints ui.Constraints)
 
 // LayoutResolved lays out the text box with a complete style for this call.
 // It bypasses the file theme without changing the constructor defaults.
-// SelectionColor paints only the preedit selection, not
-// the outer well. Focus and composition stay on the same text box.
+// SelectionColor paints selection, not the outer well. Focus and composition
+// stay on the same text box.
 func (b *textBox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
 	return b.layoutWithStyle(context, constraints, b.preedit, b.focused(), &style, nil)
 }
@@ -269,6 +248,9 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if b.state == nil {
 		return ui.Size{}, errors.New("widget: text state is required")
 	}
+	// Shape and measure callbacks can edit the state during layout.
+	value, valueRevision := b.state.Text(), b.state.valueRevision
+	anchor, active := b.state.Selection()
 	var style Style
 	var binding presentation.Binding
 	var err error
@@ -287,23 +269,33 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if err != nil {
 		return ui.Size{}, err
 	}
-	display := b.displayText()
+	empty := value == ""
+	composing := focused && !b.mask && edit.text != ""
+	needSelection := !composing || anchor != len(value) || active != len(value)
+	var committed inputWindow
+	var boundaries []inputBoundary
+	if needSelection {
+		committed, boundaries = makeSelectionWindow(value, anchor, active, b.mask)
+	} else {
+		// An append composition only needs the committed size and end caret.
+		committed = makeInputWindow(value, preedit{}, b.mask)
+	}
+	display := committed.text
+	if empty {
+		// The placeholder is not editable text.
+		display = makeInputWindow("", preedit{text: b.placeholder, start: 0}, false).text
+	}
 	if display == "" {
 		display = " "
 	}
-	empty := b.state.Text() == ""
-	composing := focused && !b.mask && edit.text != ""
 	var geometry ui.TextGeometry
 	var shaped bool
-	run := display
-	if empty {
-		run = ""
-	}
-	var window inputWindow
+	window := committed
+	var underlineEnd int
 	if composing {
-		window = makeInputWindow(b.state.Text(), edit, false)
-		run = window.text
+		window, underlineEnd = makeCompositionWindow(value, anchor, active, edit)
 	}
+	run := window.text
 	if focused || !empty {
 		geometry, err = context.ShapeText(run, style.FontPath, style.FontSize)
 		if err != nil && !errors.Is(err, ui.ErrTextShapeUnsupported) {
@@ -322,12 +314,15 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 		}
 	}
 	caret := ui.Rect{X: textSize.Width, Height: textSize.Height}
-	if shaped && !composing {
-		caret = geometry.EndCaret
-		if !b.mask && strings.HasSuffix(run, " ") {
-			// SDL's endpoint can omit trailing spaces that still contribute to
-			// the run width. The committed caret sits after those spaces.
-			caret.X = max(caret.X, textSize.Width)
+	var selectionView inputSelectionLayout
+	if needSelection {
+		committedGeometry := geometry
+		if composing {
+			committedGeometry = ui.TextGeometry{}
+		}
+		selectionView, caret, err = committed.selectionLayout(context, style, boundaries, anchor, active, textSize, committedGeometry, shaped && !composing)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: layout selection for %q: %w", b.id, err)
 		}
 	}
 	if empty {
@@ -335,7 +330,7 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	}
 	var composition preeditDisplay
 	if composing {
-		composition, err = edit.layout(context, style, window, geometry, shaped)
+		composition, err = edit.layout(context, style, window, underlineEnd, geometry, shaped)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout preedit for %q: %w", b.id, err)
 		}
@@ -361,33 +356,40 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	if mark, ok := binding.Slots(presentation.Mark).Color("background-color"); ok {
 		selection = mark
 	}
-	// Keep the previous frame intact until style, measurement and shaping succeed.
+	left := min(style.Padding, boxWidth/2)
+	view := ui.Rect{X: left, Y: style.Padding, Width: boxWidth - 2*left, Height: max(0, boxHeight-2*style.Padding)}
 	if padding != uniform || width >= 0 || height >= 0 || hasLayers {
-		if b.cssPaint == nil {
-			b.cssPaint = new(textBoxCSSPaint)
+		view = ui.Rect{
+			X: min(padding.Left, boxWidth), Y: min(padding.Top, boxHeight),
+			Width: max(0, boxWidth-padding.Horizontal()), Height: max(0, boxHeight-padding.Vertical()),
 		}
-		if hasLayers {
-			layers = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
-		}
-		*b.cssPaint = textBoxCSSPaint{
-			viewport: ui.Rect{
-				X: min(padding.Left, boxWidth), Y: min(padding.Top, boxHeight),
-				Width: max(0, boxWidth-padding.Horizontal()), Height: max(0, boxHeight-padding.Vertical()),
-			},
-			surface: layers,
-		}
-	} else {
-		b.cssPaint = nil
 	}
+	var cssSurface *surface.Style
+	if hasLayers {
+		cssSurface = b.cssSurface
+		if cssSurface == nil {
+			cssSurface = new(surface.Style)
+		}
+		*cssSurface = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
+	}
+	selectionView.valueRevision = valueRevision
+	selectionView.scroll = selectionView.scrollToCaret(b.selectionView, active, caret.X, view.Width)
+	if view.Width > b.viewport.Width {
+		selectionView.scroll = min(selectionView.scroll, selectionView.scrollLimit(caret.X, textSize.Width, view.Width))
+	}
+	selectionView.composing = composing
+
+	// Keep the previous frame intact until style, measurement and shaping succeed.
 	b.style, b.resolved, b.selection = style, resolved != nil, selection
 	b.display, b.textSize, b.caret, b.composition = display, textSize, caret, composition
 	b.width, b.height = boxWidth, boxHeight
+	b.viewport, b.selectionView, b.cssSurface = view, selectionView, cssSurface
 	return size, nil
 }
 
 // layout places all decorations in the same display window. Without shaping
 // geometry, it measures only prefixes of that window.
-func (edit preedit) layout(context *ui.LayoutContext, style Style, window inputWindow, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
+func (edit preedit) layout(context *ui.LayoutContext, style Style, window inputWindow, underlineEnd int, geometry ui.TextGeometry, shaped bool) (preeditDisplay, error) {
 	run := window.text
 	size := geometry.Size
 	if !shaped {
@@ -430,7 +432,7 @@ func (edit preedit) layout(context *ui.LayoutContext, style Style, window inputW
 	if err != nil {
 		return preeditDisplay{}, err
 	}
-	last, err := caretAt(len(run), true)
+	last, err := caretAt(underlineEnd, true)
 	if err != nil {
 		return preeditDisplay{}, err
 	}
@@ -468,7 +470,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 	contentContext := context.Child(b.style.contentOrigin())
 	borderBox := ui.Rect{Width: b.width, Height: b.height}
 	contentContext.ReportAccessibilityBounds(b.id, borderBox)
-	layers := b.cssPaint != nil && b.cssPaint.surface.HasLayers()
+	layers := b.cssSurface != nil
 	if layers {
 		painter := surface.Painter{Context: contentContext}
 		if clip, ok := contentContext.LocalClip(); ok {
@@ -476,7 +478,7 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 		}
 		// The host shadow participates in layout; decorative effects do not.
 		b.style.paintRectShadow(contentContext, borderBox)
-		painter.Surface(borderBox, b.cssPaint.surface)
+		painter.Surface(borderBox, *b.cssSurface)
 	}
 	contentContext.SetClip(borderBox)
 	if !layers {
@@ -498,21 +500,22 @@ func (b *textBox) paint(context *ui.PaintContext, edit preedit, owner ui.ID, col
 	if composing {
 		display, size, caret = b.composition.text, b.composition.size, b.composition.caret
 	}
-	padding := b.style.Padding
-	left := min(padding, b.width/2)
-	view := ui.Rect{X: left, Y: padding, Width: b.width - 2*left, Height: max(0, b.height-2*padding)}
-	if b.cssPaint != nil {
-		view = b.cssPaint.viewport
-	}
+	view := b.viewport
 	caret.Width = min(1, view.Width)
-	// Translate the run and its decorations together. Reserve a pixel for
-	// the caret even while unfocused so the text does not jump on focus.
-	visibleCaret := min(max(0, caret.X), view.Width-caret.Width)
+	scroll := b.selectionView.scroll
+	var highlight ui.Rect
+	if composing {
+		scroll = caret.X - min(max(0, caret.X), view.Width-caret.Width)
+		highlight = b.composition.selection
+	} else if owner != "" && (edit.text == "" || b.mask) {
+		highlight = b.selectionView.highlight
+	}
+	visibleCaret := min(max(0, caret.X-scroll), view.Width-caret.Width)
 	viewport := contentContext.Child(ui.Point{X: view.X, Y: view.Y})
 	viewport.SetClip(ui.Rect{Width: view.Width, Height: view.Height})
-	textContext := viewport.Child(ui.Point{X: visibleCaret - caret.X})
-	if selection := b.composition.selection; composing && selection.Width > 0 {
-		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: selection, Color: b.selection})
+	textContext := viewport.Child(ui.Point{X: -scroll})
+	if highlight.Width > 0 {
+		textContext.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: highlight, Color: b.selection})
 	}
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
@@ -553,63 +556,151 @@ func (b *textBox) notify() {
 	}
 }
 
-// HandleEvent keeps preedit separate from the editing keys and text commits
-// that can change the value and notify its listener.
+func (b *textBox) beginPointerSelection(x float32, extend bool) {
+	b.selecting = false
+	if b.preedit.text == "" {
+		if offset, ok := b.selectionHit(x); ok {
+			b.state.moveCaret(offset, extend)
+			b.selecting, b.selectionX = true, x
+		}
+	}
+}
+
+func (b *textBox) movePointerSelection(x float32) {
+	if b.selecting && x != b.selectionX {
+		if offset, ok := b.selectionHit(x); ok {
+			b.state.moveCaret(offset, true)
+			b.selectionX = x
+		}
+	}
+}
+
+func (b *textBox) handleEditKey(context *ui.EventContext, key ui.Key, owner ui.ID) bool {
+	if key == "Escape" && b.preedit.text != "" {
+		b.clearPreedit()
+		if context != nil {
+			ime.Cancel(context, string(owner))
+		}
+		return true
+	}
+	var keys editor.Modifiers
+	if context != nil {
+		keys = editor.Keys(context)
+	}
+	selectAll := keys.Ctrl && !keys.Shift && !keys.Other && (key == "a" || key == "A")
+	if !selectAll {
+		switch key {
+		case "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete":
+		default:
+			return false
+		}
+	}
+	if b.preedit.text != "" {
+		// The IME, not the editor, owns navigation and edits during composition.
+		return true
+	}
+	if !selectAll && (keys.Ctrl || keys.Other) {
+		return false
+	}
+	b.selecting = false
+	if selectAll {
+		b.state.selectAll()
+		return true
+	}
+	switch key {
+	case "ArrowLeft":
+		b.state.moveLeft(keys.Shift)
+	case "ArrowRight":
+		b.state.moveRight(keys.Shift)
+	case "Home":
+		b.state.moveHome(keys.Shift)
+	case "End":
+		b.state.moveEnd(keys.Shift)
+	case "Backspace":
+		if b.state.backspaceSelection() {
+			b.notify()
+		}
+	case "Delete":
+		if b.state.deleteSelection() {
+			b.notify()
+		}
+	}
+	return true
+}
+
+func (b *textBox) commitText(text string) {
+	b.selecting = false
+	b.clearPreedit()
+	// Copy surviving byte ranges rather than re-encoding runes. Preserve
+	// malformed bytes and apply the whole paste as one replacement.
+	var filtered strings.Builder
+	start := 0
+	for i, r := range text {
+		if r < 32 || r == 127 {
+			filtered.WriteString(text[start:i])
+			start = i + 1
+		}
+	}
+	if start != 0 {
+		filtered.WriteString(text[start:])
+		text = filtered.String()
+	}
+	if text != "" && b.state.replaceSelection(text) {
+		b.notify()
+	}
+}
+
+// HandleEvent keeps composition separate from the selection and committed text.
 func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != b.id || b.state == nil {
 		return false
 	}
+	if event.Type == ui.EventPointerCancel {
+		wasSelecting := b.selecting
+		b.selecting = false
+		return wasSelecting
+	}
+	if context.IsDisabled(b) {
+		b.selecting = false
+		return false
+	}
 	switch event.Type {
 	case ui.EventPointerDown:
-		return context.Focus(b.id) == nil
+		b.selecting = false
+		if context != nil {
+			_ = context.Focus(b.id)
+		}
+		if !b.focused() {
+			return false
+		}
+		var extend bool
+		if context != nil {
+			extend = editor.Keys(context).Shift
+		}
+		b.beginPointerSelection(event.Pointer.X, extend)
+		if context != nil && b.selecting {
+			editor.Capture(context)
+		}
+		return true
+	case ui.EventPointerMove, ui.EventPointerUp:
+		if !b.focused() || !b.selecting {
+			return false
+		}
+		b.movePointerSelection(event.Pointer.X)
+		if event.Type == ui.EventPointerUp {
+			b.selecting = false
+		}
+		return true
 	case ui.EventTextEditing:
-		if b.mask || !b.StateMetadata().Focus || context.IsDisabled(b) {
+		if b.mask || !b.focused() {
 			return false
 		}
 		b.updatePreedit(event)
 		return true
 	case ui.EventKeyDown:
-		if event.Key == "Escape" && b.preedit.text != "" {
-			b.clearPreedit()
-			if context != nil {
-				ime.Cancel(context, string(b.id))
-			}
-			return true
-		}
-		if event.Key != "Backspace" {
-			return false
-		}
-		if b.preedit.text != "" {
-			// SDL updates the composition through text editing events.
-			return true
-		}
-		before := b.state.Text()
-		b.state.Backspace()
-		if before != b.state.Text() {
-			b.notify()
-		}
-		return true
+		return b.handleEditKey(context, event.Key, b.id)
 	case ui.EventTextInput:
-		b.clearPreedit()
-		// Copy surviving byte ranges rather than re-encoding runes. This
-		// preserves malformed bytes and appends the whole paste only once.
-		var filtered strings.Builder
-		start := 0
-		for i, r := range event.Text {
-			if r < 32 || r == 127 {
-				filtered.WriteString(event.Text[start:i])
-				start = i + 1
-			}
-		}
-		text := event.Text
-		if start != 0 {
-			filtered.WriteString(text[start:])
-			text = filtered.String()
-		}
-		if text != "" {
-			b.state.Append(text)
-			b.notify()
-		}
+		b.commitText(event.Text)
 		return true
 	}
 	return false

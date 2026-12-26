@@ -214,6 +214,49 @@ These methods change logical keyboard focus only; they do not activate a
 control or give the window native keyboard focus. Native text input ownership
 is synchronized before the next queued callback.
 
+### Read and set a text selection
+
+`InputBox` and `PasswordBox` use the selection in their `widget.TextState`.
+Editors with the same state share the text, anchor and caret. Use separate
+states for independent selections. Make changes on the window thread.
+
+```go
+state.SetText("Go 🧑‍💻")
+// Select the emoji from right to left. The caret is before it.
+if err := state.SetSelection(len(state.Text()), len("Go ")); err != nil {
+    return err
+}
+anchor, active := state.Selection()
+selected := state.Text()[min(anchor, active):max(anchor, active)]
+```
+
+Both offsets count UTF-8 bytes. `SetSelection` rejects negative offsets,
+offsets past the end, and positions inside a grapheme. An error leaves the
+selection unchanged. Equal offsets place the caret without selecting text.
+Each malformed byte counts as one grapheme.
+
+Click to place the caret. Drag to select text. Shift+click and Shift with
+Left, Right, Home or End extend the selection from its anchor. Ctrl+A selects
+all text in the focused editor before a window shortcut can run. In a
+searchable dropdown, Up and Down still move through the options.
+
+Typing replaces a selection. Backspace and Delete remove a selection or
+one adjacent grapheme. An IME preview does not change committed text or
+selection until the text arrives. Escape cancels the preview in a standalone
+editor and closes a dropdown search. Losing focus hides the selection but
+keeps its offsets. Canceling a drag stops movement without undoing it.
+
+The display window contains at most 256 bytes. The caret stays in view even
+when the anchor falls outside that window. Pointer placement uses visible
+grapheme boundaries. Within a ligature, Weld spaces the positions evenly
+between the shaped edges. This does not add bidirectional text layout.
+
+`SetText` moves the caret to the end when the value changes. `Append` and
+`Backspace` still act at the end of the value, regardless of the selection.
+These methods differ from typing and deleting in the editor, which act on
+the selection or caret. Password masking affects display only. Do not log
+password text or expose it in labels or accessibility names.
+
 ## Keyboard shortcuts
 
 Register keyboard actions on the window that should receive them. Use

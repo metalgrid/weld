@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/css"
+	editorinput "github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -66,6 +67,15 @@ func (ed *editor) layoutInCell(ctx *ui.LayoutContext, box ui.Size, style present
 	style.FixedBorderBox = true
 	_, err := presentation.LayoutBound(ed.box, ctx, ui.Constraints{Min: box, Max: box}, style)
 	return err
+}
+
+func (ed *editor) handleEvent(e ui.Event, mods editorinput.Modifiers) bool {
+	// Prism already owns focus and capture. This context is only for this
+	// dispatch, so modifiers cannot carry over to another key or text event.
+	ctx := &ui.EventContext{}
+	editorinput.SetKeys(ctx, mods)
+	e.Target = ed.box.ID()
+	return ed.box.HandleEvent(ctx, e)
 }
 
 type gallery struct {
@@ -214,6 +224,9 @@ func (g *gallery) selectTab(id ui.ID) {
 func (g *gallery) setFocus(id ui.ID, keyboard bool) {
 	if g.focus != id {
 		if old := g.editors[g.focus]; old != nil {
+			if g.press == g.focus {
+				g.cancelPress()
+			}
 			old.box.SetStateMetadata(ui.StateMetadata{})
 		}
 	}
@@ -225,24 +238,26 @@ func (g *gallery) setFocus(id ui.ID, keyboard bool) {
 
 func (g *gallery) intent() ui.TextInputIntent {
 	ed := g.editors[g.focus]
-	if ed == nil || !valid(g.body) {
-		return ui.TextInputIntent{}
-	}
-	// Use the latest layout, not the caret report, which only exists for
-	// the editor that was focused when paint commands were generated.
-	h, ok := g.find(g.focus)
-	if !ok || max(h.rect.X, g.body.X) >= min(h.rect.X+h.rect.Width, g.body.X+g.body.Width) ||
-		max(h.rect.Y, g.body.Y) >= min(h.rect.Y+h.rect.Height, g.body.Y+g.body.Height) {
+	if ed == nil || !g.editorVisible(g.focus) {
 		return ui.TextInputIntent{}
 	}
 	return ed.box.TextInputIntent(nil)
 }
 
+func (g *gallery) editorVisible(id ui.ID) bool {
+	// Use the latest layout, not the caret report, which only exists for
+	// the editor that was focused when paint commands were generated.
+	h, ok := g.find(id)
+	return ok && valid(g.body) &&
+		max(h.rect.X, g.body.X) < min(h.rect.X+h.rect.Width, g.body.X+g.body.Width) &&
+		max(h.rect.Y, g.body.Y) < min(h.rect.Y+h.rect.Height, g.body.Y+g.body.Height)
+}
+
 func (g *gallery) cancelPreedit() bool {
 	ed := g.editors[g.focus]
-	return ed != nil && ed.box.HandleEvent(nil, ui.Event{
-		Type: ui.EventTextEditing, Target: g.focus, EditStart: -1, EditLength: -1,
-	})
+	return ed != nil && ed.handleEvent(ui.Event{
+		Type: ui.EventTextEditing, EditStart: -1, EditLength: -1,
+	}, editorinput.Modifiers{})
 }
 
 func (g *gallery) find(id ui.ID) (hit, bool) {
@@ -287,41 +302,76 @@ func (g *gallery) routeSlider(e ui.Event, h hit) bool {
 	return err == nil && handled
 }
 
+func (g *gallery) routeEditorPointer(e ui.Event, h hit, mods editorinput.Modifiers) bool {
+	e.Pointer.X -= h.rect.X
+	e.Pointer.Y -= h.rect.Y
+	return g.editors[h.id].handleEvent(e, mods)
+}
+
+func (g *gallery) cancelPress() {
+	if ed := g.editors[g.press]; ed != nil {
+		ed.handleEvent(ui.Event{Type: ui.EventPointerCancel}, editorinput.Modifiers{})
+	}
+	g.levelRouter.CancelPointer()
+	g.press = ""
+}
+
 func (g *gallery) event(e ui.Event) bool {
+	return g.eventWithModifiers(e, editorinput.Modifiers{})
+}
+
+func (g *gallery) eventWithModifiers(e ui.Event, mods editorinput.Modifiers) bool {
 	switch e.Type {
 	case ui.EventPointerCancel:
 		changed := g.hover != "" || g.press != ""
-		g.levelRouter.CancelPointer()
-		g.hover, g.press = "", ""
+		g.cancelPress()
+		g.hover = ""
 		return changed
 	case ui.EventPointerMove:
 		id := g.hitAt(e.Pointer).id
 		changed := id != g.hover
 		g.hover = id
-		if g.press == level {
-			if h, ok := g.find(level); ok {
+		if captured, ok := g.find(g.press); ok {
+			switch {
+			case captured.id == level:
 				before := g.slider.Value()
-				g.routeSlider(e, h)
+				g.routeSlider(e, captured)
 				changed = changed || before != g.slider.Value()
+			case g.editors[captured.id] != nil:
+				changed = g.routeEditorPointer(e, captured, mods) || changed
 			}
 		}
 		return changed
 	case ui.EventPointerDown:
 		h := g.hitAt(e.Pointer)
-		if g.press == level && h.id != level {
-			g.levelRouter.CancelPointer()
+		if g.press != "" {
+			g.cancelPress()
 		}
-		g.hover, g.press = h.id, h.id
+		g.hover = h.id
 		g.setFocus(h.id, false)
-		if h.id == level && !g.routeSlider(e, h) {
-			g.press = ""
+		g.press = h.id
+		switch {
+		case h.id == level:
+			if !g.routeSlider(e, h) {
+				g.press = ""
+			}
+		case g.editors[h.id] != nil:
+			if !g.routeEditorPointer(e, h, mods) {
+				g.press = ""
+			}
 		}
 		return true
 	case ui.EventPointerUp:
 		h := g.hitAt(e.Pointer)
 		owner := g.press
 		g.hover, g.press = h.id, ""
-		if owner == level {
+		if ed := g.editors[owner]; ed != nil {
+			if captured, ok := g.find(owner); ok {
+				g.routeEditorPointer(e, captured, mods)
+			} else {
+				ed.handleEvent(ui.Event{Type: ui.EventPointerCancel}, editorinput.Modifiers{})
+			}
+		} else if owner == level {
 			if captured, ok := g.find(level); ok {
 				g.routeSlider(e, captured)
 			} else {
@@ -340,9 +390,9 @@ func (g *gallery) event(e ui.Event) bool {
 		}
 		return false
 	case ui.EventKeyDown:
-		return g.key(e)
+		return g.key(e, mods)
 	case ui.EventTextInput, ui.EventTextEditing:
-		return g.edit(e)
+		return g.edit(e, editorinput.Modifiers{})
 	}
 	return false
 }
@@ -357,18 +407,17 @@ func (g *gallery) scrollBy(delta float32) bool {
 	return false
 }
 
-func (g *gallery) edit(e ui.Event) bool {
+func (g *gallery) edit(e ui.Event, mods editorinput.Modifiers) bool {
 	if e.Type == ui.EventTextEditing && e.Text == "" {
 		return g.cancelPreedit()
 	}
 	if g.intent().Mode == ui.TextInputNone {
 		return false
 	}
-	e.Target = g.focus
-	return g.editors[g.focus].box.HandleEvent(nil, e)
+	return g.editors[g.focus].handleEvent(e, mods)
 }
 
-func (g *gallery) key(e ui.Event) bool {
+func (g *gallery) key(e ui.Event, mods editorinput.Modifiers) bool {
 	switch e.Key {
 	case "Tab":
 		if len(g.hits) == 0 {
@@ -390,7 +439,7 @@ func (g *gallery) key(e ui.Event) bool {
 	case "PageDown":
 		return g.scrollBy(max(40, g.body.Height-40))
 	}
-	if g.edit(e) {
+	if g.edit(e, mods) {
 		return true
 	}
 	switch e.Key {

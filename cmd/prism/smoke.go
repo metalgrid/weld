@@ -100,7 +100,10 @@ func (g *gallery) smokeEditSamples() error {
 	if err := g.smokeClick("editor"); err != nil {
 		return err
 	}
-	if !g.event(ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1}) ||
+	// Clicking now places the caret. Append explicitly so the smoke check
+	// still exercises composition and commit independently of field width.
+	if !g.event(ui.Event{Type: ui.EventKeyDown, Key: "End"}) ||
+		!g.event(ui.Event{Type: ui.EventTextEditing, Text: "候", EditStart: 1}) ||
 		!g.event(ui.Event{Type: ui.EventTextInput, Text: " ✓"}) || g.editors["editor"].text.Text() != "Focused input ✓" {
 		return fmt.Errorf("prism: smoke: focused editor did not handle composition and commit")
 	}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -137,6 +138,8 @@ type dropdownInput struct {
 	*InputBox
 	dropdown        *Dropdown
 	preeditRevision uint64
+	pressTarget     ui.ID
+	pressRevision   uint64
 }
 
 func (i *dropdownInput) SetStateMetadata(state ui.StateMetadata) {
@@ -173,11 +176,8 @@ func (i *dropdownInput) TextInputIntent(context *ui.EventContext) ui.TextInputIn
 }
 
 func (i *dropdownInput) HandleEvent(context *ui.EventContext, event ui.Event) bool {
-	if !i.dropdown.canSearch(context) {
+	if event.Target != i.ID() {
 		return false
-	}
-	if event.Type == ui.EventTextInput {
-		return i.InputBox.HandleEvent(context, event)
 	}
 	return i.dropdown.HandleEvent(context, event)
 }
@@ -231,7 +231,11 @@ func (d *Dropdown) SetStateMetadata(state ui.StateMetadata) {
 
 func (d *Dropdown) syncSearchFocus() {
 	if d.input != nil {
-		d.input.setCaretFocus(d.searchFocused())
+		focused := d.searchFocused()
+		d.input.setCaretFocus(focused)
+		if !focused {
+			d.input.selecting = false
+		}
 		d.clearInactivePreedit()
 	}
 }
@@ -300,7 +304,7 @@ func (d *Dropdown) openMenu(key ui.Key) {
 
 func (d *Dropdown) closeMenu() {
 	d.state.SetOpen(false)
-	d.clearInactivePreedit()
+	d.syncSearchFocus()
 }
 
 // moveActive moves the highlight through the filtered options.
@@ -637,15 +641,22 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		}
 		return false
 	}
-	if d.input != nil && d.input.currentPreedit().text != "" {
-		// These keys may edit or accept IME candidates. Do not apply them
-		// to the query or menu as well. Escape still closes the menu.
-		switch event.Key {
-		case "Backspace", "Enter", " ", "Space", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight":
+	search := d.canSearch(context)
+	if search {
+		d.clearInactivePreedit()
+		if d.input.preedit.text != "" {
+			// These menu keys may edit or accept IME candidates. Escape
+			// still closes the menu.
+			switch event.Key {
+			case "Enter", " ", "Space", "ArrowDown", "ArrowUp":
+				return true
+			}
+		}
+		if event.Key != "Escape" && d.input.handleEditKey(context, event.Key, d.id) {
 			return true
 		}
 	}
-	if (event.Key == "Space" || event.Key == " ") && d.canSearch(context) && d.searchFocused() {
+	if (event.Key == "Space" || event.Key == " ") && search && d.searchFocused() {
 		// Only committed text adds spaces to the query; key-down must not
 		// select an option while the search owns text input.
 		return true
@@ -663,18 +674,22 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		} else if index := d.state.activeIndex(); index >= 0 {
 			d.selectOption(index)
 		}
-		if !d.state.Open() && d.input != nil && d.input.StateMetadata().Focus && !context.IsDisabled(d) {
+		if context != nil && !d.state.Open() && d.input != nil && d.input.StateMetadata().Focus && !context.IsDisabled(d) {
 			_ = context.Focus(d.id)
 		}
 		return true
-	case "Backspace":
-		if d.canSearch(context) {
-			d.clearInactivePreedit()
-			event.Target = d.input.ID()
-			return d.input.InputBox.HandleEvent(context, event)
-		}
 	}
 	return false
+}
+
+// searchPointer translates only parent-targeted events. An event routed
+// directly to the search input is already relative to that element.
+func (d *Dropdown) searchPointer(event ui.Event, fromInput bool) ui.Point {
+	if fromInput {
+		return event.Pointer
+	}
+	origin := d.style.contentOrigin()
+	return ui.Point{X: event.Pointer.X - origin.X - d.inputRect.X, Y: event.Pointer.Y - origin.Y - d.inputRect.Y}
 }
 
 // HandleEvent accepts events for the dropdown or its search input and ignores
@@ -683,50 +698,85 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if d.state == nil {
 		return false
 	}
-	fromInput := d.input != nil && event.Target == d.input.ID()
+	input := d.input
+	fromInput := input != nil && event.Target == input.ID()
 	if event.Target != d.id && !fromInput {
 		return false
 	}
-	if event.Type == ui.EventTextEditing {
-		focused := d.StateMetadata().Focus
-		if fromInput {
-			focused = d.input.StateMetadata().Focus
+	if input != nil && input.pressTarget != "" {
+		switch event.Type {
+		case ui.EventPointerCancel, ui.EventPointerDown:
+			input.pressTarget, input.selecting = "", false
+			if event.Type == ui.EventPointerCancel {
+				return true
+			}
+		case ui.EventPointerMove, ui.EventPointerUp:
+			if input.pressRevision != d.state.menuRevision || !d.canSearch(context) || !d.searchFocused() {
+				input.selecting = false
+			} else if event.Target == input.pressTarget {
+				input.movePointerSelection(d.searchPointer(event, fromInput).X)
+			}
+			if event.Type == ui.EventPointerUp {
+				input.pressTarget, input.selecting = "", false
+			}
+			// A search gesture cannot activate the header or a row, even
+			// if the selection ended before the button was released.
+			return true
 		}
-		if !focused || !d.canSearch(context) {
-			return false
-		}
-		d.input.preeditRevision = d.state.menuRevision
-		d.input.updatePreedit(event)
-		return true
 	}
-	if fromInput {
-		if !d.state.Open() {
-			return false
-		}
-		if event.Type == ui.EventTextInput {
-			return d.input.HandleEvent(context, event)
-		}
-		event.Target = d.id
+	search := d.canSearch(context)
+	if context.IsDisabled(d) || (fromInput && !search) {
+		return false
 	}
 	switch event.Type {
 	case ui.EventPointerDown:
-		origin := d.style.contentOrigin()
-		pointer := ui.Point{X: event.Pointer.X - origin.X, Y: event.Pointer.Y - origin.Y}
-		if d.canSearch(context) && (fromInput || d.inputRect.Contains(pointer)) {
-			if context.Focus(d.input.ID()) == nil {
+		if search {
+			pointer := d.searchPointer(event, fromInput)
+			searchBounds := ui.Rect{Width: d.inputRect.Width, Height: d.inputRect.Height}
+			if fromInput || searchBounds.Contains(pointer) {
+				var extend bool
+				if context != nil {
+					if context.Focus(input.ID()) != nil {
+						// The dropdown may be registered without its child.
+						_ = context.Focus(d.id)
+					}
+					extend = editor.Keys(context).Shift
+				}
+				if !d.canSearch(context) || !d.searchFocused() {
+					return false
+				}
+				d.clearInactivePreedit()
+				input.pressTarget, input.pressRevision = event.Target, d.state.menuRevision
+				input.beginPointerSelection(pointer.X, extend)
+				if context != nil {
+					editor.Capture(context)
+				}
 				return true
 			}
-			// A dropdown can also be used without registering the search field.
 		}
-		return context.Focus(d.id) == nil
+		if context != nil && context.Focus(d.id) == nil {
+			return true
+		}
+		return d.StateMetadata().Focus
 	case ui.EventPointerUp:
-		return d.handlePointer(event)
-	case ui.EventTextInput:
-		if !d.canSearch(context) {
+		return !fromInput && context.CanActivatePointerRelease(d.id) && d.handlePointer(event)
+	case ui.EventTextEditing:
+		focused := d.StateMetadata().Focus
+		if fromInput {
+			focused = input.StateMetadata().Focus
+		}
+		if !search || !focused {
 			return false
 		}
-		event.Target = d.input.ID()
-		return d.input.HandleEvent(context, event)
+		input.preeditRevision = d.state.menuRevision
+		input.updatePreedit(event)
+		return true
+	case ui.EventTextInput:
+		if !search {
+			return false
+		}
+		input.commitText(event.Text)
+		return true
 	case ui.EventKeyDown:
 		return d.handleKey(context, event)
 	}

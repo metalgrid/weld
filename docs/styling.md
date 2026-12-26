@@ -91,7 +91,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Button (`button`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
 | Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
-| InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default IME selection where applicable) |
+| InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default selection fill) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
@@ -215,7 +215,7 @@ natural size. Each padding side independently insets the text viewport. For
 example, `padding: 0 10px` leaves the top and bottom uninset. The editor scrolls
 its display run instead of ellipsizing it. Surface layers paint before the
 editor text and caret. Use `input:focus::part(mark) { background-color: #bcd2ff; }`
-to override the IME preedit selection fill without changing the well.
+to override the selection fill for committed text and IME preedit without changing the well.
 `transparent` hides this fill; when omitted, it uses `selection-color`.
 PasswordBox does not show preedit or expose the unmasked value in paint or
 accessibility metadata.
@@ -323,7 +323,7 @@ paint. RadioGroup option marks and Tabs panel styles are unchanged by part
 colors. Table fills cover existing cells,
 including empty ones, but not missing cells in ragged rows. Dropdown option
 colors do not affect the header. Search colors affect the editor text and
-inner fill, not its outer well, caret, IME underline, or IME selection.
+inner fill, not its outer well, caret, IME underline, or selection fill.
 Focusing the nested search field keeps editing active without matching
 `dropdown:focus` unless the dropdown host itself has focus. Part colors are
 committed by successful ordinary layout and cleared by successful

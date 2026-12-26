@@ -98,7 +98,7 @@ var _ = ginkgo.Describe("File themes on text boxes", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(style.Padding).To(Equal(DefaultStyle().Padding))
 		layout := &ui.LayoutContext{Measure: func(text, path string, size float32) (ui.Size, error) {
-			Expect(text).To(Equal("•••"))
+			Expect(text).To(BeElementOf("•", "••", "•••"))
 			return measure(text, path, size)
 		}}
 		Expect(box.Layout(layout, constraints)).To(Equal(ui.Size{Width: 68, Height: 34}))

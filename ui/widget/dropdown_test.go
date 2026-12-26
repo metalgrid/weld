@@ -658,7 +658,7 @@ var _ = ginkgo.Describe("Dropdown", func() {
 		constraints := ui.Constraints{Max: ui.Size{Width: 400, Height: 300}}
 		first, err := dropdown.Layout(layout, constraints)
 		Expect(err).NotTo(HaveOccurred())
-		inputPoint := ui.Point{X: style.Margin.Left + dropdown.inputRect.X + 1, Y: style.Margin.Top + dropdown.inputRect.Y + 1}
+		inputPoint := ui.Point{X: style.Margin.Left + dropdown.inputRect.X + dropdown.inputRect.Width - 1, Y: style.Margin.Top + dropdown.inputRect.Y + 1}
 		Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: dropdown.ID(), Pointer: inputPoint})).To(BeTrue())
 		Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: dropdown.ID(), Pointer: inputPoint})).To(BeTrue())
 		Expect(router.Focused()).To(Equal(dropdown.SearchInput().ID()))

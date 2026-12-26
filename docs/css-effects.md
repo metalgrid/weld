@@ -76,6 +76,6 @@ both stops, and a named `::part(track)` background similarly overrides the
 track's interior rather than just changing its bottom stop. Transparent named
 fills suppress the interior or range fill without suppressing separate effects.
 
-`::part(mark)` is not a surface layer. InputBox uses it for the IME preedit
-selection, Checkbox for the check icon, Radio for the selected dot, and
+`::part(mark)` is not a surface layer. InputBox uses it for committed and preedit
+selection fills, PasswordBox for masked selection, Checkbox for the check icon, Radio for the selected dot, and
 Switch for the thumb's fill and inset. See [file themes](styling.md#file-themes).

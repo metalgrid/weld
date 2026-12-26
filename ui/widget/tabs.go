@@ -294,10 +294,13 @@ func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
 				event.Pointer = local
 				event.Target = content.ID()
-				if event.Type == ui.EventPointerDown && !context.IsDisabled(content) {
+				// Let an editor keep its composition. Focus the tab only if
+				// the enabled panel declines the press.
+				handled := context.HandleEvent(content, event)
+				if !handled && event.Type == ui.EventPointerDown && !context.IsDisabled(content) {
 					_ = context.Focus(t.id)
 				}
-				return context.HandleEvent(content, event)
+				return handled
 			}
 		}
 	}

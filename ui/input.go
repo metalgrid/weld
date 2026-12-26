@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 )
 
@@ -80,6 +81,7 @@ type Event struct {
 // Router registers elements and routes events by stable ID.
 type Router struct {
 	localCancellation
+	localEditorInput
 	elements        map[ID]Element
 	focused         ID
 	hovered         Element
@@ -94,8 +96,10 @@ type Router struct {
 // pointerPress tracks the press owner and the elements that forwarded the down.
 // Disabling any of them invalidates the gesture.
 type pointerPress struct {
-	owner Element
-	via   *pointerPress
+	owner    Element
+	via      *pointerPress
+	captured bool
+	offset   Point // The press position in owner space minus its position in Route space.
 }
 
 func (p *pointerPress) includes(id ID) bool {
@@ -272,9 +276,10 @@ func (r *Router) inputSuppressed(element Element, id ID) bool {
 // CancelPointer clears pointer hover and press state without changing logical
 // keyboard focus. Releases are ignored until the next pointer down.
 func (r *Router) CancelPointer() {
+	press := r.press
 	r.pointerCanceled = true
 	r.setHovered(nil)
-	r.cancelPress(r.press)
+	r.cancelPress(press)
 }
 
 // Stop ends input routing and clears pointer and keyboard state. It blocks
@@ -292,13 +297,31 @@ func (r *Router) Stop() {
 
 // Route delivers an event to its target or the focused element. Preedit goes
 // only to the focused element. Pointer cancellation is router-wide. A release
-// following a press can reach only the press owner through its original route.
+// following a press can reach only the press owner. A captured gesture delivers
+// motion and release directly using the owner's press-time coordinate space.
 func (r *Router) Route(event Event) (bool, error) {
 	r.localCancellation = ime.Cancellation{}
+	keys := editor.Keys(r)
+	r.localEditorInput = editor.Input{}
 	if r.stopped {
 		return false, nil
 	}
 	context := &EventContext{router: r}
+	editor.SetKeys(context, keys)
+	if event.Type == EventPointerMove || event.Type == EventPointerUp {
+		press := r.press
+		if press != nil && press.captured {
+			handled := r.routeCaptured(context, press, event)
+			r.localCancellation = context.localCancellation
+			return handled, nil
+		}
+		r.cancelDisabledPress()
+		if r.press != nil && r.press != press {
+			// A cancellation callback started a new gesture. This event
+			// belonged to the old one and must not affect its replacement.
+			return false, nil
+		}
+	}
 	var rejectedRelease bool
 	switch event.Type {
 	case EventPointerCancel:
@@ -308,15 +331,18 @@ func (r *Router) Route(event Event) (bool, error) {
 		r.cancelPress(r.press)
 		r.pointerCanceled = false
 		r.pointerDown = true
-	case EventPointerMove:
-		r.cancelDisabledPress()
+		context.downOrigin = event.Pointer
+		context.routingDown = true
+		defer func() { context.routingDown = false }()
 	case EventPointerUp:
-		r.cancelDisabledPress()
 		rejectedRelease = r.pointerDown && r.press == nil
 		r.pointerDown = false
 		context.press = r.press
 		if press := r.press; press != nil {
 			r.setActive(press.owner, false)
+			if r.press != press {
+				return false, nil
+			}
 			// A hit-tested release can miss the press owner. Cancel only
 			// that gesture, not a new one started by a release callback.
 			defer r.cancelPress(press)
@@ -348,6 +374,40 @@ func (r *Router) Route(event Event) (bool, error) {
 	return handled, nil
 }
 
+func (r *Router) routeCaptured(context *EventContext, press *pointerPress, event Event) bool {
+	if !r.pointerDown || r.pointerCanceled {
+		return false
+	}
+	// Captured motion is not a hit test. Drop stale hover without claiming
+	// the pointer is over the owner or sending motion to a sibling.
+	r.setHovered(nil)
+	if r.press != press || !r.pointerDown || r.pointerCanceled {
+		return false
+	}
+	r.cancelDisabledPress()
+	if r.press != press {
+		return false
+	}
+	if event.Type == EventPointerUp {
+		r.pointerDown = false
+		r.setActive(press.owner, false)
+		// State updates can cancel the old press or start a new one.
+		if r.press != press {
+			return false
+		}
+		r.cancelDisabledPress()
+		if r.press != press {
+			return false
+		}
+		r.press = nil
+	}
+	context.press = press
+	event.Target = press.owner.ID()
+	event.Pointer.X += press.offset.X
+	event.Pointer.Y += press.offset.Y
+	return context.deliverEvent(press.owner, event, nil)
+}
+
 func (r *Router) handleEvent(context *EventContext, element Element, event Event) bool {
 	if r.stopped {
 		return false
@@ -367,15 +427,35 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 	case EventPointerMove:
 		r.setHovered(element)
 	case EventPointerDown:
-		if r.pointerCanceled || r.press != context.press {
+		parent := context.press
+		if r.pointerCanceled || r.press != parent {
 			return false
 		}
-		if r.press != nil {
-			r.setActive(r.press.owner, false)
+		if parent != nil {
+			r.setActive(parent.owner, false)
+			// The setter can cancel the parent press or start a new one.
+			if r.press != parent {
+				return false
+			}
 		}
-		r.press = &pointerPress{owner: element, via: r.press}
-		context.press = r.press
+		press := &pointerPress{owner: element, via: parent}
+		r.press, context.press = press, press
 		r.setActive(element, true)
+		if r.press != press {
+			return false
+		}
+		if context.routingDown {
+			var requested bool
+			handled := context.deliverEvent(element, event, &requested)
+			if handled && requested && r.press == press {
+				press.captured = true
+				press.offset = Point{
+					X: event.Pointer.X - context.downOrigin.X,
+					Y: event.Pointer.Y - context.downOrigin.Y,
+				}
+			}
+			return handled
+		}
 	case EventPointerUp:
 		// An ancestor may forward the release, but a different hit must not
 		// receive it. Retain the original path throughout nested dispatch.
@@ -386,7 +466,7 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 			r.press = nil
 		}
 	}
-	return element.HandleEvent(context, event)
+	return context.deliverEvent(element, event, nil)
 }
 
 func (r *Router) cancelDisabledPress() {
@@ -411,19 +491,29 @@ func (r *Router) cancelPress(press *pointerPress) {
 	}
 	r.press = nil
 	r.setActive(press.owner, false)
+	id := press.owner.ID()
+	if r.press.includes(id) {
+		// The setter started a new gesture on this path. An old cancel
+		// could clear selection or activation that now belongs to it.
+		return
+	}
 	// Cleanup must reach the press owner even when it is now disabled or
 	// no longer hit by the pointer.
-	press.owner.HandleEvent(&EventContext{router: r}, Event{Type: EventPointerCancel, Target: press.owner.ID()})
+	press.owner.HandleEvent(&EventContext{router: r}, Event{Type: EventPointerCancel, Target: id})
 }
 
 func (r *Router) setHovered(element Element) {
-	r.updateElementState(r.hovered, func(metadata *StateMetadata) {
+	previous := r.hovered
+	r.hovered = nil
+	r.updateElementState(previous, func(metadata *StateMetadata) {
 		metadata.Hover = false
 	})
-	r.hovered = element
-	r.updateElementState(element, func(metadata *StateMetadata) {
-		metadata.Hover = true
-	})
+	if element != nil {
+		r.hovered = element
+		r.updateElementState(element, func(metadata *StateMetadata) {
+			metadata.Hover = true
+		})
+	}
 }
 
 func (r *Router) setActive(element Element, active bool) {

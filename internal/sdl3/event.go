@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -37,8 +38,19 @@ type EventResult struct {
 	Wake             bool
 	Shift            bool       // A Tab or Left Tab keydown with either Shift modifier.
 	SuppressKeyboard bool       // A native key event from another window or while unfocused.
-	Modifiers        sdl.Keymod // Every modifier bit reported by SDL for a key event.
+	Modifiers        sdl.Keymod // Key-event modifiers or current modifiers on pointer down.
 	Repeat           bool       // A repeated keydown; always false for keyup and non-key events.
+}
+
+// EditorModifiers preserves extension and command modifiers without treating
+// layout selectors such as AltGr as a plain Ctrl press.
+func (r EventResult) EditorModifiers() editor.Modifiers {
+	const plain = sdl.KeymodShift | sdl.KeymodCtrl | sdl.KeymodCaps | sdl.KeymodNum | sdl.KeymodScroll
+	return editor.Modifiers{
+		Shift: r.Modifiers&sdl.KeymodShift != 0,
+		Ctrl:  r.Modifiers&sdl.KeymodCtrl != 0,
+		Other: r.Modifiers & ^plain != 0,
+	}
 }
 
 // PollEvent returns the next UI event, if a native event was pending. A native
@@ -207,6 +219,10 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
 	result := EventResult{Event: p.translateEvent(raw)}
+	if typ == sdl.EventMouseButtonDown && p.window != nil {
+		// SDL mouse button events have no modifier field.
+		result.Modifiers = sdl.GetModState()
+	}
 	if typ == sdl.EventKeyDown || typ == sdl.EventKeyUp {
 		key := raw.Key()
 		result.SuppressKeyboard = key.WindowID != p.windowID || !p.windowFocused
