@@ -201,8 +201,17 @@ func (entry *applicationWindow) captureAccessibility(generation uint64) {
 
 func (entry *applicationWindow) readyAccessibility() bool {
 	pending := entry.pendingAction
-	return pending != (semantics.PendingAction{}) && !entry.queue.hasPending() &&
-		pending == entry.core.applicationAccessibilityPending()
+	if pending == (semantics.PendingAction{}) {
+		return false
+	}
+	a := entry.core.a11y
+	// Retire a stale capture even if callbacks or repaint would defer a
+	// live action. Cancellation need not generate another wake.
+	if pending != a.handoff.CapturePending() {
+		entry.pendingAction = semantics.PendingAction{}
+		return false
+	}
+	return !entry.queue.hasPending() && !a.waitingForFrame()
 }
 
 func (entry *applicationWindow) dispatchAccessibility() error {
@@ -254,12 +263,16 @@ func (w *window) serviceApplicationCallbacks() error {
 	return w.syncTextInput()
 }
 
+func (a *windowAccessibility) waitingForFrame() bool {
+	return a.frameDirty && a.frame.viewport != (ui.Rect{})
+}
+
 // applicationAccessibilityPending reports work independently of the mailbox.
 // A request waiting for repaint must not keep the dispatcher spinning during
 // a frame retry. Recheck after draw, even if no native event arrived.
 func (w *window) applicationAccessibilityPending() semantics.PendingAction {
 	a := w.a11y
-	if a == nil || a.transport == nil || (a.frameDirty && a.frame.viewport != (ui.Rect{})) {
+	if a == nil || a.transport == nil || a.waitingForFrame() {
 		return semantics.PendingAction{}
 	}
 	return a.handoff.CapturePending()
