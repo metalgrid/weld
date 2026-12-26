@@ -39,7 +39,7 @@ type buttonIcon struct {
 	width, left, right, gap float32
 }
 
-func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots presentation.Slots) (buttonIcon, error) {
+func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots presentation.Slots, sizeFont func(string, float32) float32) (buttonIcon, error) {
 	fontSize := slots.Pixels("font-size", style.FontSize)
 	color, hasColor := slots.Color("color")
 	if !hasColor {
@@ -48,6 +48,9 @@ func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots prese
 	width := slots.Pixels("width", -1)
 	if width == 0 || fontSize == 0 || color.A == 0 {
 		return buttonIcon{}, nil
+	}
+	if sizeFont != nil {
+		fontSize = sizeFont(b.iconFont, fontSize)
 	}
 	size, err := context.MeasureText(b.iconText, b.iconFont, fontSize)
 	if err != nil {
