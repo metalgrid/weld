@@ -187,17 +187,30 @@ func (s *Slider) layout(constraints ui.Constraints, resolved *Style) (ui.Size, e
 	if !finite(size.Width) || !finite(size.Height) || !finite(width) || !finite(height) {
 		return ui.Size{}, errors.New("widget: slider layout size must be finite")
 	}
-	padX := min(style.Padding, width/2)
-	innerWidth := width - 2*padX
-	thumbWidth, thumbHeight := min(css.thumb.Width, innerWidth), min(css.thumb.Height, height)
-	trackHeight := min(css.trackHeight, height)
-	track := ui.Rect{
-		X:      padX + thumbWidth/2,
-		Y:      (height - trackHeight) / 2,
-		Width:  innerWidth - thumbWidth,
-		Height: trackHeight,
+	var track, thumb ui.Rect
+	if css.paint.enabled {
+		padX := min(style.Padding, width/2)
+		innerWidth := width - 2*padX
+		thumbWidth, thumbHeight := min(css.thumb.Width, innerWidth), min(css.thumb.Height, height)
+		trackHeight := min(css.trackHeight, height)
+		track = ui.Rect{
+			X:      padX + thumbWidth/2,
+			Y:      (height - trackHeight) / 2,
+			Width:  innerWidth - thumbWidth,
+			Height: trackHeight,
+		}
+		thumb = ui.Rect{X: padX, Y: (height - thumbHeight) / 2, Width: thumbWidth, Height: thumbHeight}
+	} else {
+		// Plain paint clips the original parts rather than shrinking them.
+		indicator := style.IndicatorSize
+		trackHeight := min(indicator, 4)
+		track = ui.Rect{
+			X:      style.Padding + indicator/2,
+			Y:      (height - trackHeight) / 2,
+			Width:  max(0, width-2*style.Padding-indicator),
+			Height: trackHeight,
+		}
 	}
-	thumb := ui.Rect{X: padX, Y: (height - thumbHeight) / 2, Width: thumbWidth, Height: thumbHeight}
 
 	// Publish the paint and pointer geometry together, only after layout succeeds.
 	s.style, s.width, s.height, s.track, s.thumb = style, width, height, track, thumb
@@ -214,30 +227,34 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 	if s.max > s.min {
 		fraction = (float64(s.normalize(s.state.Value())) - float64(s.min)) / (float64(s.max) - float64(s.min))
 	}
-	thumb := s.thumb
-	thumb.X += float32(float64(s.track.Width) * fraction)
+	travel := float32(float64(s.track.Width) * fraction)
 	content := context.Child(s.style.contentOrigin())
 	if s.cssPaint.enabled {
+		thumb := s.thumb
+		thumb.X += travel
 		s.paintCSS(content, thumb, float32(fraction))
 	} else {
 		content.SetClip(ui.Rect{Width: s.width, Height: s.height})
-		s.paintPlain(content, thumb, fraction)
+		s.paintPlain(content, travel)
 	}
 	context.Append(content.Commands())
 }
 
-func (s *Slider) paintPlain(context *ui.PaintContext, thumb ui.Rect, fraction float64) {
-	if s.track.Width > 0 && s.track.Height > 0 {
-		s.trackColors.paintFill(context, s.track, s.style, s.style.BackgroundColor)
-		fill := s.track
-		fill.Width = float32(float64(fill.Width) * fraction)
-		if fill.Width > 0 {
-			s.rangeColors.paintFill(context, fill, s.style, s.style.SelectionColor)
-		}
+func (s *Slider) paintPlain(context *ui.PaintContext, travel float32) {
+	onTrack := context.Child(ui.Point{X: s.track.X, Y: s.track.Y})
+	s.trackColors.paintFill(onTrack, ui.Rect{Width: s.track.Width, Height: s.track.Height}, s.style, s.style.BackgroundColor)
+	if travel > 0 {
+		s.rangeColors.paintFill(onTrack, ui.Rect{Width: travel, Height: s.track.Height}, s.style, s.style.SelectionColor)
 	}
-	if thumb.Width > 0 && thumb.Height > 0 {
-		s.thumbColors.paintFill(context, thumb, s.style, s.style.SelectionColor)
-	}
+	context.Append(onTrack.Commands())
+
+	indicator := max(0, s.style.IndicatorSize)
+	onThumb := context.Child(ui.Point{
+		X: s.track.X + travel - indicator/2,
+		Y: s.track.Y + s.track.Height/2 - indicator/2,
+	})
+	s.thumbColors.paintFill(onThumb, ui.Rect{Width: indicator, Height: indicator}, s.style, s.style.SelectionColor)
+	context.Append(onThumb.Commands())
 }
 
 func (s *Slider) updateFromPointer(pointer ui.Point) {
