@@ -79,7 +79,8 @@ var _ = Describe("Window keyboard shortcuts", func() {
 			Expect(w.commands.Bind(binding, func() { Fail("printable binding stole editor input") }, false)).To(Succeed())
 		}
 		called := false
-		Expect(w.commands.Bind("Ctrl+A", func() { called = true }, false)).To(Succeed())
+		Expect(w.commands.Bind("Ctrl+A", func() { Fail("window command stole Select All") }, false)).To(Succeed())
+		Expect(w.commands.Bind("Ctrl+S", func() { called = true }, false)).To(Succeed())
 		key("A", 0, false)
 		key("A", sdl.KeymodShift, false)
 		key("A", sdl.KeymodAlt, false)
@@ -87,7 +88,27 @@ var _ = Describe("Window keyboard shortcuts", func() {
 		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Text: "aA "}})).To(Succeed())
 		Expect(state.Text()).To(Equal("aA "))
 		key("A", sdl.KeymodCtrl, false)
+		anchor, active := state.Selection()
+		Expect([]int{anchor, active}).To(Equal([]int{0, len(state.Text())}))
+		key("ArrowLeft", sdl.KeymodRShift|sdl.KeymodCaps, false)
+		anchor, active = state.Selection()
+		Expect([]int{anchor, active}).To(Equal([]int{0, 2}))
+		key("S", sdl.KeymodCtrl, false)
 		Expect(called).To(BeTrue())
+	})
+
+	It("does not consume Ctrl+Shift+A as the editor's plain Select All", func() {
+		state := widget.NewTextState()
+		state.SetText("abc")
+		field := widget.NewInputBox("field", state, widget.DefaultStyle(), nil)
+		attach(field)
+		Expect(w.router.Focus(field.ID())).To(Succeed())
+		called := 0
+		Expect(w.commands.Bind("Ctrl+Shift+A", func() { called++ }, false)).To(Succeed())
+		key("A", sdl.KeymodLShift|sdl.KeymodRCtrl, false)
+		Expect(called).To(Equal(1))
+		anchor, active := state.Selection()
+		Expect([]int{anchor, active}).To(Equal([]int{3, 3}))
 	})
 
 	It("leaves the first Escape to cancel editor preedit and allows a subsequent fresh Escape", func() {

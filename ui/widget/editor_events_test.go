@@ -103,6 +103,11 @@ var _ = ginkgo.Describe("Editor event selection", func() {
 	},
 		ginkgo.Entry("after blur", func(box *InputBox) { box.SetStateMetadata(ui.StateMetadata{}) }),
 		ginkgo.Entry("after disable", func(box *InputBox) { box.SetStateMetadata(ui.StateMetadata{Focus: true, Disabled: true}) }),
+		ginkgo.Entry("after composition starts and ends", func(box *InputBox) {
+			for _, text := range []string{"候", ""} {
+				Expect(box.HandleEvent(nil, ui.Event{Type: ui.EventTextEditing, Target: box.ID(), Text: text})).To(BeTrue())
+			}
+		}),
 		ginkgo.Entry("after cancellation", func(box *InputBox) {
 			box.HandleEvent(nil, ui.Event{Type: ui.EventPointerCancel, Target: box.ID()})
 		}),

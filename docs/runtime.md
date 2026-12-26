@@ -214,6 +214,33 @@ These methods change logical keyboard focus only; they do not activate a
 control or give the window native keyboard focus. Native text input ownership
 is synchronized before the next queued callback.
 
+### Read and set a text selection
+
+`InputBox` and `PasswordBox` use the selection in their `widget.TextState`.
+Editors with the same state share the text, anchor and caret. Use separate
+states for independent selections. Make changes on the window thread.
+
+```go
+state.SetText("Go 🧑‍💻")
+// Select the emoji from right to left. The caret is before it.
+if err := state.SetSelection(len(state.Text()), len("Go ")); err != nil {
+    return err
+}
+anchor, active := state.Selection()
+selected := state.Text()[min(anchor, active):max(anchor, active)]
+```
+
+Both offsets count UTF-8 bytes. `SetSelection` rejects negative offsets,
+offsets past the end, and positions inside a grapheme. An error leaves the
+selection unchanged. Equal offsets place the caret without selecting text.
+Each malformed byte counts as one grapheme.
+
+`SetText` moves the caret to the end when the value changes. `Append` and
+`Backspace` still act at the end of the value, regardless of the selection.
+These methods differ from typing and deleting in the editor, which act on
+the selection or caret. Password masking affects display only. Do not log
+password text or expose it in labels or accessibility names.
+
 ## Keyboard shortcuts
 
 Register keyboard actions on the window that should receive them. Use

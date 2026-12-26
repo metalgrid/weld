@@ -111,6 +111,32 @@ var _ = Describe("Application SDL input", func() {
 		Expect(second.state.Text()).To(Equal("日本"))
 	})
 
+	It("keeps independent selections for identical editor IDs across windows", func() {
+		var input applicationInputTest
+		first, second := newApplicationInputEditor(), newApplicationInputEditor()
+		first.state.SetText("abc")
+		second.state.SetText("abc")
+		Expect(first.state.SetSelection(2, 1)).To(Succeed())
+		Expect(second.state.SetSelection(0, 2)).To(Succeed())
+		input.run(first, second, func() {
+			input.first.windowEvent(sdl.EventWindowFocusGained)
+			input.second.windowEvent(sdl.EventWindowFocusGained)
+			Expect(input.first.handle.RequestFocus(first.ID())).To(Succeed())
+			Expect(input.second.handle.RequestFocus(second.ID())).To(Succeed())
+			Expect(input.second.handle.Post(func() error {
+				input.text(input.first, sdl.EventTextInput, "X")
+				input.second.key(sdl.KeycodeDelete)
+				input.quit()
+				return nil
+			})).To(Succeed())
+		})
+		Expect(first.state.Text()).To(Equal("aXc"))
+		Expect(second.state.Text()).To(Equal("c"))
+		firstAnchor, firstActive := first.state.Selection()
+		secondAnchor, secondActive := second.state.Selection()
+		Expect([]int{firstAnchor, firstActive, secondAnchor, secondActive}).To(Equal([]int{2, 2, 0, 0}))
+	})
+
 	It("uses the target's geometry for wheel input and cancels only the closing window's capture", func() {
 		var input applicationInputTest
 		var firstClicks, secondClicks int

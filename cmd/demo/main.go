@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -472,7 +473,10 @@ func (d *demo) routeNative(result sdl3.EventResult) error {
 	}
 	// SDL delivers IME cancellation in Event. Route it before sync stops
 	// the native session; neither kind of cancellation blurs logical focus.
-	return d.route(event)
+	if result.SuppressKeyboard {
+		return d.syncTextInput()
+	}
+	return d.routeWithKeys(event, result.EditorModifiers())
 }
 
 // frame requires a presentation before smoke advances to its next action.
@@ -643,6 +647,10 @@ func (d *demo) syncTextInputArea(frame *ui.PaintContext) error {
 }
 
 func (d *demo) route(event ui.Event) error {
+	return d.routeWithKeys(event, editor.Modifiers{})
+}
+
+func (d *demo) routeWithKeys(event ui.Event, mods editor.Modifiers) error {
 	if event.Type == ui.EventNone {
 		// SDL can update native keyboard focus without a logical input event.
 		return d.syncTextInput()
@@ -658,6 +666,7 @@ func (d *demo) route(event ui.Event) error {
 			event.Target = d.content.ID()
 		}
 	}
+	editor.SetKeys(&d.router, mods)
 	handled, err := d.router.Route(event)
 	if err != nil {
 		return fmt.Errorf("demo: route event: %w", err)

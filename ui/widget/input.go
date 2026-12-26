@@ -180,6 +180,9 @@ func (b *textBox) setCaretFocus(focused bool) {
 func (b *textBox) clearPreedit() { b.setPreedit(preedit{}) }
 
 func (b *textBox) updatePreedit(event ui.Event) {
+	if event.Text != "" {
+		b.selecting = false
+	}
 	var edit preedit
 	if event.Text != "" {
 		b.selecting = false
@@ -562,7 +565,7 @@ func (b *textBox) handleEditKey(context *ui.EventContext, key ui.Key, owner ui.I
 	if context != nil {
 		keys = editor.Keys(context)
 	}
-	selectAll := keys.Ctrl && !keys.Other && (key == "a" || key == "A")
+	selectAll := keys.Ctrl && !keys.Shift && !keys.Other && (key == "a" || key == "A")
 	if !selectAll {
 		switch key {
 		case "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete":
