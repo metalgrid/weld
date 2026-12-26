@@ -96,6 +96,8 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		switch widget := element.(type) {
 		case *Button:
 			optionalParts, decorations = buttonParts, true
+		case *InputBox, *PasswordBox:
+			decorations = true
 		case *Switch:
 			parts = switchParts
 		case *List, *Tree:
@@ -188,9 +190,9 @@ func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
 // the active palette and current selector state. It uses the ID, classes, and
 // defaults frozen by LoadFileTheme.
 // The snapshot excludes named parts and host properties not represented by
-// Style, such as Button width, height, and border width/color. When Button's
-// effective padding is unequal, Padding retains the constructor value; normal
-// Layout still uses the four resolved CSS edges.
+// Style, such as width, height, and border width/color. For Button, InputBox,
+// and PasswordBox, unequal effective padding projects to the constructor's
+// scalar padding; ordinary Layout uses the resolved CSS edges.
 //
 // Call HostStyle on the UI thread. It does not lay out the widget, measure
 // text, or visit children. You may edit the result and pass it to LayoutResolved

@@ -40,10 +40,12 @@ in either palette rejects the load or reload, even if the palette is inactive.
 Changes to host shadow geometry affect the space reserved around a widget;
 changing only its color or gradient does not affect that layout space.
 
-## Button surface parts
+<a id="button-surface-parts"></a>
 
-A file-themed Button can add these optional layers. Put a state selector on
-its host, for example `button:focus::part(glow)`.
+## Surface parts
+
+A file-themed Button, InputBox, or PasswordBox can add these optional layers.
+Put a state selector on its host, for example `input:focus::part(glow)`.
 
 - `::part(top)` uses `background-color` as the top stop of a vertical gradient;
   the resolved host `background-color` is the bottom stop.
@@ -53,10 +55,10 @@ its host, for example `button:focus::part(glow)`.
   `height` for blur (default 4 pixels), `width` for spread (default 0), and
   `margin-top` for Y offset (default 0). Blur and spread are capped at 64
   pixels and offset at 128. These effects do not reserve layout space, unlike
-  the host's `shadow`. They can extend past the Button's border box. If the
-  Button inherits a paint clip (for example, from a scroll viewport), each
-  decorative shadow or glow is drawn only if its full bounds fit inside that
-  clip. This does not change the host shadow's layout or clip expansion.
+  the host's `shadow`. They can extend past the border box. If the widget
+  inherits a paint clip (for example, from a scroll viewport), each decorative
+  shadow or glow is drawn only if its full bounds fit inside that clip.
+  This does not change the host shadow's layout or clip expansion.
 
 Layers are drawn in order: host shadow, part shadow, glow, border, inner fill,
 and highlight. An image from the Go style takes precedence over either
@@ -64,4 +66,5 @@ gradient. Otherwise a declared top stop takes precedence over the host
 `gradient`, and an absent top stop lets the host's usual fill apply. An
 explicit transparent top color still defines a gradient stop; a missing or
 transparent shadow, glow, or highlight color emits no corresponding layer.
-Button does not paint `::part(fill)` or `::part(mark)`.
+None of these widgets paint `::part(fill)`. InputBox uses `::part(mark)`
+only for the IME preedit selection, not as a surface layer.

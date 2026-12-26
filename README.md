@@ -269,17 +269,17 @@ is exceeded, a dense retry is possible if all host/state/part entries fit the
 same registry budget.
 
 All supported widgets use `margin` and `padding` (including side longhands).
-Button accepts unequal padding sides; the other controls require uniform
-padding after filling in absent sides from the constructor. The table lists
-the other CSS fields each control uses; lengths are pixels. `text-color`
-aliases `color`, and `item-gap` aliases `gap`.
+Button, InputBox, and PasswordBox accept unequal padding sides; the other
+controls require uniform padding after filling in absent sides from the
+constructor. The table lists the other CSS fields each control uses; lengths
+are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 
 | Widget (type selector) | Other fields used |
 | --- | --- |
 | Button (`button`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
 | Label (`label`) | `color`, `font-size` |
-| InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `selection-color` (outer well and IME selection where applicable) |
+| InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default IME selection where applicable) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
@@ -294,8 +294,8 @@ selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
-imply a widget uses the property: for example, Button's width and border fields
-do not configure generic widgets, and flex slots do not configure widget layout.
+imply a widget uses the property: only Button, InputBox, and PasswordBox use
+width and border fields, and flex slots do not configure widget layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. Set font paths and
 nine-slice images through typed styles, not CSS.
@@ -320,8 +320,18 @@ the label is centered in this inset, clipped, and aligned to whole window
 pixels. Fitting adds an ellipsis for the default font; an overlong custom-font
 label is omitted instead. Plain themes without these Button declarations keep
 the original centered, clipped label. See
-[Button surface parts](docs/css-effects.md#button-surface-parts) for optional
-paint layers.
+[surface parts](docs/css-effects.md#surface-parts) for optional paint layers.
+
+InputBox and PasswordBox also use `width` and `height` as border-box preferences,
+subject to parent constraints. Missing or `auto` dimensions use the editor's
+natural size. Each padding side independently insets the text viewport. For
+example, `padding: 0 10px` leaves the top and bottom uninset. The editor scrolls
+its display run instead of ellipsizing it. Surface layers paint before the
+editor text and caret. Use `input:focus::part(mark) { background-color: #bcd2ff; }`
+to override the IME preedit selection fill without changing the well.
+`transparent` hides this fill; when omitted, it uses `selection-color`.
+PasswordBox does not show preedit or expose the unmasked value in paint or
+accessibility metadata.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
@@ -387,10 +397,11 @@ does not change constructor defaults or detach the theme; the next ordinary
 `theme.HostStyle(element)` returns an owned snapshot for the active palette and
 live selector state, without measuring text or including named parts. For
 example, use it to read a CSS color or adjust a font before `LayoutResolved`.
-`HostStyle` only represents fields in `widget.Style`. For Button, it reports
-uniform effective padding, or the constructor's scalar padding when the sides
-are unequal. It does not report Button width, height, border width/color, or
-any part; `LayoutResolved` will not reproduce those CSS declarations.
+`HostStyle` only represents fields in `widget.Style`. For Button, InputBox,
+and PasswordBox it reports uniform effective padding, or the constructor's
+scalar padding when the sides are unequal. It does not report width, height,
+border width/color, or any part; `LayoutResolved` will not reproduce those
+CSS declarations.
 
 Runnable examples using only public packages:
 
