@@ -17,7 +17,9 @@ var _ = Describe("Prism tab strip paint", func() {
 			g, err := newGallery(testThemeDir, palette.mode)
 			Expect(err).NotTo(HaveOccurred())
 			for _, width := range []float32{16, 24.5, 58.25, 143.875, 620} {
-				for _, height := range []float32{2, 36.5} {
+				// The shortest strip still fits the shipped 3px underline.
+				// Empty cells are covered separately: they no longer paint it.
+				for _, height := range []float32{5, 36.5} {
 					for _, clip := range []*ui.Rect{nil, new(rect(15.125, 6.25, width*.6, 20.25))} {
 						for s := visualState(0); s <= hovered|focused|pressed|checked; s++ {
 							if s&pressed != 0 && s&hovered == 0 {
