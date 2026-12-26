@@ -10,6 +10,7 @@ import (
 // Label displays a single line of text.
 type Label struct {
 	styleMetadata
+	bindingSlot
 	id       ui.ID
 	text     string
 	style    Style
@@ -45,12 +46,19 @@ func (l *Label) SetFont(fontPath string, fontSize float32) {
 // Layout measures the label and applies its padding. An explicit host
 // justify-content in an attached file theme enables fitted single-line text.
 func (l *Label) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if scoped, ok := presentation.TakeLayoutStyle(l, context); ok {
+		style, err := l.resolveScopedHostStyle(l.id, scoped)
+		if err != nil {
+			return ui.Size{}, err
+		}
+		return l.layoutCSS(context, constraints, style, scoped.Binding.Slots(presentation.Host), scoped.FixedBorderBox)
+	}
 	if l.hostBinding != nil {
 		style, binding, err := l.resolveHostAndParts(l, false)
 		if err != nil {
 			return ui.Size{}, err
 		}
-		return l.layoutCSS(context, constraints, style, binding.Slots(presentation.Host))
+		return l.layoutCSS(context, constraints, style, binding.Slots(presentation.Host), false)
 	}
 	style := l.defaultStyle.clone()
 	if err := style.validate(); err != nil {

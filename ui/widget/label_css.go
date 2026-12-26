@@ -17,9 +17,9 @@ type fittedLabel struct {
 	align textcell.Align
 }
 
-func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style, host presentation.Slots) (ui.Size, error) {
+func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style, host presentation.Slots, fixedBox bool) (ui.Size, error) {
 	justify, explicit := host.Alignment("justify-content")
-	if !explicit {
+	if !explicit && !fixedBox {
 		return l.layout(context, constraints, style)
 	}
 
