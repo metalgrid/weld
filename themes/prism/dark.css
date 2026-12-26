@@ -149,15 +149,16 @@
 .thumb:disabled::part(top), .slider:disabled::part(thumb-top) { background-color: #d0d4df; }
 .thumb:disabled::part(fill) { background-color: #596176; }
 
-.table { color: #e9ecf8; background-color: #1b2538; border-color: #3e4d70; }
+.table, data-table { color: #e9ecf8; background-color: #1b2538; }
+.table { border-color: #3e4d70; }
 .table::part(top) { background-color: #293a52; }
 .table::part(highlight) { background-color: #8ca1bb44; }
-.column { color: #a7afc8; background-color: #26344c; }
+.column, data-table::part(header) { color: #a7afc8; background-color: #26344c; }
 .column::part(top) { background-color: #324159; }
 .column:hover { color: #e9ecf8; }
 .column:active { color: #f4f6ff; }
 .column:disabled { color: #777f98; }
-.row { color: #e9ecf8; background-color: #1b2134; }
+.row, data-table::part(cell) { color: #e9ecf8; background-color: #1b2134; }
 .row::part(top) { background-color: #242b41; }
 .row::part(fill) { background-color: #303a5b; }
 .row::part(mark) { background-color: #8299f4; }

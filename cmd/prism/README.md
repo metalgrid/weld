@@ -33,9 +33,11 @@ stylesheet aliases are not gallery hit or paint targets. The slider keeps
 capture when dragged outside its cell, and the progress bar reads the same
 value state.
 
-These selectors and parts belong to the Prism app. Its CSS files are not a
-portable palette for generic widgets; use the [public file-theme API](../../README.md#file-themes)
-and its supported selectors and parts for those widgets.
+The Prism sheets are not a drop-in theme for generic widgets. Both palettes
+share the gallery's table background, heading colors, and cell colors with the
+public `DataTable` when attached through [`widget.LoadFileTheme`](../../README.md#file-themes).
+This only shares colors: `DataTable` keeps its own layout and clipping and is
+display-only. The gallery still uses its custom sortable, selectable table.
 
 Prism uses native window management through SDL and the reusable Weld input
 editor for committed text and IME. Buttons, editors, and choice widgets report
