@@ -27,7 +27,7 @@
 .thumb, .slider::part(thumb) { width: 16px; height: 16px; border-width: 1px; border-radius: 8px; }
 .table { border-width: 1px; border-radius: 7px; }
 .column { height: 29px; padding: 0 8px; }
-.row { height: 29px; padding: 0 8px; }
+.row { height: 29px; padding: 0 4px 0 8px; }
 .row:checked { border-width: 1px; }
 .nav:focus, .primary:focus, .button:focus, .input:focus, .check:focus,
 .radio:focus, .switch:focus, .track:focus, .thumb:focus,

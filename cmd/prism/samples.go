@@ -8,6 +8,8 @@ import (
 
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/textcell"
+	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 )
@@ -163,17 +165,23 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 			}
 		})
 		s := v.state(id, 0)
-		v.surface(b, "column", s)
-		label := inset(b, 8, 0)
-		if g.sortBy == c.key && c.key != 0 {
-			label.Width = max(0, label.Width-15)
+		binding := v.binding("column", s)
+		v.surfacePainter().Surface(b, binding.Surface())
+		sorted := g.sortBy == c.key && c.key != 0
+		if sorted {
 			glyph := icons.IconChevronUp
 			if g.descending {
 				glyph = icons.IconChevronDown
 			}
 			v.glyph(rect(b.X+b.Width-23, b.Y, 16, b.Height), glyph, "muted", 0)
 		}
-		v.text(label, c.name, "column", s, left)
+		style, run := v.tableCaption(binding)
+		run.Text = c.name
+		caption := style.Place(b, run)
+		if sorted {
+			caption.Reserve(0, 15)
+		}
+		v.paintTableCaption(caption)
 		if x > inner.X {
 			v.separator(rect(x, inner.Y, 1, headH))
 		}
@@ -185,20 +193,38 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 		id := ui.ID(fmt.Sprintf("file-%d", i))
 		v.add(id, b, func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
 		s := v.state(id, on(i == g.selected))
-		v.surface(b, "row", s)
+		binding := v.binding("row", s)
+		v.surfacePainter().Surface(b, binding.Surface())
 		v.separator(rect(inner.X, y, inner.Width, 1))
+		style, run := v.tableCaption(binding)
+		file := samples[i]
 		x := inner.X
 		for _, c := range columns {
-			label := rect(x+8, y, c.width-12, rowH)
-			file := samples[i]
+			run.Text = c.value(i, file)
+			caption := style.Place(rect(x, y, c.width, rowH), run)
 			if c.key == 3 {
-				v.glyph(rect(label.X, y, 16, rowH), file.symbol, file.skin, 0)
-				label.X += 21
-				label.Width = max(0, label.Width-21)
+				v.glyph(rect(x+8, y, 16, rowH), file.symbol, file.skin, 0)
+				caption.Reserve(21, 0)
 			}
-			v.text(label, c.value(i, file), "row", s, left)
+			v.paintTableCaption(caption)
 			x += c.width
 		}
 	}
 	return table.Y + table.Height
+}
+
+func (v *galleryView) tableCaption(binding presentation.Binding) (textcell.CaptionStyle, textcell.Run) {
+	slots := binding.Slots(presentation.Host)
+	color, ok := slots.Color("color")
+	if !ok {
+		color = v.style("window", 0).RGBA("color")
+	}
+	return textcell.NewCaptionStyle(slots, ui.Edges{}, left), textcell.Run{FontSize: v.textSize(slots, 14), Color: color}
+}
+
+func (v *galleryView) paintTableCaption(caption textcell.Caption) {
+	if err := caption.Fit(textfit.Measurer(v.measureWidgetText), nil); err != nil && v.err == nil {
+		v.err = err
+	}
+	caption.Paint(v.ctx, textcell.SnapLocal)
 }
