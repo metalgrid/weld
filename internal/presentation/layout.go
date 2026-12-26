@@ -20,6 +20,10 @@ type LayoutStyle struct {
 	// SizeIconFont applies the frame's text budget to a visible Button icon.
 	SizeIconFont func(font string, size float32) float32
 
+	// IconOnlyUsesHostPadding keeps caption-only insets out of a Button's
+	// icon-only layout. The host padding still applies.
+	IconOnlyUsesHostPadding bool
+
 	// FixedBorderBox requires the widget's border box to occupy its layout
 	// bounds, without reserving any external space for margins or shadows.
 	FixedBorderBox bool
