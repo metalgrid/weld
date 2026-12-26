@@ -317,7 +317,7 @@ var _ = Describe("Demo routing", func() {
 		var raw sdl.Event
 		button := (*sdl.MouseButtonEvent)(unsafe.Pointer(&raw))
 		button.Type, button.WindowID = sdl.EventMouseButtonDown, sdl.GetWindowID(window)
-		button.X, button.Y = searchText.X+searchText.Width/2, searchText.Y+searchText.Height/2
+		button.X, button.Y = searchText.X+searchText.Width, searchText.Y+searchText.Height/2
 		Expect(sdl.PushEvent(&raw)).To(BeTrue())
 		pushText(sdl.EventTextInput)
 		route(poll())
@@ -363,7 +363,7 @@ var _ = Describe("Demo routing", func() {
 		Expect(poll()).To(BeZero())
 		pushText(sdl.EventTextInput)
 		route(poll())
-		Expect(d.passwordState.Text()).To(Equal("examplelp"))
+		Expect(d.passwordState.Text()).To(Equal("lpexample"), "the pointer at X=0 places the caret before the first bullet")
 	})
 
 	It("cancels a tab press on native focus loss without blurring the tabs", func() {
@@ -472,6 +472,8 @@ var _ = Describe("Demo routing", func() {
 			Expect(d.router.Focused()).To(Equal(ui.ID("searchable-dropdown-search")))
 			Expect(d.router.TextInput()).To(Equal(ui.TextInputIntent{Owner: "searchable-dropdown", Mode: ui.TextInputText}))
 
+			// The center click placed the caret inside the query. Append at the end.
+			Expect(d.route(ui.Event{Type: ui.EventKeyDown, Key: "End"})).To(Succeed())
 			longQuery := strings.Repeat("q", 600) + "QUERY"
 			Expect(d.route(ui.Event{Type: ui.EventTextInput, Text: longQuery})).To(Succeed())
 			command, _ := paintedText(strings.Repeat("q", 251) + "QUERY")
