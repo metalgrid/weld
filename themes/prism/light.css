@@ -22,9 +22,6 @@
 .panel, list, tree, dropdown, radio-group,
 list::part(row), tree::part(row), dropdown::part(option), radio-group::part(option) { color: #292d4b; }
 .panel { border-color: #b8cfe8; }
-/* Leave part fills unset. A translucent selection also lets a selected Tree
-   branch's disclosure remain visible when painted over the same color. */
-list, tree, dropdown { selection-color: #4f82e85c; }
 radio-group { selection-color: #3363c8; }
 .panel::part(top) { background-color: #f7fcff; }
 .panel::part(highlight) { background-color: #ffffffc8; }
@@ -54,7 +51,8 @@ dropdown:focus::part(search), radio-group:focus::part(option) { color: #263b68; 
 .nav:checked::part(top) { background-color: #eaf4ff; }
 .nav:disabled { color: #9aa7ba; background-color: transparent; border-color: #c9d9ec; }
 
-.primary { color: #f7fbff; background-color: #214fb9; border-color: #214bb0; }
+.primary, list::part(selection), tree::part(selection), dropdown::part(selection) { color: #f7fbff; background-color: #214fb9; }
+.primary { border-color: #214bb0; }
 .primary::part(top) { background-color: #3267d6; }
 .primary::part(highlight) { background-color: #ffffff55; }
 .primary::part(fill) { background-color: #2162e8; }

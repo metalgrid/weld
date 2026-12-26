@@ -22,9 +22,7 @@
 .panel, list, tree, dropdown, radio-group,
 list::part(row), tree::part(row), dropdown::part(option), radio-group::part(option) { color: #e9ecf8; }
 .panel { border-color: #3e4d70; }
-/* Leave part fills unset. A translucent selection also lets a selected Tree
-   branch's disclosure remain visible when painted over the same color. */
-list, tree, dropdown { selection-color: #8fa6ff66; }
+list::part(selection), tree::part(selection), dropdown::part(selection) { color: #191c31; background-color: #8fa6ff; }
 radio-group { selection-color: #8fa6ff; }
 .panel::part(top) { background-color: #283653; }
 .panel::part(highlight) { background-color: #8ca1bb44; }

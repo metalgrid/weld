@@ -250,21 +250,6 @@ func collectionContrast(a, b ui.Color) float64 {
 	return (max(x, y) + .05) / (min(x, y) + .05)
 }
 
-func (c *themedCollections) expectSelection(frame []ui.PaintCommand, kind ui.PaintCommandType, fill ui.Color, selected, unselected string) {
-	ginkgo.GinkgoHelper()
-	var fills []ui.PaintCommand
-	for _, command := range frame {
-		if command.Type == kind && command.Color == fill && command.Rect.Width > 8 {
-			fills = append(fills, command)
-		}
-	}
-	Expect(fills).To(HaveLen(1), "highlight for %q", selected)
-	run := c.lastText(frame, selected).Rect
-	Expect(fills[0].Rect.Contains(ui.Point{X: run.X, Y: run.Y})).To(BeTrue(), "fill must cover %q", selected)
-	run = c.lastText(frame, unselected).Rect
-	Expect(fills[0].Rect.Contains(ui.Point{X: run.X, Y: run.Y})).To(BeFalse(), "fill must not cover %q", unselected)
-}
-
 func (c *themedCollections) lastText(frame []ui.PaintCommand, label string) ui.PaintCommand {
 	ginkgo.GinkgoHelper()
 	for _, command := range slices.Backward(frame) {
