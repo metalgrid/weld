@@ -179,9 +179,9 @@ func (v *galleryView) header(r ui.Rect) {
 	v.surface(badge, "prism", 0)
 	v.symbol(badge, gemGlyph, 16, s.RGBA("color"))
 	x := badge.X + badge.Width + 12
-	v.text(rect(x, r.Y, r.Width-x-12, r.Height), "Weld — Widget gallery", "title", 0, left)
+	v.paintChromeLabel(rect(x, r.Y, r.Width-x-12, r.Height), v.g.headerTitle)
 	if r.Width >= 490 {
-		v.text(rect(r.Width-182, r.Y, 166, r.Height), "P R I S M   /   G A L L E R Y", "caption", 0, right)
+		v.paintChromeLabel(rect(r.Width-182, r.Y, 166, r.Height), v.g.headerCaption)
 	}
 	v.separator(rect(0, r.Y+r.Height-1, r.Width, 1))
 }
@@ -208,7 +208,7 @@ func (v *galleryView) toolbar(r ui.Rect) {
 	v.actionButton(rect(r.Width-tw-12, y, tw, h), g.themeButton)
 	if r.Width >= 610 {
 		v.separator(rect(220, y+5, 1, h-10))
-		v.text(rect(233, y, r.Width-tw-260, h), "Widget samples", "muted", 0, left)
+		v.paintChromeLabel(rect(233, y, r.Width-tw-260, h), g.toolbarSamples)
 	}
 	v.separator(rect(0, r.Y+r.Height-1, r.Width, 1))
 }
@@ -323,7 +323,8 @@ func (v *galleryView) footer(r ui.Rect) {
 		if backend == "" {
 			backend = "WELD"
 		}
-		v.text(rect(end-86, r.Y, 83, r.Height), backend, "caption", 0, right)
+		g.footerBackend.SetText(backend)
+		v.paintChromeLabel(rect(end-86, r.Y, 83, r.Height), g.footerBackend)
 		end -= 92
 		v.separator(rect(end, r.Y+8, 1, r.Height-16))
 	}
