@@ -13,18 +13,33 @@ type platformGPUBackend struct {
 	presenter *gpuPresenter // Holds a lease until the presenter is closed.
 }
 
-func (p *Platform) startGPU(title string, width, height int32) (err error) {
+func (p *Platform) startGPU(title string, width, height int32) error {
 	if video := sdl.GetCurrentVideoDriver(); video != "wayland" {
 		return fmt.Errorf("sdl3 gpu: hardware presentation requires Wayland, got video driver %q", video)
 	}
 	if !sdl.IsMainThread() {
 		return errors.New("sdl3 gpu: startup requires the SDL main thread")
 	}
-	gpu, err := p.session.gpuDevice.acquire(newHardwareGPU)
+	return p.startGPUWindow(newHardwareGPU, func() *sdl.Window {
+		return sdl.CreateWindow(title, width, height, sdl.WindowResizable|sdl.WindowVulkan|sdl.WindowHighPixelDensity)
+	}, func(gpu *hardwareGPU, window *sdl.Window) (*gpuPresenter, error) {
+		// The first frame sizes the source from the current drawable, not the
+		// requested window dimensions, which the compositor can change.
+		return newGPUPresenter(gpu.abi, gpu.device, window, 1, 1, p.session)
+	})
+}
+
+// startGPUWindow owns rollback until both the window and its presenter are ready.
+func (p *Platform) startGPUWindow(
+	open func() (*hardwareGPU, gpuDeviceInfo, error),
+	create func() *sdl.Window,
+	present func(*hardwareGPU, *sdl.Window) (*gpuPresenter, error),
+) (err error) {
+	gpu, err := p.session.gpuDevice.acquire(open)
 	if err != nil {
 		return err
 	}
-	window := sdl.CreateWindow(title, width, height, sdl.WindowResizable|sdl.WindowVulkan|sdl.WindowHighPixelDensity)
+	window := create()
 	defer func() {
 		if err != nil {
 			// Failed presenter construction has already released its claim.
@@ -41,9 +56,7 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 	if id == 0 {
 		return gpuFailure("get presentation window ID", sdl.GetError())
 	}
-	// The first frame sizes the source from the current drawable, not the
-	// requested window dimensions, which the compositor can change.
-	presenter, err := newGPUPresenter(gpu.abi, gpu.device, window, 1, 1, p.session)
+	presenter, err := present(gpu, window)
 	if err != nil {
 		return err
 	}

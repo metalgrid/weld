@@ -1,6 +1,8 @@
 package sdl3
 
 import (
+	"errors"
+
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
@@ -22,11 +24,6 @@ var _ = Describe("SDL session GPU ownership", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(borrowed).To(BeIdenticalTo(device))
 			Expect(opened).To(Equal(1))
-
-			// Roll back the lease for a failed third window. No sibling is released.
-			_, err = session.gpuDevice.acquire(open)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(session.gpuDevice.release()).To(Succeed())
 
 			var released []int
 			backends := [2]*platformGPUBackend{}
@@ -55,12 +52,65 @@ var _ = Describe("SDL session GPU ownership", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(reopened).NotTo(BeIdenticalTo(device))
 			Expect(opened).To(Equal(2))
-			Expect(session.gpuDevice.release()).To(Succeed(), "the first GPU window can also fail after acquisition")
+			Expect(session.gpuDevice.release()).To(Succeed())
 			Expect(session.gpuDevice.device).To(BeNil())
 		},
 		Entry("first window closes first", true),
 		Entry("second window closes first", false),
 	)
+
+	It("rolls back a failed GPU startup before and after the first successful window", withSDLSession(func(session *Session) {
+		wantErr := errors.New("test: presenter construction failed")
+		var opened []*hardwareGPU
+		open := func() (*hardwareGPU, gpuDeviceInfo, error) {
+			device := new(hardwareGPU)
+			opened = append(opened, device)
+			return device, gpuDeviceInfo{}, nil
+		}
+		released := 0
+		start := func(fail bool) func(*Platform, string, int32, int32) error {
+			return func(p *Platform, title string, width, height int32) error {
+				return p.startGPUWindow(open, func() *sdl.Window {
+					return sdl.CreateWindow(title, width, height, sdl.WindowResizable)
+				}, func(device *hardwareGPU, window *sdl.Window) (*gpuPresenter, error) {
+					Expect(device).To(BeIdenticalTo(opened[len(opened)-1]))
+					Expect(session.gpuDevice.device).To(BeIdenticalTo(device))
+					Expect(session.gpuDevice.leases).To(Equal(len(session.platforms) + 1))
+					Expect(sdl.GetWindows()).To(ContainElement(window))
+					if fail {
+						return nil, wantErr
+					}
+					return &gpuPresenter{window: window, api: gpuPresentAPI{
+						release: func(*sdl.GPUDevice, *sdl.Window) { released++ },
+					}}, nil
+				})
+			}
+		}
+
+		failed, err := session.newPlatform("first attempt", 64, 48, BackendGPU, start(true))
+		Expect(failed).To(BeNil())
+		Expect(err).To(MatchError(wantErr))
+		Expect(opened).To(HaveLen(1))
+		Expect(session.gpuDevice).To(BeZero())
+		Expect(sdl.GetWindows()).To(BeEmpty())
+		Expect(session.platforms).To(BeEmpty())
+
+		survivor, err := session.newPlatform("survivor", 64, 48, BackendGPU, start(false))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(opened).To(HaveLen(2))
+		failed, err = session.newPlatform("failed sibling", 64, 48, BackendGPU, start(true))
+		Expect(failed).To(BeNil())
+		Expect(err).To(MatchError(wantErr))
+		Expect(opened).To(HaveLen(2))
+		Expect(session.gpuDevice.device).To(BeIdenticalTo(opened[1]))
+		Expect(session.gpuDevice.leases).To(Equal(1))
+		Expect(sdl.GetWindows()).To(ConsistOf(survivor.window))
+		Expect(session.platforms).To(HaveLen(1))
+		Expect(released).To(BeZero())
+		Expect(survivor.Close()).To(Succeed())
+		Expect(released).To(Equal(1))
+		Expect(session.gpuDevice).To(BeZero())
+	}))
 
 	It("invalidates a sibling without releasing its claim until close", withSDLSession(func(session *Session) {
 		open := func() (*hardwareGPU, gpuDeviceInfo, error) { return new(hardwareGPU), gpuDeviceInfo{}, nil }
