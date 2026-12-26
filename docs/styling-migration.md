@@ -1,7 +1,7 @@
 # Migrate from legacy styling
 
-The legacy styling API was removed. Use [`widget.LoadFileTheme`](../README.md#file-themes)
-for external CSS, or [typed Go styles](../README.md#typed-defaults-and-explicit-layout)
+The legacy styling API was removed. Use [`widget.LoadFileTheme`](styling.md#file-themes)
+for external CSS, or [typed Go styles](styling.md#typed-defaults-and-explicit-layout)
 when you do not need CSS. There is no compatibility parser or inline cascade.
 
 | Removed API | Replacement |

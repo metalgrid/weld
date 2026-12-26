@@ -1,7 +1,7 @@
 # Layout and sizing
 
 Public layout is composed in Go with `ui` containers and constraints. Give
-widgets typed constructor defaults or attach a [file theme](../README.md#file-themes)
+widgets typed constructor defaults or attach a [file theme](styling.md#file-themes)
 and use ordinary `Layout`. When calling a widget's `LayoutResolved`, pass a
 complete typed style for that call. Neither path turns public containers into
 CSS layout containers.

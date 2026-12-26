@@ -1,6 +1,6 @@
 # Effects in widget file themes
 
-[`widget.LoadFileTheme`](../README.md#file-themes) accepts these declarations on
+[`widget.LoadFileTheme`](styling.md#file-themes) accepts these declarations on
 widget hosts. The effects are visible only where the widget paints them.
 
 ```css
@@ -78,4 +78,4 @@ fills suppress the interior or range fill without suppressing separate effects.
 
 `::part(mark)` is not a surface layer. InputBox uses it for the IME preedit
 selection, Checkbox for the check icon, Radio for the selected dot, and
-Switch for the thumb's fill and inset. See [file themes](../README.md#file-themes).
+Switch for the thumb's fill and inset. See [file themes](styling.md#file-themes).
