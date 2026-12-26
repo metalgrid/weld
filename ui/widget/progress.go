@@ -14,6 +14,7 @@ import (
 // element is constructed; use a new element to display a different value.
 type ProgressBar struct {
 	styleMetadata
+	bindingSlot
 	id    ui.ID
 	value float32
 	paint progressPaint
@@ -66,27 +67,40 @@ func (p *ProgressBar) ID() ui.ID {
 // Layout commits the bar's geometry and paint on success. File theme width
 // and height are preferred border-box sizes, subject to parent constraints.
 // Auto uses the typed defaults: 120 units by the indicator size, plus padding.
-func (p *ProgressBar) Layout(_ *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return p.layout(constraints, nil)
+func (p *ProgressBar) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
+	if scoped, ok := presentation.TakeLayoutStyle(p, context); ok {
+		return p.layout(constraints, nil, &scoped)
+	}
+	return p.layout(constraints, nil, nil)
 }
 
 // LayoutResolved lays out the progress bar with a complete style, bypassing
 // the file theme without changing constructor defaults or selector metadata.
 func (p *ProgressBar) LayoutResolved(_ *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return p.layout(constraints, &style)
+	return p.layout(constraints, &style, nil)
 }
 
-func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style) (ui.Size, error) {
+func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
 	if err := p.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
 	var paint progressPaint
 	width, height := float32(-1), float32(-1)
+	var binding presentation.Binding
+	var err error
+	switch {
+	case scoped != nil:
+		binding = scoped.Binding
+		paint.style, err = p.resolveScopedHostStyle(p.ID(), *scoped)
+	case resolved != nil:
+		paint.style, err = resolved.resolvedCopy()
+	default:
+		binding, err = p.resolveStyleWithParts(p, &paint.style)
+	}
+	if err != nil {
+		return ui.Size{}, err
+	}
 	if resolved == nil {
-		binding, err := p.resolveStyleWithParts(p, &paint.style)
-		if err != nil {
-			return ui.Size{}, err
-		}
 		if err := p.validateStyle(paint.style); err != nil {
 			return ui.Size{}, err
 		}
@@ -105,12 +119,6 @@ func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style) (ui.Si
 		}
 		if !paint.rangeColors.hasFill {
 			paint.fill = binding.Fill()
-		}
-	} else {
-		var err error
-		paint.style, err = resolved.resolvedCopy()
-		if err != nil {
-			return ui.Size{}, err
 		}
 	}
 

@@ -7,7 +7,9 @@ import (
 	"strconv"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
 )
 
 func (v *galleryView) valueControls(r ui.Rect) float32 {
@@ -34,10 +36,36 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 	v.button(rect(x+numberW-buttonW, r.Y, buttonW, buttonH), "level-up", "button", "", icons.IconPlus, 0, func() { adjust(5) })
 	progressH := min(28, v.height("progress", 13))
 	b := rect(r.X, r.Y+buttonH+9, r.Width-48, progressH)
-	v.surface(b, "progress", 0)
-	v.fill(b, "progress", 0, value/100)
+	v.progress(b, value/100)
 	v.text(rect(r.X+r.Width-40, b.Y-4, 40, b.Height+8), fmt.Sprintf("%.0f%%", value), "muted", 0, right)
 	return b.Y + b.Height
+}
+
+func newGalleryProgress(fraction float32) *widget.ProgressBar {
+	// CSS supplies the fill inset and paint colors.
+	return widget.NewProgressBar("gallery-progress", fraction, widget.Style{FontSize: 14})
+}
+
+func (v *galleryView) progress(r ui.Rect, fraction float32) {
+	binding, ok := v.Lookup("progress", 0)
+	if !ok {
+		if v.err == nil {
+			v.err = fmt.Errorf("prism: .progress has no compiled state 0x0")
+		}
+		return
+	}
+	bar := newGalleryProgress(fraction)
+	box := ui.Size{Width: r.Width, Height: r.Height}
+	style := presentation.LayoutStyle{Binding: binding, FixedBorderBox: true}
+	if _, err := presentation.LayoutBound(bar, nil, ui.Constraints{Min: box, Max: box}, style); err != nil {
+		if v.err == nil {
+			v.err = err
+		}
+		return
+	}
+	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
+	bar.Paint(ctx)
+	v.ctx.Append(ctx.Commands())
 }
 
 func (v *galleryView) fill(b ui.Rect, class string, state visualState, fraction float32) {

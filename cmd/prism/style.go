@@ -73,6 +73,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 // palette can be published or any frame can allocate font keys.
 func validateFixedCells(frame presentation.Frame) error {
 	fallback := styledFrame{frame}.style("window", 0).RGBA("color")
+	progress := newGalleryProgress(0)
 	for _, cell := range [...]struct {
 		class, kind string
 		layout      func(*ui.LayoutContext, ui.Size, presentation.LayoutStyle) error
@@ -83,6 +84,11 @@ func validateFixedCells(frame presentation.Frame) error {
 		{"check", "checkbox", choiceCellValidator(widget.NewCheckbox("theme-validation", "", widget.NewCheckboxState(), widget.DefaultStyle(), nil))},
 		{"radio", "radio", choiceCellValidator(widget.NewRadio("theme-validation", widget.NewRadioGroupState(), "", widget.DefaultStyle(), nil))},
 		{"switch", "switch", choiceCellValidator(widget.NewSwitch("theme-validation", "", widget.NewSwitchState(), widget.DefaultStyle(), nil))},
+		{"progress", "progress bar", func(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
+			style.FixedBorderBox = true
+			_, err := presentation.LayoutBound(progress, ctx, ui.Constraints{Min: box, Max: box}, style)
+			return err
+		}},
 	} {
 		states, ok := frame.HostStates(cell.class)
 		if !ok || states == 0 {
