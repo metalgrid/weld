@@ -1,0 +1,15 @@
+/* Blue-violet slate and a lavender focus rim. */
+:root {
+  --ink: #ece9ff;
+  --muted: #c0bfe0;
+  --accent: #c9b8ff;
+  --error: #ffd1ce;
+  --control-ink: #f6f1ff;
+  --surface: #292a4a;
+  --glass: #444469;
+  --rim: #b7a5ed50;
+  --edge: #747399;
+  --focus: #ccb3ff;
+  --hover: #41426c;
+  --pressed: #555582;
+}
