@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -165,16 +166,15 @@ func (p *Platform) stopTextInput() error {
 	return nil
 }
 
-// Register one callback for all windows: purego cannot free callbacks, and
-// SDL_FilterEvents uses the supplied context only during the call.
-var keepOtherTextEvents = sync.OnceValue(func() sdl.EventFilter {
-	return sdl.NewEventFilter(func(windowID unsafe.Pointer, raw *sdl.Event) bool {
-		id := *(*sdl.WindowID)(windowID)
-		switch raw.Type() {
+// Purego never releases callback slots, so reuse one filter for all windows.
+var textEventFilter = sync.OnceValue(func() sdl.EventFilter {
+	return sdl.NewEventFilter(func(userdata unsafe.Pointer, event *sdl.Event) bool {
+		windowID := *(*sdl.WindowID)(userdata)
+		switch event.Type() {
 		case sdl.EventTextEditing:
-			return raw.Edit().WindowID != id
+			return event.Edit().WindowID != windowID
 		case sdl.EventTextInput:
-			return raw.Text().WindowID != id
+			return event.Text().WindowID != windowID
 		default:
 			return true
 		}
@@ -182,12 +182,11 @@ var keepOtherTextEvents = sync.OnceValue(func() sdl.EventFilter {
 })
 
 func (p *Platform) discardTextEvents() {
-	if p.session.standalone {
-		sdl.FlushEvent(sdl.EventTextEditing)
-		sdl.FlushEvent(sdl.EventTextInput)
-		return
-	}
-	// The queue is shared. Invalidate only this window's old IME owner.
-	id := p.windowID
-	sdl.FilterEvents(keepOtherTextEvents(), unsafe.Pointer(&id))
+	// SDL filters the current queue in place and retains neither argument.
+	// Pin a copy of the ID only for the duration of this synchronous call.
+	windowID := new(p.windowID)
+	var pin runtime.Pinner
+	pin.Pin(windowID)
+	defer pin.Unpin()
+	sdl.FilterEvents(textEventFilter(), unsafe.Pointer(windowID))
 }

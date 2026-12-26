@@ -1,0 +1,341 @@
+package window
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/metalgrid/weld/ui"
+)
+
+// applicationPlatform is one window owned by an application session. Its Wake
+// must notify the shared dispatcher, and Close must not close the session.
+// The opener owns its partial resources on error; otherwise the application
+// takes ownership of the returned platform.
+type applicationPlatform interface {
+	platform
+	Close() error
+}
+
+type applicationWindowOptions struct {
+	primary    bool
+	background ui.Color
+}
+
+type applicationState uint8
+
+const (
+	applicationIdle applicationState = iota
+	applicationActive
+	applicationStopping
+	applicationStopped
+)
+
+// application owns the retained windows, not the native session or event queue.
+// Only Quit and handle methods may be called off the UI thread; newWindow
+// checks thread ownership before touching any UI-thread-only state.
+type application struct {
+	mu      sync.Mutex
+	state   applicationState
+	windows map[*Handle]*applicationWindow
+	primary *applicationWindow
+
+	// These flags belong to the UI thread. The shared wake can be called from
+	// any thread and must not wait for, or call back into, the application.
+	inTurn   bool
+	building bool
+	reaping  bool
+	onThread func() bool
+	wake     func() error
+	open     func(applicationWindowOptions) (applicationPlatform, error)
+}
+
+// applicationWindow tracks lifetime independently of the platform's native
+// ID. The handle can outlive both without keeping either alive.
+type applicationWindow struct {
+	app      *application
+	handle   *Handle
+	core     *window
+	platform applicationPlatform
+
+	// The application mutex protects these flags, including during build.
+	committed bool
+	closing   bool
+}
+
+func newApplication(open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *application {
+	return &application{open: open, wake: wake, onThread: onThread, windows: make(map[*Handle]*applicationWindow)}
+}
+
+// run gives an outer dispatcher ownership of event processing after setup. It
+// is called once on the locked UI thread; the caller owns session teardown and
+// must keep wake valid until run returns. A dispatcher exits on !running(),
+// global quit, or error, and returns errors from its calls into the application.
+func (a *application) run(setup, dispatch func() error) (err error) {
+	if !a.onThread() {
+		return errors.New("window: application must run on the UI thread")
+	}
+	a.mu.Lock()
+	if a.state != applicationIdle {
+		a.mu.Unlock()
+		return errors.New("window: application already run")
+	}
+	a.state = applicationActive
+	a.mu.Unlock()
+	defer func() {
+		if p := recover(); p != nil {
+			defer panic(p) // Cleanup must not replace the application panic.
+		}
+		err = errors.Join(err, a.shutdown())
+	}()
+
+	if err := a.turn(setup); err != nil {
+		return fmt.Errorf("window: application setup: %w", err)
+	}
+	if a.running() {
+		return dispatch()
+	}
+	return nil
+}
+
+// turn bounds a setup or UI dispatch. It settles closes only after the user
+// code returns, so a callback can replace the last ordinary window. A shared
+// wake with no window work still needs a turn to settle requested closes.
+func (a *application) turn(fn func() error) error {
+	if a.inTurn || a.reaping {
+		return errors.New("window: recursive application dispatch")
+	}
+	if !a.running() {
+		return nil
+	}
+	err := func() error {
+		a.inTurn = true
+		defer func() { a.inTurn = false }()
+		return fn()
+	}()
+	if err != nil {
+		return err
+	}
+	return a.reap()
+}
+
+func (a *application) running() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state == applicationActive
+}
+
+// newWindow builds and attaches a tree before publishing the entry for
+// dispatch. Close during construction only affects the provisional entry until
+// commit; on failure the mailbox is stopped and no primary role is reserved.
+func (a *application) newWindow(options applicationWindowOptions, build func(*Handle) (ui.Element, error)) (handle *Handle, err error) {
+	if !a.onThread() {
+		return nil, errors.New("window: new window must be called on the UI thread")
+	}
+	if a.building {
+		return nil, errors.New("window: recursive window build")
+	}
+	a.mu.Lock()
+	state, hasPrimary := a.state, a.primary != nil
+	a.mu.Unlock()
+	if state >= applicationStopping {
+		return nil, errors.New("window: application is shutting down")
+	}
+	if !a.inTurn {
+		return nil, errors.New("window: new window requires setup or callback")
+	}
+	if options.primary && hasPrimary {
+		return nil, errors.New("window: application primary already exists")
+	}
+	if build == nil {
+		return nil, errors.New("window: build callback is required")
+	}
+	a.building = true
+	defer func() { a.building = false }()
+
+	p, err := a.open(options)
+	if err != nil {
+		return nil, fmt.Errorf("window: open platform: %w", err)
+	}
+	if isNil(p) {
+		return nil, errors.New("window: missing application platform")
+	}
+	entry := &applicationWindow{app: a, platform: p, core: newWindowCore(p), handle: &Handle{}}
+	if options.background != (ui.Color{}) {
+		entry.core.background = options.background
+	}
+	entry.core.closeRequest = entry.requestClose
+	entry.handle.core.Store(entry.core)
+	defer func() {
+		if handle != nil {
+			return
+		}
+		if p := recover(); p != nil {
+			defer panic(p)
+		}
+		a.mu.Lock()
+		a.detachLocked(entry)
+		a.mu.Unlock()
+		err = errors.Join(err, entry.dispose())
+	}()
+
+	a.mu.Lock()
+	if a.state != applicationActive {
+		a.mu.Unlock()
+		return nil, errors.New("window: application is shutting down")
+	}
+	a.windows[entry.handle] = entry
+	a.mu.Unlock()
+
+	root, err := build(entry.handle)
+	if err != nil {
+		return nil, fmt.Errorf("window: build: %w", err)
+	}
+	if err := entry.core.attachRoot(root); err != nil {
+		return nil, err
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state != applicationActive {
+		return nil, errors.New("window: application is shutting down")
+	}
+	entry.committed = true
+	if options.primary {
+		a.primary = entry
+		if entry.closing {
+			a.stopLocked()
+		}
+	}
+	return entry.handle, nil
+}
+
+// Quit asks the dispatcher to end the application. A failed wake changes no
+// state and may be retried. Once accepted, no new mailbox work is admitted.
+func (a *application) Quit() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state != applicationActive {
+		return nil
+	}
+	// Keep the dispatcher from observing the state until the wake succeeds.
+	if err := a.wake(); err != nil {
+		return fmt.Errorf("window: wake after quit: %w", err)
+	}
+	a.stopLocked()
+	return nil
+}
+
+func (entry *applicationWindow) requestClose() error {
+	a := entry.app
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state != applicationActive || entry.closing {
+		return nil
+	}
+	if err := entry.core.mailbox.Close(); err != nil {
+		return err
+	}
+	entry.closing = true
+	if a.primary == entry {
+		a.stopLocked()
+	}
+	return nil
+}
+
+// nativeClose handles a dispatcher-owned close event without another wake.
+// Unknown, provisional, and detached handles cannot affect the application.
+func (a *application) nativeClose(handle *Handle) error {
+	return a.turn(func() error {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		entry := a.windows[handle]
+		if entry == nil || !entry.committed || entry.closing {
+			return nil
+		}
+		entry.closing = true
+		entry.core.mailbox.Stop()
+		if a.primary == entry {
+			a.stopLocked()
+		}
+		return nil
+	})
+}
+
+// dispatchWindow routes one targeted input, frame or wake turn to a live
+// committed window. Closing a window may stop a mailbox drain mid-batch.
+func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) error) error {
+	return a.turn(func() error {
+		a.mu.Lock()
+		entry := a.windows[handle]
+		live := a.state == applicationActive && entry != nil && entry.committed && !entry.closing
+		a.mu.Unlock()
+		if !live {
+			return nil
+		}
+		err := dispatch(entry.core)
+		// Only the internal close signal is graceful; a callback may return
+		// an error that matches it through wrapping or a custom Is method.
+		if err == errCloseRequested {
+			return nil
+		}
+		return err
+	})
+}
+
+func (a *application) stopLocked() {
+	a.state = applicationStopping
+	for _, entry := range a.windows {
+		entry.closing = true
+		entry.core.mailbox.Stop()
+	}
+}
+
+func (a *application) shutdown() error {
+	a.mu.Lock()
+	a.stopLocked()
+	a.state = applicationStopped
+	a.mu.Unlock()
+	return a.reap()
+}
+
+// reap detaches all selected handles before running UI cleanup. A cleanup
+// handler can call a handle method or panic without leaking sibling windows.
+// Cleanup is not a dispatch callback and cannot start another turn.
+func (a *application) reap() (err error) {
+	a.reaping = true
+	defer func() { a.reaping = false }()
+	a.mu.Lock()
+	for _, entry := range a.windows {
+		if entry.closing {
+			a.detachLocked(entry)
+			defer func() { err = errors.Join(err, entry.dispose()) }()
+		}
+	}
+	if a.state == applicationActive && len(a.windows) == 0 {
+		a.state = applicationStopping
+	}
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *application) detachLocked(entry *applicationWindow) {
+	entry.closing = true
+	entry.core.mailbox.Stop()
+	entry.handle.core.Store(nil)
+	delete(a.windows, entry.handle)
+	if a.primary == entry {
+		a.primary = nil
+	}
+}
+
+func (entry *applicationWindow) dispose() (err error) {
+	w := entry.core
+	defer func() { err = errors.Join(err, entry.platform.Close()) }()
+	defer func() {
+		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
+	}()
+	w.pointerDown = false
+	w.router.Stop()
+	return nil
+}

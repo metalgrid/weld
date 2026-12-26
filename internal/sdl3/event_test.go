@@ -21,6 +21,44 @@ type rawTextEvent struct {
 	length   int32
 }
 
+func syntheticTargetedEvent(typ sdl.EventType, windowID sdl.WindowID) *sdl.Event {
+	GinkgoHelper()
+	var raw sdl.Event
+	if typ >= sdl.EventWindowFirst && typ <= sdl.EventWindowLast {
+		event := (*sdl.WindowEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+		return &raw
+	}
+	switch typ {
+	case sdl.EventKeyDown, sdl.EventKeyUp:
+		event := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+	case sdl.EventTextEditing:
+		// Leave the SDL-owned text pointer nil so window extraction cannot copy it.
+		event := (*sdl.TextEditingEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+	case sdl.EventTextInput:
+		event := (*sdl.TextInputEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+	case sdl.EventMouseMotion:
+		event := (*sdl.MouseMotionEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+		event.X, event.Y = 10, 20
+	case sdl.EventMouseButtonDown, sdl.EventMouseButtonUp:
+		event := (*sdl.MouseButtonEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+		event.X, event.Y = 10, 20
+	case sdl.EventMouseWheel:
+		event := (*sdl.MouseWheelEvent)(unsafe.Pointer(&raw))
+		event.Type, event.WindowID = typ, windowID
+		event.X, event.Y = 1.5, -2
+		event.MouseX, event.MouseY = 10, 20
+	default:
+		Fail("unsupported synthetic event type")
+	}
+	return &raw
+}
+
 var _ = Describe("SDL text events", func() {
 	It("copies multibyte preedit and preserves the SDL character range", func() {
 		const preedit = "e\u0301日本"
@@ -211,6 +249,71 @@ var _ = Describe("Keyboard events", func() {
 	}))
 })
 
+var _ = Describe("SDL event window targeting", func() {
+	DescribeTable("reads window IDs from every targeted event class", func(typ sdl.EventType) {
+		id, ok := eventWindowID(syntheticTargetedEvent(typ, 42))
+		Expect(ok).To(BeTrue())
+		Expect(id).To(Equal(sdl.WindowID(42)))
+	},
+		Entry("first window event", sdl.EventWindowFirst),
+		Entry("last window event", sdl.EventWindowLast),
+		Entry("key down", sdl.EventKeyDown),
+		Entry("key up", sdl.EventKeyUp),
+		Entry("text editing", sdl.EventTextEditing),
+		Entry("text input", sdl.EventTextInput),
+		Entry("mouse motion", sdl.EventMouseMotion),
+		Entry("mouse button down", sdl.EventMouseButtonDown),
+		Entry("mouse button up", sdl.EventMouseButtonUp),
+		Entry("mouse wheel", sdl.EventMouseWheel),
+	)
+
+	DescribeTable("leaves global and unhandled events without a window", func(typ sdl.EventType) {
+		var raw sdl.Event
+		common := (*sdl.CommonEvent)(unsafe.Pointer(&raw))
+		common.Type = typ
+		id, ok := eventWindowID(&raw)
+		Expect(ok).To(BeFalse())
+		Expect(id).To(BeZero())
+	},
+		Entry("quit", sdl.EventQuit),
+		Entry("user wake", sdl.EventUser+1),
+		Entry("unhandled keyboard layout event", sdl.EventKeymapChanged),
+	)
+
+	DescribeTable("rejects foreign mouse events and preserves target mappings", func(typ sdl.EventType, windowID sdl.WindowID, want EventResult) {
+		p := &Platform{windowID: 1}
+		Expect(p.processEvent(syntheticTargetedEvent(typ, windowID))).To(Equal(want))
+	},
+		Entry("unaddressed motion", sdl.EventMouseMotion, sdl.WindowID(0), EventResult{}),
+		Entry("foreign motion", sdl.EventMouseMotion, sdl.WindowID(2), EventResult{}),
+		Entry("foreign button down", sdl.EventMouseButtonDown, sdl.WindowID(2), EventResult{}),
+		Entry("foreign button up", sdl.EventMouseButtonUp, sdl.WindowID(2), EventResult{}),
+		Entry("foreign wheel", sdl.EventMouseWheel, sdl.WindowID(2), EventResult{}),
+		Entry("target motion", sdl.EventMouseMotion, sdl.WindowID(1), EventResult{Event: ui.Event{
+			Type: ui.EventPointerMove, Pointer: ui.Point{X: 10, Y: 20},
+		}}),
+		Entry("target button down", sdl.EventMouseButtonDown, sdl.WindowID(1), EventResult{Event: ui.Event{
+			Type: ui.EventPointerDown, Pointer: ui.Point{X: 10, Y: 20},
+		}}),
+		Entry("target button up", sdl.EventMouseButtonUp, sdl.WindowID(1), EventResult{Event: ui.Event{
+			Type: ui.EventPointerUp, Pointer: ui.Point{X: 10, Y: 20},
+		}}),
+		Entry("target wheel", sdl.EventMouseWheel, sdl.WindowID(1), EventResult{Event: ui.Event{
+			Type: ui.EventMouseWheel, Pointer: ui.Point{X: 10, Y: 20}, Wheel: ui.Point{X: 1.5, Y: -2},
+		}}),
+	)
+
+	It("keeps quit and wake events global", func() {
+		p := &Platform{windowID: 1, session: &Session{wakeEvent: sdl.EventUser + 1}}
+		var raw sdl.Event
+		common := (*sdl.CommonEvent)(unsafe.Pointer(&raw))
+		common.Type = sdl.EventQuit
+		Expect(p.processEvent(&raw)).To(Equal(EventResult{Event: ui.Event{Type: ui.EventQuit}}))
+		common.Type = p.session.wakeEvent
+		Expect(p.processEvent(&raw)).To(Equal(EventResult{Wake: true}))
+	})
+})
+
 var _ = Describe("Mouse wheel events", func() {
 	It("translates wheel deltas and pointer coordinates", func() {
 		platform, err := NewPlatform("wheel test", 320, 240)
@@ -226,6 +329,7 @@ var _ = Describe("Mouse wheel events", func() {
 		var raw sdl.Event
 		wheel := (*sdl.MouseWheelEvent)(unsafe.Pointer(&raw))
 		wheel.Type = sdl.EventMouseWheel
+		wheel.WindowID = platform.windowID
 		wheel.X = 1.5
 		wheel.Y = -2
 		wheel.MouseX = 10
