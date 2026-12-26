@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -74,6 +75,29 @@ var _ = Describe("Prism action buttons", func() {
 		g.setFocus("latched", true)
 		Expect(key("Enter")).To(BeTrue())
 		Expect(g.latched).To(BeFalse())
+	})
+
+	It("emits neither paint nor a hit when fixed-cell layout rejects a binding", func() {
+		// Bypass the gallery's publication validator to exercise the runtime guard.
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{
+			{Key: "primary", Classes: []string{"primary"}},
+		}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload([]css.Source{{Name: "unchecked", Text: `.primary { margin: 20px; }`}}, nil, nil)).To(Succeed())
+		frame, ok := bindings.Snapshot()
+		Expect(ok).To(BeTrue())
+		bounds := rect(0, 0, 120, 38)
+		g := &gallery{body: bounds}
+		ctx := ui.NewPaintContext(ui.Point{})
+		ctx.EnableAccessibilityBounds()
+		v := galleryView{g: g, content: true, painter: &painter{styledFrame: styledFrame{frame}, ctx: ctx, measured: make(map[textKey]ui.Size)}}
+		button := newActionButton("primary", "primary", "Primary", nil)
+		v.actionButton(bounds, button)
+		Expect(v.err).To(MatchError(ContainSubstring("fixed border box")))
+		Expect(ctx.Commands()).To(BeEmpty())
+		_, visible := ctx.AccessibilityBounds(button.ID())
+		Expect(visible).To(BeFalse())
+		Expect(g.hits).To(BeEmpty())
 	})
 
 	It("uses the frame font limits, measurement cache, and window text fallback", func() {

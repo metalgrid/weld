@@ -81,7 +81,7 @@ func validateActionButtons(frame presentation.Frame) error {
 		for states != 0 {
 			state := presentation.State(bits.TrailingZeros64(states))
 			binding, _ := frame.Lookup(class, state)
-			if _, err := presentation.LayoutBound(button.Button, nil, ui.Constraints{}, presentation.LayoutStyle{
+			if err := button.layoutInCell(nil, ui.Size{}, presentation.LayoutStyle{
 				Binding: binding, TextColorFallback: fallback,
 			}); err != nil {
 				return fmt.Errorf("prism: .%s button state %#x: %w", class, state, err)

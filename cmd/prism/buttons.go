@@ -42,6 +42,14 @@ func (g *gallery) initButtons() {
 	g.buttons[2].SetStateMetadata(ui.StateMetadata{Disabled: true})
 }
 
+// layoutInCell keeps the Button border box equal to Prism's fixed hit cell.
+// Palette validation and rendering both use this layout contract.
+func (b actionButton) layoutInCell(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
+	style.FixedBorderBox = true
+	_, err := presentation.LayoutBound(b.Button, ctx, ui.Constraints{Min: box, Max: box}, style)
+	return err
+}
+
 func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 	if !valid(r) {
 		return
@@ -50,7 +58,6 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 	base := disabled
 	if !b.StateMetadata().Disabled {
 		base = on(id == "latched" && v.g.latched)
-		v.addElement(r, b.Button, "Enter")
 	}
 	binding := v.binding(b.class, v.state(id, base))
 	style := presentation.LayoutStyle{
@@ -60,11 +67,14 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 	}
 	layout := ui.LayoutContext{Measure: v.measureButtonText}
 	box := ui.Size{Width: r.Width, Height: r.Height}
-	if _, err := presentation.LayoutBound(b.Button, &layout, ui.Constraints{Min: box, Max: box}, style); err != nil {
+	if err := b.layoutInCell(&layout, box, style); err != nil {
 		if v.err == nil {
 			v.err = err
 		}
 		return
+	}
+	if base&disabled == 0 {
+		v.addElement(r, b.Button, "Enter")
 	}
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	b.Paint(ctx)
