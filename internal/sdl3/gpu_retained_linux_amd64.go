@@ -29,6 +29,9 @@ type gpuRetainedText struct {
 	text     *ttf.Text
 	vertices int
 	frame    uint64
+
+	width, height    int32 // Physical pixels; valid only after a successful measurement.
+	measurementValid bool
 }
 
 // prepareRun is the mixed paint entry point. The standalone proof does not
@@ -57,6 +60,15 @@ type gpuRetainedCache struct {
 	lru             list.List // Oldest first; this frame's texts are at the back.
 	bytes, vertices int
 	frame           uint64
+}
+
+// peek finds an entry without changing its frame or LRU position.
+func (c *gpuRetainedCache) peek(key gpuRetainedKey) *gpuRetainedText {
+	e := c.entries[key]
+	if e == nil {
+		return nil
+	}
+	return e.Value.(*gpuRetainedText)
 }
 
 func (c *gpuRetainedCache) get(key gpuRetainedKey) *gpuRetainedText {
