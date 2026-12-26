@@ -12,7 +12,7 @@ import (
 )
 
 // Style describes the visual and text properties of a widget. Padding is
-// uniform; see FileTheme.HostStyle for the projection of unequal Button padding.
+// uniform; see FileTheme.HostStyle for the projection of unequal CSS padding.
 type Style struct {
 	TextColor       ui.Color
 	BackgroundColor ui.Color
@@ -209,8 +209,13 @@ func (s Style) withHostSlotsFor(slots presentation.Slots, typeName string) (Styl
 	padding, _ := paddingFromSlots(slots, uniformPadding(s.Padding))
 	if padding == uniformPadding(padding.Top) {
 		s.Padding = padding.Top
-	} else if typeName != "button" {
-		return Style{}, errors.New("widget: nonuniform effective padding is not supported")
+	} else {
+		switch typeName {
+		case "button", "input", "password":
+			// These controls consume the four resolved edges during CSS layout.
+		default:
+			return Style{}, errors.New("widget: nonuniform effective padding is not supported")
+		}
 	}
 	return s.resolvedCopy()
 }
