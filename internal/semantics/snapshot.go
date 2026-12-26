@@ -32,6 +32,7 @@ const (
 	RoleSwitch
 	RoleTextField
 	RolePasswordField
+	RoleLabel
 )
 
 // Action is a bit set of operations the producer permits on a node. It does
@@ -82,6 +83,10 @@ func (n Node) validate() error {
 	var permitted Action
 	switch n.Role {
 	case RoleGroup:
+	case RoleLabel:
+		if n.Label == "" {
+			return errors.New("label requires a name")
+		}
 	case RoleButton, RoleCheckbox, RoleSwitch:
 		permitted = ActionFocus | ActionActivate
 	case RoleTextField, RolePasswordField:

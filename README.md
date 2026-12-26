@@ -108,8 +108,9 @@ It does not retry registration. Once enabled, snapshot, input, and teardown
 errors are returned by `Run`; application panics still propagate after cleanup.
 
 The bridge exposes a queryable window with visible, painted buttons, checkboxes,
-switches, text fields, and password fields. Bounds are clipped, window-relative
-logical pixels from presented frames only. Focus and activation requests go to
+switches, text fields, password fields, and explicitly named labels. Bounds
+are clipped, window-relative logical pixels from presented frames only.
+Focus and activation requests go to
 the window thread after posted callbacks, and are checked against the current
 visibility, enablement, permissions, and frame. Activation follows the normal
 keyboard handler (Enter for buttons and Space for checkboxes and switches); it
@@ -123,6 +124,15 @@ bus. Do not put secrets in titles, labels, or IDs. Built-in editors use only
 names explicitly assigned with `SetAccessibleName`; text and password values,
 placeholder text, preedit, and masked display text are not shared.
 
+Labels are omitted by default. Call `label.SetAccessibleName("Result: 42")`
+to expose a visible, painted label as a noninteractive leaf. Weld does not
+use the displayed text as a fallback, and `SetText` does not update the
+accessible name. Update the name explicitly when the result changes, or set
+it to an empty string to omit the label again. Clients can query the updated
+name after publication; Weld does not send change notifications or announce
+updates as a live region. Labels cannot receive accessibility focus or actions
+and do not have a checked state.
+
 Custom controls can implement `ui.AccessibilityProvider` to report live metadata
 for a supported role without mutating UI state. Use `ui.InputChildrenProvider` on composites to
 register those controls and report their current visibility, and call
@@ -133,8 +143,10 @@ most 4096 bytes. IDs and names must be valid UTF-8 without NUL. The tree is
 limited to 4096 nodes including the window. Providers should report only the
 permissions the element supports, expose disabled state through the normal
 UI state metadata, and handle targeted Enter or Space if they advertise
-activation. Custom editors must use an explicit, non-sensitive name, never
-one derived from their contents or ID.
+activation. Custom editors and labels must use an explicit, non-sensitive
+name, never one derived from their contents or ID. Custom `ui.RoleLabel`
+metadata must have a nonempty name and must not advertise focus, activation,
+or checked state. Return zero metadata to omit a custom label.
 
 ## Run the experimental demo
 

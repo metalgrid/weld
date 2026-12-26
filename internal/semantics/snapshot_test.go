@@ -70,6 +70,18 @@ var _ = ginkgo.Describe("Snapshot", func() {
 		Expect(laterAlerts).To(Equal(alerts))
 	})
 
+	ginkgo.DescribeTable("rejects invalid label nodes", func(label semantics.Node, reason string) {
+		label.ID, label.Parent, label.Role = "result", root.ID, semantics.RoleLabel
+		_, err := semantics.NewSnapshot([]semantics.Node{root, label})
+		Expect(err).To(MatchError(ContainSubstring(reason)))
+	},
+		ginkgo.Entry("checked", semantics.Node{Label: "Result", Checked: true}, "checked state"),
+		ginkgo.Entry("focused", semantics.Node{Label: "Result", Focused: true}, "focused node must permit focus"),
+		ginkgo.Entry("focus action", semantics.Node{Label: "Result", Actions: semantics.ActionFocus}, "actions not permitted"),
+		ginkgo.Entry("activate action", semantics.Node{Label: "Result", Actions: semantics.ActionActivate}, "actions not permitted"),
+		ginkgo.Entry("unnamed", semantics.Node{}, "label requires a name"),
+	)
+
 	ginkgo.It("allows no focused node and an empty accessible label", func() {
 		snapshot, err := semantics.NewSnapshot([]semantics.Node{root})
 		Expect(err).NotTo(HaveOccurred())

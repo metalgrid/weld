@@ -127,6 +127,21 @@ var _ = Describe("Retained accessibility snapshots", func() {
 		}))
 	})
 
+	It("joins label opt-in and suppression to the last presented bounds", func() {
+		label := widget.NewLabel("result", "private result", style)
+		w, err := newWindow(p, label)
+		Expect(err).NotTo(HaveOccurred())
+		unnamed := w.input.captureAccessibilityFrame(paint(w, viewport()), p.size)
+		label.SetAccessibleName("Result")
+		Expect(build(w, unnamed).Nodes()).To(HaveLen(1), "opting in needs new painted bounds")
+
+		frame := w.input.captureAccessibilityFrame(paint(w, viewport()), p.size)
+		snapshot := build(w, frame)
+		Expect(nodeAt(snapshot, label.ID()).Label).To(Equal("Result"))
+		label.SetAccessibleName("")
+		Expect(build(w, frame).Nodes()).To(HaveLen(1), "old bounds cannot expose a suppressed label")
+	})
+
 	It("reserves IDs for hidden and unsupported elements and rejects stale tab visibility", func() {
 		button := widget.NewButton("save", "Save", style, func() {})
 		other := widget.NewButton(accessibilityWindowID, "Hidden", style, nil)
@@ -214,6 +229,10 @@ var _ = Describe("Retained accessibility snapshots", func() {
 		Entry("an unknown role", ui.ID("leaf"), ui.Accessibility{Role: 200, Name: "private"}, "unknown accessibility role"),
 		Entry("a checked button", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleButton, Checked: true}, "checked state"),
 		Entry("an activatable editor", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleTextField, Activatable: true}, "editor cannot advertise activation"),
+		Entry("a focusable label", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleLabel, Name: "private", Focusable: true}, "label cannot advertise focus or activation"),
+		Entry("an activatable label", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleLabel, Name: "private", Activatable: true}, "label cannot advertise focus or activation"),
+		Entry("a checked label", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleLabel, Name: "private", Checked: true}, "checked state"),
+		Entry("a nameless label", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleLabel}, "label requires a name"),
 		Entry("a NUL label", ui.ID("leaf"), ui.Accessibility{Role: ui.RolePasswordField, Name: "private\x00"}, "invalid label"),
 		Entry("a non-UTF-8 label", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleTextField, Name: "private\xff"}, "invalid label"),
 		Entry("an oversized label", ui.ID("leaf"), ui.Accessibility{Role: ui.RoleButton, Name: "private" + strings.Repeat("x", semantics.MaxLabelBytes)}, "invalid label"),

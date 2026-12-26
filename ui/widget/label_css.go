@@ -68,7 +68,7 @@ func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 	if l.fitted == nil {
 		l.fitted = new(fittedLabel)
 	}
-	*l.fitted, l.style = paint, style
+	*l.fitted, l.style, l.size = paint, style, size
 	return size, nil
 }
 

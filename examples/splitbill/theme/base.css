@@ -1,0 +1,53 @@
+/* Shared geometry. Light and Dark both sit on the same ink-blue canvas. */
+label {
+  color: var(--ink);
+  font-size: 15px;
+  padding: 0;
+  justify-content: start;
+}
+.eyebrow, .field-label { color: var(--accent); font-size: 13px; }
+#masthead { margin-bottom: 4px; }
+#title { font-size: 34px; }
+#intro { color: var(--muted); margin: 4px 0 22px; }
+.field-label { margin-bottom: 5px; }
+#validation { color: var(--error); height: 27px; padding-top: 5px; }
+#share-heading { margin-top: 9px; }
+#share { font-size: 38px; }
+#remainder { margin: 2px 0 7px; }
+#totals, #theme-status { color: var(--muted); }
+#theme-status { font-size: 13px; margin-top: 9px; }
+
+input, button {
+  border-radius: 8px;
+  border-width: 1px;
+  border-color: var(--edge);
+  color: var(--control-ink);
+  background-color: var(--surface);
+}
+input {
+  width: 140px;
+  height: 40px;
+  margin-right: 12px;
+  padding: 8px 11px;
+  font-size: 17px;
+}
+#tip { margin-right: 0; }
+button {
+  width: 144px;
+  height: 38px;
+  margin: 16px 10px 0 0;
+  padding: 0 6px;
+  font-size: 14px;
+}
+#reload { margin-right: 0; }
+
+input::part(top), button::part(top) { background-color: var(--glass); }
+input::part(highlight), button::part(highlight) {
+  height: 1px;
+  background-color: var(--rim);
+}
+input::part(mark) { background-color: var(--control-ink); }
+input:hover, button:hover { border-color: var(--focus); }
+input:focus, button:focus { border-width: 2px; border-color: var(--focus); }
+button:hover { background-color: var(--hover); }
+button:active, button:active::part(top) { background-color: var(--pressed); }

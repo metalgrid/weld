@@ -102,6 +102,63 @@ var _ = Describe("Window accessibility runtime", func() {
 		background = ui.Color{A: 255}
 	})
 
+	It("publishes only named visible labels and refuses focus and activation", func() {
+		label := widget.NewLabel("result", "private visible result", style)
+		label.SetAccessibleName("Result: 42")
+		unnamed := widget.NewLabel("decoration", "private decoration", style)
+		tab := widget.NewTabState()
+		tabs := widget.NewTabs("tabs", []widget.TabItem{
+			{ID: "result-panel", Label: "Result", Content: label},
+			{ID: "other-panel", Label: "Other", Content: unnamed},
+		}, tab, style, nil)
+		var handle *Handle
+		var result <-chan bool
+		var first semantics.Snapshot
+		p.idle = []func(){func() {
+			first = probe.snapshot
+			Expect(first.Children(first.Root())).To(Equal([]ui.ID{label.ID()}))
+			Expect(probe.node(label.ID())).To(Equal(semantics.Node{
+				ID: label.ID(), Parent: first.Root(), Role: semantics.RoleLabel, Label: "Result: 42",
+				Bounds: probe.node(label.ID()).Bounds,
+			}))
+			Expect(probe.node(label.ID()).Bounds.Width).To(BeNumerically(">", 0))
+			result = p.request(probe.dispatch, label.ID(), semantics.ActionFocus)
+		}, func() {
+			Eventually(result).Should(Receive(BeFalse()))
+			Expect(probe.snapshot.Focused()).To(BeEmpty())
+			result = p.request(probe.dispatch, label.ID(), semantics.ActionActivate)
+		}, func() {
+			Eventually(result).Should(Receive(BeFalse()))
+			Expect(handle.Post(func() error {
+				label.SetText("changed private visible result")
+				label.SetAccessibleName("Result: 43")
+				return nil
+			})).To(Succeed())
+		}, func() {
+			Expect(probe.node(label.ID()).Label).To(Equal("Result: 43"))
+			previous, _ := first.Node(label.ID())
+			Expect(previous.Label).To(Equal("Result: 42"))
+			Expect(handle.Post(func() error {
+				tab.Select("other-panel")
+				return nil
+			})).To(Succeed())
+		}, func() {
+			Expect(probe.snapshot.Children(probe.snapshot.Root())).To(BeEmpty())
+			Expect(handle.Post(func() error {
+				tab.Select("result-panel")
+				label.SetAccessibleName("")
+				return nil
+			})).To(Succeed())
+		}, func() {
+			Expect(probe.snapshot.Children(probe.snapshot.Root())).To(BeEmpty())
+			p.quit()
+		}}
+		Expect(runWindow(p, background, probe.options(), func(h *Handle) (ui.Element, error) {
+			handle = h
+			return tabs, nil
+		})).To(Succeed())
+	})
+
 	It("opens only after attaching the tree and publishes real router changes before the repaint", func() {
 		calls := 0
 		button := widget.NewButton("button", "Save", style, func() { calls++ })
