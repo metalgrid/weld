@@ -1,4 +1,4 @@
-// Command private-registry-proof exercises a public Weld window through AT-SPI.
+// Command private-registry-proof exercises public Weld through AT-SPI.
 // Run it only through the repository's private-registry-proof.sh.
 package main
 
@@ -34,14 +34,27 @@ func init() { runtime.LockOSThread() }
 
 func main() {
 	p := proof{address: os.Getenv("AT_SPI_BUS_ADDRESS")}
-	if err := p.run(); err != nil {
+	var err error
+	marker := "AT_SPI_PUBLIC_WELD_PROOF_PASS"
+	if err = p.checkEnvironment(); err == nil {
+		switch {
+		case len(os.Args) == 1:
+			err = p.run()
+		case slices.Equal(os.Args[1:], []string{"--multiwindow"}):
+			marker = "AT_SPI_MULTIWINDOW_PROOF_PASS"
+			err = p.runMultiwindow()
+		default:
+			err = errors.New("unexpected proof arguments")
+		}
+	}
+	if err != nil {
 		if strings.Contains(err.Error(), secret) {
 			err = errors.New("private value reached a proof error")
 		}
 		fmt.Fprintln(os.Stderr, "public registry proof:", err)
 		os.Exit(1)
 	}
-	fmt.Println("AT_SPI_PUBLIC_WELD_PROOF_PASS")
+	fmt.Println(marker)
 }
 
 type proof struct {
@@ -51,7 +64,7 @@ type proof struct {
 	applies, toggles, rejected int
 }
 
-func (p *proof) run() error {
+func (p *proof) checkEnvironment() error {
 	_, display := os.LookupEnv("DISPLAY")
 	_, wayland := os.LookupEnv("WAYLAND_DISPLAY")
 	if os.Getenv("WELD_ATSPI_PUBLIC_PROOF") != "1" || !strings.HasPrefix(p.address, "unix:") ||
@@ -60,7 +73,10 @@ func (p *proof) run() error {
 		os.Getenv("SDL_VIDEO_DRIVER") != "dummy" || os.Getenv("SDL_RENDER_DRIVER") != "software" {
 		return errors.New("not a headless private registry environment; use private-registry-proof.sh")
 	}
+	return nil
+}
 
+func (p *proof) run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -273,4 +289,205 @@ func (c *registryClient) exec(node objectRef, method string, args ...string) (st
 		return "", c.err
 	}
 	return strings.TrimSpace(string(out)), err
+}
+
+const multiAppName = "Weld multi-window registry proof"
+
+type proofWindow struct {
+	title         string
+	width, height int
+}
+
+func (w proofWindow) open(app *weld.Application, name string, activate func()) (*weld.Window, error) {
+	return app.NewWindow(weld.Options{
+		Title: w.title, Width: w.width, Height: w.height,
+		Backend: weld.BackendRenderer, AccessibilityName: name,
+	}, func(*weld.Window) (ui.Element, error) {
+		button := widget.NewButton("shared-action", w.title+" action", widget.DefaultStyle(), activate)
+		return ui.NewGrid("shared-grid", 2, 1, ui.GridCell{Row: 1, Element: button}), nil
+	})
+}
+
+func (p *proof) runMultiwindow() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	first := proofWindow{"First proof window", 240, 160}
+	sibling := proofWindow{"Sibling proof window", 320, 220}
+	replacement := proofWindow{"Replacement proof window", 280, 180}
+	hidden := proofWindow{"Opted-out proof window", 200, 140}
+	var activations []string // Written by UI callbacks and read after RunApp returns.
+	done := make(chan error, 1)
+	err := weld.RunApp(func(app *weld.Application) error {
+		a, err := first.open(app, multiAppName, func() { activations = append(activations, first.title) })
+		if err != nil {
+			return err
+		}
+		if _, err := hidden.open(app, "", func() { activations = append(activations, hidden.title) }); err != nil {
+			return err
+		}
+		b, err := sibling.open(app, multiAppName, func() { activations = append(activations, sibling.title) })
+		if err != nil {
+			return err
+		}
+
+		go func() {
+			c := registryClient{ctx: ctx, address: p.address}
+			verifyErr := c.verifyMultiwindow(first, sibling, replacement, a.Close, func() error {
+				// Creating the replacement must happen on the UI thread, not the client goroutine.
+				created := make(chan error, 1)
+				if err := b.Post(func() error {
+					_, err := replacement.open(app, multiAppName, func() { activations = append(activations, replacement.title) })
+					created <- err
+					return nil
+				}); err != nil {
+					return err
+				}
+				select {
+				case err := <-created:
+					return err
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			done <- errors.Join(verifyErr, app.Quit())
+		}()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			return err
+		}
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for multi-window client: %w", ctx.Err())
+	}
+	want := []string{first.title, sibling.title, sibling.title, replacement.title, sibling.title}
+	if !slices.Equal(activations, want) {
+		return fmt.Errorf("action callbacks: got %q, want %q", activations, want)
+	}
+	c := registryClient{ctx: ctx, address: p.address}
+	c.waitChildren(registry, false)
+	return c.err
+}
+
+func (c *registryClient) verifyMultiwindow(first, sibling, replacement proofWindow, closeFirst, replaceFirst func() error) error {
+	app := c.parseRef(c.waitChildren(registry, true), "([", "],)")
+	if c.err == nil && app.path != rootPath {
+		return fmt.Errorf("unexpected application root %q", app.path)
+	}
+	c.expect(app, properties+".Get", "(<'"+multiAppName+"'>,)", accessible, "Name")
+	c.expect(app, accessible+".GetRole", "(uint32 75,)")
+	c.expect(app, properties+".Get", "(<'Weld'>,)", "org.a11y.atspi.Application", "ToolkitName")
+	c.waitChildCount(app, 2)
+	a := c.child(app, 0)
+	b := c.child(app, 1)
+	c.expectChildren(app, a, b) // The opted-out window must not have a frame here.
+	aButton := c.verifyFrame(app, a, first, 0)
+	bButton := c.verifyFrame(app, b, sibling, 1)
+	if c.err == nil && (a == b || aButton == bButton) {
+		return errors.New("windows with the same widget IDs shared an accessible path")
+	}
+	c.expect(aButton, action+".DoAction", "(true,)", "0")
+	c.expect(bButton, action+".DoAction", "(true,)", "0")
+	if c.err != nil {
+		return c.err
+	}
+	if err := closeFirst(); err != nil {
+		return fmt.Errorf("close first window: %w", err)
+	}
+	c.waitChildCount(app, 1)
+	c.expectChildren(registry, app)
+	c.expectChildren(app, b)
+	c.expectChildren(b, bButton)
+	c.expect(b, accessible+".GetIndexInParent", "(0,)")
+	c.expectRetired(a, aButton)
+	c.expect(bButton, action+".DoAction", "(true,)", "0")
+	if c.err != nil {
+		return c.err
+	}
+	if err := replaceFirst(); err != nil {
+		return fmt.Errorf("create replacement window: %w", err)
+	}
+	c.waitChildCount(app, 2)
+	r := c.child(app, 1)
+	c.expectChildren(registry, app)
+	c.expectChildren(app, b, r)
+	rButton := c.verifyFrame(app, r, replacement, 1)
+	if c.err == nil && (r == a || r == b || rButton == aButton || rButton == bButton) {
+		return errors.New("replacement reused a live or retired accessible path")
+	}
+	c.expectRetired(a, aButton)
+	c.expect(rButton, action+".DoAction", "(true,)", "0")
+	c.expectChildren(b, bButton)
+	c.expect(bButton, action+".DoAction", "(true,)", "0")
+	return c.err
+}
+
+func (c *registryClient) expectRetired(frame, button objectRef) {
+	c.deny(frame, accessible+".GetRole", nil, "UnknownObject")
+	c.deny(button, accessible+".GetRole", nil, "UnknownObject")
+	c.expect(button, action+".DoAction", "(false,)", "0")
+}
+
+func (c *registryClient) verifyFrame(app, frame objectRef, window proofWindow, index int) objectRef {
+	c.expect(frame, properties+".Get", "(<'"+window.title+"'>,)", accessible, "Name")
+	c.expect(frame, properties+".Get", "(<"+app.variant()+">,)", accessible, "Parent")
+	c.expect(frame, accessible+".GetApplication", "("+app.variant()+",)")
+	c.expect(frame, accessible+".GetRole", "(uint32 23,)")
+	c.expect(frame, accessible+".GetIndexInParent", fmt.Sprintf("(%d,)", index))
+	// The frame can be published before the first paint supplies the button and bounds.
+	c.waitChildCount(frame, 1)
+	c.expect(frame, component+".GetExtents", fmt.Sprintf("((0, 0, %d, %d),)", window.width, window.height), "1")
+	button := c.child(frame, 0)
+	c.expectChildren(frame, button)
+	c.expect(button, properties+".Get", "(<'"+window.title+" action'>,)", accessible, "Name")
+	c.expect(button, properties+".Get", "(<"+frame.variant()+">,)", accessible, "Parent")
+	c.expect(button, accessible+".GetApplication", "("+app.variant()+",)")
+	c.expect(button, accessible+".GetRole", "(uint32 43,)")
+	c.expect(button, component+".GetExtents", fmt.Sprintf("((0, %d, %d, %d),)", window.height/2, window.width, window.height/2), "1")
+	c.expect(button, properties+".Get", "(<1>,)", action, "NActions")
+	return button
+}
+
+func (c *registryClient) child(parent objectRef, index int) objectRef {
+	child := c.parseRef(c.call(parent, accessible+".GetChildAtIndex", fmt.Sprint(index)), "(", ",)")
+	if c.err == nil && (child.bus != parent.bus || child.path == rootPath) {
+		c.err = fmt.Errorf("%s child %d: unexpected accessible reference %v", parent.path, index, child)
+	}
+	return child
+}
+
+func (ref objectRef) variant() string {
+	return fmt.Sprintf("('%s', objectpath '%s')", ref.bus, ref.path)
+}
+
+func (c *registryClient) expectChildren(parent objectRef, children ...objectRef) {
+	items := make([]string, len(children))
+	for i, child := range children {
+		items[i] = child.variant()
+		if i > 0 {
+			// gdbus prints the objectpath type only on the first tuple in an array.
+			items[i] = strings.Replace(items[i], "objectpath ", "", 1)
+		}
+	}
+	c.expect(parent, accessible+".GetChildren", "(["+strings.Join(items, ", ")+"],)")
+}
+
+func (c *registryClient) waitChildCount(node objectRef, count int) {
+	want := fmt.Sprintf("(<%d>,)", count)
+	for c.err == nil {
+		got := c.call(node, properties+".Get", accessible, "ChildCount")
+		if c.err != nil || got == want {
+			return
+		}
+		select {
+		case <-c.ctx.Done():
+			c.err = fmt.Errorf("waiting for %s ChildCount: got %s, want %s: %w", node.path, got, want, c.ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
