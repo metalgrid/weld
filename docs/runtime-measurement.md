@@ -1,5 +1,8 @@
 # Native window runtime measurements (Linux/amd64)
 
+For phase-by-phase process and DRM snapshots of a strict Vulkan window, use
+[GPU memory accounting](gpu-memory-accounting.md) rather than the runtime targets.
+
 Run from the repository root with the project's SDL3 and SDL_ttf libraries
 installed. The test is opt-in. Run the targets sequentially (`-p=1`); don't
 run other benchmarks, CPU/heap profiles, tracing or the race detector during

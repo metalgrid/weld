@@ -32,6 +32,13 @@ func TestGPUSession(t *testing.T) {
 	unsupportedGPU(t)
 }
 
+func TestGPUResidency(t *testing.T) {
+	if os.Getenv("WELD_GPU_RESIDENCY") == "" {
+		t.Skip("set WELD_GPU_RESIDENCY=1 to require the SDL Vulkan hardware proof")
+	}
+	t.Fatalf("sdl3 gpu: unsupported platform %s/%s; GPU residency requires linux/amd64", runtime.GOOS, runtime.GOARCH)
+}
+
 func unsupportedGPU(t *testing.T) {
 	t.Helper()
 	if os.Getenv("WELD_GPU_TEST") == "" {
