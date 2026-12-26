@@ -281,9 +281,21 @@ func (r *gpuPaintRenderer) measureText(text, fontPath string, fontSize float32) 
 	if err != nil {
 		return ui.Size{}, err
 	}
+	return r.measureTextWithFont(font, text, ttf.GetStringSize)
+}
+
+func (r *gpuPaintRenderer) measureTextWithFont(font *ttf.Font, text string, measureString func(*ttf.Font, string, uint64, *int32, *int32) bool) (ui.Size, error) {
+	key := gpuRetainedKey{font: font, text: text}
+	entry := r.atlas.retained.peek(key)
+	if entry != nil && entry.measurementValid {
+		return ui.Size{Width: float32(entry.width), Height: float32(entry.height)}, nil
+	}
 	var width, height int32
-	if !ttf.GetStringSize(font, text, uint64(len(text)), &width, &height) {
+	if !measureString(font, text, uint64(len(text)), &width, &height) {
 		return ui.Size{}, gpuFailure("measure GPU paint text", sdl.GetError())
+	}
+	if entry != nil {
+		entry.width, entry.height, entry.measurementValid = width, height, true
 	}
 	return ui.Size{Width: float32(width), Height: float32(height)}, nil
 }
