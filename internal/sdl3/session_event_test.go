@@ -22,11 +22,12 @@ func pushSessionWindowEvent(typ sdl.EventType, windowID sdl.WindowID) {
 	pushSessionEvent(&raw)
 }
 
-func pushSessionKeyEvent(typ sdl.EventType, windowID sdl.WindowID, key sdl.Keycode) {
+func pushSessionKeyEvent(typ sdl.EventType, windowID sdl.WindowID, key sdl.Keycode, mod sdl.Keymod, repeat bool) {
 	GinkgoHelper()
 	var raw sdl.Event
 	event := (*sdl.KeyboardEvent)(unsafe.Pointer(&raw))
 	event.Type, event.WindowID, event.Key = typ, windowID, key
+	event.Mod, event.Repeat = mod, repeat
 	pushSessionEvent(&raw)
 }
 
@@ -72,7 +73,7 @@ var _ = Describe("SDL session event demux", func() {
 		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
 
 		pushSessionEvent(syntheticTargetedEvent(sdl.EventMouseMotion, first.windowID))
-		pushSessionKeyEvent(sdl.EventKeyDown, second.windowID, sdl.KeycodeA)
+		pushSessionKeyEvent(sdl.EventKeyDown, second.windowID, sdl.KeycodeA, sdl.KeymodNone, false)
 		pushSessionWindowEvent(sdl.EventWindowFocusLost, first.windowID)
 		pushSessionWindowEvent(sdl.EventWindowFocusGained, second.windowID)
 		pushSessionGlobalEvent(sdl.EventQuit)
@@ -92,6 +93,24 @@ var _ = Describe("SDL session event demux", func() {
 		expectSessionEvent(pollSessionEvent(session), first, EventResult{}, false, true)
 		expectSessionEvent(pollSessionEvent(session), nil, EventResult{}, false, false)
 		expectSessionEvent(pollSessionEvent(session), nil, EventResult{}, false, false)
+	}))
+
+	It("preserves keyboard metadata while routing a shared session", withSDLSession(func(session *Session) {
+		p, err := session.NewPlatform("keyboard metadata", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		p.windowFocused = true
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+		const modifiers = sdl.KeymodLShift | sdl.KeymodRShift | sdl.KeymodLevel5 |
+			sdl.KeymodNum | sdl.KeymodCaps | sdl.KeymodMode
+
+		pushSessionKeyEvent(sdl.EventKeyDown, p.windowID, sdl.KeycodeRight, modifiers, true)
+		expectSessionEvent(pollSessionEvent(session), p, EventResult{
+			Event: ui.Event{Type: ui.EventKeyDown, Key: "ArrowRight"}, Modifiers: modifiers, Repeat: true,
+		}, false, false)
+		pushSessionKeyEvent(sdl.EventKeyUp, p.windowID, sdl.KeycodeTab, sdl.KeymodCaps, true)
+		expectSessionEvent(pollSessionEvent(session), p, EventResult{
+			Event: ui.Event{Type: ui.EventKeyUp, Key: "Tab"}, Modifiers: sdl.KeymodCaps,
+		}, false, false)
 	}))
 
 	It("consumes an unhandled targeted event as a zero SessionEvent", withSDLSession(func(session *Session) {
