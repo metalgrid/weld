@@ -374,7 +374,7 @@ var _ = ginkgo.Describe("Tabs", func() {
 		handled, err = router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: contentPointer})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(handled).To(BeFalse())
-		Expect(router.Focused()).To(BeEmpty())
+		Expect(router.Focused()).To(Equal(tabs.ID()))
 		boundary := ui.Point{X: header.X + header.Width + 1, Y: panel.Y - 1}
 		handled, err = router.Route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: boundary})
 		Expect(err).NotTo(HaveOccurred())
