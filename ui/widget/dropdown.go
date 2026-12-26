@@ -703,9 +703,9 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != d.id && !fromInput {
 		return false
 	}
-	if event.Type == ui.EventKeyDown && input != nil && d.state.Open() {
+	if event.Type == ui.EventKeyDown {
 		keys := editor.Keys(context)
-		if keys.ClipboardShortcut(string(event.Key)) {
+		if keys.ClipboardShortcut(string(event.Key)) && d.canSearch(context) {
 			menu, revision := d.state, d.state.menuRevision
 			focus := ui.StateMetadataProvider(d)
 			if fromInput {

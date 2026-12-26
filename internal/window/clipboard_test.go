@@ -185,6 +185,24 @@ var _ = Describe("Window clipboard shortcuts", func() {
 		Expect(changes).To(Equal([]string{"areplacementz"}))
 	})
 
+	It("leaves clipboard commands to the window when only the dropdown search is disabled", func() {
+		search := widget.NewDropdownState()
+		search.SetOpen(true)
+		menu := widget.NewDropdown("menu", []string{"One"}, search, widget.DefaultStyle(), nil, true)
+		attach(menu)
+		Expect(w.router.Focus(menu.ID())).To(Succeed())
+		Expect(w.router.SetDisabled(menu.SearchInput().ID(), true)).To(Succeed())
+		var calls []ui.Key
+		for _, name := range []ui.Key{"C", "X", "V"} {
+			Expect(w.commands.Bind("Ctrl+"+string(name), func() { calls = append(calls, name) }, false)).To(Succeed())
+			key(name)
+		}
+		Expect(calls).To(Equal([]ui.Key{"C", "X", "V"}))
+		Expect(p.reads).To(BeZero())
+		Expect(p.writes).To(BeEmpty())
+		Expect(w.router.Focused()).To(Equal(menu.ID()))
+	})
+
 	It("targets the open dropdown search from either of its focus targets", func() {
 		search := widget.NewDropdownState()
 		search.SetOpen(true)
