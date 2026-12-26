@@ -16,10 +16,11 @@ import (
 // TextState stores editable text and its selection outside an input element.
 // Its zero value is empty with the caret at byte offset zero.
 type TextState struct {
-	text           string
-	anchor, active int
-	revision       uint64
-	valueRevision  uint64
+	text              string
+	anchor, active    int
+	revision          uint64
+	valueRevision     uint64
+	selectionRevision uint64
 }
 
 // NewTextState creates an empty text state.
@@ -652,7 +653,19 @@ func (b *textBox) commitText(text string) {
 
 // HandleEvent keeps composition separate from the selection and committed text.
 func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
-	if event.Target != b.id || b.state == nil {
+	if event.Target != b.id {
+		return false
+	}
+	if event.Type == ui.EventKeyDown {
+		keys := editor.Keys(context)
+		if clipboardShortcut(event.Key, keys) {
+			b.editClipboard(event.Key, keys, b.id, func() bool {
+				return b.focused() && !context.IsDisabled(b) && b.preedit.text == ""
+			})
+			return true
+		}
+	}
+	if b.state == nil {
 		return false
 	}
 	if event.Type == ui.EventPointerCancel {
