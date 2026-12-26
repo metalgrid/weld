@@ -28,12 +28,10 @@ var probeVertex []byte
 //go:embed shaders/rounded.frag.spv
 var probeFragment []byte
 
-var errGPUDeviceLost = errors.New("gpu device lost")
-
 // SDL reports native errors as text. Drivers may not identify device loss.
 func gpuFailure(operation, detail string) error {
 	if strings.Contains(detail, "VK_ERROR_DEVICE_LOST") {
-		return fmt.Errorf("sdl3 gpu: %s: %w (%s)", operation, errGPUDeviceLost, detail)
+		return fmt.Errorf("sdl3 gpu: %s: %w (%s)", operation, ErrGPUDeviceFailed, detail)
 	}
 	if detail == "" {
 		detail = "SDL supplied no error detail"

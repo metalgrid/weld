@@ -25,6 +25,9 @@ type FrameResult struct {
 // when the window buffer resizes or cover Screenshot's direct readback.
 // Call this on the thread that owns the window.
 func (p *Platform) DrawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (FrameResult, error) {
+	if p.window != nil && p.session.gpuError != nil {
+		return FrameResult{}, p.session.gpuError
+	}
 	if p.gpu != nil {
 		return p.gpu.drawFrame(clear, commands, capture)
 	}
