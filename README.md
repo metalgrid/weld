@@ -280,7 +280,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
 | Label (`label`) | `color`, `font-size` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default IME selection where applicable) |
-| Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
+| Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `selection-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`; only `background-color` on `::part(track)` and `::part(thumb)` changes their fills. |
@@ -294,8 +294,8 @@ selectors. Checkbox, Radio, and Switch also support `:checked` in combination
 with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
-imply a widget uses the property: only Button, InputBox, and PasswordBox use
-width and border fields, and flex slots do not configure widget layout.
+imply a widget uses the property: only Button, InputBox, PasswordBox, and
+Checkbox use width and border fields, and flex slots do not configure layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. Set font paths and
 nine-slice images through typed styles, not CSS.
@@ -332,6 +332,28 @@ to override the IME preedit selection fill without changing the well.
 `transparent` hides this fill; when omitted, it uses `selection-color`.
 PasswordBox does not show preedit or expose the unmasked value in paint or
 accessibility metadata.
+
+Checkbox `width` and `height` prefer the size of the **indicator**, not the
+whole row. Missing or `auto` dimensions use the larger of `indicator-size`
+and the measured caption height. `min-height` prefers a minimum for the whole
+row, including padding but excluding margin and host shadow space. Parent
+constraints still take precedence. The caption and indicator are vertically
+centered and clipped; the remaining width fits the caption (with an ellipsis
+for the default font). Input and accessibility bounds cover the whole row,
+not just the indicator.
+
+An explicit indicator dimension, a row minimum, a visible CSS border,
+[a surface part that contributes paint](docs/css-effects.md#surface-parts),
+or a mark color or size declaration (in either checked state) enables this CSS
+layout and paint. A host gradient or shadow alone doesn't change the plain
+layout or its `x` mark. In the CSS layout, the checked indicator uses the
+embedded check icon only when `::part(mark)` has a visible `background-color`.
+The part's optional `font-size` sets the icon size; zero hides it. An explicit
+host `background-color` takes precedence over the checked `selection-color`
+fallback. `CheckboxState.SetChecked` updates the mark and paint without firing
+the callback or requiring a layout. Geometry, caption metrics, palette and
+interaction styling still come from the last successful layout. A successful
+`LayoutResolved` restores plain paint until the next successful ordinary layout.
 
 List and Tree expose `::part(row)`, Tabs exposes `::part(tab)`, and DataTable
 exposes `::part(header)` for column headings and `::part(cell)` for body cells.
