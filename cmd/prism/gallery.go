@@ -101,6 +101,11 @@ type gallery struct {
 	message      string
 	problem      bool
 
+	headerTitle    chromeLabel
+	headerCaption  chromeLabel
+	toolbarSamples chromeLabel
+	footerBackend  chromeLabel
+
 	checks         [3]*widget.CheckboxState
 	checkboxes     [3]*widget.Checkbox
 	switches       [3]*widget.SwitchState
@@ -126,6 +131,10 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 		return nil, err
 	}
 	g.initButtons()
+	g.headerTitle = newChromeLabel("header-title", "title", "Weld — Widget gallery")
+	g.headerCaption = newChromeLabel("header-caption", "caption", "P R I S M   /   G A L L E R Y")
+	g.toolbarSamples = newChromeLabel("toolbar-samples", "muted", "Widget samples")
+	g.footerBackend = newChromeLabel("footer-backend", "caption", "")
 	g.initChoices()
 	g.reset()
 	g.tabs.Select(basics)

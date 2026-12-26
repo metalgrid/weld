@@ -32,6 +32,15 @@ or for slot width, horizontal padding, and gap next to a caption. Use
 otherwise the palette button shows the active palette. All five buttons keep
 their accessible names regardless of the visible caption.
 
+Four non-interactive chrome labels use persistent `widget.Label` instances in
+fixed cells: the header title (`.title`), header caption (`.caption`), toolbar
+“Widget samples” (`.muted`), and footer backend (`.caption`). Both palettes
+validate these cells on reload. `justify-content` aligns the fitted text and
+`padding` changes its inset without moving the cell. The header caption,
+toolbar label, and footer backend appear at widths of at least 490, 610, and
+370 respectively. Other gallery text, including the changing footer status,
+still uses the gallery’s existing painter.
+
 The persistent `widget.Slider` uses the gallery’s current `.slider` styles.
 Style its `track`, `range`, and `thumb` parts directly. To decorate the track or
 thumb, prefix `top`, `highlight`, `shadow`, or `glow` with `track-` or `thumb-`
