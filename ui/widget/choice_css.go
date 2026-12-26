@@ -17,7 +17,7 @@ type choiceCSSSlots struct {
 	hasMark                     bool
 }
 
-func (s choiceCSSSlots) hasDecoration() bool {
+func (s *choiceCSSSlots) hasDecoration() bool {
 	// Host-only paint values don't change the legacy geometry, fitting, or mark.
 	return s.width >= 0 || s.height >= 0 || s.minRowHeight >= 0 || s.surface.HasLayers() || s.hasMark || s.markSize >= 0
 }
@@ -30,7 +30,7 @@ type choiceCSSLayout struct {
 	styles [2]Style
 }
 
-func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProperty string) error {
+func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProperty string) (decorated bool, err error) {
 	b := m.hostBinding
 	frame, interaction := b.frame(), m.interactionState()
 	if checked {
@@ -43,7 +43,7 @@ func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProper
 	for _, i := range [2]int{l.active, 1 - l.active} {
 		binding, err := b.lookup(frame, interaction|checkedState(i == 1))
 		if err != nil {
-			return fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
+			return false, fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
 		}
 		host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
 		hosts[i] = host
@@ -54,24 +54,19 @@ func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProper
 		}
 	}
 	defaults := b.defaultStyle(m.defaultStyle)
-	style, err := defaults.withHostSlotsFor(hosts[l.active], l.kind)
+	l.styles[l.active], err = defaults.withHostSlotsFor(hosts[l.active], l.kind)
 	if err != nil {
-		return fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
+		return false, fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
 	}
-	l.styles[l.active] = style
-	if !l.decorated() {
-		return nil
+	if !l.slots[0].hasDecoration() && !l.slots[1].hasDecoration() {
+		return false, nil
 	}
 	other := 1 - l.active
 	l.styles[other], err = defaults.withHostSlotsFor(hosts[other], l.kind)
 	if err != nil {
-		return fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
+		return false, fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
 	}
-	return nil
-}
-
-func (l *choiceCSSLayout) decorated() bool {
-	return l.slots[0].hasDecoration() || l.slots[1].hasDecoration()
+	return true, nil
 }
 
 type choicePaintState struct {
@@ -86,7 +81,7 @@ type choiceCSSPaint struct {
 }
 
 func (l *choiceCSSLayout) layout(context *ui.LayoutContext, constraints ui.Constraints, caption string) (ui.Size, ui.Rect, choiceCSSPaint, error) {
-	style, slots := l.styles[l.active], l.slots[l.active]
+	style, slots := &l.styles[l.active], &l.slots[l.active]
 	textSize, err := context.MeasureText(caption, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, ui.Rect{}, choiceCSSPaint{}, fmt.Errorf("widget: measure %s %q: %w", l.kind, l.id, err)
@@ -99,7 +94,7 @@ func (l *choiceCSSLayout) layout(context *ui.LayoutContext, constraints ui.Const
 	if height < 0 {
 		height = fallback
 	}
-	size, row := choiceRow(style, constraints, ui.Size{
+	size, row := choiceRow(*style, constraints, ui.Size{
 		Width:  2*style.Padding + width + style.ItemGap + textSize.Width,
 		Height: max(slots.minRowHeight, 2*style.Padding+max(height, textSize.Height)),
 	})
@@ -113,7 +108,8 @@ func (l *choiceCSSLayout) layout(context *ui.LayoutContext, constraints ui.Const
 		}
 	}
 	paint := choiceCSSPaint{indicator: indicator, label: label}
-	for i, s := range l.styles {
+	for i := range l.styles {
+		s := &l.styles[i]
 		background := s.BackgroundColor
 		if i == 1 {
 			background = s.SelectionColor

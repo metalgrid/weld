@@ -16,11 +16,12 @@ type checkboxCSSPaint struct {
 
 func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool) (ui.Size, error) {
 	layout := choiceCSSLayout{id: c.id, kind: c.typeName}
-	if err := layout.resolve(&c.styleMetadata, checked, "font-size"); err != nil {
+	decorated, err := layout.resolve(&c.styleMetadata, checked, "font-size")
+	if err != nil {
 		return ui.Size{}, err
 	}
 	style := layout.styles[layout.active]
-	if !layout.decorated() {
+	if !decorated {
 		return c.layoutPlain(context, constraints, style)
 	}
 	size, row, paint, err := layout.layout(context, constraints, c.label)
@@ -29,7 +30,7 @@ func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constrain
 	}
 
 	indicator := paint.indicator
-	mark := layout.slots[1]
+	mark := &layout.slots[1]
 	icon := choiceText{box: indicator, font: icons.FontIdentifier, fontSize: mark.markSize, color: mark.markColor}
 	if icon.color.A != 0 && indicator.Width > 0 && indicator.Height > 0 {
 		if icon.fontSize < 0 {

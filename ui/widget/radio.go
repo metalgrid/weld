@@ -34,6 +34,9 @@ func (s *RadioGroupState) Select(id ui.ID) {
 }
 
 // Radio displays one option in a radio group.
+//
+// Keep the pointer returned by NewRadio; do not copy a Radio after first use.
+// Multiple distinct radios may share a *RadioGroupState.
 type Radio struct {
 	styleMetadata
 	id       ui.ID
@@ -129,11 +132,12 @@ type radioCSSPaint struct {
 
 func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool) (ui.Size, error) {
 	layout := choiceCSSLayout{id: r.id, kind: r.typeName}
-	if err := layout.resolve(&r.styleMetadata, checked, "indicator-size"); err != nil {
+	decorated, err := layout.resolve(&r.styleMetadata, checked, "indicator-size")
+	if err != nil {
 		return ui.Size{}, err
 	}
 	style := layout.styles[layout.active]
-	if !layout.decorated() {
+	if !decorated {
 		return r.layoutPlain(context, constraints, style)
 	}
 	size, row, paint, err := layout.layout(context, constraints, r.label)
@@ -141,7 +145,7 @@ func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 		return ui.Size{}, err
 	}
 	indicator := paint.indicator
-	mark := layout.slots[1]
+	mark := &layout.slots[1]
 	room := min(indicator.Width, indicator.Height)
 	diameter := mark.markSize
 	if diameter < 0 {
