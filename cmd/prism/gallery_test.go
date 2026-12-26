@@ -26,6 +26,38 @@ var _ = Describe("Prism gallery", func() {
 		Expect(g.smoke()).To(Succeed())
 	})
 
+	It("routes slider keys only while the slider has Tab focus without a prior pointer press", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = g.frame(ui.Size{Width: defaultWidth, Height: defaultHeight}, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		key := func(key ui.Key) bool { return g.event(ui.Event{Type: ui.EventKeyDown, Key: key}) }
+		for range len(g.hits) {
+			Expect(key("Tab")).To(BeTrue())
+			if g.focus == level {
+				break
+			}
+		}
+		Expect(g.focus).To(Equal(level))
+
+		steps := []struct {
+			key   ui.Key
+			value float32
+		}{{"ArrowRight", 69}, {"ArrowLeft", 68}, {"Home", 0}, {"End", 100}}
+		for _, step := range steps {
+			Expect(key(step.key)).To(BeTrue(), string(step.key))
+			Expect(g.slider.Value()).To(Equal(step.value), string(step.key))
+		}
+
+		Expect(key("Tab")).To(BeTrue())
+		Expect(g.focus).NotTo(Equal(level))
+		for _, step := range steps {
+			Expect(key(step.key)).To(BeFalse(), string(step.key))
+			Expect(g.slider.Value()).To(Equal(float32(100)), string(step.key))
+		}
+	})
+
 	It("keeps both previously published variants when either external sheet is rejected", func() {
 		dir := GinkgoT().TempDir()
 		for _, name := range []string{"base.css", "light.css", "dark.css"} {
@@ -134,10 +166,11 @@ var _ = Describe("Prism gallery", func() {
 	It("paints the slider thumb using the slider's interaction state", func() {
 		dir := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(dir, "base.css"), []byte(`
-			.thumb { background-color: #111111; }
-			.thumb:hover { background-color: #222222; }
-			.thumb:focus { background-color: #333333; }
-			.thumb:active { background-color: #444444; }
+			.slider { padding: 0; }
+			.slider::part(thumb) { width: 16px; height: 16px; background-color: #111111; }
+			.slider:hover::part(thumb) { background-color: #222222; }
+			.slider:focus::part(thumb) { background-color: #333333; }
+			.slider:active::part(thumb) { background-color: #444444; }
 		`), 0600)).To(Succeed())
 		for _, name := range []string{"light.css", "dark.css"} {
 			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0600)).To(Succeed())
@@ -273,7 +306,6 @@ var _ = Describe("Prism gallery", func() {
 		Expect(commands).To(BeNil())
 		Expect(g.hits).To(BeEmpty(), "no partial hit map is usable after a failed frame")
 		Expect(g.body).To(BeZero())
-		Expect(g.levelTrack).To(BeZero())
 		Expect(g.paintContext).To(BeNil(), "no partial or stale IME area is usable after a failed frame")
 		Expect(g.intent()).To(Equal(ui.TextInputIntent{}))
 		Expect(g.focus).To(Equal(owner))

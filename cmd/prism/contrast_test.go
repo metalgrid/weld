@@ -74,7 +74,7 @@ var _ = Describe("Prism palette contrast", func() {
 				}{
 					{"primary", "panel", true}, {"button", "panel", true}, {"button", "toolbar", true},
 					{"input", "panel", true}, {"check", "panel", true}, {"radio", "panel", true}, {"switch", "panel", true},
-					{"track", "panel", true}, {"progress", "panel", true}, {"thumb", "panel", true},
+					{"progress", "panel", true},
 					{"tab", "panel", false}, {"nav", "sidebar", false}, {"row", "table", false}, {"column", "table", false},
 				} {
 					for _, state := range palette.enabledStates(control.class) {
@@ -107,8 +107,36 @@ var _ = Describe("Prism palette contrast", func() {
 							if state&checked != 0 {
 								marks.against(name, palette.binding("tab", state).Slots(presentation.Fill).RGBA("background-color"), inside)
 							}
-						case "track", "progress":
+						case "progress":
 							fill := palette.binding(control.class, state).Slots(presentation.Fill)
+							for _, prop := range []string{"color", "background-color"} {
+								marks.against(name+" fill "+prop, fill.RGBA(prop), inside)
+							}
+						}
+					}
+				}
+				outside := palette.stops("panel", 0)
+				for _, state := range palette.enabledStates("slider") {
+					binding := palette.binding("slider", state)
+					for _, part := range []string{"track", "thumb"} {
+						name := fmt.Sprintf("slider %s on panel (state %05b)", part, state)
+						style, ok := binding.PartSlots(part)
+						Expect(ok).To(BeTrue(), name)
+						border := style.RGBA("border-color")
+						Expect(style.Pixels("border-width", 0)).To(BeNumerically(">=", 1), name)
+						boundaries.against(name, border, outside)
+						top, _ := binding.PartSlots(part + "-top")
+						if state&focused != 0 {
+							unfocused, _ := palette.binding("slider", state&^focused).PartSlots(part)
+							Expect(style.Pixels("border-width", 0)).To(BeNumerically(">", unfocused.Pixels("border-width", 0)), name)
+							focus.against(name, border, outside)
+							Expect(style.RGBA("background-color").A).To(Equal(uint8(255)), name)
+							Expect(top.RGBA("background-color").A).To(Equal(uint8(255)), name)
+						}
+						if part == "track" {
+							fill, ok := binding.PartSlots("range")
+							Expect(ok).To(BeTrue())
+							inside := palette.surfaceStops(part, style, top, outside)
 							for _, prop := range []string{"color", "background-color"} {
 								marks.against(name+" fill "+prop, fill.RGBA(prop), inside)
 							}
@@ -137,9 +165,13 @@ func (p contrastPalette) enabledStates(class string) []visualState {
 }
 
 func (p contrastPalette) stops(class string, state visualState, backdrop ...ui.Color) []ui.Color {
-	bottom := p.style(class, state).RGBA("background-color")
+	return p.surfaceStops(class, p.style(class, state), p.binding(class, state).Slots(presentation.Top), backdrop)
+}
+
+func (p contrastPalette) surfaceStops(name string, base, upper presentation.Slots, backdrop []ui.Color) []ui.Color {
+	bottom := base.RGBA("background-color")
 	top := bottom
-	if color, ok := p.binding(class, state).Slots(presentation.Top).Color("background-color"); ok {
+	if color, ok := upper.Color("background-color"); ok {
 		top = color
 	}
 	var stops []ui.Color
@@ -148,7 +180,7 @@ func (p contrastPalette) stops(class string, state visualState, backdrop ...ui.C
 			stops = append(stops, stop)
 			continue
 		}
-		Expect(backdrop).NotTo(BeEmpty(), "transparent gradient on %s needs a backdrop", class)
+		Expect(backdrop).NotTo(BeEmpty(), "transparent gradient on %s needs a backdrop", name)
 		for _, bg := range backdrop {
 			stops = append(stops, compositeContrastColor(stop, bg))
 		}

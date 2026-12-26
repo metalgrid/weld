@@ -69,11 +69,6 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	tableParts := []string{"header", "cell"}
 	dropdownParts := []string{"option", "search"}
 	radioGroupParts := []string{"option"}
-	sliderParts := []string{
-		"track", "range", "thumb",
-		"track-top", "track-highlight", "track-shadow", "track-glow",
-		"thumb-top", "thumb-highlight", "thumb-shadow", "thumb-glow",
-	}
 	progressParts := []string{"track", "range"}
 	buttonParts := []string{"label"}
 	for i, element := range elements {
@@ -122,7 +117,7 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 		case *RadioGroup:
 			optionalParts = radioGroupParts
 		case *Slider:
-			optionalParts = sliderParts
+			optionalParts = presentation.SliderParts[:]
 		case *ProgressBar:
 			optionalParts, decorations = progressParts, true
 		}

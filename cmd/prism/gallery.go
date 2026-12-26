@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"slices"
 
@@ -81,11 +80,12 @@ type gallery struct {
 	hover        ui.ID
 	press        ui.ID
 	keyboard     bool
-	levelTrack   ui.Rect
 	editors      map[ui.ID]*editor
 	buttons      [4]actionButton
 	tabs         *widget.TabState
 	slider       *widget.SliderState
+	levelControl *widget.Slider
+	levelRouter  ui.Router
 	galleryOpen  bool
 	controlsOpen bool
 	latched      bool
@@ -110,12 +110,15 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 		return nil, fmt.Errorf("prism: load theme: %w", err)
 	}
 	g := &gallery{
-		theme: theme, tabs: widget.NewTabState(), radio: widget.NewRadioGroupState(), slider: widget.NewSliderState(),
+		theme: theme, tabs: widget.NewTabState(), radio: widget.NewRadioGroupState(),
 		galleryOpen: true, controlsOpen: true,
 		editors: map[ui.ID]*editor{
 			"sample": newEditor("sample"),
 			"editor": newEditor("editor"),
 		},
+	}
+	if err := g.initSlider(); err != nil {
+		return nil, err
 	}
 	g.initButtons()
 	g.initChoices()
@@ -255,17 +258,24 @@ func (g *gallery) reveal(h hit) {
 	}
 }
 
-func (g *gallery) setLevel(x float32) {
-	r := g.levelTrack
-	if r.Width > 0 {
-		g.slider.SetValue(float32(math.Round(float64(100 * min(1, max(0, (x-r.X)/r.Width))))))
+func (g *gallery) routeSlider(e ui.Event, h hit) bool {
+	// The gallery owns focus and capture. The private router supplies the
+	// context Slider needs to accept a press, and receives only slider events.
+	e.Target = h.id
+	switch e.Type {
+	case ui.EventPointerDown, ui.EventPointerMove, ui.EventPointerUp:
+		e.Pointer.X -= h.rect.X
+		e.Pointer.Y -= h.rect.Y
 	}
+	handled, err := g.levelRouter.Route(e)
+	return err == nil && handled
 }
 
 func (g *gallery) event(e ui.Event) bool {
 	switch e.Type {
 	case ui.EventPointerCancel:
 		changed := g.hover != "" || g.press != ""
+		g.levelRouter.CancelPointer()
 		g.hover, g.press = "", ""
 		return changed
 	case ui.EventPointerMove:
@@ -273,24 +283,35 @@ func (g *gallery) event(e ui.Event) bool {
 		changed := id != g.hover
 		g.hover = id
 		if g.press == level {
-			before := g.slider.Value()
-			g.setLevel(e.Pointer.X)
-			changed = changed || before != g.slider.Value()
+			if h, ok := g.find(level); ok {
+				before := g.slider.Value()
+				g.routeSlider(e, h)
+				changed = changed || before != g.slider.Value()
+			}
 		}
 		return changed
 	case ui.EventPointerDown:
 		h := g.hitAt(e.Pointer)
+		if g.press == level && h.id != level {
+			g.levelRouter.CancelPointer()
+		}
 		g.hover, g.press = h.id, h.id
 		g.setFocus(h.id, false)
-		if h.id == level {
-			g.setLevel(e.Pointer.X)
+		if h.id == level && !g.routeSlider(e, h) {
+			g.press = ""
 		}
 		return true
 	case ui.EventPointerUp:
 		h := g.hitAt(e.Pointer)
 		owner := g.press
 		g.hover, g.press = h.id, ""
-		if owner != "" && owner == h.id {
+		if owner == level {
+			if captured, ok := g.find(level); ok {
+				g.routeSlider(e, captured)
+			} else {
+				g.levelRouter.CancelPointer()
+			}
+		} else if owner != "" && owner == h.id {
 			h.handleActivation(e)
 		}
 		return owner != ""
@@ -363,19 +384,9 @@ func (g *gallery) key(e ui.Event) bool {
 		}
 	case "ArrowLeft", "ArrowRight", "Home", "End":
 		if g.focus == level {
-			value := g.slider.Value()
-			switch e.Key {
-			case "ArrowLeft":
-				value--
-			case "ArrowRight":
-				value++
-			case "Home":
-				value = 0
-			case "End":
-				value = 100
+			if h, ok := g.find(level); ok {
+				return g.routeSlider(e, h)
 			}
-			g.slider.SetValue(min(100, max(0, value)))
-			return true
 		}
 	case "ArrowUp":
 		return g.moveRadio(-1)

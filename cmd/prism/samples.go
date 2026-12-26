@@ -16,21 +16,11 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 	g := v.g
 	value := g.slider.Value()
 	buttonH := min(34, v.height("input", 36))
-	lineH := min(24, v.height("track", 7))
-	thumbH := min(buttonH, v.height("thumb", 16))
 	numberW := min(117, r.Width*.42)
 	buttonW := min(32, numberW*.28)
-	bounds := rect(r.X, r.Y, r.Width-numberW-13, buttonH)
-	v.add(level, bounds, nil)
-	track := rect(bounds.X+thumbH/2, r.Y+(buttonH-lineH)/2, bounds.Width-thumbH, lineH)
-	g.levelTrack = track
-	s := v.state(level, 0)
-	v.surface(track, "track", s)
-	v.fill(track, "track", s, value/100)
-	x := track.X + track.Width*value/100
-	v.surface(rect(x-thumbH/2, r.Y+(buttonH-thumbH)/2, thumbH, thumbH), "thumb", s)
+	v.slider(rect(r.X, r.Y, r.Width-numberW-13, buttonH))
 	adjust := func(delta float32) { g.slider.SetValue(min(100, max(0, g.slider.Value()+delta))) }
-	x = r.X + r.Width - numberW
+	x := r.X + r.Width - numberW
 	v.button(rect(x, r.Y, buttonW, buttonH), "level-down", "button", "", icons.IconMinus, 0, func() { adjust(-5) })
 	v.text(rect(x+buttonW, r.Y, numberW-2*buttonW, buttonH), fmt.Sprintf("%.0f%%", value), "title", 0, center)
 	v.button(rect(x+numberW-buttonW, r.Y, buttonW, buttonH), "level-up", "button", "", icons.IconPlus, 0, func() { adjust(5) })
@@ -39,6 +29,42 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 	v.progress(b, value/100)
 	v.text(rect(r.X+r.Width-40, b.Y-4, 40, b.Height+8), fmt.Sprintf("%.0f%%", value), "muted", 0, right)
 	return b.Y + b.Height
+}
+
+func newGallerySlider(state *widget.SliderState) *widget.Slider {
+	return widget.NewSlider(level, state, 0, 100, 1, widget.DefaultStyle(), nil)
+}
+
+func (g *gallery) initSlider() error {
+	g.slider = widget.NewSliderState()
+	g.levelControl = newGallerySlider(g.slider)
+	if err := g.levelRouter.Register(g.levelControl); err != nil {
+		return fmt.Errorf("prism: register slider: %w", err)
+	}
+	return nil
+}
+
+func (v *galleryView) slider(r ui.Rect) {
+	if v.err != nil || !valid(r) {
+		return
+	}
+	state := v.state(level, 0)
+	binding, ok := v.Lookup("slider", state)
+	if !ok {
+		v.err = fmt.Errorf("prism: .slider has no compiled state %#x", state)
+		return
+	}
+	slider := v.g.levelControl
+	box := ui.Size{Width: r.Width, Height: r.Height}
+	style := presentation.LayoutStyle{Binding: binding, FixedBorderBox: true}
+	if _, err := presentation.LayoutBound(slider, nil, ui.Constraints{Min: box, Max: box}, style); err != nil {
+		v.err = err
+		return
+	}
+	v.addElement(r, slider, "")
+	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
+	slider.Paint(ctx)
+	v.ctx.Append(ctx.Commands())
 }
 
 func newGalleryProgress(fraction float32) *widget.ProgressBar {
@@ -66,10 +92,6 @@ func (v *galleryView) progress(r ui.Rect, fraction float32) {
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	bar.Paint(ctx)
 	v.ctx.Append(ctx.Commands())
-}
-
-func (v *galleryView) fill(b ui.Rect, class string, state visualState, fraction float32) {
-	v.surfacePainter().Fill(inset(b, 1, 1), v.binding(class, state).Fill(), fraction)
 }
 
 type fileSample struct {

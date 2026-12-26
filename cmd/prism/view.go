@@ -39,10 +39,16 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 	if p.err != nil {
 		// Neither pass of a failed frame provides usable input geometry.
 		g.hits = g.hits[:0]
-		g.body, g.levelTrack = ui.Rect{}, ui.Rect{}
+		g.body = ui.Rect{}
+		g.event(ui.Event{Type: ui.EventPointerCancel})
 		g.maxScroll = 0
 		g.paintContext = nil
 		return nil, fmt.Errorf("prism: lay out gallery: %w", p.err)
+	}
+	if g.press == level {
+		if _, ok := g.find(level); !ok {
+			g.event(ui.Event{Type: ui.EventPointerCancel})
+		}
 	}
 	g.paintContext = p.ctx
 	return p.ctx.Commands(), nil

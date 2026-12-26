@@ -10,12 +10,12 @@ go run ./cmd/prism --backend gpu --smoke-test
 
 `gpu` requires the existing SDL hardware Vulkan backend; `auto` reports a startup fallback to `renderer`. Screenshots contain the client area at the drawable pixel size, which can differ from the logical window size on scaled displays. The smoke test presents a frame and runs pointer, keyboard, editor, selection, slider and theme-switch checks.
 
-Click the **Light/Dark** control or press **F6** to switch palettes without resetting the samples. Click **Reload** or press **F5** to compile both palettes again. **Reset** only restores the sample values. **Tab** moves focus, **Enter** activates controls, and arrow keys change the slider or radio selection. Scroll a short viewport with the mouse wheel or **Page Up/Page Down**. Click table headings to sort and rows to select a sample.
+Click the **Light/Dark** control or press **F6** to switch palettes without resetting the samples. Click **Reload** or press **F5** to compile both palettes again. **Reset** only restores the sample values. **Tab** moves focus and **Enter** activates controls. Drag the slider, use **Left/Right** to step by one, **Home/End** to jump to 0 or 100, or the **−/+** buttons to step by five. **Up/Down** change the radio selection. Scroll a short viewport with the mouse wheel or **Page Up/Page Down**. Click table headings to sort and rows to select a sample.
 
-The stylesheets are external. `--theme-dir` points to a trusted local directory containing `base.css`, `light.css`, and `dark.css`; the default is `themes/prism`. Reload uses Weld’s typed CSS compiler, not a browser or a second parser. The app supplies structure and reflow; the sheets supply colors, control sizes, type sizes, borders, radius and styling for control states. Surface parts use `::part(top)` for the gradient’s upper stop, `::part(highlight)` for the inner edge and `::part(shadow)` / `::part(glow)` for bounded soft effects (`height` is blur, `width` is spread, and `margin-top` is vertical offset). Track `::part(fill)` uses `color` and `background-color` as the upper and lower stops. An invalid edit keeps the previously published palettes, with a diagnostic on stderr.
+The stylesheets are external. `--theme-dir` points to a trusted local directory containing `base.css`, `light.css`, and `dark.css`; the default is `themes/prism`. Reload uses Weld’s typed CSS compiler, not a browser or a second parser. The app supplies structure and reflow; the sheets supply colors, control sizes, type sizes, borders, radius and styling for control states. Surface parts use `::part(top)` for the gradient’s upper stop, `::part(highlight)` for the inner edge and `::part(shadow)` / `::part(glow)` for bounded soft effects (`height` is blur, `width` is spread, and `margin-top` is vertical offset). The slider’s `::part(range)` and the progress bar’s `::part(fill)` use `color` and `background-color` as the upper and lower stops. An invalid edit keeps the previously published palettes, with a diagnostic on stderr.
 
-The four action buttons, both editors, and the checkbox, radio, and switch rows
-use their full grid cells for layout and hit testing. Editor padding adjusts
+The four action buttons, both editors, the slider, and the checkbox, radio, and
+switch rows use their full grid cells for layout and hit testing. Editor padding adjusts
 the text viewport, and choice padding and gap adjust the indicator and caption
 inside the row, not the hit area. Disabled choice rows are painted but are not
 hits. The progress bar is non-interactive and uses its full cell for layout;
@@ -24,6 +24,14 @@ palette if any fixed-cell state sets a nonzero host `margin` or an outward host
 `shadow`. Zero margins and host shadows with no outset are allowed. Use
 `::part(shadow)` or `::part(glow)` for effects that extend beyond the cell
 without changing its layout or hit area.
+
+The persistent `widget.Slider` uses the gallery’s current `.slider` styles.
+Style its `track`, `range`, and `thumb` parts directly. To decorate the track or
+thumb, prefix `top`, `highlight`, `shadow`, or `glow` with `track-` or `thumb-`
+(for example, `.slider:focus::part(thumb-glow)`). The `.track` and `.thumb`
+stylesheet aliases are not gallery hit or paint targets. The slider keeps
+capture when dragged outside its cell, and the progress bar reads the same
+value state.
 
 The Prism sheets are not a drop-in theme for generic widgets. Both palettes
 share the gallery's table background, heading colors, and cell colors with the
