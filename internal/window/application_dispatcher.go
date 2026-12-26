@@ -53,14 +53,20 @@ func (d *applicationDispatcher) run(setup func() error) error {
 
 func (d *applicationDispatcher) loop() error {
 	var first applicationEvent
-	var hasFirst bool
+	var hasFirst, moreEvents, callbacksReady bool
 	var round []*applicationWindow
 	for d.app.running() {
-		moreEvents, quit, err := d.drainEvents(first, hasFirst)
-		if quit || err != nil {
-			return err
+		var err error
+		// Finish the consumed wake in bounded window rounds before reading
+		// later native input or advancing to the next wake generation.
+		if !callbacksReady {
+			var quit bool
+			moreEvents, quit, err = d.drainEvents(first, hasFirst)
+			if quit || err != nil {
+				return err
+			}
+			first, hasFirst = applicationEvent{}, false
 		}
-		first, hasFirst = applicationEvent{}, false
 
 		// Close and open can mutate the live list from any turn. Visit the
 		// windows that were live at the start of this round at most once.
@@ -77,12 +83,10 @@ func (d *applicationDispatcher) loop() error {
 		if !d.app.running() {
 			return nil
 		}
-		if moreEvents {
-			continue
-		}
-
-		moreWork, deadline := d.nextWork()
-		if moreWork {
+		var frameReady bool
+		var deadline time.Time
+		callbacksReady, frameReady, deadline = d.nextWork()
+		if moreEvents || callbacksReady || frameReady {
 			continue
 		}
 		if deadline.IsZero() {
@@ -175,16 +179,22 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 	})
 }
 
-func (d *applicationDispatcher) nextWork() (more bool, deadline time.Time) {
+func (d *applicationDispatcher) nextWork() (callbacksReady, frameReady bool, deadline time.Time) {
 	// Use the current live set, not the snapshot. A turn may have closed a
 	// retrying window or opened one that has not had a first frame yet.
 	for _, entry := range d.app.live {
-		if entry.queue.ready() || (entry.core.dirty && entry.retryAt.IsZero()) {
-			return true, time.Time{}
+		if entry.queue.ready() {
+			// No wait is needed, regardless of which frames are ready.
+			return true, false, time.Time{}
 		}
-		if entry.core.dirty && (deadline.IsZero() || entry.retryAt.Before(deadline)) {
+		if !entry.core.dirty {
+			continue
+		}
+		if entry.retryAt.IsZero() {
+			frameReady = true
+		} else if deadline.IsZero() || entry.retryAt.Before(deadline) {
 			deadline = entry.retryAt
 		}
 	}
-	return false, deadline
+	return false, frameReady, deadline
 }

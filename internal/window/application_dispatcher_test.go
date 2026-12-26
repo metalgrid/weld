@@ -244,6 +244,40 @@ var _ = Describe("Application dispatcher", func() {
 		})).To(Succeed())
 	})
 
+	It("finishes the consumed wake before routing later input without delaying sibling turns", func() {
+		var order []string
+		root := &testElement{id: "editor", intent: ui.TextInputIntent{Owner: "editor", Mode: ui.TextInputText}}
+		root.event = func(*ui.EventContext, ui.Event) bool {
+			Expect(f.platforms[0].intent).To(Equal(root.intent), "input must see the focus set by the last callback in the consumed wake")
+			order = append(order, "input")
+			return true
+		}
+		f.source.idle = func() (applicationEvent, error) {
+			return applicationEvent{quit: true}, nil
+		}
+		Expect(f.dispatcher.run(func() error {
+			a, b := f.openWindow(false, root), f.openWindow(false, nil)
+			f.platforms[0].focus = true
+			Expect(a.Post(func() error {
+				return a.Post(func() error { order = append(order, "reentrant"); return nil })
+			})).To(Succeed())
+			for range applicationCallbackBatch - 1 {
+				Expect(a.Post(func() error { return nil })).To(Succeed())
+			}
+			Expect(a.Post(func() error {
+				Expect(f.platforms[1].frames).To(Equal(1))
+				order = append(order, "focus")
+				return a.core.Load().router.Focus(root.id)
+			})).To(Succeed())
+			Expect(b.Post(func() error { order = append(order, "sibling"); return nil })).To(Succeed())
+			f.source.push(applicationEvent{target: f.platforms[0], result: sdl3.EventResult{
+				Event: ui.Event{Type: ui.EventKeyUp, Key: "A", Target: root.id},
+			}})
+			return nil
+		})).To(Succeed())
+		Expect(order).To(Equal([]string{"sibling", "focus", "input", "reentrant"}))
+	})
+
 	It("gives sibling callbacks and frames a turn before draining floods", func() {
 		var callbacks, input int
 		f.source.idle = func() (applicationEvent, error) {
