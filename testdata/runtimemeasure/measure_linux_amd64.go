@@ -3,6 +3,7 @@ package runtimemeasure
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -14,11 +15,12 @@ import (
 )
 
 const (
-	phaseLength = 5 * time.Second
-	frequency   = 60
-	activeSlots = 5 * frequency
-	warmSlots   = frequency / 2
-	settle      = 500 * time.Millisecond
+	phaseLength           = 5 * time.Second
+	frequency             = 60
+	activeSlots           = 5 * frequency
+	warmSlots             = frequency / 2
+	minWakeDrivenPresents = 285
+	settle                = 500 * time.Millisecond
 )
 
 // Platform forwards native operations unchanged. Only the SDL thread writes
@@ -353,7 +355,24 @@ func (p *Platform) Finish(loopErr error) error {
 	slices.Sort(samples)
 	fmt.Printf("active_native_draw_frame_wall_presented_samples=%d p50=%s p95=%s max=%s\n",
 		len(samples), percentile(samples, 50), percentile(samples, 95), samples[len(samples)-1])
-	return nil
+	if os.Getenv("WELD_RUNTIME_QUALIFY") != "1" {
+		return nil
+	}
+	var qualificationErrors []error
+	if !clean {
+		qualificationErrors = append(qualificationErrors,
+			fmt.Errorf("runtime measurement: qualification requires clean blocking idle, got %s", status))
+	}
+	if result.issued != activeSlots {
+		qualificationErrors = append(qualificationErrors, fmt.Errorf(
+			"runtime measurement: qualification requires all %d scheduled slots, issued %d", activeSlots, result.issued))
+	}
+	if p.active.drivenPresents < minWakeDrivenPresents {
+		qualificationErrors = append(qualificationErrors, fmt.Errorf(
+			"runtime measurement: qualification requires %d wake-driven presents per %d scheduled slots, got %d",
+			minWakeDrivenPresents, activeSlots, p.active.drivenPresents))
+	}
+	return errors.Join(qualificationErrors...)
 }
 
 func percentile(sorted []time.Duration, percent int) time.Duration {

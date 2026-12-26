@@ -1,10 +1,101 @@
 package runtimemeasure
 
 import (
+	"io"
+	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestFinishQualification(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		qualify         string
+		issued          int
+		presents        int
+		contaminateIdle bool
+		wantError       string
+	}{
+		{name: "accepts minimum presents", qualify: "1", issued: activeSlots, presents: 285},
+		{name: "rejects presents below minimum", qualify: "1", issued: activeSlots, presents: 284,
+			wantError: "285 wake-driven presents per 300 scheduled slots"},
+		{name: "rejects missed scheduled slot", qualify: "1", issued: activeSlots - 1, presents: activeSlots,
+			wantError: "all 300 scheduled slots"},
+		{name: "uses scheduled slots rather than issued count", qualify: "1", issued: 200, presents: 190,
+			wantError: "285 wake-driven presents per 300 scheduled slots"},
+		{name: "rejects contaminated idle", qualify: "1", issued: activeSlots, presents: activeSlots,
+			contaminateIdle: true, wantError: "clean blocking idle"},
+		{name: "disabled gate preserves default", issued: activeSlots - 1, presents: 284},
+		{name: "other value does not opt in", qualify: "0", issued: activeSlots - 1, presents: 284},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err, output := finishForTest(t, tc.qualify, func(p *Platform, result *driveResult) {
+				result.issued = tc.issued
+				p.active.drivenPresents = tc.presents
+				p.active.samples = tc.presents
+				if tc.contaminateIdle {
+					p.idle.wakes = 1
+				}
+			})
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("Finish() error = %v, want nil\n%s", err, output)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("Finish() error = %v, want substring %q\n%s", err, tc.wantError, output)
+			}
+			for _, diagnostic := range []string{
+				"idle_status=", "idle draw_calls=", "active_schedule_hz=",
+				"post_gc_live_go_heap_", "active_native_draw_frame_wall_presented_samples=",
+			} {
+				if !strings.Contains(output, diagnostic) {
+					t.Errorf("Finish() output missing %q diagnostic\n%s", diagnostic, output)
+				}
+			}
+			if strings.Contains(output, "WELD_RUNTIME_MEASURE_COMPLETED") {
+				t.Errorf("Finish() failure emitted success marker\n%s", output)
+			}
+		})
+	}
+}
+
+func finishForTest(t *testing.T, qualify string, adjust func(*Platform, *driveResult)) (error, string) {
+	t.Helper()
+	t.Setenv("WELD_RUNTIME_QUALIFY", qualify)
+	p := &Platform{loopDone: make(chan struct{}), result: make(chan driveResult, 1)}
+	p.idle.longestWait = phaseLength
+	p.idle.waits = 1
+	p.active.drivenPresents = activeSlots
+	p.active.samples = activeSlots
+	for i := range p.drawTimes {
+		p.drawTimes[i] = time.Millisecond
+	}
+	result := driveResult{issued: activeSlots}
+	adjust(p, &result)
+	p.result <- result
+
+	original := os.Stdout
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = writer
+	finishErr := p.Finish(nil)
+	os.Stdout = original
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return finishErr, string(output)
+}
 
 func TestWaitOverlap(t *testing.T) {
 	start := time.Now()
