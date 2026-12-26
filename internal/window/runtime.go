@@ -27,6 +27,20 @@ func (h *Handle) Post(fn func() error) error {
 	return mailbox.ErrClosed
 }
 
+func (h *Handle) RequestFocus(id ui.ID) error {
+	if core := h.core.Load(); core != nil {
+		return core.mailbox.Post(func() error { return core.applyFocusRequest(id, false) })
+	}
+	return mailbox.ErrClosed
+}
+
+func (h *Handle) RequestBlur() error {
+	if core := h.core.Load(); core != nil {
+		return core.mailbox.Post(func() error { return core.applyFocusRequest("", true) })
+	}
+	return mailbox.ErrClosed
+}
+
 func (h *Handle) Close() error {
 	if core := h.core.Load(); core != nil {
 		return core.Close()

@@ -81,6 +81,12 @@ func TestZeroWindow(t *testing.T) {
 	if err := w.Post(func() error { return nil }); !errors.Is(err, weld.ErrWindowClosed) {
 		t.Fatalf("zero Window.Post = %v; want ErrWindowClosed", err)
 	}
+	if err := w.RequestFocus("root"); !errors.Is(err, weld.ErrWindowClosed) {
+		t.Fatalf("zero Window.RequestFocus = %v; want ErrWindowClosed", err)
+	}
+	if err := w.RequestBlur(); !errors.Is(err, weld.ErrWindowClosed) {
+		t.Fatalf("zero Window.RequestBlur = %v; want ErrWindowClosed", err)
+	}
 	if w.Backend() != "" || w.FallbackReason() != nil || w.Close() != nil {
 		t.Fatal("zero Window is not closed")
 	}

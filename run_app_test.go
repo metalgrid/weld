@@ -17,6 +17,7 @@ func checkDummyApplication() {
 	t := applicationTest{}
 	t.zeroWindowsDuringSetup()
 	t.duplicateWidgetIDsAndIndependentClose()
+	t.queuedFocus()
 	t.primaryClosePolicies()
 	t.failedPrimaryBuild()
 	t.duplicatePrimary()
@@ -47,6 +48,10 @@ func (t applicationTest) checkClosed(w *weld.Window) {
 	t.assert(w != nil, "expected a window handle", w)
 	err := w.Post(func() error { return nil })
 	t.assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.Post must return ErrWindowClosed", err)
+	err = w.RequestFocus("shared")
+	t.assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.RequestFocus must return ErrWindowClosed", err)
+	err = w.RequestBlur()
+	t.assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.RequestBlur must return ErrWindowClosed", err)
 	t.requireOK(w.Close())
 }
 
@@ -110,6 +115,49 @@ func (t applicationTest) duplicateWidgetIDsAndIndependentClose() {
 	t.checkClosed(second)
 }
 
+func (t applicationTest) queuedFocus() {
+	style := widget.DefaultStyle()
+	first := widget.NewButton("shared", "First", style, func() { panic("focus activated first button") })
+	second := widget.NewButton("shared", "Second", style, func() { panic("focus activated second button") })
+	var one, two *weld.Window
+	var ran bool
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		var err error
+		one, err = app.NewWindow(t.options(false), func(w *weld.Window) (ui.Element, error) {
+			// Use a producer goroutine during build. No UI state may change inline.
+			result := make(chan error, 1)
+			go func() { result <- w.RequestFocus(first.ID()) }()
+			t.requireOK(<-result)
+			t.assert(!first.StateMetadata().Focus, "focus ran during build", nil)
+			return first, nil
+		})
+		t.requireOK(err)
+		two, err = app.NewWindow(t.options(false), func(*weld.Window) (ui.Element, error) { return second, nil })
+		t.requireOK(err)
+		return one.Post(func() error {
+			t.assert(first.StateMetadata().Focus, "first window did not focus its own ID", nil)
+			t.assert(!second.StateMetadata().Focus, "first request focused a sibling ID", nil)
+			t.requireOK(two.RequestFocus(second.ID()))
+			return two.Post(func() error {
+				t.assert(first.StateMetadata().Focus && second.StateMetadata().Focus, "windows did not keep independent logical focus", nil)
+				t.requireOK(one.RequestBlur())
+				return one.Post(func() error {
+					t.assert(!first.StateMetadata().Focus && second.StateMetadata().Focus, "blur affected the wrong window", nil)
+					t.requireOK(one.RequestFocus(first.ID()))
+					return one.Post(func() error {
+						t.assert(first.StateMetadata().Focus, "previous ID could not be restored", nil)
+						ran = true
+						return app.Quit()
+					})
+				})
+			})
+		})
+	}))
+	t.assert(ran, "queued focus did not finish", nil)
+	t.checkClosed(one)
+	t.checkClosed(two)
+}
+
 func (t applicationTest) primaryClosePolicies() {
 	for _, primaryFirst := range []bool{false, true} {
 		var primary, sibling *weld.Window
@@ -140,6 +188,8 @@ func (t applicationTest) failedPrimaryBuild() {
 		sibling = t.mustOpen(app, false)
 		escaped, err := app.NewWindow(t.options(true), func(w *weld.Window) (ui.Element, error) {
 			failedHandle = w
+			t.requireOK(w.RequestFocus("root"))
+			t.requireOK(w.RequestBlur())
 			t.requireOK(w.Post(func() error { panic("failed build ran queued work") }))
 			return nil, wantBuild
 		})
@@ -175,9 +225,7 @@ func (t applicationTest) staleHandles() {
 	}))
 	t.requireOK(weld.RunApp(func(app *weld.Application) error {
 		current = t.mustOpen(app, true)
-		t.requireOK(stale.Close())
-		err := stale.Post(func() error { return nil })
-		t.assert(errors.Is(err, weld.ErrWindowClosed), "stale handle accepted work", err)
+		t.checkClosed(stale)
 		return current.Close()
 	}))
 	t.checkClosed(stale)
