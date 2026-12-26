@@ -345,9 +345,11 @@ reserving space. With a caption, `width` defaults to the measured glyph
 width. `padding-left`, `padding-right`, and `gap` default to zero and add to
 the mixed icon's advance before the left-aligned caption. The mixed icon
 is suppressed unless the label inset has room beyond that advance plus
-another `padding-right` of trailing reserve. An icon-only button centers
-the glyph in the full label inset, ignoring positive width and spacing
-values. The caption fits as above; the glyph is never ellipsized or scaled
+another `padding-right` of trailing reserve. When the mixed icon slot is
+reserved but the glyph is too wide, the caption still starts after the slot
+and the glyph is omitted. An icon-only button centers the glyph in the full
+label inset, ignoring positive width and spacing values. The caption fits as
+above; the glyph is never ellipsized or scaled
 to fit. Both runs keep their own clips and align to whole window pixels.
 CSS cannot select the font path or glyph, and the icon part does not paint
 its own surface.
