@@ -4,6 +4,13 @@ Weld is an experimental desktop UI toolkit for Go. The root package runs one
 retained element tree in an SDL3 window. The existing Demo and Prism galleries
 are separate applications with their own runtime and defaults.
 
+- [SplitBill sample](examples/splitbill/README.md): a one-window app with editable
+  CSS and AT-SPI support.
+- [Private Linux packaging](docs/linux-packaging.md): build and smoke-test the
+  relocatable bundle.
+- [Runtime measurements](docs/runtime-measurement.md): measure idle behavior
+  and redraws on Linux.
+
 ## Requirements
 
 - Go 1.27.5 or newer.
