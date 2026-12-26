@@ -220,25 +220,27 @@ func (p *picker) Paint(context *ui.PaintContext) {
 	if index < 0 {
 		return
 	}
-	textContext := contentContext.Child(ui.Point{
-		X: p.style.Padding,
-		Y: (p.height - p.textSizes[index].Height) / 2,
-	})
+	const markerWidth = 8
+	textSize := p.textSizes[index]
+	textY := (p.height - textSize.Height) / 2
+	markerX := max(0, p.width-p.style.Padding-markerWidth)
+	textContext := contentContext.Child(ui.Point{})
+	if p.style.Padding+textSize.Width > markerX {
+		// Clip the full caption before the marker without moving or refitting it.
+		textContext.SetClip(ui.Rect{Width: markerX, Height: p.height})
+	}
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
-		Rect:     ui.Rect{Width: p.textSizes[index].Width, Height: p.textSizes[index].Height},
+		Rect:     ui.Rect{X: p.style.Padding, Y: textY, Width: textSize.Width, Height: textSize.Height},
 		Color:    p.style.TextColor,
 		Text:     p.options[index],
 		FontPath: p.style.FontPath,
 		FontSize: p.style.FontSize,
 	})
-	chevronContext := contentContext.Child(ui.Point{
-		X: max(0, p.width-p.style.Padding-8),
-		Y: (p.height - p.textSizes[index].Height) / 2,
-	})
+	chevronContext := contentContext.Child(ui.Point{X: markerX, Y: textY})
 	chevronContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
-		Rect:     ui.Rect{Width: 8, Height: p.textSizes[index].Height},
+		Rect:     ui.Rect{Width: markerWidth, Height: textSize.Height},
 		Color:    p.style.TextColor,
 		Text:     "v",
 		FontPath: p.style.FontPath,
