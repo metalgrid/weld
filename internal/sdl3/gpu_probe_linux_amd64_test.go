@@ -50,6 +50,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("WELD_GPU_WORKLOAD_BENCH") == "1" && os.Args[0] == hardwareScrollChild {
 		hardwareScrollError = runHardwareScrollBenchmark()
 	}
+	if os.Getenv(gpuResidencyOptIn) == "1" && os.Args[0] == gpuResidencyChild {
+		gpuResidencyError = checkGPUResidency()
+	}
 	os.Exit(m.Run())
 }
 
@@ -58,30 +61,39 @@ func TestGPUOffscreenInheritedChildEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects", "TestGPUOffscreenAtlas", "TestGPUOffscreenPaint", "TestGPUPresent", "TestGPUPlatform", "TestGPUSession"} {
+	for _, name := range []string{"TestGPUOffscreen", "TestGPUOffscreenRects", "TestGPUOffscreenAtlas", "TestGPUOffscreenPaint", "TestGPUPresent", "TestGPUPlatform", "TestGPUSession", "TestGPUResidency"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, executable, "-test.run=^"+name+"$")
-			cmd.Env = append(os.Environ(), "WELD_GPU_TEST=1", "WELD_GPU_TEST_CHILD=1", "SDL_VIDEODRIVER=weld-invalid", "WELD_GPU_PNG=")
+			cmd.Env = append(os.Environ(), "WELD_GPU_TEST=1", "WELD_GPU_TEST_CHILD=1", "SDL_VIDEODRIVER=weld-invalid", "SDL_VIDEO_DRIVER=weld-invalid", "WELD_GPU_PNG=",
+				gpuResidencyOptIn+"=1", "WELD_GPU_RESIDENCY_CHILD=1", "WELD_GPU_RESIDENCY_SIZE=")
 			output, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(output), "hardware proof failed:") {
 				t.Fatalf("expected the supervising parent to report the child failure, got %v\n%s", err, output)
+			}
+			if name == "TestGPUResidency" && (!strings.Contains(string(output), "require SDL_VIDEODRIVER=wayland") || strings.Contains(string(output), gpuResidencyPass)) {
+				t.Fatalf("expected a refusal without a residency completion marker, got %v\n%s", err, output)
 			}
 		})
 	}
 }
 
-// superviseGPU returns true in the guarded child. The parent only accepts
-// an explicit success marker emitted after validation and native teardown.
 func superviseGPU(t *testing.T, child, marker string) bool {
 	t.Helper()
-	switch os.Getenv("WELD_GPU_TEST") {
+	return superviseGPUOptIn(t, "WELD_GPU_TEST", child, marker)
+}
+
+// superviseGPUOptIn returns true in the guarded child. The parent only accepts
+// an explicit success marker emitted after validation and native teardown.
+func superviseGPUOptIn(t *testing.T, optIn, child, marker string) bool {
+	t.Helper()
+	switch os.Getenv(optIn) {
 	case "":
-		t.Skip("set WELD_GPU_TEST=1 to require the SDL Vulkan hardware proof")
+		t.Skipf("set %s=1 to require the SDL Vulkan hardware proof", optIn)
 	case "1":
 	default:
-		t.Fatal("sdl3 gpu: set WELD_GPU_TEST=1 to request the hardware proof")
+		t.Fatalf("sdl3 gpu: set %s=1 to request the hardware proof", optIn)
 	}
 
 	if os.Args[0] == child {
@@ -94,6 +106,7 @@ func superviseGPU(t *testing.T, child, marker string) bool {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.WaitDelay = time.Second // Also bound pipe draining after child exit or cancellation.
 	// Only this launch sets the child's argv[0]; inherited environment
 	// variables cannot send the test binary into native setup directly.
 	cmd.Args[0] = child
