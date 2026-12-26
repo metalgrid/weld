@@ -8,6 +8,18 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+type replacementPanel struct {
+	*Label
+	replace func()
+}
+
+func (p *replacementPanel) HandleEvent(_ *ui.EventContext, event ui.Event) bool {
+	if event.Type == ui.EventPointerDown {
+		p.replace()
+	}
+	return false
+}
+
 var _ = ginkgo.Describe("Tabs", func() {
 	ginkgo.It("treats a typed nil in a spacing wrapper as a missing element", func() {
 		spaced := ui.NewSpaced((*Tabs)(nil), ui.Edges{}, ui.Edges{})
@@ -338,6 +350,31 @@ var _ = ginkgo.Describe("Tabs", func() {
 			route(ui.Event{Type: ui.EventPointerUp, Target: tabs.ID(), Pointer: headerPoint})
 			Expect(tabs.state.Selected()).To(Equal(ui.ID("two")))
 		})
+	})
+
+	ginkgo.It("leaves focus with an editor that replaces an unhandled panel press", func() {
+		var router ui.Router
+		state := NewTextState()
+		state.SetText("abc")
+		field := NewInputBox("field", state, DefaultStyle(), nil)
+		panel := &replacementPanel{NewLabel("panel", "Panel", DefaultStyle()), func() {
+			Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: field.ID()})).To(BeTrue())
+		}}
+		tabs := NewTabs("tabs", []TabItem{{ID: "one", Label: "One", Content: panel}}, NewTabState(), DefaultStyle(), nil)
+		for _, element := range []ui.Element{tabs, panel, field} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		limits := ui.Constraints{Max: ui.Size{Width: 400, Height: 200}}
+		Expect(tabs.Layout(nil, limits)).Error().NotTo(HaveOccurred())
+		Expect(field.Layout(nil, limits)).Error().NotTo(HaveOccurred())
+		origin := tabs.style.contentOrigin()
+		point := ui.Point{X: origin.X + tabs.contentRect.X + 1, Y: origin.Y + tabs.contentRect.Y + 1}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: tabs.ID(), Pointer: point})).To(BeFalse())
+		Expect(router.Focused()).To(Equal(field.ID()))
+		Expect(router.Route(ui.Event{Type: ui.EventPointerMove, Pointer: ui.Point{X: 500}})).To(BeTrue())
+		anchor, active := state.Selection()
+		Expect(anchor).To(BeZero())
+		Expect(active).To(Equal(3))
 	})
 
 	ginkgo.It("routes header and content pointers using their painted boundaries", func() {

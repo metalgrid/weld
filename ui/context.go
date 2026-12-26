@@ -56,11 +56,14 @@ type EventContext struct {
 type localCancellation = ime.Cancellation
 type localEditorInput = editor.Input
 
-// Focus returns an error when the router is absent or the ID is not registered,
-// allowing callers to reject input instead of silently focusing nothing.
+// Focus returns an error if the router is absent, the ID is not registered,
+// or a nested callback canceled or replaced the current pointer down.
 func (c *EventContext) Focus(id ID) error {
 	if c == nil || c.router == nil {
 		return errors.New("ui: event context has no router")
+	}
+	if c.routingDown && c.press != c.router.press {
+		return errors.New("ui: pointer press is no longer current")
 	}
 	return c.router.Focus(id)
 }
