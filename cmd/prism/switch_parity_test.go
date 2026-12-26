@@ -117,7 +117,7 @@ func (c switchParityCase) gallery(frame styledFrame, layout *ui.LayoutContext) (
 	v := galleryView{g: g, content: true, painter: &painter{
 		styledFrame: frame, ctx: ctx, effectsClip: c.clip, layout: *layout, measured: make(map[textKey]ui.Size),
 	}}
-	v.choice(c.row(), target, "switch", switchParityLabel, "", c.checked)
+	v.referenceChoice(c.row(), target, "switch", switchParityLabel, "", c.checked)
 	Expect(v.err).NotTo(HaveOccurred())
 	return ctx.Commands(), g, state
 }

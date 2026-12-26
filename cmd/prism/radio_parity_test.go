@@ -184,7 +184,7 @@ func (c radioParityCase) paintGallery(frame styledFrame, layout ui.LayoutContext
 		styledFrame: frame, ctx: ctx, layout: layout, effectsClip: c.clip, measured: make(map[textKey]ui.Size),
 	}}
 	// The reference paints the CSS itself; the target is present only for hit routing.
-	v.choice(c.row(), radio, "radio", radioParityLabel, "", c.selected)
+	v.referenceChoice(c.row(), radio, "radio", radioParityLabel, "", c.selected)
 	Expect(v.err).NotTo(HaveOccurred())
 	return ctx.Commands(), g
 }
