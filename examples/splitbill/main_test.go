@@ -13,6 +13,11 @@ import (
 func TestEditAndResetThroughRouter(t *testing.T) {
 	a := openTestApp(t, "theme")
 	a.wantText("$33.23", "2 diners pay 1¢ more: $33.24.", "Total $99.71   /   Tip $15.21")
+	a.wantLabel("share", "Per diner: $33.23")
+	a.wantLabel("remainder", "Remainder: 2 diners pay 1¢ more: $33.24.")
+	a.wantLabel("totals", "Total: $99.71; Tip: $15.21")
+	a.wantLabel("theme-status", "Theme status: Light theme · CSS ready")
+	a.wantLabel("validation", "")
 
 	a.click("people")
 	if got := a.router.TextInput(); got != (ui.TextInputIntent{Owner: "people", Mode: ui.TextInputText}) {
@@ -20,6 +25,17 @@ func TestEditAndResetThroughRouter(t *testing.T) {
 	}
 	a.key("Backspace")
 	a.wantText("People: enter a whole number from 1 to 100.", "Total —   /   Tip —")
+	a.wantLabel("validation", "People: enter a whole number from 1 to 100.")
+	invalid := a.frame()
+	if _, ok := invalid.AccessibilityBounds("validation"); !ok {
+		t.Error("visible validation message has no accessible bounds")
+	}
+	for _, id := range []ui.ID{"share", "remainder", "totals"} {
+		a.wantLabel(id, "")
+		if _, ok := invalid.AccessibilityBounds(id); ok {
+			t.Errorf("invalid result %q still has accessible bounds", id)
+		}
+	}
 	if _, ok := a.text("$33.23"); ok {
 		t.Fatal("an invalid edit left a stale share")
 	}
@@ -27,6 +43,10 @@ func TestEditAndResetThroughRouter(t *testing.T) {
 	a.wantText("People: enter a whole number from 1 to 100.") // Preedit does not change the bill.
 	a.route(ui.Event{Type: ui.EventTextInput, Text: "4"})
 	a.wantText("$24.92", "3 diners pay 1¢ more: $24.93.")
+	a.wantLabel("validation", "")
+	a.wantLabel("share", "Per diner: $24.92")
+	a.wantLabel("remainder", "Remainder: 3 diners pay 1¢ more: $24.93.")
+	a.wantLabel("totals", "Total: $99.71; Tip: $15.21")
 
 	a.click("amount")
 	a.route(ui.Event{Type: ui.EventTextInput, Text: "0"})
@@ -36,6 +56,10 @@ func TestEditAndResetThroughRouter(t *testing.T) {
 	a.wantText("84.500", "1")
 	a.click("reset")
 	a.wantText("84.50", "3", "18", "$33.23")
+	a.wantLabel("validation", "")
+	a.wantLabel("share", "Per diner: $33.23")
+	a.wantLabel("remainder", "Remainder: 2 diners pay 1¢ more: $33.24.")
+	a.wantLabel("totals", "Total: $99.71; Tip: $15.21")
 	if a.router.Focused() != "reset" || a.router.TextInput() != (ui.TextInputIntent{}) {
 		t.Fatal("reset did not leave focus on its button and end text input")
 	}
@@ -95,6 +119,27 @@ func TestFocusAndClipping(t *testing.T) {
 	}
 }
 
+func TestResultLabelBoundsFollowPaintClip(t *testing.T) {
+	a := openTestApp(t, "theme")
+	full := a.frame()
+	for _, id := range []ui.ID{"share", "remainder", "totals", "theme-status"} {
+		if _, ok := full.AccessibilityBounds(id); !ok {
+			t.Fatalf("%q is missing bounds at startup size", id)
+		}
+	}
+	share, _ := full.AccessibilityBounds("share")
+	clip := ui.Rect{X: share.X + 2, Y: float32(int(share.Y) + 2), Width: 20, Height: 10}
+	frame := a.paint(clip)
+	if got, ok := frame.AccessibilityBounds("share"); !ok || got != clip {
+		t.Errorf("clipped share bounds = %+v, %v; want %+v", got, ok, clip)
+	}
+	for _, id := range []ui.ID{"remainder", "totals", "theme-status"} {
+		if _, ok := frame.AccessibilityBounds(id); ok {
+			t.Errorf("fully clipped label %q still reports bounds", id)
+		}
+	}
+}
+
 func TestThemeActionsKeepDraftAndLastGoodCSS(t *testing.T) {
 	dir := t.TempDir()
 	original := make(map[string]string)
@@ -123,9 +168,12 @@ func TestThemeActionsKeepDraftAndLastGoodCSS(t *testing.T) {
 		t.Fatal("keyboard theme switch did not change palette and retain focus")
 	}
 	a.wantText("Use light theme", "$19.94", "1 diner pays 1¢ more: $19.95.")
+	a.wantLabel("theme-status", "Theme status: Dark theme · CSS ready")
 
 	a.click("reload")
 	a.wantText("CSS reload failed; previous palettes kept.", "$19.94")
+	a.wantLabel("theme-status", "Theme status: CSS reload failed; previous palettes kept.")
+	a.wantLabel("share", "Per diner: $19.94")
 	if got := a.titleColor(); got != dark {
 		t.Fatalf("missing CSS changed the active palette to %+v", got)
 	}
@@ -147,6 +195,8 @@ func TestThemeActionsKeepDraftAndLastGoodCSS(t *testing.T) {
 	writeCSS(t, dir, "light.css", original["light.css"]+`#title { color: #bbccdd; }`)
 	a.click("reload")
 	a.wantText("Dark theme · CSS reloaded", "Use light theme", "84.500", "Bill: enter 0 to 999999.99 (up to 2 decimals).")
+	a.wantLabel("theme-status", "Theme status: Dark theme · CSS reloaded")
+	a.wantLabel("validation", "Bill: enter 0 to 999999.99 (up to 2 decimals).")
 	if got := a.titleColor(); got != (ui.Color{R: 0xfe, G: 0xdc, B: 0xba, A: 255}) {
 		t.Fatalf("successful reload did not preserve dark selection and load edits: %+v", got)
 	}
@@ -208,8 +258,12 @@ func (a *testApp) frame() *ui.PaintContext {
 	if _, err := a.root.Layout(nil, ui.Constraints{Min: a.size, Max: a.size}); err != nil {
 		a.t.Fatal(err)
 	}
+	return a.paint(ui.Rect{Width: a.size.Width, Height: a.size.Height})
+}
+
+func (a *testApp) paint(clip ui.Rect) *ui.PaintContext {
 	ctx := ui.NewPaintContext(ui.Point{})
-	ctx.SetClip(ui.Rect{Width: a.size.Width, Height: a.size.Height})
+	ctx.SetClip(clip)
 	ctx.EnableAccessibilityBounds()
 	a.root.Paint(ctx)
 	return ctx
@@ -267,6 +321,21 @@ func (a *testApp) wantText(want ...string) {
 		if _, ok := a.text(text); !ok {
 			a.t.Errorf("did not paint %q", text)
 		}
+	}
+}
+
+func (a *testApp) wantLabel(id ui.ID, name string) {
+	a.t.Helper()
+	provider, ok := a.nodes[id].(ui.AccessibilityProvider)
+	if !ok {
+		a.t.Fatalf("%q does not expose accessibility metadata", id)
+	}
+	want := ui.Accessibility{}
+	if name != "" {
+		want = ui.Accessibility{Role: ui.RoleLabel, Name: name}
+	}
+	if got := provider.Accessibility(); got != want {
+		a.t.Errorf("%q metadata = %+v; want %+v", id, got, want)
 	}
 }
 

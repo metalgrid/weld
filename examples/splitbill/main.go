@@ -68,7 +68,8 @@ func newSplitter(themeDir string) (ui.Element, error) {
 	s.share = label("share", "")
 	s.remainder = label("remainder", "")
 	s.totals = label("totals", "")
-	s.status = label("theme-status", "Light theme · CSS ready")
+	s.status = label("theme-status", "")
+	s.setThemeStatus("Light theme · CSS ready")
 	s.palette = button("palette", "Use dark theme", s.switchTheme)
 
 	root := ui.NewColumn("splitbill",
@@ -105,52 +106,65 @@ func (s *splitter) reset() {
 func (s *splitter) update() {
 	result, err := calculate(s.amount.Text(), s.people.Text(), s.rate.Text())
 	if err != nil {
-		s.validation.SetText(err.Error())
-		s.share.SetText("—")
-		s.remainder.SetText("Fix the entry above to see the split.")
-		s.totals.SetText("Total —   /   Tip —")
+		message := err.Error()
+		setLabel(s.validation, message, message)
+		setLabel(s.share, "—", "")
+		setLabel(s.remainder, "Fix the entry above to see the split.", "")
+		setLabel(s.totals, "Total —   /   Tip —", "")
 		return
 	}
-	s.validation.SetText("")
-	s.share.SetText(dollars(result.share))
-	s.totals.SetText(fmt.Sprintf("Total %s   /   Tip %s", dollars(result.total), dollars(result.tip)))
+	setLabel(s.validation, "", "")
+	share, total, tip := dollars(result.share), dollars(result.total), dollars(result.tip)
+	setLabel(s.share, share, "Per diner: "+share)
+	setLabel(s.totals, "Total "+total+"   /   Tip "+tip, "Total: "+total+"; Tip: "+tip)
+	var remainder string
 	switch result.extra {
 	case 0:
-		s.remainder.SetText("Everyone pays the same amount.")
+		remainder = "Everyone pays the same amount."
 	case 1:
-		s.remainder.SetText(fmt.Sprintf("1 diner pays 1¢ more: %s.", dollars(result.share+1)))
+		remainder = fmt.Sprintf("1 diner pays 1¢ more: %s.", dollars(result.share+1))
 	default:
-		s.remainder.SetText(fmt.Sprintf("%d diners pay 1¢ more: %s.", result.extra, dollars(result.share+1)))
+		remainder = fmt.Sprintf("%d diners pay 1¢ more: %s.", result.extra, dollars(result.share+1))
 	}
+	setLabel(s.remainder, remainder, "Remainder: "+remainder)
+}
+
+func setLabel(label *widget.Label, text, name string) {
+	label.SetText(text)
+	label.SetAccessibleName(name)
 }
 
 func dollars(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
 
+func (s *splitter) setThemeStatus(text string) {
+	setLabel(s.status, text, "Theme status: "+text)
+}
+
 func (s *splitter) switchTheme() {
 	if err := s.theme.SetDark(!s.dark); err != nil {
-		s.status.SetText("Theme switch failed; previous palette kept.")
+		s.setThemeStatus("Theme switch failed; previous palette kept.")
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}
 	s.dark = !s.dark
 	if s.dark {
 		s.palette.SetText("Use light theme")
-		s.status.SetText("Dark theme · CSS ready")
+		s.setThemeStatus("Dark theme · CSS ready")
 	} else {
 		s.palette.SetText("Use dark theme")
-		s.status.SetText("Light theme · CSS ready")
+		s.setThemeStatus("Light theme · CSS ready")
 	}
 }
 
 func (s *splitter) reloadTheme() {
 	if err := s.theme.Reload(); err != nil {
-		s.status.SetText("CSS reload failed; previous palettes kept.")
+		s.setThemeStatus("CSS reload failed; previous palettes kept.")
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}
 	if s.dark {
-		s.status.SetText("Dark theme · CSS reloaded")
+		s.setThemeStatus("Dark theme · CSS reloaded")
 	} else {
-		s.status.SetText("Light theme · CSS reloaded")
+		s.setThemeStatus("Light theme · CSS reloaded")
 	}
 }
