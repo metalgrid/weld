@@ -1,0 +1,65 @@
+package widget
+
+import (
+	"fmt"
+
+	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/textcell"
+	"github.com/metalgrid/weld/internal/textfit"
+	"github.com/metalgrid/weld/ui"
+)
+
+// fittedLabel retains the complete run so setters and failed layouts cannot
+// change its payload independently of the measured geometry.
+type fittedLabel struct {
+	run   textcell.Run
+	cell  ui.Rect
+	align textcell.Align
+}
+
+func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style, host presentation.Slots) (ui.Size, error) {
+	justify, explicit := host.Alignment("justify-content")
+	if !explicit {
+		return l.layout(context, constraints, style)
+	}
+
+	textSize, err := l.measureText(context, style)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	padding, _ := paddingFromSlots(host, uniformPadding(style.Padding))
+	preferred := ui.Size{
+		Width:  host.Pixels("width", textSize.Width+padding.Horizontal()),
+		Height: host.Pixels("height", textSize.Height+padding.Vertical()),
+	}
+	size := style.outerSize(preferred.Constrain(style.contentConstraints(constraints))).Constrain(constraints)
+	insets := style.layoutInsets()
+	paint := fittedLabel{cell: ui.Rect{
+		X: padding.Left, Y: padding.Top,
+		Width:  size.Width - insets.Horizontal() - padding.Horizontal(),
+		Height: size.Height - insets.Vertical() - padding.Vertical(),
+	}}
+	// With one item, space-between is start, while around and evenly center it.
+	switch justify {
+	case "center", "space-around", "space-evenly":
+		paint.align = textcell.Center
+	case "end":
+		paint.align = textcell.Right
+	}
+	if paint.cell.Height > 0 && style.TextColor.A != 0 {
+		text, fittedSize, err := textfit.Measurer(context.MeasureText).FitMeasured(l.text, style.FontPath, style.FontSize, paint.cell.Width, textSize)
+		if err != nil {
+			return ui.Size{}, fmt.Errorf("widget: fit label %q: %w", l.id, err)
+		}
+		paint.run = textcell.Run{Text: text, Font: style.FontPath, FontSize: style.FontSize, Color: style.TextColor, Size: fittedSize}
+	}
+	if l.fitted == nil {
+		l.fitted = new(fittedLabel)
+	}
+	*l.fitted, l.style = paint, style
+	return size, nil
+}
+
+func (f *fittedLabel) paint(context *ui.PaintContext) {
+	f.run.Paint(context, f.cell, f.align, textcell.SnapWindow)
+}

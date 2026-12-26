@@ -3,6 +3,7 @@ package widget
 import (
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -13,6 +14,7 @@ type Label struct {
 	text     string
 	style    Style
 	textSize ui.Size
+	fitted   *fittedLabel
 }
 
 // NewLabel creates a text label.
@@ -25,12 +27,14 @@ func (l *Label) ID() ui.ID {
 	return l.id
 }
 
-// SetText updates the label contents.
+// SetText updates the label contents. A fitted label paints the update after
+// its next successful layout.
 func (l *Label) SetText(text string) {
 	l.text = text
 }
 
-// SetFont changes the label font path and size.
+// SetFont updates the typed font path and size. File-theme defaults are frozen
+// when attached, and a fitted label keeps its painted font until layout succeeds.
 func (l *Label) SetFont(fontPath string, fontSize float32) {
 	l.style.FontPath = fontPath
 	l.style.FontSize = fontSize
@@ -38,15 +42,21 @@ func (l *Label) SetFont(fontPath string, fontSize float32) {
 	l.defaultStyle.FontSize = fontSize
 }
 
-// Layout measures the label and applies its padding.
+// Layout measures the label and applies its padding. An explicit host
+// justify-content in an attached file theme enables fitted single-line text.
 func (l *Label) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	if err := l.resolveStyle(l, &l.style); err != nil {
+	if l.hostBinding != nil {
+		style, binding, err := l.resolveHostAndParts(l, false)
+		if err != nil {
+			return ui.Size{}, err
+		}
+		return l.layoutCSS(context, constraints, style, binding.Slots(presentation.Host))
+	}
+	style := l.defaultStyle.clone()
+	if err := style.validate(); err != nil {
 		return ui.Size{}, err
 	}
-	if err := l.style.validate(); err != nil {
-		return ui.Size{}, err
-	}
-	return l.layout(context, constraints)
+	return l.layout(context, constraints, style)
 }
 
 // LayoutResolved lays out the label with a complete style for this call.
@@ -56,27 +66,38 @@ func (l *Label) LayoutResolved(context *ui.LayoutContext, constraints ui.Constra
 	if err != nil {
 		return ui.Size{}, err
 	}
-	l.style = resolved
-	return l.layout(context, constraints)
+	return l.layout(context, constraints, resolved)
 }
 
-func (l *Label) layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	contentConstraints := l.style.contentConstraints(constraints)
-	textSize, err := context.MeasureText(l.text, l.style.FontPath, l.style.FontSize)
+func (l *Label) measureText(context *ui.LayoutContext, style Style) (ui.Size, error) {
+	size, err := context.MeasureText(l.text, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure label %q: %w", l.id, err)
 	}
-	l.textSize = textSize
+	return size, nil
+}
+
+func (l *Label) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	textSize, err := l.measureText(context, style)
+	if err != nil {
+		return ui.Size{}, err
+	}
 	contentSize := ui.Size{
-		Width:  textSize.Width + 2*l.style.Padding,
-		Height: textSize.Height + 2*l.style.Padding,
-	}.Constrain(contentConstraints)
-	return l.style.outerSize(contentSize).Constrain(constraints), nil
+		Width:  textSize.Width + 2*style.Padding,
+		Height: textSize.Height + 2*style.Padding,
+	}.Constrain(style.contentConstraints(constraints))
+	l.style, l.textSize, l.fitted = style, textSize, nil
+	return style.outerSize(contentSize).Constrain(constraints), nil
 }
 
 // Paint records the label text command.
 func (l *Label) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(l.style.contentOrigin())
+	if l.fitted != nil {
+		l.fitted.paint(contentContext)
+		context.Append(contentContext.Commands())
+		return
+	}
 	textContext := contentContext.Child(ui.Point{X: l.style.Padding, Y: l.style.Padding})
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,

@@ -213,6 +213,11 @@ func (s Style) withHostSlotsFor(slots presentation.Slots, typeName string) (Styl
 		switch typeName {
 		case "button", "input", "password":
 			// These controls consume the four resolved edges during CSS layout.
+		case "label":
+			// Only fitted labels consume the four edges rather than scalar padding.
+			if _, aligned := slots.Alignment("justify-content"); !aligned {
+				return Style{}, errors.New("widget: nonuniform effective padding is not supported")
+			}
 		default:
 			return Style{}, errors.New("widget: nonuniform effective padding is not supported")
 		}
