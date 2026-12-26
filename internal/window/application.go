@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -73,10 +75,14 @@ type applicationWindow struct {
 	closing   bool
 
 	// Scheduling state belongs to the UI thread.
-	queue      *applicationMailbox
-	slot       int
-	retryAt    time.Time
-	probeFrame bool
+	queue         *applicationMailbox
+	slot          int
+	retryAt       time.Time
+	probeFrame    bool
+	pendingAction semantics.PendingAction
+
+	// Action admission publishes its wake generation from the producer.
+	actionGeneration atomic.Uint64
 }
 
 func newApplication(open func(applicationWindowOptions) (applicationPlatform, error), wake func() error, onThread func() bool) *application {
