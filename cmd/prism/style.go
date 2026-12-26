@@ -47,8 +47,11 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		if class.name == "primary" || class.name == "button" {
 			spec.Parts = []string{"label"}
 			// These controls consume surface decorations, not Fill or Mark.
-			// Leave those targets out so the label fits the cascade budget.
+			// Leave those targets out so the content parts fit the cascade budget.
 			spec = spec.WithSurfaceParts()
+		}
+		if class.name == "button" {
+			spec.Parts = append(spec.Parts, "icon")
 		}
 		if class.name == "slider" {
 			spec.Parts = presentation.SliderParts[:]

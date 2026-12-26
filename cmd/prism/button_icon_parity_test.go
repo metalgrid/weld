@@ -102,7 +102,7 @@ func iconButtonReference(mode css.Theme, state ui.StateMetadata, cell ui.Rect, c
 		p.ctx.SetClip(*clip)
 	}
 	v := galleryView{g: g, painter: p}
-	v.button(cell, parityButtonID, "button", caption, reloadGlyph, 0, nil)
+	v.referenceButton(cell, parityButtonID, "button", caption, reloadGlyph, 0, nil)
 	Expect(v.err).NotTo(HaveOccurred())
 	return p.ctx.Commands()
 }

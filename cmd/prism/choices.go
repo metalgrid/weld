@@ -77,7 +77,6 @@ func (v *galleryView) choice(r ui.Rect, target choiceTarget, class, label string
 	interaction := v.state(target.ID(), base)
 	if v.sizeChoiceMark == nil {
 		p := v.painter
-		p.choiceLayout.Measure = p.measureWidgetText
 		p.sizeChoiceMark = func(size float32) float32 {
 			return p.fontSize(icons.FontIdentifier, size)
 		}
@@ -104,7 +103,7 @@ func (v *galleryView) choice(r ui.Rect, target choiceTarget, class, label string
 		FontSize:          v.textSize(choice.Bindings[active].Slots(presentation.Host), 14),
 	}
 	box := ui.Size{Width: r.Width, Height: r.Height}
-	if _, err := presentation.LayoutBound(target, &v.choiceLayout, ui.Constraints{Min: box, Max: box}, style); err != nil {
+	if _, err := presentation.LayoutBound(target, v.cachedLayout(), ui.Constraints{Min: box, Max: box}, style); err != nil {
 		if v.err == nil {
 			v.err = err
 		}

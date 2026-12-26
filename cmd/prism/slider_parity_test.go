@@ -115,6 +115,7 @@ func (c sliderParityCase) gallery(frame styledFrame) ([]ui.PaintCommand, *galler
 	b := c.bounds()
 	g := &gallery{body: b}
 	Expect(g.initSlider()).To(Succeed())
+	g.initStepperButtons()
 	g.slider.SetValue(c.percent)
 	if c.clip != nil {
 		g.body = *c.clip

@@ -216,7 +216,7 @@ func (c buttonParityCase) paintGallery(bounds ui.Rect, clip *ui.Rect, action boo
 		button.SetStateMetadata(ui.StateMetadata{Disabled: c.state.Disabled})
 		v.actionButton(bounds, button)
 	} else {
-		v.button(bounds, id, c.class, parityButtonLabel, 0, base, nil)
+		v.referenceButton(bounds, id, c.class, parityButtonLabel, 0, base, nil)
 	}
 	Expect(v.err).NotTo(HaveOccurred())
 	root.Append(ctx.Commands())

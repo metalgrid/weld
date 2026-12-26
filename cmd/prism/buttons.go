@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -19,7 +20,19 @@ func newActionButton(id ui.ID, class, label string, onClick func()) actionButton
 	return actionButton{Button: widget.NewButton(id, label, widget.Style{FontSize: actionFontSize}, onClick), class: class}
 }
 
+func newIconButton(id ui.ID, name string, glyph rune, onClick func()) actionButton {
+	button := newActionButton(id, "button", "", onClick)
+	button.SetIcon(icons.FontIdentifier, glyph)
+	button.SetAccessibleName(name)
+	return button
+}
+
 func (g *gallery) initButtons() {
+	g.reloadButton = newIconButton("reload", "Reload styles", reloadGlyph, g.reloadTheme)
+	g.resetButton = newIconButton("reset", "Reset samples", resetGlyph, g.reset)
+	g.themeButton = newIconButton("theme", "Switch color theme", icons.IconCircleHalf, g.switchTheme)
+	g.initStepperButtons()
+
 	g.buttons = [4]actionButton{
 		newActionButton("primary", "primary", "Primary", func() {
 			g.activations++
@@ -42,6 +55,15 @@ func (g *gallery) initButtons() {
 	g.buttons[2].SetStateMetadata(ui.StateMetadata{Disabled: true})
 }
 
+func (g *gallery) initStepperButtons() {
+	g.levelDown = newIconButton("level-down", "Decrease level by 5", icons.IconMinus, func() { g.adjustLevel(-5) })
+	g.levelUp = newIconButton("level-up", "Increase level by 5", icons.IconPlus, func() { g.adjustLevel(5) })
+}
+
+func (g *gallery) adjustLevel(delta float32) {
+	g.slider.SetValue(min(100, max(0, g.slider.Value()+delta)))
+}
+
 // layoutInCell keeps the Button border box equal to Prism's fixed hit cell.
 // Palette validation and rendering both use this layout contract.
 func (b actionButton) layoutInCell(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
@@ -60,14 +82,17 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 		base = on(id == "latched" && v.g.latched)
 	}
 	binding := v.binding(b.class, v.state(id, base))
+	if v.sizeButtonIcon == nil {
+		v.sizeButtonIcon = v.fontSize
+	}
 	style := presentation.LayoutStyle{
 		Binding:           binding,
 		TextColorFallback: v.style("window", 0).RGBA("color"),
 		FontSize:          v.textSize(binding.Slots(presentation.Host), actionFontSize),
+		SizeIconFont:      v.sizeButtonIcon,
 	}
-	layout := ui.LayoutContext{Measure: v.measureWidgetText}
 	box := ui.Size{Width: r.Width, Height: r.Height}
-	if err := b.layoutInCell(&layout, box, style); err != nil {
+	if err := b.layoutInCell(v.cachedLayout(), box, style); err != nil {
 		if v.err == nil {
 			v.err = err
 		}

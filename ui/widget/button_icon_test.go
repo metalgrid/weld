@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -171,6 +173,40 @@ var _ = ginkgo.Describe("Button icon and caption", func() {
 		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 40, Height: 36}))
 		Expect(buttonRuns(button)).To(HaveLen(2))
 		Expect(buttonRuns(button)[0].Text).To(Equal("✓"))
+	})
+
+	ginkgo.It("uses the scoped icon size for measurement and paint without changing an ordinary layout", func() {
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: "action", Type: "button", Parts: []string{"icon"}}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload([]css.Source{{Name: "icon size", Text: `button { color: #123; } button::part(icon) { font-size: 80px; }`}}, nil, nil)).To(Succeed())
+		frame, ok := bindings.Snapshot()
+		Expect(ok).To(BeTrue())
+		binding, ok := frame.Lookup("action", 0)
+		Expect(ok).To(BeTrue())
+		button.SetIcon(iconFont, '★')
+		var measured []float32
+		context.Measure = func(text, font string, size float32) (ui.Size, error) {
+			if font == iconFont {
+				measured = append(measured, size)
+			}
+			return ui.Size{Width: 4 * float32(utf8.RuneCountInString(text)), Height: size}, nil
+		}
+		Expect(presentation.LayoutBound(button, context, constraints, presentation.LayoutStyle{
+			Binding: binding, FontSize: 18,
+			SizeIconFont: func(font string, size float32) float32 {
+				Expect(font).To(Equal(iconFont))
+				Expect(size).To(Equal(float32(80)))
+				return 24
+			},
+		})).Error().NotTo(HaveOccurred())
+		Expect(buttonRuns(button)).To(ConsistOf(
+			And(HaveField("Text", "★"), HaveField("FontSize", float32(24)), HaveField("Rect.Height", float32(24))),
+			And(HaveField("Text", "Save"), HaveField("FontSize", float32(18)))))
+		Expect(button.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(measured).To(Equal([]float32{24, style.FontSize}))
+		Expect(buttonRuns(button)).To(ConsistOf(
+			And(HaveField("Text", "★"), HaveField("FontSize", style.FontSize)),
+			And(HaveField("Text", "Save"), HaveField("FontSize", style.FontSize))))
 	})
 
 	ginkgo.It("uses edited optional icon slots after reload and restores unstyled defaults when reset", func() {

@@ -66,14 +66,14 @@ func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 		if err != nil {
 			return ui.Size{}, err
 		}
-		return b.layoutCSS(context, constraints, style, scoped.Binding, true)
+		return b.layoutCSS(context, constraints, style, scoped.Binding, &scoped)
 	}
 	if b.hostBinding != nil {
 		style, binding, err := b.resolveHostAndParts(b, false)
 		if err != nil {
 			return ui.Size{}, err
 		}
-		return b.layoutCSS(context, constraints, style, binding, false)
+		return b.layoutCSS(context, constraints, style, binding, nil)
 	}
 	style := b.defaultStyle.clone()
 	if err := style.validate(); err != nil {
@@ -104,13 +104,14 @@ func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, s
 	}
 	padding := uniformPadding(style.Padding)
 	var iconSlots presentation.Slots
+	var sizeIconFont func(string, float32) float32
 	if css != nil {
-		padding, iconSlots = css.padding, css.icon
+		padding, iconSlots, sizeIconFont = css.padding, css.icon, css.sizeIconFont
 	}
 	var icon buttonIcon
 	if b.iconText != "" {
 		var err error
-		icon, err = b.measureIcon(context, style, iconSlots)
+		icon, err = b.measureIcon(context, style, iconSlots, sizeIconFont)
 		if err != nil {
 			return ui.Size{}, err
 		}
