@@ -42,8 +42,9 @@
 .button, .input, .check, .radio, .switch, .track, .progress, .thumb,
 .table, .column, .row, .statusbar, .line, .muted, .title, .caption,
 .icon, .prism, .ready, .syncing, .paused, .error { font-size: 14px; }
+.title, .muted { justify-content: start; }
 .title { font-size: 17px; }
-.caption { font-size: 11px; }
+.caption { font-size: 11px; justify-content: end; }
 
 /* A highlight is a one-pixel inner rim. Shadow and glow heights are blur
    sizes because the typed CSS slot set has no separate blur property. */
