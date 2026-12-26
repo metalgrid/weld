@@ -40,7 +40,7 @@ func (b *Bridge) view(path dbus.ObjectPath) (objectView, bool) {
 		return v, true
 	}
 	encoded, ok := strings.CutPrefix(string(path), string(nodeBase)+"/")
-	if !ok || encoded == "" || len(encoded) > 2*semantics.MaxIDBytes {
+	if !ok || encoded == "" || len(encoded) > 2*semantics.MaxScopedIDBytes {
 		return v, false
 	}
 	bytes, err := hex.DecodeString(encoded)
@@ -72,10 +72,7 @@ func (v objectView) children() []ui.ID {
 	if !v.application {
 		return v.tree.Children(v.node.ID)
 	}
-	if id := v.tree.Root(); id != "" {
-		return []ui.ID{id}
-	}
-	return nil
+	return v.tree.Roots()
 }
 
 func (v objectView) parent() reference {
@@ -93,6 +90,8 @@ func (v objectView) role() (uint32, string) {
 	switch v.node.Role {
 	case semantics.RoleGroup:
 		return 39, "panel"
+	case semantics.RoleWindow:
+		return 23, "frame"
 	case semantics.RoleButton:
 		return 43, "push button"
 	case semantics.RoleCheckbox:
@@ -242,7 +241,7 @@ func (a accessible) GetIndexInParent(msg dbus.Message) (int32, *dbus.Error) {
 		return a.registryIndex(), nil
 	}
 	if v.node.Parent == "" {
-		return 0, nil
+		return int32(slices.Index(v.tree.Roots(), v.node.ID)), nil
 	}
 	return int32(slices.Index(v.tree.Children(v.node.Parent), v.node.ID)), nil
 }

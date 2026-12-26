@@ -18,8 +18,10 @@ type applicationPlatform interface {
 }
 
 type applicationWindowOptions struct {
-	primary    bool
-	background ui.Color
+	primary           bool
+	background        ui.Color
+	title             string
+	accessibilityName string
 }
 
 type applicationState uint8
@@ -49,6 +51,8 @@ type application struct {
 	onThread func() bool
 	wake     func() error
 	open     func(applicationWindowOptions) (applicationPlatform, error)
+
+	accessibility applicationAccessibility
 
 	// Only the UI thread adds or removes entries in these dispatcher indexes.
 	sharedWake *applicationWake
@@ -165,6 +169,9 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if build == nil {
 		return nil, errors.New("window: build callback is required")
 	}
+	if err := a.accessibility.checkName(options.accessibilityName); err != nil {
+		return nil, err
+	}
 	a.building = true
 	defer func() { a.building = false }()
 
@@ -186,6 +193,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 		entry.core.background = options.background
 	}
 	entry.core.closeRequest = entry.requestClose
+	entry.prepareAccessibility(options)
 	entry.handle.core.Store(entry.core)
 	defer func() {
 		if handle != nil {
@@ -215,10 +223,14 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if err := entry.core.attachRoot(root); err != nil {
 		return nil, err
 	}
+	initial, err := entry.initialAccessibility(options.title)
+	if err != nil {
+		return nil, err
+	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.state != applicationActive {
+		a.mu.Unlock()
 		return nil, errors.New("window: application is shutting down")
 	}
 	entry.committed = true
@@ -233,6 +245,9 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 			a.stopLocked()
 		}
 	}
+	a.mu.Unlock()
+	// Startup may use a service. Never hold the lifecycle lock across it.
+	a.accessibility.commit(entry, initial)
 	return entry.handle, nil
 }
 
@@ -312,6 +327,7 @@ func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) erro
 func (a *application) enqueueCloseLocked(entry *applicationWindow) {
 	entry.closing = true
 	a.closing[entry] = struct{}{}
+	entry.stopAccessibility()
 }
 
 func (a *application) stopLocked() {
@@ -324,35 +340,44 @@ func (a *application) stopLocked() {
 	}
 }
 
-func (a *application) shutdown() error {
+func (a *application) shutdown() (err error) {
 	a.mu.Lock()
 	a.stopLocked()
 	a.state = applicationStopped
 	a.mu.Unlock()
-	return a.reap()
+	defer func() { err = a.reap() }()
+	a.accessibility.close()
+	return nil
 }
 
-// reap detaches all selected handles before running UI cleanup. A cleanup
-// handler can call a handle method or panic without leaking sibling windows.
+// reap detaches all selected handles and retires their accessibility subtrees
+// before UI cleanup. A cleanup handler can call a handle method or panic
+// without leaking sibling windows.
 // Cleanup is not a dispatch callback and cannot start another turn.
 func (a *application) reap() (err error) {
 	a.reaping = true
 	defer func() { a.reaping = false }()
+	var detached bool
 	a.mu.Lock()
 	for entry := range a.closing {
 		a.detachLocked(entry)
+		detached = true
 		defer func() { err = errors.Join(err, entry.dispose()) }()
 	}
 	if a.state == applicationActive && len(a.windows) == 0 {
 		a.state = applicationStopping
 	}
 	a.mu.Unlock()
+	if detached {
+		a.accessibility.retireDetached()
+	}
 	return nil
 }
 
 func (a *application) detachLocked(entry *applicationWindow) {
 	entry.closing = true
 	entry.core.mailbox.Stop()
+	entry.stopAccessibility()
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)
 	delete(a.closing, entry)
