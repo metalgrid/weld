@@ -23,6 +23,8 @@ type applicationWindowOptions struct {
 	background        ui.Color
 	title             string
 	accessibilityName string
+	width, height     int32
+	backend           sdl3.Backend
 }
 
 type applicationState uint8
@@ -153,17 +155,19 @@ func (a *application) running() bool {
 // dispatch. Close during construction only affects the provisional entry until
 // commit; on failure the mailbox is stopped and no primary role is reserved.
 func (a *application) newWindow(options applicationWindowOptions, build func(*Handle) (ui.Element, error)) (handle *Handle, err error) {
-	if !a.onThread() {
+	a.mu.Lock()
+	if a.state >= applicationStopping {
+		a.mu.Unlock()
+		return nil, errors.New("window: application is shutting down")
+	}
+	// Do not query SDL's thread ownership after shutdown releases the session.
+	onThread, hasPrimary := a.onThread(), a.primary != nil
+	a.mu.Unlock()
+	if !onThread {
 		return nil, errors.New("window: new window must be called on the UI thread")
 	}
 	if a.building {
 		return nil, errors.New("window: recursive window build")
-	}
-	a.mu.Lock()
-	state, hasPrimary := a.state, a.primary != nil
-	a.mu.Unlock()
-	if state >= applicationStopping {
-		return nil, errors.New("window: application is shutting down")
 	}
 	if !a.inTurn {
 		return nil, errors.New("window: new window requires setup or callback")
