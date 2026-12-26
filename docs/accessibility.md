@@ -12,12 +12,18 @@ options := weld.Options{
 }
 ```
 
-In standalone `Run`, an empty name leaves accessibility off: no bus connection,
-action handoff, bounds collection, or snapshot publication. In `RunApp`, the
-name is scoped to one window as described below. A nonempty name must be valid
-UTF-8 without NUL and at most 4096 bytes; invalid names fail before its window
-starts. After a successful build and tree attachment, Weld tries to register on Linux (excluding
-Android). If registration is unavailable or the platform is unsupported, Weld
+An empty name disables Weld's accessibility bridge for that window. Weld does
+not collect its bounds, publish its controls, or accept accessibility actions
+for it. If no window opts in, Weld does not open a bus connection.
+
+**Window titles are not private.** On Wayland, GTK window decorations can
+register a separate application with AT-SPI and expose window titles, even
+when Weld's bridge is off. Do not put sensitive data in a title. See
+[issue #188](https://github.com/metalgrid/weld/issues/188).
+
+A nonempty name must use valid UTF-8 without NUL and contain at most 4096 bytes.
+Weld rejects an invalid name before it opens the window. After it builds and
+attaches the tree, Weld tries to register on Linux (excluding Android). If registration is unavailable or the platform is unsupported, Weld
 reports it on stderr and continues without accessibility. It does not retry
 registration.
 
@@ -30,8 +36,7 @@ windows remain excluded from the published application tree and do not reserve
 or conflict with the name. Closing the last opted-in window does not disconnect
 the application or cause a later window to reconnect.
 
-The bus exposes one application containing the currently published window
-subtrees. Each opted-in window has a lifetime-scoped identity, so identical
+Weld publishes one application containing the current window subtrees. Each opted-in window has a lifetime-scoped identity, so identical
 local control IDs in different windows do not collide. Closing or replacing a
 window retires its subtree and rejects queued or stale actions without closing
 siblings. Application shutdown publishes an empty tree and closes the transport
@@ -58,8 +63,8 @@ minimized, or otherwise zero-sized windows have no presented bounds. Geometry
 changes discard the old frame until a new frame is presented.
 
 The shared UI thread handles focus and activation requests after posted
-callbacks, and are checked against the current visibility, enablement,
-permissions, frame, and window lifetime. Activation follows the normal keyboard
+callbacks. It checks visibility, enablement, permissions, the current frame,
+and the window lifetime. Activation follows the normal keyboard
 handler (Enter for buttons and Space for checkboxes and switches); it does not
 synthesize a click or move focus. This is not a full screen-reader integration:
 there are no accessibility events, text/value interfaces, screen coordinates,
