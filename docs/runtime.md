@@ -1,7 +1,8 @@
 # Build a Weld application
 
-Weld runs one retained element tree in an SDL3 window. The Demo and Prism
-galleries have their own runtimes. Start with the public example below.
+Weld runs retained element trees in SDL3 windows. Use `weld.Run` for one window
+or `weld.RunApp` for an application with multiple windows. The Demo and Prism
+galleries have their own runtimes.
 
 [Window lifecycle](#window-lifecycle) · [Update widgets](#update-widgets) · [Linux accessibility](accessibility.md) · [Widget styles](styling.md)
 
@@ -16,62 +17,182 @@ pinned binding loads the shared libraries and locks the startup goroutine during
 package initialization; a missing or incompatible library can prevent the
 program from reaching `main`. Weld adds no package initialization of its own.
 
-## Run a public one-window app
+## Run one window
 
-Run this command from the repository root:
+Call `weld.Run(options, build)` directly from `main`:
 
-```sh
-go run ./examples/onewindow
+```go
+package main
+
+import (
+    "fmt"
+    "runtime"
+
+    "github.com/metalgrid/weld"
+    "github.com/metalgrid/weld/ui"
+    "github.com/metalgrid/weld/ui/widget"
+)
+
+func init() { runtime.LockOSThread() }
+
+func main() {
+    err := weld.Run(weld.Options{
+        Title:  "Counter",
+        Width:  320,
+        Height: 120,
+    }, func(w *weld.Window) (ui.Element, error) {
+        count := 0
+        label := widget.NewLabel("count", "0 clicks", widget.DefaultStyle())
+        button := widget.NewButton("increment", "Add a click", widget.DefaultStyle(), func() {
+            count++
+            label.SetText(fmt.Sprintf("%d clicks", count))
+        })
+        return ui.NewColumn("root", label, button), nil
+    })
+    if err != nil {
+        panic(err)
+    }
+}
 ```
 
-The [example](../examples/onewindow/main.go) uses only `weld`, `ui`, and `ui/widget`.
-Click **Count a click** to update a label, **Switch palette** to change between
-the compiled light and dark palettes, or **Reload CSS** after editing the files
-in [`examples/onewindow/theme`](../examples/onewindow/theme). A bad edit preserves
-the previous palettes. The **Close** button requests a graceful exit.
+`Run` returns after its only window closes or the runtime fails. The
+[OneWindow example](../examples/onewindow/main.go) also demonstrates compiled
+and file themes.
 
-## Window lifecycle
+## Run an application
 
-In your application, call `runtime.LockOSThread()` in a `package main` `init`
-and call `weld.Run(options, build)` directly from `main`. This keeps `main` on
-the process startup thread without relying on the binding's implementation.
-`Run` pins the calling goroutine for the duration of the window and releases
-only its own lock; it cannot move a goroutine back to the startup thread. Do
-not start `Run` in a new goroutine or initialize SDL separately. `Run` rejects
-concurrent and reentrant calls; sequential calls are allowed after teardown.
+Use `weld.RunApp` when windows need independent state or lifetimes. This
+complete example uses the same startup-thread setup as the first snippet:
+
+```go
+package main
+
+import (
+    "runtime"
+
+    "github.com/metalgrid/weld"
+    "github.com/metalgrid/weld/ui"
+    "github.com/metalgrid/weld/ui/widget"
+)
+
+func init() { runtime.LockOSThread() }
+
+func main() {
+    err := weld.RunApp(func(app *weld.Application) error {
+        for _, title := range []string{"Main", "Notes"} {
+            _, err := app.NewWindow(weld.Options{
+                Title: title, Width: 320, Height: 160, Primary: title == "Main",
+            }, func(*weld.Window) (ui.Element, error) {
+                return widget.NewLabel("title", title, widget.DefaultStyle()), nil
+            })
+            if err != nil {
+                return err
+            }
+        }
+        return nil
+    })
+    if err != nil {
+        panic(err)
+    }
+}
+```
+
+The build callback has the same signature as the callback to `Run`.
+`Application.NewWindow` opens and builds one window synchronously; it is valid
+only on the application thread during setup or a UI callback, not during another
+window's build or while the application is shutting down. `Primary` selects the
+application close policy; `Run` retains its single-window policy.
+
+### Options migration
+
+The new `Options.Primary` field breaks
+existing unkeyed positional literals; migrate them to keyed literals for both
+`Run` and `NewWindow`. For example, replace the old positional literal
+`weld.Options{"Title", 640, 480, "", ui.Color{}, ""}` with
+`weld.Options{Title: "Title", Width: 640, Height: 480}`.
+
+### Window lifecycle
+
+Call `runtime.LockOSThread()` in `package main`'s `init` and call `Run` or
+`RunApp` directly from `main`. Each pins its calling goroutine for the duration
+of the runtime and releases only its own lock; it cannot move a goroutine back
+to the startup thread. Do not start either entry point in a new goroutine or
+initialize SDL separately. Concurrent and reentrant `Run`/`RunApp` calls fail;
+sequential calls are allowed after teardown.
 
 Set `Options.Width` and `Height` to positive logical-pixel sizes that fit in
-`int32`. The zero `Options.Background` is opaque black; any explicit clear
-color must have `A: 255`. The default `BackendAuto` tries GPU first, then falls
-back to the SDL renderer **only on startup failure**, with a diagnostic on
-stderr. `BackendGPU` requires hardware Vulkan on Linux/amd64 with Wayland and
-SDL 3.4+ and does not fall back. `BackendRenderer` skips the GPU probe. Use
-`Window.Backend()` and `Window.FallbackReason()` to read the cached startup
-result, including after shutdown.
+`int32`. The zero `Options.Background` is opaque black; any explicit clear color
+must have `A: 255`. The default `BackendAuto` tries GPU first and falls back to
+the SDL renderer **only for a nonterminal startup failure**; a successful
+fallback is diagnosed on stderr. A terminal GPU device failure is returned
+instead of falling back. `BackendGPU` requires hardware Vulkan on Linux/amd64
+with Wayland and SDL 3.4+. It never falls back. `BackendRenderer` skips the GPU probe. `Window.Backend()`
+and `Window.FallbackReason()` report the cached startup result after shutdown.
 
-The build callback runs once on the window thread after backend selection and
+Each build callback runs once on the window thread after backend selection and
 returns the root. The runtime discovers input targets automatically. The tree
-and its IDs stay fixed during a run; IDs must be unique and nonempty. Custom
-composites can implement `ui.InputChildrenProvider` to visit direct input
-children in a fixed order (including hidden children with `visible=false`)
-and stop when the visitor returns false. Composites still own hit testing
-and pointer forwarding. File theme registration is separate: list the widgets
-you want to style. Dynamic tree rebuilds and a public semantics API are not
-part of this runtime.
+and its IDs stay fixed. IDs must be nonempty and unique within each window.
+Custom composites can implement `ui.InputChildrenProvider` to visit direct input
+children in a fixed order (including hidden children with `visible=false`) and
+stop when the visitor returns false. Composites still own hit testing and pointer
+forwarding. File theme registration is separate: list the widgets to style.
+Dynamic tree rebuilds and a public semantics API are not part of this runtime.
+
+No window is primary by default. Without a primary, `RunApp` exits when no
+windows remain after setup or a callback. A callback can close the last
+ordinary window and open a replacement before it returns. Closing the
+explicit primary window, calling `Application.Quit`, receiving a native
+application quit, or encountering a terminal runtime error ends the whole
+application even if other windows remain. At most one window may be primary;
+`Run` always exits when its sole window closes. Application and window handles
+do not keep their runtime or windows alive after teardown.
+
+Except for a terminal shared GPU failure, a failed `NewWindow` rolls back only
+the provisional window and its queued work. It does not close siblings or reserve
+the primary role. A close requested during a successful build takes effect after
+that build commits. A terminal shared GPU failure ends `RunApp`; other window
+open and build errors can be handled by the setup or callback. Panics from
+application code propagate after cleanup.
+
+All windows in a `RunApp` session share one SDL event queue and wake mechanism.
+Each GPU window holds a lease on a lazily opened Vulkan device shared by the
+session; renderer windows do not acquire a lease. Closing a window releases its
+lease, and the device closes when the last lease is released. After ordinary
+closure, a later GPU window can open a fresh device. Shared GPU windows prefer
+MAILBOX presentation when available. With VSYNC, a slow swapchain can delay
+other windows on the same thread. See the [GPU guide](../internal/sdl3/GPU.md).
+
+## Dialogs and modal input
+
+General dialogs are not implemented. The intended design for dialog **#149** is
+that a native dialog is owned by its parent window and completes through the
+original window handle. A completion arriving after that handle has closed or
+been replaced is stale and must be rejected.
+These ownership and completion rules are the intended contract, not current
+public dialog API behavior.
+
+Modal input blocking, including **#148**, is not implemented. Independent windows
+continue to receive input according to their own state and visibility.
 
 ## Update widgets
 
 Change widgets in build, widget callbacks, or callbacks passed to `Window.Post`.
 `Post` queues work on the window thread and invalidates layout and paint after
-a successful callback. A callback error stops the loop and reaches `Run`.
-`Post` and `Close` can be called from other goroutines, including during build.
-`Close` requests exit without waiting and cancels callbacks that have not yet
-started. The queue holds up to 256 callbacks that have not yet started. Use
-`errors.Is(err, weld.ErrQueueFull)` to detect a full queue and
-`errors.Is(err, weld.ErrWindowClosed)` when the window no longer accepts posts
-(including the zero `Window`). A failed `Post` does not accept the callback;
-it can also fail for a nil callback or a native wake error. Check `Close`
-errors too; once the window shuts down, `Close` is a no-op.
+a successful callback. A callback error stops the application and reaches `Run`
+or `RunApp`. `Post` and `Close` can be called from other goroutines, including
+during build. `Close` requests exit of one window without waiting and cancels
+its callbacks that have not yet started. `Application.Quit` requests shutdown
+of all windows and is safe from any goroutine. To update a sibling, call
+`Post` on that sibling. A successful post invalidates only its target.
+
+Each window queue holds up to 256 callbacks that have not yet started. A shared
+wake coalesces pending notifications, and callbacks admitted during a drain run
+in a later wake generation. Use `errors.Is(err, weld.ErrQueueFull)` to detect a
+full queue and `errors.Is(err, weld.ErrWindowClosed)` when the window no longer
+accepts posts (including the zero `Window`). A failed `Post` does not accept the
+callback; it can also fail for a nil callback or a native wake error. `Close`
+and `Quit` report wake errors without scheduling the requested shutdown, so the operation
+can be retried. Once shut down, repeated `Close` and `Quit` calls are no-ops.
 
 ## Build outside the repository
 
@@ -94,7 +215,7 @@ cp -R "$repo/examples/onewindow/theme" "$example/"
 
 ## Packages
 
-- `weld` owns the public one-window runtime and callback lifecycle.
+- `weld` owns the public window and application callback lifecycle.
 - `ui` defines elements, selector metadata, geometry, spacing, grid layout, scroll state, paint commands, and input routing.
 - `ui/widget` provides reusable controls, typed styles, and bounded CSS file themes.
 - `internal/icons` embeds the icon font, license, and named glyph catalog.

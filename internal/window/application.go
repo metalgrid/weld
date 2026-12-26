@@ -115,10 +115,8 @@ func (a *application) run(setup, dispatch func() error) (err error) {
 		if p := recover(); p != nil {
 			defer panic(p) // Cleanup must not replace the application panic.
 		}
-		err = errors.Join(err, a.shutdown())
-		if a.openFailure != nil && !errors.Is(err, a.openFailure) {
-			err = errors.Join(err, a.openFailure)
-		}
+		// A callback's custom Is method must not suppress the stored failure.
+		err = errors.Join(err, a.shutdown(), a.openFailure)
 	}()
 
 	if err := a.turn(setup); err != nil {
@@ -267,9 +265,12 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 			a.stopLocked()
 		}
 	}
+	startAccessibility := a.state == applicationActive
 	a.mu.Unlock()
 	// Startup may use a service. Never hold the lifecycle lock across it.
-	a.accessibility.commit(entry, initial)
+	if startAccessibility {
+		a.accessibility.commit(entry, initial)
+	}
 	return entry.handle, nil
 }
 
