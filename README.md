@@ -484,6 +484,13 @@ committed by successful ordinary layout and cleared by successful
 `LayoutResolved`. The color overrides do not change geometry, hit testing, or
 text clipping.
 
+The shipped Demo sheets set row, option, and search text from `:root` color
+variables, including a host `:focus` rule. They leave the part backgrounds
+unset so the existing selection fills, search well, and gradients still paint.
+The Demo sheets are scoped to the Demo's attached hosts: a variable-dependent
+rule needs at least one matching host or part when compiled, even if its
+`var()` has a fallback.
+
 Tabs can opt into fitted, single-line captions by explicitly setting
 `justify-content` on `::part(tab)`. The caption fits within the tab's visible
 width. Part `padding` sets caption insets without resizing the tab; omitted

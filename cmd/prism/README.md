@@ -80,6 +80,15 @@ public `DataTable` when attached through [`widget.LoadFileTheme`](../../README.m
 This only shares colors: `DataTable` keeps its own layout and clipping and is
 display-only. The gallery still uses its custom sortable, selectable table.
 
+The palettes also share panel, editor, focus, and accent colors with attached
+`List`, `Tree`, `Dropdown`, and `RadioGroup` widgets. They leave those controls'
+geometry and behavior unchanged. Row and option rules set ink only; host
+`selection-color` still paints selected rows, the active Dropdown option,
+Tree disclosure, and the checked RadioGroup mark. The searchable Dropdown's
+`::part(search)` colors its text and inner well; focus selectors use the
+Dropdown host's focus, not the nested editor's. These rules do not change the
+Prism gallery layout or substitute generic widgets for its gallery controls.
+
 Prism uses native window management through SDL and the reusable Weld input
 editor for committed text and IME. Buttons, editors, and choice widgets report
 clipped cell bounds when accessibility bounds collection is enabled on the paint
