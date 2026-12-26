@@ -73,20 +73,20 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Private Linux amd64 binary dependencies
 
-The local Prism, Demo, and OneWindow executables contain the following
-components. Check each built executable again if the Go toolchain, module
-versions, or build options change; a module or test appearing in the dependency
+The local Prism, Demo, OneWindow, and SplitBill executables contain the
+following components. Check each built executable again if the Go toolchain,
+module versions, or build options change; a module or test appearing in the dependency
 graph is not proof its code is in a particular executable.
 
 | Component | Local license evidence and distribution notes |
 | --- | --- |
-| Go runtime and standard library | The local Go 1.27.5 package's BSD-3-Clause `LICENSE` and notices for linked `memmove` and Cephes-derived trigonometry are below. OneWindow also links the toolchain's vendored `golang.org/x/net/dns/dnsmessage`; that vendor directory's `LICENSE` and `PATENTS` match the Go BSD and patent texts below. This is separate from the `x/net` module pin in `go.mod`. |
+| Go runtime and standard library | The local Go 1.27.5 package's BSD-3-Clause `LICENSE` and notices for linked `memmove` and Cephes-derived trigonometry are below. OneWindow and SplitBill also link the toolchain's vendored `golang.org/x/net/dns/dnsmessage`; that vendor directory's `LICENSE` and `PATENTS` match the Go BSD and patent texts below. This is separate from the `x/net` module pin in `go.mod`. |
 | `github.com/clipperhouse/uax29/v2` `v2.7.0` | Module `LICENSE`: MIT. The `graphemes` package also incorporates generated tables derived from Unicode 17.0.0 data. Both notices are reproduced below. |
 | `github.com/jupiterrider/purego-sdl3` `v0.0.0-20260514083405-8523da70a041` | Module `LICENSE`: Unlicense, reproduced below. This is the Go binding, not the native SDL libraries. |
 | `github.com/ebitengine/purego` `v0.8.3` | Module `LICENSE`: Apache-2.0; include a copy (the root `LICENSE` supplies the standard text). Keep applicable file-level attributions, including notices for the Go runtime-derived code under BSD-3-Clause identified in the module's `README.md`. The Go BSD text below also covers that code. |
 | `golang.org/x/image` `v0.49.0` | Module `LICENSE` matches the Go BSD-3-Clause text below; module `PATENTS` is reproduced below. The Bigelow & Holmes font notice above is separate. |
-| `github.com/tdewolff/parse/v2` `v2.25.0` | All three binaries; see the CSS lexer notice below. |
-| `github.com/godbus/dbus/v5` `v5.2.4` | OneWindow only; see the Linux AT-SPI notice below. The library is linked even though the example does not opt in to accessibility. |
+| `github.com/tdewolff/parse/v2` `v2.25.0` | All four binaries; see the CSS lexer notice below. |
+| `github.com/godbus/dbus/v5` `v5.2.4` | OneWindow and SplitBill only; see the Linux AT-SPI notice below. SplitBill opts in to accessibility, while OneWindow links the library without opting in. |
 
 Ship the applicable license and notice texts with the executable, including
 this file, the Apache-2.0 text and the referenced Font Awesome notice where the
@@ -342,9 +342,9 @@ Copyright (c) 2015 Taco de Wolff
 ## Linux AT-SPI bridge
 
 `github.com/godbus/dbus/v5` `v5.2.4` is BSD-2-Clause. The bridge uses it for
-D-Bus; the demo does not link the bridge. Include this notice with any source
-redistribution of the module or binary distribution incorporating it. The
-following text is verbatim from the pinned module's
+D-Bus; neither Prism nor Demo links the bridge. Include this notice with any
+source redistribution of the module or binary distribution incorporating it.
+The following text is verbatim from the pinned module's
 [`LICENSE`](https://github.com/godbus/dbus/blob/v5.2.4/LICENSE).
 
 ```text
@@ -377,7 +377,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Test and tooling dependencies
 
-These additional `go.mod` pins are not in the local demo's package closure.
+These additional `go.mod` pins are not in the packaged apps' module closures.
 If distributing test binaries, build tools, or vendored dependencies, inventory
 what actually ships and include the corresponding upstream texts. The local
 module cache provides the following evidence:
@@ -415,8 +415,8 @@ limitations under the License.
 
 ## Native SDL libraries
 
-The demo dynamically loads system SDL3, SDL3_ttf, and SDL3_image. Depending on
-separately installed system libraries does not itself ship those libraries.
+The packaged apps dynamically load system SDL3, SDL3_ttf, and SDL3_image.
+Depending on separately installed system libraries does not itself ship them.
 The local installed packages' license files identify each library as using the
 zlib license; these files provide evidence for the system build, not for every
 possible bundle. If shipping SDL libraries (including in an installer, image,

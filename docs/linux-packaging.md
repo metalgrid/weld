@@ -1,8 +1,9 @@
 # Private Linux amd64 packaging
 
-This is a local bundle for Prism, Demo, and `examples/onewindow`, not an installer
-or a public release. Build from the repository with its required Go version and
-pinned modules already cached. The packager needs Bash, GNU coreutils and tar;
+This is a local bundle for Prism, Demo, OneWindow, and
+[SplitBill](../examples/splitbill/README.md), not an installer or a public release.
+Build from the repository with its required Go version and pinned modules
+already cached. The packager needs Bash, GNU coreutils and tar;
 the smoke script also uses `file`. Neither script installs anything, downloads
 modules or toolchains, or changes the checkout's `go.mod` or `go.sum`. Go can
 use its normal user-local caches.
@@ -20,10 +21,11 @@ Pass a **new** output directory under an existing, writable parent. The packager
 refuses existing files, directories, and symlinks. On a build or packaging
 error it removes the new, incomplete output. On success it leaves:
 
-- `weld-linux-amd64/`: the staging tree, containing three launchers and their
-  Go executables, the exact `base.css`, `light.css`, and `dark.css` files for
-  each app, the root license and notices, and `internal/icons/LICENSE.txt` for
-  the embedded Font Awesome font.
+- `weld-linux-amd64/`: the staging tree, containing launchers `prism`, `demo`,
+  `onewindow`, and `splitbill` with their Go executables. Each app has its own
+  exact `base.css`, `light.css`, and `dark.css`; SplitBill's are under
+  `examples/splitbill/theme`. The bundle includes the root license and notices
+  and `internal/icons/LICENSE.txt` for the embedded Font Awesome font.
 - `weld-linux-amd64.tar.gz`: the archive of that tree. It contains no native
   libraries, build logs, test artifacts, or other checkout files. The Go builds
   use `-trimpath -buildvcs=false` and the archive uses numeric owners.
@@ -69,26 +71,30 @@ then continue into interaction smoke when both flags are given.
   working hardware Vulkan driver/ICD. Software-only Vulkan is not supported by
   that backend. `--backend gpu` fails without a supported device;
   `--backend auto` can fall back to the SDL renderer at startup only (the
-  default for Prism and OneWindow). The GPU painter does not support
-  nine-slice images. The headless check does not exercise GPU, Wayland,
-  native windows, or accessibility buses.
+  default for Prism, OneWindow, and SplitBill). The GPU painter does not
+  support nine-slice images. The headless check does not exercise GPU,
+  Wayland, native windows, or real accessibility buses.
 
 The smoke script checks both hashes, extracts into fresh scratch space, moves
 the bundle to a path containing spaces, and launches from a separate working
 directory with SDL's dummy video and software renderer. It checks help,
 Prism and Demo's light/dark PNGs and interaction smoke, relative theme and
-screenshot paths with spaces, and missing theme failures. OneWindow has no
-screenshot or one-shot mode: its successful startup stays open until a
-bounded timeout, and the negative check confirms it loads `dark.css` from an
-explicit theme override. This does not test its interactive palette toggle.
+screenshot paths with spaces, and missing theme failures. OneWindow and
+SplitBill have no screenshot or one-shot mode: successful startups stay open
+until a bounded timeout. For both, an explicit theme override missing only
+`dark.css` must fail. This does not test their interactive palette toggles.
+SplitBill opts in to AT-SPI. The smoke script points the D-Bus session and
+system buses and the AT-SPI bus at private nonexistent sockets and verifies
+that unavailable accessibility does not stop SplitBill.
 
 ## Dependency and notice review
 
 Review the actual executables with `go version -m`, `go list -deps` with the
 same build settings, and `readelf -d`. The [third-party notices](../THIRD_PARTY_NOTICES.md)
 record the locally inspected Go modules and toolchain attributions. OneWindow
-links the Go D-Bus library despite leaving accessibility off. The Go runtime,
-ordinary Go module code, embedded fonts, and shaders live in the executables;
-SDL libraries and their dependencies are separately installed. Recheck the
-notices if the dependencies or toolchain change. This local inventory is not
-approval to distribute the bundle or to redistribute system libraries.
+and SplitBill link the Go D-Bus library; only SplitBill enables accessibility.
+The Go runtime, ordinary Go module code, embedded fonts, and shaders live in
+the executables; SDL libraries and their dependencies are separately installed.
+Recheck the notices if the dependencies or toolchain change. This local
+inventory is not approval to distribute the bundle or to redistribute system
+libraries.
