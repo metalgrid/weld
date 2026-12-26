@@ -12,14 +12,21 @@ import (
 )
 
 var _ = Describe("Prism palette contrast", func() {
+	const catppuccinThemeDir = "../../themes/catppuccin"
 	for _, variant := range []struct {
 		name  string
+		dir   string
 		theme css.Theme
-	}{{"light", css.ThemeLight}, {"dark", css.ThemeDark}} {
+	}{
+		{"light", testThemeDir, css.ThemeLight},
+		{"dark", testThemeDir, css.ThemeDark},
+		{"Catppuccin Latte", catppuccinThemeDir, css.ThemeLight},
+		{"Catppuccin Mocha", catppuccinThemeDir, css.ThemeDark},
+	} {
 		Context(variant.name, func() {
 			var palette contrastPalette
 			BeforeEach(func() {
-				theme, err := newThemeStyles(testThemeDir, variant.theme)
+				theme, err := newThemeStyles(variant.dir, variant.theme)
 				Expect(err).NotTo(HaveOccurred())
 				palette = contrastPalette{theme.current()}
 			})

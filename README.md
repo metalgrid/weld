@@ -52,6 +52,8 @@ go run ./examples/splitbill  # Try a complete bill splitter
 
 In [Prism](cmd/prism/README.md), press **F6** to switch palettes.
 Edit [the theme files](themes/prism) and press **F5** to reload them.
+For [Catppuccin Latte and Mocha](themes/catppuccin/README.md), run
+`go run ./cmd/prism --theme-dir themes/catppuccin`.
 
 Prism tries Vulkan first. If GPU startup fails, Prism reports the reason and
 uses the SDL renderer. Run `go run ./cmd/prism --backend gpu` to require Vulkan.

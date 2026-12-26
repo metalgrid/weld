@@ -14,6 +14,12 @@ those dependencies. If source is vendored later, preserve the applicable
 upstream license, copyright, attribution, and notice files and mark changes
 where required. A binary release has its own obligations even without vendoring.
 
+## Catppuccin palette
+
+The optional Latte and Mocha themes use [Catppuccin Palette v1.8.0](https://github.com/catppuccin/palette/blob/07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd/palette.json).
+Copyright © 2021 Catppuccin. The source tree and private Linux bundle include
+the [MIT license](themes/catppuccin/LICENSE) with the theme files.
+
 ## Fonts
 
 - **Font Awesome Free Solid 6.7.2** (`internal/icons/fa-solid-900.ttf`):
