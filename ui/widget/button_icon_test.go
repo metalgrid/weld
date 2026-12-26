@@ -2,6 +2,7 @@ package widget_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -207,6 +208,69 @@ var _ = ginkgo.Describe("Button icon and caption", func() {
 		Expect(buttonRuns(button)).To(ConsistOf(
 			And(HaveField("Text", "★"), HaveField("FontSize", style.FontSize)),
 			And(HaveField("Text", "Save"), HaveField("FontSize", style.FontSize))))
+	})
+
+	ginkgo.It("paints fitted runs with unrounded clips and window-rounded origins", func() {
+		const base = `button { width: 75.5px; height: 32.5px; font-size: 17px; color: #123; }
+			button::part(label) { padding: 3.25px 4.25px 2.25px 2.375px; }
+			button::part(icon) { width: 9.5px; padding: 0 2.25px 0 1.25px; gap: 3.5px; font-size: 15px; color: #abc; }`
+		style.FontPath = ""
+		button = widget.NewButton("action", "é猫🙂Z", style, nil)
+		button.SetIcon(iconFont, '★')
+		theme := newFileThemeButtonFiles(base, "", `button { color: #456; } button::part(icon) { color: #def; }`).load(button)
+		type key struct {
+			text, font string
+			size       float32
+		}
+		var keys []key
+		iconWidth := float32(7)
+		var fitError error
+		context.Measure = func(text, font string, size float32) (ui.Size, error) {
+			keys = append(keys, key{text, font, size})
+			if font == iconFont {
+				return ui.Size{Width: iconWidth, Height: 9}, nil
+			}
+			if strings.HasSuffix(text, "…") && fitError != nil {
+				return ui.Size{}, fitError
+			}
+			return ui.Size{Width: 14 * float32(utf8.RuneCountInString(text)), Height: 11}, nil
+		}
+		paint := func() []ui.PaintCommand {
+			root := ui.NewPaintContext(ui.Point{})
+			root.SetClip(ui.Rect{X: 16, Y: 24, Width: 48, Height: 22})
+			child := root.Child(ui.Point{X: 12.375, Y: 20.625})
+			button.Paint(child)
+			return slices.DeleteFunc(child.Commands(), func(cmd ui.PaintCommand) bool { return cmd.Type != ui.PaintText })
+		}
+		wantKeys := []key{{"é猫🙂Z", "", 17}, {"★", iconFont, 15}, {"é猫…", "", 17}, {"é猫🙂…", "", 17}}
+		want := []ui.PaintCommand{{
+			Type: ui.PaintText, Rect: ui.Rect{X: 17, Y: 33, Width: 7, Height: 9},
+			Text: "★", Color: ui.Color{R: 0xaa, G: 0xbb, B: 0xcc, A: 0xff}, FontPath: iconFont, FontSize: 15,
+			Clip: new(ui.Rect{X: 16, Y: 24, Width: 9.5, Height: 22}),
+		}, {
+			Type: ui.PaintText, Rect: ui.Rect{X: 31, Y: 32, Width: 42, Height: 11},
+			Text: "é猫…", Color: ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 0xff}, FontSize: 17,
+			Clip: new(ui.Rect{X: 31.25, Y: 24, Width: 32.75, Height: 22}),
+		}}
+		Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 75.5, Height: 32.5}))
+		Expect(paint()).To(Equal(want))
+		Expect(keys).To(Equal(wantKeys), "measure each fitted run only during layout")
+
+		Expect(theme.SetDark(true)).To(Succeed())
+		keys = nil
+		Expect(button.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		want[0].Color = ui.Color{R: 0xdd, G: 0xee, B: 0xff, A: 0xff}
+		want[1].Color = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 0xff}
+		Expect(paint()).To(Equal(want))
+		Expect(keys).To(Equal(wantKeys))
+
+		iconWidth = 10
+		Expect(button.Layout(context, constraints)).Error().NotTo(HaveOccurred())
+		Expect(paint()).To(Equal(want[1:]), "omit the oversized icon but keep the caption slot")
+
+		fitError = errors.New("test: ellipsis probe failed")
+		Expect(button.Layout(context, constraints)).Error().To(MatchError(fitError))
+		Expect(paint()).To(Equal(want[1:]), "keep the last successful paint after a failed layout")
 	})
 
 	ginkgo.It("uses edited optional icon slots after reload and restores unstyled defaults when reset", func() {
