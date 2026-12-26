@@ -407,12 +407,16 @@ successful submission and fence wait. The swapchain texture is write-only and
 is never read or released by the caller. A successful nil acquisition skips the
 frame (zero result, no screenshot) and cancels that command buffer. A nonnil
 acquisition must be submitted even when its reported metadata is unusable;
-submission consumes the buffer even on failure. Native frame errors are terminal
-and never return pixels. On a submission or fence failure the presenter attempts
-a GPU idle wait before destroying texts; a failure to drain is reported and only
-terminal teardown remains. Preflight validation failures do not close it. The
-unit tests inject command acquisition, recording, swapchain acquisition,
-cancellation, submission and wait failures and check cleanup order.
+submission consumes the buffer even on failure. Input validation and target
+sizing precede presentation preparation; their errors do not close the
+presenter unless SDL reports device loss. Once preparation starts, any error
+in preparation, submission, or readback is terminal and returns no pixels. This includes late atlas vertex-budget errors
+from expanding shaped text, even before a GPU command is submitted. On a
+submission or fence failure the presenter attempts a GPU idle wait before
+destroying texts; a failure to drain is reported and only terminal teardown
+remains. Explicit Vulkan device loss is terminal even before preparation. The
+unit tests inject preparation, command acquisition, recording, swapchain
+acquisition, cancellation, submission and wait failures and check cleanup order.
 
 Run the presentation test and all four previous proofs, uncached, in a real
 Wayland session with hardware Vulkan:
@@ -470,12 +474,13 @@ SDL_VIDEODRIVER=wayland WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
   -run '^TestGPUSession$' -count=1 -timeout=40s
 ```
 
-The child uses the actual SDL `Session` on its main thread. It checks distinct
-readbacks and cache ownership, resizes one window without resizing its sibling,
-and presents from the survivor in both close orders. It also checks reclamation
-and reopen while a renderer window stays live, followed by mixed session
-shutdown. This is a correctness test; it does not measure GPU residency or
-compositor output.
+The child uses the actual SDL `Session` on its main thread. It compares each
+window's distinct label against independent CPU rasterization, including after
+resizing one window without resizing its sibling and after either close order.
+It also checks reclamation and reopen while a renderer window stays live, a
+terminal error while expanding real glyphs past the vertex budget, and mixed
+session shutdown. This is a correctness test; it does not measure GPU residency
+or compositor output.
 
 ## T07h: 1,000 scrolling labels
 

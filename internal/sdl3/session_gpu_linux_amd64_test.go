@@ -112,44 +112,54 @@ var _ = Describe("SDL session GPU ownership", func() {
 		Expect(session.gpuDevice).To(BeZero())
 	}))
 
-	It("invalidates a sibling without releasing its claim until close", withSDLSession(func(session *Session) {
-		open := func() (*hardwareGPU, gpuDeviceInfo, error) { return new(hardwareGPU), gpuDeviceInfo{}, nil }
-		device, err := session.gpuDevice.acquire(open)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = session.gpuDevice.acquire(open)
-		Expect(err).NotTo(HaveOccurred())
-		// No explicit device-loss detail: a native presentation failure is
-		// still terminal once the presenter has discarded its paint resources.
-		viewport := func(_ *sdl.Window, w, h *int32) bool { *w, *h = 64, 48; return true }
-		failed := &platformGPUBackend{session: session, presenter: &gpuPresenter{
-			api: gpuPresentAPI{
-				mainThread: func() bool { return true }, flags: func(*sdl.Window) sdl.WindowFlags { return 0 },
-				logicalSize: viewport, drawableSize: viewport,
-			},
-			paint: &gpuPaintRenderer{atlas: new(gpuAtlasResources), frame: &gpuFrame{width: 64, height: 48, api: gpuFrameAPI{
-				acquire:   func(*sdl.GPUDevice) *sdl.GPUCommandBuffer { return nil },
-				lastError: func() string { return "test: native failure" },
-			}}},
-		}}
-		released := false
-		sibling := &platformGPUBackend{session: session, presenter: &gpuPresenter{
-			window: new(sdl.Window), api: gpuPresentAPI{release: func(*sdl.GPUDevice, *sdl.Window) { released = true }},
-		}}
-		Expect(failed.drawFrame(ui.Color{}, nil, false)).Error().To(MatchError(ContainSubstring("clear color must be opaque")))
-		Expect(session.gpuError).To(BeNil())
-		_, err = failed.drawFrame(ui.Color{A: 255}, nil, false)
-		Expect(err).To(MatchError(ErrGPUDeviceFailed))
-		Expect(err).To(MatchError(ContainSubstring("acquire presentation command buffer")))
-		Expect(failed.presenter).To(BeNil())
-		Expect(released).To(BeFalse())
-		Expect(session.gpuDevice.device).To(BeIdenticalTo(device))
-		Expect(sibling.drawFrame(ui.Color{A: 255}, nil, false)).Error().To(MatchError(ErrGPUDeviceFailed))
-		Expect(sibling.measureText("sibling", "", 16)).Error().To(MatchError(ErrGPUDeviceFailed))
-		Expect(sibling.shapeText("sibling", "", 16)).Error().To(MatchError(ErrGPUDeviceFailed))
-		Expect(sibling.close()).To(Succeed())
-		Expect(released).To(BeTrue())
-		Expect(session.gpuDevice.device).To(BeNil())
-		Expect(session.gpuError).To(MatchError(ErrGPUDeviceFailed))
-		Expect(session.NewPlatform("must not reopen after last close", 64, 48, BackendAuto)).Error().To(MatchError(ErrGPUDeviceFailed))
-	}))
+	DescribeTable("invalidates a sibling without releasing its claim until close",
+		func(capture bool, diagnostic string) {
+			withSDLSession(func(session *Session) {
+				open := func() (*hardwareGPU, gpuDeviceInfo, error) { return new(hardwareGPU), gpuDeviceInfo{}, nil }
+				device, err := session.gpuDevice.acquire(open)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = session.gpuDevice.acquire(open)
+				Expect(err).NotTo(HaveOccurred())
+				// No explicit device-loss detail: a native presentation failure is
+				// still terminal once the presenter has discarded its paint resources.
+				viewport := func(_ *sdl.Window, w, h *int32) bool { *w, *h = 64, 48; return true }
+				failed := &platformGPUBackend{session: session, presenter: &gpuPresenter{
+					api: gpuPresentAPI{
+						mainThread: func() bool { return true }, flags: func(*sdl.Window) sdl.WindowFlags { return 0 },
+						logicalSize: viewport, drawableSize: viewport,
+					},
+					paint: &gpuPaintRenderer{atlas: new(gpuAtlasResources), frame: &gpuFrame{width: 64, height: 48, api: gpuFrameAPI{
+						createTransfer: func(*sdl.GPUDevice, *sdl.GPUTransferBufferCreateInfo) *sdl.GPUTransferBuffer { return nil },
+						acquire:        func(*sdl.GPUDevice) *sdl.GPUCommandBuffer { return nil },
+						lastError:      func() string { return "test: native failure" },
+					}}},
+				}}
+				released := false
+				sibling := &platformGPUBackend{session: session, presenter: &gpuPresenter{
+					window: new(sdl.Window), api: gpuPresentAPI{release: func(*sdl.GPUDevice, *sdl.Window) { released = true }},
+				}}
+				Expect(failed.drawFrame(ui.Color{}, nil, false)).Error().To(MatchError(ContainSubstring("clear color must be opaque")))
+				Expect(session.gpuError).To(BeNil())
+				Expect(failed.drawFrame(ui.Color{A: 255}, []ui.PaintCommand{{Type: ui.PaintNineTile}}, capture)).Error().To(MatchError(ContainSubstring("unsupported paint type")))
+				Expect(session.gpuError).To(BeNil())
+				Expect(failed.presenter.paint).NotTo(BeNil())
+				_, err = failed.drawFrame(ui.Color{A: 255}, nil, capture)
+				Expect(err).To(MatchError(ErrGPUDeviceFailed))
+				Expect(err).To(MatchError(ContainSubstring(diagnostic)))
+				Expect(failed.presenter).To(BeNil())
+				Expect(released).To(BeFalse())
+				Expect(session.gpuDevice.device).To(BeIdenticalTo(device))
+				Expect(sibling.drawFrame(ui.Color{A: 255}, nil, false)).Error().To(MatchError(ErrGPUDeviceFailed))
+				Expect(sibling.measureText("sibling", "", 16)).Error().To(MatchError(ErrGPUDeviceFailed))
+				Expect(sibling.shapeText("sibling", "", 16)).Error().To(MatchError(ErrGPUDeviceFailed))
+				Expect(sibling.close()).To(Succeed())
+				Expect(released).To(BeTrue())
+				Expect(session.gpuDevice.device).To(BeNil())
+				Expect(session.gpuError).To(MatchError(ErrGPUDeviceFailed))
+				Expect(session.NewPlatform("must not reopen after last close", 64, 48, BackendAuto)).Error().To(MatchError(ErrGPUDeviceFailed))
+			})()
+		},
+		Entry("frame submission cannot start", false, "acquire presentation command buffer"),
+		Entry("late capture preparation cannot allocate a transfer buffer", true, "create readback transfer buffer"),
+	)
 })

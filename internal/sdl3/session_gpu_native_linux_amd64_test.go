@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -67,6 +68,9 @@ func checkGPUSession() (err error) {
 		return err
 	}
 	device := session.gpuDevice.device
+	if err := session.checkGPUPresentationBudget(reopened); err != nil {
+		return err
+	}
 	if err := session.Close(); err != nil {
 		return err
 	}
@@ -143,6 +147,29 @@ func (s *Session) checkGPUPair(closeFirst bool) error {
 	}
 	if survivingBackend.presenter != nil || s.gpuDevice.device != nil || s.gpuDevice.leases != 0 || device.device != nil || device.abi != nil {
 		return errors.New("sdl3 gpu: last GPU window did not release the session device and ABI")
+	}
+	return nil
+}
+
+func (s *Session) checkGPUPresentationBudget(survivor *Platform) error {
+	victim, err := s.NewPlatform("Weld late vertex limit", 210, 135, BackendGPU)
+	if err != nil {
+		return err
+	}
+	backend := victim.gpu.(*platformGPUBackend)
+	// Let the command pass pre-validation, then exceed the limit when real
+	// atlas glyphs are expanded into vertices during presentation preparation.
+	backend.presenter.paint.geometry.maxVertices = 1
+	commands := []ui.PaintCommand{{Type: ui.PaintText, Text: "Atlas", FontSize: 16, Color: ui.Color{A: 255}}}
+	frame, err := drawGPUPlatformFrame(victim, commands, false)
+	if frame != (FrameResult{}) || !errors.Is(err, ErrGPUDeviceFailed) || !strings.Contains(err.Error(), "expanded atlas vertex limit") {
+		return fmt.Errorf("sdl3 gpu: late vertex limit did not invalidate the device: frame=%v, error=%v", frame, err)
+	}
+	if backend.presenter != nil || s.gpuDevice.leases != 1 {
+		return errors.New("sdl3 gpu: late vertex limit did not release only the failed presenter")
+	}
+	if _, err := survivor.DrawFrame(platformGPUClear, nil, false); !errors.Is(err, ErrGPUDeviceFailed) {
+		return fmt.Errorf("sdl3 gpu: sibling was not invalidated after late vertex limit: %v", err)
 	}
 	return nil
 }
