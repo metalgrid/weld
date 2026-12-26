@@ -104,8 +104,13 @@ func TestActiveProfileSubprocess(t *testing.T) {
 				if len(entries) != 1 {
 					t.Fatalf("want one CPU profile, got %v", entries)
 				}
-				if data := readActiveProfile(t, dir, "active.cpu.pprof"); !bytes.Contains(data, []byte("cpu")) {
+				data := readActiveProfile(t, dir, "active.cpu.pprof")
+				if !bytes.Contains(data, []byte("cpu")) {
 					t.Fatal("CPU profile is missing the cpu sample type")
+				}
+				// The profiler emits the workload symbol only if it samples the stack.
+				if !bytes.Contains(data, []byte(".burnCPUForActiveProfile")) {
+					t.Fatal("CPU profile is missing a sample of the active workload")
 				}
 			case "alloc":
 				if len(entries) != 2 {
@@ -185,8 +190,7 @@ func TestActiveProfileChild(t *testing.T) {
 				t.Fatalf("got %v; want both the CPU write and close errors", err)
 			}
 		} else {
-			for start := time.Now(); time.Since(start) < 150*time.Millisecond; {
-			}
+			burnCPUForActiveProfile(500 * time.Millisecond)
 			if err := p.stopCPU(); err != nil {
 				t.Fatal(err)
 			}
@@ -229,6 +233,19 @@ func assertCPUProfileInUse(t *testing.T) {
 	if err := pprof.StartCPUProfile(io.Discard); err == nil || !strings.Contains(err.Error(), "already in use") {
 		t.Fatalf("got %v; want CPU profiler in use", err)
 	}
+}
+
+// Keep a recognizable frame on the stack across several sampling periods.
+//
+//go:noinline
+func burnCPUForActiveProfile(duration time.Duration) uint64 {
+	var value uint64
+	for start := time.Now(); time.Since(start) < duration; {
+		for range 10_000 {
+			value = value*1664525 + 1013904223
+		}
+	}
+	return value
 }
 
 // Keep the sites distinguishable in the profile.
