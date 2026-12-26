@@ -187,11 +187,12 @@ WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=wayland \
   go test -count=1 -v -timeout=70s ./internal/window -run '^TestTimingMeasure$'
 ```
 
-Two tiles request changes every 79 and 137 ms on the same window thread.
+One tile requests eight changes at 79 ms intervals. The other requests five at 137 ms intervals on the same window thread.
 Each must change independently in successful `DrawFrame` submissions.
 The test checks the submitted commands, not compositor output or scanout.
-The scheduler cancels both deadlines after 1.2 seconds. A separate observer
-requests closure after one second of blocking idle. The observer never draws.
+The last callbacks schedule work for 1.6 and 1.8 seconds after startup.
+The scheduler cancels both requests at 1.2 seconds. One blocking wait must span both deadlines.
+A separate observer requests closure after one second of blocking idle. The observer never draws.
 
 Require `idle_status=clean-blocking-idle`, `window_idle_through_last_cancelled_deadline=true`
 and `WELD_RUNTIME_MEASURE_COMPLETED`. The idle interval must contain no
