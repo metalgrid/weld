@@ -11,11 +11,13 @@ import (
 type Label struct {
 	styleMetadata
 	bindingSlot
-	id       ui.ID
-	text     string
-	style    Style
-	textSize ui.Size
-	fitted   *fittedLabel
+	id             ui.ID
+	text           string
+	accessibleName string
+	style          Style
+	textSize       ui.Size
+	size           ui.Size
+	fitted         *fittedLabel
 }
 
 // NewLabel creates a text label.
@@ -94,8 +96,9 @@ func (l *Label) layout(context *ui.LayoutContext, constraints ui.Constraints, st
 		Width:  textSize.Width + 2*style.Padding,
 		Height: textSize.Height + 2*style.Padding,
 	}.Constrain(style.contentConstraints(constraints))
-	l.style, l.textSize, l.fitted = style, textSize, nil
-	return style.outerSize(contentSize).Constrain(constraints), nil
+	size := style.outerSize(contentSize).Constrain(constraints)
+	l.style, l.textSize, l.size, l.fitted = style, textSize, size, nil
+	return size, nil
 }
 
 // Paint records the label text command.
@@ -103,6 +106,9 @@ func (l *Label) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(l.style.contentOrigin())
 	if l.fitted != nil {
 		l.fitted.paint(contentContext)
+		if l.accessibleName != "" && l.fitted.run.Text != "" {
+			l.reportAccessibilityBounds(contentContext)
+		}
 		context.Append(contentContext.Commands())
 		return
 	}
@@ -115,6 +121,9 @@ func (l *Label) Paint(context *ui.PaintContext) {
 		FontPath: l.style.FontPath,
 		FontSize: l.style.FontSize,
 	})
+	if l.accessibleName != "" && l.text != "" && l.style.TextColor.A != 0 {
+		l.reportAccessibilityBounds(contentContext)
+	}
 	contentContext.Append(textContext.Commands())
 	context.Append(contentContext.Commands())
 }

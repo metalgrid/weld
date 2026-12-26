@@ -56,6 +56,31 @@ var _ = ginkgo.Describe("Snapshot bridge", func() {
 		Expect(ok).To(BeFalse())
 	})
 
+	ginkgo.It("exposes a static label without focus, action, checked, text, or value support", func(ctx ginkgo.SpecContext) {
+		b := &Bridge{ctx: ctx, dispatch: func(context.Context, ui.ID, semantics.Action) bool {
+			ginkgo.Fail("label request reached the window")
+			return true
+		}}
+		b.ready.Store(true)
+		result := semantics.Node{ID: "result", Parent: "group", Role: semantics.RoleLabel, Label: "Result: 42", Bounds: ui.Rect{X: 2, Y: 3, Width: 12, Height: 6}}
+		snapshot, err := semantics.NewSnapshot([]semantics.Node{{ID: "group", Role: semantics.RoleGroup}, result})
+		Expect(err).NotTo(HaveOccurred())
+		b.Publish(snapshot)
+		msg := dbus.Message{Headers: map[dbus.HeaderField]dbus.Variant{dbus.FieldPath: dbus.MakeVariant(b.ref(result.ID).Path)}}
+
+		accessible := accessible{b}
+		Expect(accessible.GetRole(msg)).To(Equal(uint32(29))) // ATSPI_ROLE_LABEL from atspi-constants.h.
+		Expect(accessible.GetRoleName(msg)).To(Equal("label"))
+		Expect(accessible.GetInterfaces(msg)).To(Equal([]string{accessibleInterface, componentInterface}))
+		Expect(accessible.GetState(msg)).To(Equal([]uint32{1<<8 | 1<<24 | 1<<25 | 1<<30, 0}))
+		name, propErr := (properties{b}).Get(msg, accessibleInterface, "Name")
+		Expect(propErr).To(BeNil())
+		Expect(name.Value()).To(Equal(result.Label))
+		Expect((component{b}).GetExtents(msg, windowCoordinates)).To(Equal(extents{2, 3, 12, 6}))
+		Expect((component{b}).GrabFocus(msg)).To(BeFalse())
+		Expect((actionMethods{b}).DoAction(msg, 0)).To(BeFalse())
+	})
+
 	ginkgo.It("checks the current permission and refuses stale focus and activation", func(ctx ginkgo.SpecContext) {
 		var calls []semantics.Action
 		b := &Bridge{ctx: ctx, dispatch: func(_ context.Context, id ui.ID, operation semantics.Action) bool {

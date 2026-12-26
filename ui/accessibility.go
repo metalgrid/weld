@@ -15,6 +15,8 @@ const (
 	RoleTextField
 	// RolePasswordField identifies an editable password field.
 	RolePasswordField
+	// RoleLabel identifies a noninteractive label with an explicit name.
+	RoleLabel
 )
 
 // Accessibility is an element's current accessibility metadata. Its zero
@@ -31,6 +33,8 @@ type Accessibility struct {
 // Element. Implementations report their current state, including local
 // disablement. Editors must use only an explicitly assigned accessible name,
 // never their contents, placeholder, preedit, masked display text, or ID.
+// Labels must have an explicit name and cannot advertise focus, activation,
+// or a checked state. Return zero metadata to omit a label.
 type AccessibilityProvider interface {
 	Accessibility() Accessibility
 }
