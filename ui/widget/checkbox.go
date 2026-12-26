@@ -50,6 +50,7 @@ type Checkbox struct {
 	width    float32
 	height   float32
 	textSize ui.Size
+	cssPaint *checkboxCSSPaint
 }
 
 // NewCheckbox retains shared state so multiple elements can observe the same
@@ -70,16 +71,34 @@ func (c *Checkbox) indicatorSize() float32 {
 	return max(c.style.IndicatorSize, c.textSize.Height)
 }
 
-// Layout requires non-nil checkbox state and returns style or measurement
-// errors before caching the indicator and label dimensions.
+// Layout resolves the checkbox's current state and style. On error, Paint
+// still uses the geometry and style of the last successful layout.
 func (c *Checkbox) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
-	return c.layout(context, constraints, nil)
+	checked, err := c.checkedForStyle()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if c.hostBinding != nil {
+		return c.layoutCSS(context, constraints, checked)
+	}
+	style := c.defaultStyle.clone()
+	if err := style.validate(); err != nil {
+		return ui.Size{}, err
+	}
+	return c.layoutPlain(context, constraints, style)
 }
 
 // LayoutResolved lays out the checkbox with a complete style, bypassing
 // the file theme without changing constructor defaults or selector metadata.
 func (c *Checkbox) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return c.layout(context, constraints, &style)
+	if _, err := c.checkedForStyle(); err != nil {
+		return ui.Size{}, err
+	}
+	resolved, err := style.resolvedCopy()
+	if err != nil {
+		return ui.Size{}, err
+	}
+	return c.layoutPlain(context, constraints, resolved)
 }
 
 func (c *Checkbox) checkedForStyle() (bool, error) {
@@ -89,49 +108,33 @@ func (c *Checkbox) checkedForStyle() (bool, error) {
 	return c.state.Checked(), nil
 }
 
-func (c *Checkbox) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style) (ui.Size, error) {
-	checked, err := c.checkedForStyle()
-	if err != nil {
-		return ui.Size{}, err
-	}
-	if resolved == nil {
-		if err := c.resolveStyleWithChecked(c, &c.style, checked); err != nil {
-			return ui.Size{}, err
-		}
-		if err := c.style.validate(); err != nil {
-			return ui.Size{}, err
-		}
-	} else {
-		style, err := resolved.resolvedCopy()
-		if err != nil {
-			return ui.Size{}, err
-		}
-		c.style = style
-	}
-	contentConstraints := c.style.contentConstraints(constraints)
-	textSize, err := context.MeasureText(c.label, c.style.FontPath, c.style.FontSize)
+func (c *Checkbox) layoutPlain(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	textSize, err := context.MeasureText(c.label, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure checkbox %q: %w", c.id, err)
 	}
-	c.textSize = textSize
-	indicator := c.indicatorSize()
-	contentSize := ui.Size{
-		Width:  2*c.style.Padding + indicator + c.style.ItemGap + textSize.Width,
-		Height: 2*c.style.Padding + indicator,
-	}.Constrain(contentConstraints)
-	size := c.style.outerSize(contentSize).Constrain(constraints)
-	insets := c.style.layoutInsets()
-	c.width = max(0, size.Width-insets.Horizontal())
-	c.height = max(0, size.Height-insets.Vertical())
+	indicator := max(style.IndicatorSize, textSize.Height)
+	preferred := ui.Size{
+		Width:  2*style.Padding + indicator + style.ItemGap + textSize.Width,
+		Height: 2*style.Padding + indicator,
+	}
+	size, row := choiceRow(style, constraints, preferred)
+	c.style, c.textSize, c.width, c.height = style, textSize, row.Width, row.Height
+	c.cssPaint = nil
 	return size, nil
 }
 
-// Paint emits the indicator and label inside the content clip, using the
-// checked state to select the indicator color.
+// Paint uses the live checked state with geometry from the last successful
+// layout. File-themed paint uses that layout's palette and interaction state.
 func (c *Checkbox) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(c.style.contentOrigin())
 	borderBox := ui.Rect{Width: c.width, Height: c.height}
 	contentContext.ReportAccessibilityBounds(c.id, borderBox)
+	if c.cssPaint != nil {
+		c.paintCSS(contentContext, borderBox)
+		context.Append(contentContext.Commands())
+		return
+	}
 	contentContext.SetClip(borderBox)
 	indicator := c.indicatorSize()
 	indicatorContext := contentContext.Child(ui.Point{

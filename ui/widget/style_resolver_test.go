@@ -112,6 +112,8 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 	ginkgo.It("lays out and paints a choice indicator with compiled host values", func() {
 		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{
 			Key: key, Type: "checkbox", ID: "choice", States: []presentation.State{
+				presentation.Checked,
+				presentation.Pressed | presentation.Disabled,
 				presentation.Pressed | presentation.Disabled | presentation.Checked,
 			},
 		}}, css.ThemeLight)
@@ -134,7 +136,8 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 		Expect(commands[1].Rect.X).To(Equal(float32(25)))
 
 		state.SetChecked(true)
-		Expect(choice.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("no registered state 0x8")))
+		choice.SetStateMetadata(ui.StateMetadata{Hover: true})
+		Expect(choice.Layout(context, constraints)).Error().To(MatchError(ContainSubstring("no registered state")))
 		choice.SetStateMetadata(ui.StateMetadata{Active: true, Disabled: true})
 		Expect(choice.Layout(context, constraints)).To(Equal(ui.Size{Width: 34, Height: 24}))
 		commands = hostPaintCommands(choice)
