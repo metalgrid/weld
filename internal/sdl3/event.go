@@ -132,7 +132,11 @@ func (s *Session) demuxEvent(raw *sdl.Event) SessionEvent {
 	if raw.Type() == sdl.EventWindowCloseRequested {
 		return SessionEvent{Target: p, Close: true}
 	}
-	return SessionEvent{Target: p, Result: p.processEvent(raw)}
+	result := p.processEvent(raw)
+	if result == (EventResult{}) {
+		return SessionEvent{}
+	}
+	return SessionEvent{Target: p, Result: result}
 }
 
 // One filter handles every window because native callbacks are never released.

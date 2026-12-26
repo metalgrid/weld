@@ -94,6 +94,17 @@ var _ = Describe("SDL session event demux", func() {
 		expectSessionEvent(pollSessionEvent(session), nil, EventResult{}, false, false)
 	}))
 
+	It("consumes an unhandled targeted event as a zero SessionEvent", withSDLSession(func(session *Session) {
+		p, err := session.NewPlatform("window", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+		pushSessionWindowEvent(sdl.EventWindowMoved, p.windowID)
+
+		event, ok := session.PollEventResult()
+		Expect(ok).To(BeTrue())
+		Expect(event).To(BeZero())
+	}))
+
 	It("purges only destroyed window events and consumes stale targets as zero events", withSDLSession(func(session *Session) {
 		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
 		Expect(err).NotTo(HaveOccurred())
