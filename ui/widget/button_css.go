@@ -16,6 +16,7 @@ type buttonCSSPaint struct {
 	label     string
 	labelBox  ui.Rect
 	labelSize ui.Size
+	labelLeft bool
 }
 
 type buttonCSSBox struct {
@@ -49,8 +50,8 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 func (b *Button) fitLabel(context *ui.LayoutContext, style Style, css *buttonCSSBox, width, height float32, textSize ui.Size, icon buttonIcon) error {
 	p := css.labelPadding
 	labelBox := ui.Rect{X: p.Left, Y: p.Top, Width: width - p.Horizontal(), Height: height - p.Vertical()}
-	iconPaint := icon.place(labelBox, b.text != "")
-	if iconPaint.mixed {
+	iconPaint, mixed := icon.place(labelBox, b.text != "")
+	if mixed {
 		labelBox.X += icon.advance()
 		labelBox.Width -= icon.advance()
 	}
@@ -70,12 +71,12 @@ func (b *Button) fitLabel(context *ui.LayoutContext, style Style, css *buttonCSS
 	if layers.HasLayers() {
 		layers = layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background)
 	}
-	*b.cssPaint = buttonCSSPaint{surface: layers, label: label, labelBox: labelBox, labelSize: fittedSize}
+	*b.cssPaint = buttonCSSPaint{surface: layers, label: label, labelBox: labelBox, labelSize: fittedSize, labelLeft: mixed}
 	if iconPaint.text == "" {
 		b.iconPaint = nil
 	} else {
 		if b.iconPaint == nil {
-			b.iconPaint = new(buttonIconPaint)
+			b.iconPaint = new(buttonRun)
 		}
 		*b.iconPaint = iconPaint
 	}
@@ -105,9 +106,9 @@ func (b *Button) paintCSS(context *ui.PaintContext, borderBox ui.Rect) {
 		painter.Surface(borderBox, css.surface)
 	}
 	if b.iconPaint != nil {
-		b.iconPaint.buttonRun.paint(context, false)
+		b.iconPaint.paint(context, false)
 	}
 	label := buttonRun{text: css.label, font: b.style.FontPath, fontSize: b.style.FontSize,
 		color: b.style.TextColor, size: css.labelSize, box: css.labelBox}
-	label.paint(context, b.iconPaint != nil && b.iconPaint.mixed)
+	label.paint(context, css.labelLeft)
 }

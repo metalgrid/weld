@@ -39,11 +39,6 @@ type buttonIcon struct {
 	width, left, right, gap float32
 }
 
-type buttonIconPaint struct {
-	buttonRun
-	mixed bool
-}
-
 func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots presentation.Slots) (buttonIcon, error) {
 	fontSize := slots.Pixels("font-size", style.FontSize)
 	color, hasColor := slots.Color("color")
@@ -69,22 +64,24 @@ func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots prese
 
 func (i buttonIcon) advance() float32 { return i.left + i.width + i.right + i.gap }
 
-func (i buttonIcon) place(box ui.Rect, mixed bool) buttonIconPaint {
-	if i.text == "" || box.Height <= 0 || i.size.Width <= 0 {
-		return buttonIconPaint{}
+// place reports whether a mixed icon reserves space independently of whether
+// its measured glyph fits in that space.
+func (i buttonIcon) place(box ui.Rect, mixed bool) (buttonRun, bool) {
+	if i.text == "" || box.Height <= 0 {
+		return buttonRun{}, false
 	}
 	if mixed {
-		// Reserve space on the caption's trailing edge when deciding whether
-		// to show the icon, but don't subtract it from the caption's clip.
+		// Leave room beyond the caption's trailing reserve before using the
+		// mixed layout, but don't subtract that reserve from its clip.
 		if box.Width <= i.advance()+i.right {
-			return buttonIconPaint{}
+			return buttonRun{}, false
 		}
 		box.X += i.left
 		box.Width = i.width
 	}
-	if i.size.Width > box.Width {
-		return buttonIconPaint{}
+	if i.size.Width <= 0 || i.size.Width > box.Width {
+		return buttonRun{}, mixed
 	}
 	i.box = box
-	return buttonIconPaint{buttonRun: i.buttonRun, mixed: mixed}
+	return i.buttonRun, mixed
 }

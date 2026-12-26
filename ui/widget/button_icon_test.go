@@ -211,8 +211,9 @@ var _ = ginkgo.Describe("Button icon and caption", func() {
 				Expect(font).NotTo(Equal(iconFont))
 				return originalMeasure(text, font, size)
 			}
-			Expect(button.Layout(context, constraints)).Error().NotTo(HaveOccurred())
-			Expect(buttonRuns(button)).To(ConsistOf(HaveField("Text", "Save")))
+			Expect(button.Layout(context, constraints)).To(Equal(ui.Size{Width: 20, Height: style.FontSize + 4}))
+			Expect(buttonRuns(button)).To(ConsistOf(And(HaveField("Text", "Save"),
+				HaveField("Clip", new(ui.Rect{X: 2, Y: 2, Width: 16, Height: style.FontSize})))))
 		},
 		ginkgo.Entry("width", "width: 0"),
 		ginkgo.Entry("font size", "font-size: 0"),

@@ -25,7 +25,7 @@ type Button struct {
 	paintedText string
 	textSize    ui.Size
 	cssPaint    *buttonCSSPaint
-	iconPaint   *buttonIconPaint
+	iconPaint   *buttonRun
 }
 
 // NewButton retains the supplied style and callback; a nil callback makes the
