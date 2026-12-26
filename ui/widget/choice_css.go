@@ -1,6 +1,156 @@
 package widget
 
-import "github.com/metalgrid/weld/ui"
+import (
+	"fmt"
+
+	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/surface"
+	"github.com/metalgrid/weld/internal/textfit"
+	"github.com/metalgrid/weld/ui"
+)
+
+type choiceCSSSlots struct {
+	width, height, minRowHeight float32
+	surface                     surface.Style
+	markColor                   ui.Color
+	markSize                    float32
+	hasMark                     bool
+}
+
+func (s choiceCSSSlots) hasDecoration() bool {
+	// Host-only paint values don't change the legacy geometry, fitting, or mark.
+	return s.width >= 0 || s.height >= 0 || s.minRowHeight >= 0 || s.surface.HasLayers() || s.hasMark || s.markSize >= 0
+}
+
+type choiceCSSLayout struct {
+	id     ui.ID
+	kind   string
+	active int
+	slots  [2]choiceCSSSlots
+	styles [2]Style
+}
+
+func (m *styleMetadata) resolveChoiceCSS(id ui.ID, checked bool, markSizeProperty string) (choiceCSSLayout, error) {
+	b := m.hostBinding
+	frame, interaction := b.frame(), m.interactionState()
+	next := choiceCSSLayout{id: id, kind: m.typeName}
+	if checked {
+		next.active = 1
+	}
+	// Read both states from one publication so Paint can follow a live checked
+	// bit without changing the last successful layout's palette or geometry.
+	var hosts [2]presentation.Slots
+	for i := range next.slots {
+		binding, err := b.lookup(frame, interaction|checkedState(i == 1))
+		if err != nil {
+			return choiceCSSLayout{}, fmt.Errorf("widget: resolve %s %q: %w", next.kind, id, err)
+		}
+		host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
+		hosts[i] = host
+		markColor, hasMark := mark.Color("background-color")
+		next.slots[i] = choiceCSSSlots{
+			width: host.Pixels("width", -1), height: host.Pixels("height", -1), minRowHeight: host.Pixels("min-height", -1),
+			surface: binding.Surface(), markColor: markColor, markSize: mark.Pixels(markSizeProperty, -1), hasMark: hasMark,
+		}
+	}
+	defaults := b.defaultStyle(m.defaultStyle)
+	decorated := next.decorated()
+	for i, host := range hosts {
+		if i != next.active && !decorated {
+			continue
+		}
+		style, err := defaults.withHostSlotsFor(host, m.typeName)
+		if err != nil {
+			return choiceCSSLayout{}, fmt.Errorf("widget: resolve %s %q: %w", next.kind, id, err)
+		}
+		next.styles[i] = style
+	}
+	return next, nil
+}
+
+func (l *choiceCSSLayout) decorated() bool {
+	return l.slots[0].hasDecoration() || l.slots[1].hasDecoration()
+}
+
+type choicePaintState struct {
+	surface      surface.Style
+	text, shadow ui.Color
+}
+
+type choiceCSSPaint struct {
+	indicator ui.Rect
+	states    [2]choicePaintState
+	label     choiceText
+}
+
+func (l *choiceCSSLayout) layout(context *ui.LayoutContext, constraints ui.Constraints, caption string) (ui.Size, ui.Rect, choiceCSSPaint, error) {
+	style, slots := l.styles[l.active], l.slots[l.active]
+	textSize, err := context.MeasureText(caption, style.FontPath, style.FontSize)
+	if err != nil {
+		return ui.Size{}, ui.Rect{}, choiceCSSPaint{}, fmt.Errorf("widget: measure %s %q: %w", l.kind, l.id, err)
+	}
+	fallback := max(style.IndicatorSize, textSize.Height)
+	width, height := slots.width, slots.height
+	if width < 0 {
+		width = fallback
+	}
+	if height < 0 {
+		height = fallback
+	}
+	size, row := choiceRow(style, constraints, ui.Size{
+		Width:  2*style.Padding + width + style.ItemGap + textSize.Width,
+		Height: max(slots.minRowHeight, 2*style.Padding+max(height, textSize.Height)),
+	})
+	indicator, labelBox := choiceBoxes(row, ui.Size{Width: width, Height: height}, style.Padding, style.ItemGap)
+	label := choiceText{box: labelBox, font: style.FontPath, fontSize: style.FontSize}
+	if label.box.Height > 0 && (l.styles[0].TextColor.A != 0 || l.styles[1].TextColor.A != 0) {
+		measure := textfit.Measurer(context.MeasureText)
+		label.text, label.size, err = measure.FitMeasured(caption, label.font, label.fontSize, label.box.Width, textSize)
+		if err != nil {
+			return ui.Size{}, ui.Rect{}, choiceCSSPaint{}, fmt.Errorf("widget: fit %s %q label: %w", l.kind, l.id, err)
+		}
+	}
+	paint := choiceCSSPaint{indicator: indicator, label: label}
+	for i, s := range l.styles {
+		background := s.BackgroundColor
+		if i == 1 {
+			background = s.SelectionColor
+		}
+		paint.states[i] = choicePaintState{
+			// An explicit CSS background takes precedence over the typed fallback.
+			surface: l.slots[i].surface.WithBackground(background, s.BorderRadius, s.Gradient, s.Background),
+			text:    s.TextColor, shadow: s.ShadowColor,
+		}
+	}
+	return size, row, paint, nil
+}
+
+func (p *choiceCSSPaint) paint(context *ui.PaintContext, row ui.Rect, style Style, checked bool, paintMark func(surface.Painter)) {
+	state := p.states[0]
+	if checked {
+		state = p.states[1]
+	}
+	if style.Shadow != nil && p.indicator.Width > 0 && p.indicator.Height > 0 {
+		background := context.Child(ui.Point{})
+		background.SetClip(row)
+		style.ShadowColor = state.shadow
+		style.paintRectShadow(background, p.indicator)
+		context.Append(background.Commands())
+	}
+	painter := surface.Painter{Context: context}
+	if clip, ok := context.LocalClip(); ok {
+		painter.EffectsClip = &clip
+	}
+	painter.Surface(p.indicator, state.surface)
+	if checked {
+		paintMark(painter)
+	}
+	label := p.label
+	label.color = state.text
+	if label.color.A != 0 {
+		label.paint(context, false)
+	}
+}
 
 // choiceRow applies the parent constraints to the whole control, not just its
 // indicator. Margin and the typed host shadow sit outside the row border box.
