@@ -449,6 +449,34 @@ passed. This verifies native-size source rendering and SDL submission, not
 compositor output, display scanout, frame pacing, color accuracy, performance,
 or device recovery.
 
+## M11: GPU devices shared by session windows
+
+A session opens one hardware Vulkan device on demand for GPU windows. Renderer
+windows neither create it nor keep it alive. Each GPU window has its own
+swapchain, source target, pipelines, and text caches. Each frame waits on its
+own fence; window close releases the paint resources before unclaiming the
+swapchain. The last
+GPU window releases the device and adapter; a later GPU window can open a fresh
+one without restarting SDL or the renderer windows.
+
+A terminal failure invalidates every GPU window in the session. The application
+must unwind rather than open another window or fall back to the renderer. An
+ordinary GPU startup failure still permits `BackendAuto` to use the renderer.
+
+In a hardware Vulkan Wayland session, run the supervised two-window proof:
+
+```sh
+SDL_VIDEODRIVER=wayland WELD_GPU_TEST=1 go test -v ./internal/sdl3 \
+  -run '^TestGPUSession$' -count=1 -timeout=40s
+```
+
+The child uses the actual SDL `Session` on its main thread. It checks distinct
+readbacks and cache ownership, resizes one window without resizing its sibling,
+and presents from the survivor in both close orders. It also checks reclamation
+and reopen while a renderer window stays live, followed by mixed session
+shutdown. This is a correctness test; it does not measure GPU residency or
+compositor output.
+
 ## T07h: 1,000 scrolling labels
 
 `TestGPUOffscreenPaint` also renders the unchanged `newScrollWorkload` paint
