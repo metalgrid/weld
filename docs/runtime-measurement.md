@@ -61,7 +61,8 @@ workload checks.
 
 For Prism and the retained window, add `WELD_RUNTIME_QUALIFY=1` to an
 **unprofiled** run (leave `WELD_RUNTIME_PROFILE` and
-`WELD_RUNTIME_PROFILE_DIR` unset). For example:
+`WELD_RUNTIME_PROFILE_DIR` unset). An empty value or `0` leaves qualification
+disabled; any other value besides `1` is rejected. For example:
 
 ```sh
 WELD_RUNTIME_MEASURE=1 WELD_RUNTIME_MEASURE_MODE=wayland WELD_RUNTIME_QUALIFY=1 \
@@ -74,6 +75,9 @@ In addition to the default workload checks, qualification requires:
   five-second idle interval with no draws, polls, retry waits, wakes or
   external events during idle.
 - All 300 scheduled active slots issue an invalidation, with no missed slots.
+  The final invalidation must return before the active deadline. An invalidation
+  that returns at or after the deadline still counts as issued but prevents
+  qualification.
 - At least 285 nonempty wake-driven presents finish inside the active interval
   (95% of the **300 scheduled slots**, not 95% of however many were issued).
 

@@ -40,6 +40,8 @@ func TestSupervisedChildOptions(t *testing.T) {
 		{name: "alloc", target: "prism", profile: "alloc", dir: dir, want: "fixture_mode=dummy fixture_profile=alloc fixture_qualify=false"},
 		{name: "qualify", target: "prism", qualify: "1", want: "fixture_mode=dummy fixture_profile= fixture_qualify=true"},
 		{name: "qualify zero", target: "prism", qualify: "0", want: "fixture_mode=dummy fixture_profile= fixture_qualify=false"},
+		{name: "reject qualification typo", target: "prism", qualify: "l", want: "WELD_RUNTIME_QUALIFY must be empty, 0, or 1", wantFailure: true},
+		{name: "failed qualified drive has no success markers", target: "prism", qualify: "1", want: "fixture drive failed", failDrive: true, wantFailure: true},
 		{name: "default multiwindow", target: "multiwindow", want: "fixture_mode=dummy fixture_profile= fixture_qualify=false"},
 		{name: "separate profile from qualification", target: "prism", profile: "cpu", dir: dir, qualify: "1", want: "requires an unprofiled run", wantFailure: true},
 		{name: "only one profile", target: "prism", profile: "cpu,alloc", dir: dir, want: "invalid mode", wantFailure: true},
@@ -73,7 +75,7 @@ func TestSupervisedChildOptions(t *testing.T) {
 			if ctx.Err() != nil || (err != nil) != tc.wantFailure || !strings.Contains(output, tc.want) {
 				t.Fatalf("child error=%v context=%v; want failure=%t and %q\n%s", err, ctx.Err(), tc.wantFailure, tc.want, output)
 			}
-			if strings.HasSuffix(output, completed+"\n") == tc.wantFailure {
+			if tc.wantFailure && strings.Contains(output, completed) || !tc.wantFailure && !strings.HasSuffix(output, completed+"\n") {
 				t.Errorf("unexpected completion marker state\n%s", output)
 			}
 			if qualified := tc.qualify == "1" && !tc.wantFailure; strings.Contains(output, "timing_qualification=passed") != qualified {

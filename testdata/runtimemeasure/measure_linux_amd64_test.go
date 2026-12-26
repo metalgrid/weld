@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -57,6 +58,48 @@ func TestFinishQualification(t *testing.T) {
 			if strings.Contains(output, "WELD_RUNTIME_MEASURE_COMPLETED") {
 				t.Errorf("Finish() failure emitted success marker\n%s", output)
 			}
+		})
+	}
+}
+
+func TestFinishQualificationActiveDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		qualify   string
+		offset    time.Duration
+		wantError bool
+	}{
+		{name: "returns just before deadline", qualify: "1", offset: -time.Nanosecond},
+		{name: "returns at deadline", qualify: "1", wantError: true},
+		{name: "returns after deadline", qualify: "1", offset: time.Nanosecond, wantError: true},
+		{name: "default accepts late return", offset: time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				err, output := finishForTest(t, tc.qualify, func(p *Platform, result *driveResult) {
+					close(p.ready)
+					p.waiting.Store(true)
+					calls := 0
+					*result = p.drive(p.ready, func() error {
+						calls++
+						if calls == warmSlots+activeSlots {
+							time.Sleep(time.Until(p.activeAt.Add(phaseLength + tc.offset)))
+						}
+						return nil
+					})
+				})
+				const wantCounts = "issued=300 missed_slots=0 wake_driven_presents=300"
+				if !strings.Contains(output, wantCounts) {
+					t.Errorf("Finish() output missing %q\n%s", wantCounts, output)
+				}
+				if tc.wantError {
+					if err == nil || !strings.Contains(err.Error(), "active deadline") {
+						t.Errorf("Finish() error = %v, want active deadline failure", err)
+					}
+				} else if err != nil {
+					t.Errorf("Finish() error = %v, want nil", err)
+				}
+			})
 		})
 	}
 }

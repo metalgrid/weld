@@ -69,6 +69,11 @@ func childOptions(target, mode, dir, qualify string) (ChildOptions, error) {
 	if target == "multiwindow" && (mode != "" || dir != "" || qualify != "") {
 		return ChildOptions{}, errors.New("runtime measurement: multiwindow does not support WELD_RUNTIME_PROFILE, WELD_RUNTIME_PROFILE_DIR, or WELD_RUNTIME_QUALIFY")
 	}
+	switch qualify {
+	case "", "0", "1":
+	default:
+		return ChildOptions{}, fmt.Errorf("runtime measurement: WELD_RUNTIME_QUALIFY must be empty, 0, or 1, got %q", qualify)
+	}
 	if qualify == "1" && (mode != "" || dir != "") {
 		return ChildOptions{}, errors.New("runtime measurement: WELD_RUNTIME_QUALIFY=1 requires an unprofiled run; unset WELD_RUNTIME_PROFILE and WELD_RUNTIME_PROFILE_DIR")
 	}

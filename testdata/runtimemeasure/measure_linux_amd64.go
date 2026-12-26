@@ -220,6 +220,7 @@ type driveResult struct {
 	activeBaseline        *snapshot
 	heapBefore, heapAfter uint64
 	issued                int
+	activeDeadlineMissed  bool
 	err                   error
 }
 
@@ -280,7 +281,11 @@ func (p *Platform) drive(ready <-chan struct{}, invalidate func() error) (result
 	if result.issued, result.err = p.pace(timer, p.activeAt, activeSlots, invalidate); result.err != nil {
 		return
 	}
-	if result.err = p.waitUntil(timer, p.activeAt.Add(phaseLength)); result.err != nil {
+	activeDeadline := p.activeAt.Add(phaseLength)
+	// The final invalidate can start on time but return after the active
+	// interval. Keep its issue count and let Finish report the run before rejecting it.
+	result.activeDeadlineMissed = p.options.qualify && !time.Now().Before(activeDeadline)
+	if result.err = p.waitUntil(timer, activeDeadline); result.err != nil {
 		return
 	}
 	if result.err = result.end.read(); result.err != nil {
@@ -391,6 +396,10 @@ func (p *Platform) Finish(loopErr error) error {
 	if result.issued != activeSlots {
 		qualificationErrors = append(qualificationErrors, fmt.Errorf(
 			"runtime measurement: qualification requires all %d scheduled slots, issued %d", activeSlots, result.issued))
+	}
+	if result.activeDeadlineMissed {
+		qualificationErrors = append(qualificationErrors,
+			errors.New("runtime measurement: qualification requires invalidations to finish before the active deadline"))
 	}
 	if p.active.drivenPresents < minWakeDrivenPresents {
 		qualificationErrors = append(qualificationErrors, fmt.Errorf(
