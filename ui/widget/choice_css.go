@@ -30,42 +30,44 @@ type choiceCSSLayout struct {
 	styles [2]Style
 }
 
-func (m *styleMetadata) resolveChoiceCSS(id ui.ID, checked bool, markSizeProperty string) (choiceCSSLayout, error) {
+func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProperty string) error {
 	b := m.hostBinding
 	frame, interaction := b.frame(), m.interactionState()
-	next := choiceCSSLayout{id: id, kind: m.typeName}
 	if checked {
-		next.active = 1
+		l.active = 1
 	}
 	// Read both states from one publication so Paint can follow a live checked
 	// bit without changing the last successful layout's palette or geometry.
 	var hosts [2]presentation.Slots
-	for i := range next.slots {
+	// Report an unresolved active state before checking its counterpart.
+	for _, i := range [2]int{l.active, 1 - l.active} {
 		binding, err := b.lookup(frame, interaction|checkedState(i == 1))
 		if err != nil {
-			return choiceCSSLayout{}, fmt.Errorf("widget: resolve %s %q: %w", next.kind, id, err)
+			return fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
 		}
 		host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
 		hosts[i] = host
 		markColor, hasMark := mark.Color("background-color")
-		next.slots[i] = choiceCSSSlots{
+		l.slots[i] = choiceCSSSlots{
 			width: host.Pixels("width", -1), height: host.Pixels("height", -1), minRowHeight: host.Pixels("min-height", -1),
 			surface: binding.Surface(), markColor: markColor, markSize: mark.Pixels(markSizeProperty, -1), hasMark: hasMark,
 		}
 	}
 	defaults := b.defaultStyle(m.defaultStyle)
-	decorated := next.decorated()
-	for i, host := range hosts {
-		if i != next.active && !decorated {
-			continue
-		}
-		style, err := defaults.withHostSlotsFor(host, m.typeName)
-		if err != nil {
-			return choiceCSSLayout{}, fmt.Errorf("widget: resolve %s %q: %w", next.kind, id, err)
-		}
-		next.styles[i] = style
+	style, err := defaults.withHostSlotsFor(hosts[l.active], l.kind)
+	if err != nil {
+		return fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
 	}
-	return next, nil
+	l.styles[l.active] = style
+	if !l.decorated() {
+		return nil
+	}
+	other := 1 - l.active
+	l.styles[other], err = defaults.withHostSlotsFor(hosts[other], l.kind)
+	if err != nil {
+		return fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
+	}
+	return nil
 }
 
 func (l *choiceCSSLayout) decorated() bool {
