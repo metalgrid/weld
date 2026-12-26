@@ -533,8 +533,11 @@ func (d *demo) drawFrame(capture bool) (sdl3.FrameResult, error) {
 }
 
 func (d *demo) layout(size ui.Size) error {
-	layoutContext := &ui.LayoutContext{Measure: d.platform.MeasureText, Shape: d.platform.ShapeText}
-	if _, err := d.content.Layout(layoutContext, ui.Constraints{Min: size, Max: size}); err != nil {
+	if err := sdl3.WithLayoutText(d.platform, func(measure ui.TextMeasurer, shape ui.TextShaper) error {
+		ctx := &ui.LayoutContext{Measure: measure, Shape: shape}
+		_, err := d.content.Layout(ctx, ui.Constraints{Min: size, Max: size})
+		return err
+	}); err != nil {
 		return fmt.Errorf("demo: layout: %w", err)
 	}
 	d.viewport, d.hitLayoutDirty = size, false

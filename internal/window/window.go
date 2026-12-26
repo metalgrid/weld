@@ -415,8 +415,11 @@ func (w *window) layout(size ui.Size) error {
 	if !w.layoutDirty && w.viewport == size {
 		return nil
 	}
-	ctx := &ui.LayoutContext{Measure: w.platform.MeasureText, Shape: w.platform.ShapeText}
-	if _, err := w.root.Layout(ctx, ui.Constraints{Min: size, Max: size}); err != nil {
+	if err := sdl3.WithLayoutText(w.platform, func(measure ui.TextMeasurer, shape ui.TextShaper) error {
+		ctx := &ui.LayoutContext{Measure: measure, Shape: shape}
+		_, err := w.root.Layout(ctx, ui.Constraints{Min: size, Max: size})
+		return err
+	}); err != nil {
 		return fmt.Errorf("window: layout: %w", err)
 	}
 	w.viewport, w.layoutDirty = size, false
