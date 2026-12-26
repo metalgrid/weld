@@ -23,4 +23,8 @@ The app parses cents and hundredths of a percentage point as integers. It rounds
 
 The default theme directory is `examples/splitbill/theme`, relative to the working directory. `base.css` defines geometry and styling; `light.css` and `dark.css` define Prism-inspired control palettes on a shared ink-blue background. The theme button switches between the already loaded palettes. **Reload CSS** reads and validates all three files, preserving the active palette and the draft bill. If a file is missing or invalid, the app keeps both last good palettes and reports the error in the status line and details on stderr.
 
-The example uses only `weld.Run`, public `ui` and `widget` APIs, and the Go standard library. The widget tree is built once. There is no network or data storage. Named controls opt in to Weld's Linux AT-SPI support via `AccessibilityName`; an unavailable service is nonfatal. Tests (`go test ./examples/splitbill`) exercise routing and painting headlessly, without opening a native window or connecting to an accessibility bus.
+## Accessibility
+
+On Linux, assistive technology can query **Split the bill** through AT-SPI. The per-diner share, remainder, total and tip, validation, and theme status appear as named, noninteractive labels. They do not add Tab stops or make live announcements. Invalid drafts expose the validation message instead of stale results; editor names identify the fields without revealing their contents. An unavailable AT-SPI service is nonfatal.
+
+The example uses only `weld.Run`, public `ui` and `widget` APIs, and the Go standard library. The widget tree is built once. There is no network or data storage. Tests (`go test ./examples/splitbill`) exercise routing and painting headlessly, without opening a native window or connecting to an accessibility bus.
