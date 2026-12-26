@@ -3,6 +3,8 @@ package widget
 import (
 	"math"
 
+	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -307,6 +309,39 @@ var _ = ginkgo.Describe("ProgressBar", func() {
 		Expect(progress.LayoutResolved(nil, badBounds, style)).Error().To(MatchError(ContainSubstring("progress bar maximum width must be finite")))
 		style.IndicatorSize = float32(math.Inf(1))
 		Expect(progress.LayoutResolved(nil, constraints, style)).Error().To(MatchError(ContainSubstring("dimensions must be finite")))
+	})
+
+	ginkgo.It("uses a scoped binding for one layout and preserves successful paint on failure", func() {
+		bar := NewProgressBar("progress", .5, DefaultStyle())
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{{Key: "probe", Classes: []string{"probe"}}}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload([]css.Source{{Name: "base.css", Text: `
+			.probe { padding: 1px; background-color: #222; }
+			.probe::part(fill) { background-color: #456; }
+		`}}, nil, []css.Source{{Name: "dark.css", Text: `.probe { margin: 1px; }`}})).To(Succeed())
+		frame, ok := bindings.Snapshot()
+		Expect(ok).To(BeTrue())
+		light, ok := frame.Lookup("probe", 0)
+		Expect(ok).To(BeTrue())
+		box := ui.Size{Width: 40, Height: 12}
+		tight := ui.Constraints{Min: box, Max: box}
+		Expect(bar.Layout(nil, tight)).To(Equal(box))
+		plain := hostPaintCommands(bar)
+		style := presentation.LayoutStyle{Binding: light, FixedBorderBox: true}
+		Expect(presentation.LayoutBound(bar, nil, tight, style)).To(Equal(box))
+		paint := hostPaintCommands(bar)
+		Expect(paint).To(HaveLen(2))
+		Expect(paint[1].Rect).To(Equal(ui.Rect{X: 1, Y: 1, Width: 19, Height: 10}))
+		Expect(paint[1].Color).To(Equal(ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}))
+		Expect(bindings.SwitchTheme(css.ThemeDark)).To(Succeed())
+		frame, _ = bindings.Snapshot()
+		style.Binding, ok = frame.Lookup("probe", 0)
+		Expect(ok).To(BeTrue())
+		Expect(presentation.LayoutBound(bar, nil, tight, style)).Error().To(MatchError(ContainSubstring("fixed border box")))
+		Expect(hostPaintCommands(bar)).To(Equal(paint))
+		Expect(bar.Value()).To(Equal(float32(.5)))
+		Expect(bar.Layout(nil, tight)).To(Equal(box))
+		Expect(hostPaintCommands(bar)).To(Equal(plain))
 	})
 
 	ginkgo.It("rejects invalid layout dimensions", func() {
