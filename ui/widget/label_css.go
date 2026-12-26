@@ -23,7 +23,10 @@ func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 		return l.layout(context, constraints, style)
 	}
 
-	textSize, err := l.measureText(context, style)
+	// A caller's measurer may call SetText. Fit and commit the same text we
+	// measured; the replacement is for the next layout.
+	text := l.text
+	textSize, err := l.measureText(context, text, style)
 	if err != nil {
 		return ui.Size{}, err
 	}
@@ -56,11 +59,11 @@ func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 		if autoWidth && size.Width >= preferredWidth+insets.Horizontal() {
 			fitWidth = max(fitWidth, textSize.Width)
 		}
-		text, fittedSize, err := textfit.Measurer(context.MeasureText).FitMeasured(l.text, style.FontPath, style.FontSize, fitWidth, textSize)
+		fittedText, fittedSize, err := textfit.Measurer(context.MeasureText).FitMeasured(text, style.FontPath, style.FontSize, fitWidth, textSize)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: fit label %q: %w", l.id, err)
 		}
-		paint.run = textcell.Run{Text: text, Font: style.FontPath, FontSize: style.FontSize, Color: style.TextColor, Size: fittedSize}
+		paint.run = textcell.Run{Text: fittedText, Font: style.FontPath, FontSize: style.FontSize, Color: style.TextColor, Size: fittedSize}
 	}
 	if l.fitted == nil {
 		l.fitted = new(fittedLabel)

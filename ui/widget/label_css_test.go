@@ -212,6 +212,64 @@ func TestLabelCSSNaturalWidthWithFractionalInsets(t *testing.T) {
 	}
 }
 
+func TestLabelCSSLayoutSnapshotsTextBeforeMeasuring(t *testing.T) {
+	const original, replacement = "abcdef", "WXYZ"
+	for _, tc := range []struct {
+		name, declarations, firstText, nextText string
+		firstProbes                             []string
+	}{
+		{
+			name: "natural box", declarations: "justify-content: start;",
+			firstText: original, nextText: replacement, firstProbes: []string{original},
+		},
+		{
+			name: "constrained box", declarations: "justify-content: start; width: 12px;",
+			firstText: "a…", nextText: "W…", firstProbes: []string{original, "abc…", "a…", "ab…"},
+		},
+		{
+			name: "unaligned box still paints live text", declarations: "width: 12px;",
+			firstText: replacement, nextText: replacement, firstProbes: []string{original},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			label := widget.NewLabel("caption", original, widget.DefaultStyle())
+			files := newFileThemeScaleFiles(t)
+			files.write(t, "label { padding: 0; "+tc.declarations+" }", "", "")
+			files.load(t, []ui.Element{label})
+
+			var probes []string
+			layout := &ui.LayoutContext{Measure: func(text, font string, size float32) (ui.Size, error) {
+				if len(probes) == 0 {
+					label.SetText(replacement)
+				}
+				probes = append(probes, text)
+				return labelMetrics(text, font, size)
+			}}
+			constraints := ui.Constraints{Max: ui.Size{Width: 100, Height: 100}}
+			layoutAndCheck := func(want string) {
+				t.Helper()
+				if _, err := label.Layout(layout, constraints); err != nil {
+					t.Fatal(err)
+				}
+				paint := ui.NewPaintContext(ui.Point{})
+				label.Paint(paint)
+				if got := paint.Commands(); len(got) != 1 || got[0].Text != want {
+					t.Errorf("Paint() = %+v after probing %q; want %q", got, probes, want)
+				}
+			}
+			layoutAndCheck(tc.firstText)
+			if !reflect.DeepEqual(probes, tc.firstProbes) {
+				t.Errorf("first layout probed %q; want %q", probes, tc.firstProbes)
+			}
+			next := len(probes)
+			layoutAndCheck(tc.nextText)
+			if len(probes) == next || probes[next] != replacement {
+				t.Errorf("next layout did not measure the pending text: %q", probes[next:])
+			}
+		})
+	}
+}
+
 func TestLabelCSSLayoutRollbackAndReload(t *testing.T) {
 	const aligned = `label { justify-content: center; width: 20px; height: 24px; padding: 1px; color: #123; font-size: 15px; }`
 	label := widget.NewLabel("caption", "old", widget.DefaultStyle())

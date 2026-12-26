@@ -77,8 +77,8 @@ func (l *Label) LayoutResolved(context *ui.LayoutContext, constraints ui.Constra
 	return l.layout(context, constraints, resolved)
 }
 
-func (l *Label) measureText(context *ui.LayoutContext, style Style) (ui.Size, error) {
-	size, err := context.MeasureText(l.text, style.FontPath, style.FontSize)
+func (l *Label) measureText(context *ui.LayoutContext, text string, style Style) (ui.Size, error) {
+	size, err := context.MeasureText(text, style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure label %q: %w", l.id, err)
 	}
@@ -86,7 +86,7 @@ func (l *Label) measureText(context *ui.LayoutContext, style Style) (ui.Size, er
 }
 
 func (l *Label) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	textSize, err := l.measureText(context, style)
+	textSize, err := l.measureText(context, l.text, style)
 	if err != nil {
 		return ui.Size{}, err
 	}
