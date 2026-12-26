@@ -1,8 +1,6 @@
 package main
 
 import (
-	"slices"
-
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/ui"
@@ -59,14 +57,17 @@ var _ = Describe("Prism retained icon button paint", func() {
 				Expect(err).NotTo(HaveOccurred())
 				g.setFocus("level-down", true)
 				g.hover = "level-up"
+				wide := [3]ui.Rect{rect(295.375, 70.75, 32, 34), rect(327.375, 70.75, 53, 34), rect(380.375, 70.75, 32, 34)}
+				narrow := [3]ui.Rect{rect(71.55867, 70.75, 12, 34), rect(83.55867, 70.75, 18.857143, 34), rect(102.41582, 70.75, 12, 34)}
 				for _, c := range []struct {
-					width float32
-					clip  *ui.Rect
-					runs  int
+					width, sliderWidth float32
+					clip               *ui.Rect
+					cells              [3]ui.Rect // Minus, caption, plus.
+					glyphs             int
 				}{
-					{400, nil, 1},
-					{400, new(rect(306.125, 79.25, 99, 25)), 1},
-					{102.04082, nil, 0}, // Gives a 12-unit stepper cell.
+					{400, 270, nil, wide, 2},
+					{400, 270, new(rect(306.125, 79.25, 99, 25)), wide, 2},
+					{102.04082, 46.183674, nil, narrow, 0},
 				} {
 					row := rect(12.375, 70.75, c.width, 100)
 					measure := iconButtonMeasure(13)
@@ -78,28 +79,28 @@ var _ = Describe("Prism retained icon button paint", func() {
 					for i, id := range [...]ui.ID{"level-down", "level-up"} {
 						h, ok := g.find(id)
 						Expect(ok && h.content).To(BeTrue())
-						Expect(h.rect.Height).To(Equal(float32(34)))
-						if c.width == 400 {
-							Expect(h.rect).To(Equal(rect([]float32{295.375, 380.375}[i], 70.75, 32, 34)))
-						}
-						ref := galleryButtonView(g, c.clip, measure)
-						ref.referenceButton(h.rect, id, "button", "", []rune{icons.IconMinus, icons.IconPlus}[i], 0, nil)
-						Expect(ref.err).NotTo(HaveOccurred())
-						want := ref.ctx.Commands()
-						runs := 0
-						for _, cmd := range want {
-							if cmd.Type == ui.PaintText {
-								runs++
-							}
-						}
-						Expect(runs).To(Equal(c.runs))
-						// Neighboring slider, label and progress commands have different cells.
-						got := slices.DeleteFunc(slices.Clone(view.ctx.Commands()), func(cmd ui.PaintCommand) bool {
-							r := cmd.Rect
-							return r.X < h.rect.X || r.X+r.Width > h.rect.X+h.rect.Width || r.Y < h.rect.Y || r.Y+r.Height > h.rect.Y+h.rect.Height
-						})
-						Expect(got).To(Equal(want), "%s at row width %v, clip %v", id, c.width, c.clip)
+						Expect(h.rect).To(Equal(c.cells[2*i]), "%s at row width %v", id, c.width)
 					}
+
+					// Compose the neighboring controls separately so the full command
+					// comparison also catches paint that escapes either button cell.
+					ref := galleryButtonView(g, c.clip, measure)
+					ref.slider(rect(12.375, 70.75, c.sliderWidth, 34))
+					ref.referenceButton(c.cells[0], "level-down", "button", "", icons.IconMinus, 0, nil)
+					ref.text(c.cells[1], "68%", "title", 0, center)
+					ref.referenceButton(c.cells[2], "level-up", "button", "", icons.IconPlus, 0, nil)
+					ref.progress(rect(12.375, 113.75, c.width-48, 14), .68)
+					ref.text(rect(12.375+c.width-40, 109.75, 40, 22), "68%", "muted", 0, right)
+					Expect(ref.err).NotTo(HaveOccurred())
+					want := ref.ctx.Commands()
+					glyphs := 0
+					for _, cmd := range want {
+						if cmd.Type == ui.PaintText && cmd.FontPath == icons.FontIdentifier {
+							glyphs++
+						}
+					}
+					Expect(glyphs).To(Equal(c.glyphs))
+					Expect(view.ctx.Commands()).To(Equal(want), "row width %v, clip %v", c.width, c.clip)
 				}
 			})
 		})
