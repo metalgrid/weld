@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,6 +77,16 @@ func (n *nativePlatform) text(p *prism, event ui.Event) {
 	}
 }
 
+type smokeFramePlatform struct {
+	*nativePlatform
+	attempt func() (sdl3.FrameResult, error)
+}
+
+func (n *smokeFramePlatform) DrawFrame(_ ui.Color, _ []ui.PaintCommand, capture bool) (sdl3.FrameResult, error) {
+	Expect(capture).To(BeFalse(), "only the separate startup screenshot captures pixels")
+	return n.attempt()
+}
+
 var _ = Describe("Prism native routing", func() {
 	var p *prism
 	var n *nativePlatform
@@ -116,6 +127,50 @@ var _ = Describe("Prism native routing", func() {
 		route(ui.Event{Type: ui.EventPointerDown, Pointer: pos})
 		route(ui.Event{Type: ui.EventPointerUp, Pointer: pos})
 	}
+
+	It("presents both smoke frames at platform size, retrying skipped presents before advancing", func() {
+		n.size = ui.Size{Width: 350, Height: 300}
+		var attempts []ui.ID
+		p.platform = &smokeFramePlatform{nativePlatform: n, attempt: func() (sdl3.FrameResult, error) {
+			Expect(p.viewport).To(Equal(n.size))
+			_, sidebar := g.find("gallery-nav")
+			Expect(sidebar).To(BeFalse(), "native frames use the narrow viewport, not smoke geometry")
+			attempts = append(attempts, g.tabs.Selected())
+			if len(attempts) >= 3 {
+				Expect(g.message).To(Equal("Samples reset"))
+				Expect(g.theme.current().ActiveTheme()).To(Equal(css.ThemeDark))
+			}
+			return sdl3.FrameResult{Presented: len(attempts)%2 == 0}, nil
+		}}
+		Expect(p.runSmoke()).To(Succeed())
+		Expect(attempts).To(Equal([]ui.ID{basics, basics, files, files}))
+	})
+
+	DescribeTable("stops smoke on a draw failure in either phase",
+		func(failOn int, phase string, wantTab ui.ID) {
+			failure := errors.New("synthetic draw failure")
+			attempts := 0
+			p.platform = &smokeFramePlatform{nativePlatform: n, attempt: func() (sdl3.FrameResult, error) {
+				attempts++
+				if attempts == failOn {
+					return sdl3.FrameResult{}, failure
+				}
+				return sdl3.FrameResult{Presented: true}, nil
+			}}
+			Expect(p.runSmoke()).To(And(MatchError(failure), MatchError(ContainSubstring(phase))))
+			Expect(attempts).To(Equal(failOn))
+			Expect(g.tabs.Selected()).To(Equal(wantTab))
+		},
+		Entry("before routing synthetic input", 1, "present startup frame", basics),
+		Entry("after routing synthetic input", 2, "present final frame", files),
+	)
+
+	It("times out when the platform never presents a one-shot frame", func() {
+		n.skipDraw = true
+		result, err := p.waitForFrame(false, 50*time.Millisecond)
+		Expect(err).To(MatchError(ContainSubstring("no frame presented within")))
+		Expect(result.Presented).To(BeFalse())
+	})
 
 	It("presents on wake but not for idle events or quit", func() {
 		p.dirty, p.layoutDirty = true, true
