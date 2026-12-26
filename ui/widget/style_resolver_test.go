@@ -217,7 +217,7 @@ var _ = ginkgo.Describe("Compiled host layout", func() {
 func BenchmarkCheckedChoiceHostLayout(b *testing.B) {
 	const state = presentation.Focused | presentation.Checked
 	bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{
-		{Key: "checkbox", Type: "checkbox", States: []presentation.State{state}},
+		{Key: "checkbox", Type: "checkbox", States: []presentation.State{presentation.Focused, state}},
 		{Key: "radio", Type: "radio", States: []presentation.State{state}},
 	}, css.ThemeLight)
 	if err != nil {
