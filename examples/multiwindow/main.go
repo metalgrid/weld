@@ -30,6 +30,11 @@ func main() {
 			return err
 		}
 		d.main = main
+		secondary, err := d.open(false)
+		if err != nil {
+			return fmt.Errorf("multiwindow: open secondary: %w", err)
+		}
+		d.secondary = secondary
 		time.AfterFunc(150*time.Millisecond, func() { d.postStatus(main) })
 		return nil
 	})
@@ -50,16 +55,18 @@ type demo struct {
 }
 
 type counter struct {
-	demo   *demo
-	handle *weld.Window
-	count  int
-	label  *widget.Label
-	status *widget.Label
-	theme  *widget.FileTheme
+	demo    *demo
+	handle  *weld.Window
+	primary bool
+	count   int
+	label   *widget.Label
+	status  *widget.Label
+	theme   *widget.FileTheme
+	root    ui.Element
 }
 
 func (d *demo) open(primary bool) (*counter, error) {
-	c := &counter{demo: d}
+	c := &counter{demo: d, primary: primary}
 	handle, err := d.app.NewWindow(d.options(primary), c.build)
 	if err != nil {
 		return nil, err
@@ -82,45 +89,50 @@ func (d *demo) options(primary bool) weld.Options {
 
 func (c *counter) build(w *weld.Window) (ui.Element, error) {
 	style := widget.DefaultStyle()
-	title := widget.NewLabel("title", "Independent counters", style)
-	c.label = widget.NewLabel("count", "Count: 0", style)
-	c.status = widget.NewLabel("status", "Edit the CSS files while this app runs.", style)
+	title := widget.NewLabel("title", c.heading(), style)
+	c.label = widget.NewLabel("count", "", style)
+	c.status = widget.NewLabel("status", "", style)
+	c.setCount(0)
+	c.setStatus("Edit the CSS files while this app runs.")
 	button := func(id ui.ID, caption string, action func()) *widget.Button {
 		return widget.NewButton(id, caption, style, action)
 	}
-	increment := button("increment", "Increment", func() {
-		c.count++
-		c.label.SetText(fmt.Sprintf("Count: %d", c.count))
-	})
+	increment := button("increment", "Increment", func() { c.increment() })
 	send := button("send", "Post +1 to other", func() {
 		if err := c.demo.send(c); err != nil {
-			c.status.SetText(err.Error())
+			c.setStatus(err.Error())
 		}
 	})
-	openSecondary := button("open-secondary", "Open / replace secondary", func() {
-		if err := c.demo.openSecondary(); err != nil {
-			c.status.SetText(err.Error())
-		}
-	})
+	var reopen *widget.Button
+	if c.primary {
+		reopen = button("reopen-secondary", "Reopen secondary", func() {
+			if err := c.demo.openSecondary(); err != nil {
+				c.setStatus(err.Error())
+			}
+		})
+	}
 	reload := button("reload", "Reload CSS", func() {
 		if err := c.theme.Reload(); err != nil {
-			c.status.SetText("Reload failed; previous CSS kept.")
+			c.setStatus("Reload failed; previous CSS kept.")
 			return
 		}
-		c.status.SetText("CSS reloaded.")
+		c.setStatus("CSS reloaded.")
 	})
 	closeWindow := button("close", "Close window", func() {
 		if err := w.Close(); err != nil {
-			c.status.SetText(err.Error())
+			c.setStatus(err.Error())
 		}
 	})
 	quit := button("quit", "Quit application", func() {
 		if err := c.demo.app.Quit(); err != nil {
-			c.status.SetText(err.Error())
+			c.setStatus(err.Error())
 		}
 	})
 
-	themed := []ui.Element{title, c.label, c.status, increment, send, openSecondary, reload, closeWindow, quit}
+	themed := []ui.Element{title, c.label, c.status, increment, send, reload, closeWindow, quit}
+	if reopen != nil {
+		themed = append(themed, reopen)
+	}
 	var err error
 	c.theme, err = widget.LoadFileTheme(
 		filepath.Join(c.demo.themeDir, "base.css"), filepath.Join(c.demo.themeDir, "light.css"), filepath.Join(c.demo.themeDir, "dark.css"), themed...,
@@ -128,20 +140,52 @@ func (c *counter) build(w *weld.Window) (ui.Element, error) {
 	if err != nil {
 		return nil, err
 	}
-	root := ui.NewColumn("root",
+	if err := c.theme.SetDark(!c.primary); err != nil {
+		return nil, fmt.Errorf("multiwindow: select window palette: %w", err)
+	}
+	title.SetAccessibleName(c.heading())
+	children := []ui.Element{
 		title,
 		c.label,
 		ui.NewRow("counter-actions", increment, closeWindow),
-		ui.NewRow("window-actions", send, openSecondary),
+		ui.NewRow("window-actions", send),
 		ui.NewRow("application-actions", reload, quit),
 		c.status,
-	)
-	return ui.NewSpaced(root, ui.Edges{Top: 24, Right: 24, Bottom: 24, Left: 24}, ui.Edges{}), nil
+	}
+	if reopen != nil {
+		children = append(children[:3], append([]ui.Element{reopen}, children[3:]...)...)
+	}
+	root := ui.NewColumn("root", children...)
+	c.root = ui.NewSpaced(root, ui.Edges{Top: 24, Right: 24, Bottom: 24, Left: 24}, ui.Edges{})
+	return c.root, nil
+}
+
+func (c *counter) heading() string {
+	if c.primary {
+		return "Main counter"
+	}
+	return "Secondary counter"
+}
+
+func (c *counter) increment() {
+	c.count++
+	c.setCount(c.count)
+}
+
+func (c *counter) setCount(count int) {
+	text := fmt.Sprintf("Count: %d", count)
+	c.label.SetText(text)
+	c.label.SetAccessibleName(fmt.Sprintf("%s counter: %d", c.heading(), count))
+}
+
+func (c *counter) setStatus(text string) {
+	c.status.SetText(text)
+	c.status.SetAccessibleName(fmt.Sprintf("%s status: %s", c.heading(), text))
 }
 
 func (d *demo) postStatus(c *counter) {
 	if err := c.handle.Post(func() error {
-		c.status.SetText("Background post received.")
+		c.setStatus("Background post received.")
 		return nil
 	}); err != nil && !errors.Is(err, weld.ErrWindowClosed) {
 		fmt.Fprintln(os.Stderr, err)
@@ -176,9 +220,8 @@ func (d *demo) send(source *counter) error {
 		return errors.New("multiwindow: no destination window")
 	}
 	if err := destination.handle.Post(func() error {
-		destination.count++
-		destination.label.SetText(fmt.Sprintf("Count: %d", destination.count))
-		destination.status.SetText("Received a post from the other window.")
+		destination.increment()
+		destination.setStatus("Received a post from the other window.")
 		return nil
 	}); err != nil {
 		return fmt.Errorf("multiwindow: post to destination: %w", err)
