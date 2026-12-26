@@ -123,12 +123,14 @@ func (p *Platform) closeWindow() error {
 		err = errors.Join(err, p.gpu.close())
 		p.gpu = nil
 	}
+	windowID := p.windowID
 	if p.window != nil {
 		sdl.DestroyWindow(p.window)
 		p.window = nil
 	}
 	p.windowID = 0
 	p.windowFocused = false
+	p.session.discardWindowEvents(windowID)
 	return err
 }
 

@@ -1,6 +1,10 @@
 package sdl3
 
 import (
+	"runtime"
+	"sync"
+	"unsafe"
+
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/ui"
 )
@@ -45,8 +49,11 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 // PollEventResult removes and processes one pending native event without waiting.
 // A shared Platform never polls the session-wide native queue.
 func (p *Platform) PollEventResult() (EventResult, bool) {
-	var raw sdl.Event
-	if p.window == nil || !p.session.standalone || !sdl.PollEvent(&raw) {
+	if p.window == nil || !p.session.standalone {
+		return EventResult{}, false
+	}
+	raw, ok := pollNativeEvent()
+	if !ok {
 		return EventResult{}, false
 	}
 	return p.processEvent(&raw), true
@@ -75,6 +82,75 @@ func eventWindowID(raw *sdl.Event) (sdl.WindowID, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// SessionEvent is one consumed native event routed to its owning Platform.
+// Global events have no Target; an unhandled or stale event has no result.
+type SessionEvent struct {
+	Target *Platform
+	Result EventResult
+	Quit   bool
+	Close  bool
+}
+
+// PollEventResult consumes and demultiplexes one pending native event. Unknown
+// windows and unhandled events are consumed with a zero SessionEvent.
+func (s *Session) PollEventResult() (SessionEvent, bool) {
+	raw, ok := pollNativeEvent()
+	if !ok {
+		return SessionEvent{}, false
+	}
+	return s.demuxEvent(&raw), true
+}
+
+func pollNativeEvent() (sdl.Event, bool) {
+	var raw sdl.Event
+	if !sdl.PollEvent(&raw) {
+		return sdl.Event{}, false
+	}
+	return raw, true
+}
+
+func (s *Session) demuxEvent(raw *sdl.Event) SessionEvent {
+	s.wakeMu.Lock()
+	wakeEvent := s.wakeEvent
+	s.wakeMu.Unlock()
+	if wakeEvent != 0 && raw.Type() == wakeEvent {
+		return SessionEvent{Result: EventResult{Wake: true}}
+	}
+	if raw.Type() == sdl.EventQuit {
+		return SessionEvent{Quit: true}
+	}
+	id, targeted := eventWindowID(raw)
+	if !targeted {
+		return SessionEvent{}
+	}
+	p := s.platforms[id]
+	if p == nil {
+		return SessionEvent{}
+	}
+	if raw.Type() == sdl.EventWindowCloseRequested {
+		return SessionEvent{Target: p, Close: true}
+	}
+	return SessionEvent{Target: p, Result: p.processEvent(raw)}
+}
+
+// One filter handles every window because native callbacks are never released.
+var windowEventFilter = sync.OnceValue(func() sdl.EventFilter {
+	return sdl.NewEventFilter(func(userdata unsafe.Pointer, event *sdl.Event) bool {
+		windowID := *(*sdl.WindowID)(userdata)
+		id, targeted := eventWindowID(event)
+		return !targeted || id != windowID
+	})
+})
+
+func (s *Session) discardWindowEvents(windowID sdl.WindowID) {
+	// SDL filters the current queue in place and retains neither argument.
+	id := new(windowID)
+	var pin runtime.Pinner
+	pin.Pin(id)
+	defer pin.Unpin()
+	sdl.FilterEvents(windowEventFilter(), unsafe.Pointer(id))
 }
 
 func (p *Platform) processEvent(raw *sdl.Event) EventResult {
