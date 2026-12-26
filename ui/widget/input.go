@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/surface"
@@ -113,6 +114,8 @@ type textBox struct {
 	composition   preeditDisplay
 	caretFocus    bool
 	caretRevision uint64
+	selecting     bool
+	selectionX    float32
 }
 
 // InputBox is an editable element backed by external text state. A nil state
@@ -156,12 +159,13 @@ func (b *textBox) TextInputIntent(*ui.EventContext) ui.TextInputIntent {
 	return ui.TextInputIntent{Owner: b.id, Mode: mode}
 }
 
-// SetStateMetadata clears composition when this editor loses focus or is disabled.
+// SetStateMetadata ends composition and pointer selection when focus is lost.
 func (b *textBox) SetStateMetadata(state ui.StateMetadata) {
 	b.styleMetadata.SetStateMetadata(state)
 	focused := b.focused()
 	b.setCaretFocus(focused)
 	if !focused {
+		b.selecting = false
 		b.clearPreedit()
 	}
 }
@@ -178,6 +182,7 @@ func (b *textBox) clearPreedit() { b.setPreedit(preedit{}) }
 func (b *textBox) updatePreedit(event ui.Event) {
 	var edit preedit
 	if event.Text != "" {
+		b.selecting = false
 		edit = preedit{text: event.Text, start: event.EditStart, length: event.EditLength}
 	}
 	b.setPreedit(edit)
@@ -526,63 +531,151 @@ func (b *textBox) notify() {
 	}
 }
 
-// HandleEvent keeps preedit separate from the editing keys and text commits
-// that can change the value and notify its listener.
+func (b *textBox) beginPointerSelection(x float32, extend bool) {
+	b.selecting = false
+	if b.preedit.text == "" {
+		if offset, ok := b.selectionHit(x); ok {
+			b.state.moveCaret(offset, extend)
+			b.selecting, b.selectionX = true, x
+		}
+	}
+}
+
+func (b *textBox) movePointerSelection(x float32) {
+	if b.selecting && x != b.selectionX {
+		if offset, ok := b.selectionHit(x); ok {
+			b.state.moveCaret(offset, true)
+			b.selectionX = x
+		}
+	}
+}
+
+func (b *textBox) handleEditKey(context *ui.EventContext, key ui.Key, owner ui.ID) bool {
+	if key == "Escape" && b.preedit.text != "" {
+		b.clearPreedit()
+		if context != nil {
+			ime.Cancel(context, string(owner))
+		}
+		return true
+	}
+	var keys editor.Modifiers
+	if context != nil {
+		keys = editor.Keys(context)
+	}
+	selectAll := keys.Ctrl && !keys.Other && (key == "a" || key == "A")
+	if !selectAll {
+		switch key {
+		case "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete":
+		default:
+			return false
+		}
+	}
+	if b.preedit.text != "" {
+		// The IME, not the editor, owns navigation and edits during composition.
+		return true
+	}
+	if !selectAll && (keys.Ctrl || keys.Other) {
+		return false
+	}
+	b.selecting = false
+	if selectAll {
+		b.state.selectAll()
+		return true
+	}
+	switch key {
+	case "ArrowLeft":
+		b.state.moveLeft(keys.Shift)
+	case "ArrowRight":
+		b.state.moveRight(keys.Shift)
+	case "Home":
+		b.state.moveHome(keys.Shift)
+	case "End":
+		b.state.moveEnd(keys.Shift)
+	case "Backspace":
+		if b.state.backspaceSelection() {
+			b.notify()
+		}
+	case "Delete":
+		if b.state.deleteSelection() {
+			b.notify()
+		}
+	}
+	return true
+}
+
+func (b *textBox) commitText(text string) {
+	b.selecting = false
+	b.clearPreedit()
+	// Copy surviving byte ranges rather than re-encoding runes. Preserve
+	// malformed bytes and apply the whole paste as one replacement.
+	var filtered strings.Builder
+	start := 0
+	for i, r := range text {
+		if r < 32 || r == 127 {
+			filtered.WriteString(text[start:i])
+			start = i + 1
+		}
+	}
+	if start != 0 {
+		filtered.WriteString(text[start:])
+		text = filtered.String()
+	}
+	if text != "" && b.state.replaceSelection(text) {
+		b.notify()
+	}
+}
+
+// HandleEvent keeps composition separate from the selection and committed text.
 func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != b.id || b.state == nil {
 		return false
 	}
+	if event.Type == ui.EventPointerCancel {
+		wasSelecting := b.selecting
+		b.selecting = false
+		return wasSelecting
+	}
+	if context.IsDisabled(b) {
+		b.selecting = false
+		return false
+	}
 	switch event.Type {
 	case ui.EventPointerDown:
-		return context.Focus(b.id) == nil
+		b.selecting = false
+		if context != nil {
+			_ = context.Focus(b.id)
+		}
+		if !b.focused() {
+			return false
+		}
+		var extend bool
+		if context != nil {
+			extend = editor.Keys(context).Shift
+		}
+		b.beginPointerSelection(event.Pointer.X, extend)
+		if context != nil && b.selecting {
+			editor.Capture(context)
+		}
+		return true
+	case ui.EventPointerMove, ui.EventPointerUp:
+		if !b.focused() || !b.selecting {
+			return false
+		}
+		b.movePointerSelection(event.Pointer.X)
+		if event.Type == ui.EventPointerUp {
+			b.selecting = false
+		}
+		return true
 	case ui.EventTextEditing:
-		if b.mask || !b.StateMetadata().Focus || context.IsDisabled(b) {
+		if b.mask || !b.focused() {
 			return false
 		}
 		b.updatePreedit(event)
 		return true
 	case ui.EventKeyDown:
-		if event.Key == "Escape" && b.preedit.text != "" {
-			b.clearPreedit()
-			if context != nil {
-				ime.Cancel(context, string(b.id))
-			}
-			return true
-		}
-		if event.Key != "Backspace" {
-			return false
-		}
-		if b.preedit.text != "" {
-			// SDL updates the composition through text editing events.
-			return true
-		}
-		before := b.state.Text()
-		b.state.Backspace()
-		if before != b.state.Text() {
-			b.notify()
-		}
-		return true
+		return b.handleEditKey(context, event.Key, b.id)
 	case ui.EventTextInput:
-		b.clearPreedit()
-		// Copy surviving byte ranges rather than re-encoding runes. This
-		// preserves malformed bytes and appends the whole paste only once.
-		var filtered strings.Builder
-		start := 0
-		for i, r := range event.Text {
-			if r < 32 || r == 127 {
-				filtered.WriteString(event.Text[start:i])
-				start = i + 1
-			}
-		}
-		text := event.Text
-		if start != 0 {
-			filtered.WriteString(text[start:])
-			text = filtered.String()
-		}
-		if text != "" {
-			b.state.Append(text)
-			b.notify()
-		}
+		b.commitText(event.Text)
 		return true
 	}
 	return false
