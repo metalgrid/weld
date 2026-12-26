@@ -26,7 +26,7 @@ func (v *galleryView) referenceChoice(r ui.Rect, target ui.Element, class, label
 	switch class {
 	case "check":
 		if s&checked != 0 {
-			v.symbol(b, icons.IconCheck, min(12, h*.63), c)
+			v.referenceSymbol(b, icons.IconCheck, min(12, h*.63), c)
 		}
 	case "radio":
 		if s&checked != 0 {
@@ -41,5 +41,5 @@ func (v *galleryView) referenceChoice(r ui.Rect, target ui.Element, class, label
 		}
 		v.flat(rect(x, b.Y+(h-dot)/2, dot, dot), c, dot/2)
 	}
-	v.text(rect(r.X+w+9, r.Y, r.Width-w-9, r.Height), label, class, s, left)
+	v.referenceText(rect(r.X+w+9, r.Y, r.Width-w-9, r.Height), label, class, s, left)
 }

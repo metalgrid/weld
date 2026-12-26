@@ -12,14 +12,14 @@ func (v *galleryView) referenceButton(r ui.Rect, id ui.ID, class, label string, 
 	v.surface(r, class, s)
 	inner := inset(r, 5, 0)
 	if glyph != 0 && label == "" {
-		v.glyph(inner, glyph, class, s)
+		v.referenceGlyph(inner, glyph, class, s)
 		return
 	}
 	a := center
 	if glyph != 0 && inner.Width > 30 {
-		v.glyph(rect(inner.X+2, inner.Y, 21, inner.Height), glyph, class, s)
+		v.referenceGlyph(rect(inner.X+2, inner.Y, 21, inner.Height), glyph, class, s)
 		inner = rect(inner.X+28, inner.Y, inner.Width-28, inner.Height)
 		a = left
 	}
-	v.text(inner, label, class, s, a)
+	v.referenceText(inner, label, class, s, a)
 }
