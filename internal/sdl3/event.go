@@ -45,7 +45,7 @@ func (p *Platform) PollEvent() (ui.Event, bool) {
 // PollEventResult removes and processes one pending native event without waiting.
 func (p *Platform) PollEventResult() (EventResult, bool) {
 	var raw sdl.Event
-	if !p.ownsSDL || !sdl.PollEvent(&raw) {
+	if p.window == nil || !sdl.PollEvent(&raw) {
 		return EventResult{}, false
 	}
 	return p.processEvent(&raw), true
@@ -53,7 +53,7 @@ func (p *Platform) PollEventResult() (EventResult, bool) {
 
 func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	typ := raw.Type()
-	if p.wakeEvent != 0 && typ == p.wakeEvent {
+	if p.session != nil && p.session.wakeEvent != 0 && typ == p.session.wakeEvent {
 		return EventResult{Wake: true}
 	}
 	if typ >= sdl.EventWindowFirst && typ <= sdl.EventWindowLast && raw.Window().WindowID != p.windowID {

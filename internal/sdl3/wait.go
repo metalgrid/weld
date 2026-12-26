@@ -13,7 +13,7 @@ import (
 // WaitEvent blocks on the SDL main thread until it removes and processes one
 // native event. A successfully consumed but unhandled event returns a zero result.
 func (p *Platform) WaitEvent() (EventResult, error) {
-	if !p.ownsSDL {
+	if p.window == nil {
 		return EventResult{}, errors.New("sdl3: Platform is closed")
 	}
 	var raw sdl.Event
@@ -29,7 +29,7 @@ func (p *Platform) WaitEvent() (EventResult, error) {
 // event, even an unhandled one. A zero timeout polls; positive durations round
 // up to whole milliseconds. Negative or unrepresentable durations are errors.
 func (p *Platform) WaitEventTimeout(timeout time.Duration) (EventResult, bool, error) {
-	if !p.ownsSDL {
+	if p.window == nil {
 		return EventResult{}, false, errors.New("sdl3: Platform is closed")
 	}
 	if timeout < 0 || timeout > math.MaxInt32*time.Millisecond {

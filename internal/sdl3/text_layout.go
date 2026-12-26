@@ -22,7 +22,7 @@ const (
 // Like MeasureText, it must be called on the platform's owning OS thread.
 // Unsupported input does not affect the ordinary measure and paint paths.
 func (p *Platform) ShapeText(text, fontPath string, fontSize float32) (ui.TextGeometry, error) {
-	if !p.ownsSDL {
+	if p.window == nil {
 		return ui.TextGeometry{}, errors.New("sdl3: Platform is closed")
 	}
 	if err := validateShapeText(text); err != nil {

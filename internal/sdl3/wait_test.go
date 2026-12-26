@@ -77,7 +77,7 @@ var _ = Describe("SDL event waiting", func() {
 		defer runtime.UnlockOSThread()
 		// Simulate failure below the Platform's liveness check without tearing
 		// down a live window or renderer behind its owner's back.
-		p := &Platform{ownsSDL: true}
+		p := &Platform{window: new(sdl.Window)}
 		_, err := p.WaitEvent()
 		Expect(err).To(MatchError(ContainSubstring("sdl3: wait for event:")))
 		_, ok, err := p.WaitEventTimeout(time.Millisecond)

@@ -1,0 +1,201 @@
+package sdl3
+
+import (
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+
+	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func withSDLSession(run func(*Session)) func() {
+	return func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		session, err := OpenSession()
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(session.Close()).To(Succeed()) }()
+		run(session)
+	}
+}
+
+var _ = Describe("SDL session ownership", func() {
+	DescribeTable("keeps the surviving window and its caches usable after failure and close",
+		func(closeFirst bool) {
+			withSDLSession(func(session *Session) {
+				count := ttf.WasInit()
+				first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
+				Expect(err).NotTo(HaveOccurred())
+				second, err := session.NewPlatform("second", 80, 60, BackendAuto)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(second.Backend()).To(Equal(BackendRenderer))
+				Expect(second.FallbackReason()).To(HaveOccurred())
+				Expect(second.windowID).NotTo(Equal(first.windowID))
+				Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
+
+				path := filepath.Join(GinkgoT().TempDir(), "image.png")
+				file, err := os.Create(path)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(png.Encode(file, image.NewRGBA(image.Rect(0, 0, 12, 12)))).To(Succeed())
+				Expect(file.Close()).To(Succeed())
+				commands := []ui.PaintCommand{
+					{Type: ui.PaintNineTile, Rect: ui.Rect{Width: 32, Height: 24}, NineTile: &ui.NineTile{Path: path, Slice: ui.Edges{Left: 3, Right: 3, Top: 3, Bottom: 3}}},
+					{Type: ui.PaintText, Text: "cached", FontSize: 16, Color: ui.Color{A: 255}},
+				}
+				for _, p := range []*Platform{first, second} {
+					Expect(p.Render(commands)).To(Succeed())
+					Expect(p.Present()).To(Succeed())
+				}
+				Expect(first.images[path]).NotTo(BeIdenticalTo(second.images[path]))
+
+				for _, backend := range []Backend{BackendRenderer, BackendAuto, BackendGPU, "unknown"} {
+					failed, err := session.NewPlatform("failed", 1<<30, 48, backend)
+					Expect(err).To(HaveOccurred())
+					Expect(failed).To(BeNil())
+					Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
+					Expect(sdl.GetCurrentVideoDriver()).To(Equal("dummy"))
+				}
+
+				Expect(sdl.SetHintWithPriority(sdl.HintRenderDriver, "weld-no-renderer", sdl.HintOverride)).To(BeTrue())
+				failed, err := session.NewPlatform("failed renderer", 64, 48, BackendRenderer)
+				Expect(sdl.ResetHint(sdl.HintRenderDriver)).To(BeTrue())
+				Expect(err).To(MatchError(ContainSubstring("create window and renderer")))
+				Expect(failed).To(BeNil())
+				Expect(sdl.GetWindows()).To(ConsistOf(first.window, second.window))
+
+				closing, survivor := second, first
+				if closeFirst {
+					closing, survivor = first, second
+				}
+				font := survivor.text.fonts[fontKey{size: 16}]
+				texture := survivor.images[path]
+				Expect(os.Remove(path)).To(Succeed(), "the next render must use the existing texture")
+				Expect(closing.Close()).To(Succeed())
+				Expect(closing.Close()).To(Succeed())
+				Expect(sdl.GetWindows()).To(ConsistOf(survivor.window))
+				Expect(ttf.WasInit()).To(Equal(count + 1))
+				Expect(survivor.Render(commands)).To(Succeed())
+				Expect(survivor.Present()).To(Succeed())
+				Expect(survivor.text.fonts[fontKey{size: 16}]).To(BeIdenticalTo(font))
+				Expect(survivor.images[path]).To(BeIdenticalTo(texture))
+
+				Expect(survivor.Close()).To(Succeed())
+				Expect(sdl.GetWindows()).To(BeEmpty())
+				Expect(sdl.GetCurrentVideoDriver()).To(Equal("dummy"))
+				reopened, err := session.NewPlatform("reopened", 64, 48, BackendRenderer)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(reopened.Present()).To(Succeed())
+				Expect(session.Close()).To(Succeed())
+				Expect(reopened.Present()).To(MatchError("sdl3: Platform is closed"))
+				Expect(ttf.WasInit()).To(Equal(count))
+			})()
+		},
+		Entry("first window closes first", true),
+		Entry("second window closes first", false),
+	)
+
+	It("keeps exclusive ownership even when empty and releases it on session close", withSDLSession(func(session *Session) {
+		attempt := make(chan error, 1)
+		go func() {
+			other, err := OpenSession()
+			if other != nil {
+				_ = other.Close()
+			}
+			attempt <- err
+		}()
+		Expect(<-attempt).To(MatchError(ContainSubstring("already owns SDL")))
+		standalone, err := NewPlatform("not a session child", 64, 48)
+		Expect(err).To(MatchError(ContainSubstring("already owns SDL")))
+		Expect(standalone).To(BeNil())
+
+		Expect(session.Close()).To(Succeed())
+		for range 8 {
+			next, err := OpenSession()
+			Expect(err).NotTo(HaveOccurred())
+			p, err := next.NewPlatform("next session", 64, 48, BackendRenderer)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(session.Close()).To(Succeed())
+			Expect(p.Present()).To(Succeed())
+			Expect(next.Close()).To(Succeed())
+			Expect(sdl.GetCurrentVideoDriver()).To(BeEmpty())
+		}
+		p, err := session.NewPlatform("closed", 64, 48, BackendRenderer)
+		Expect(err).To(MatchError(ContainSubstring("Session is closed")))
+		Expect(p).To(BeNil())
+	}))
+
+	It("releases the process lock when video initialization fails", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		Expect(sdl.SetHintWithPriority(sdl.HintVideoDriver, "weld-no-video", sdl.HintOverride)).To(BeTrue())
+		failed, err := OpenSession()
+		Expect(err).To(MatchError(ContainSubstring("initialize video")))
+		Expect(failed).To(BeNil())
+		Expect(sdl.GetCurrentVideoDriver()).To(BeEmpty())
+		withSDLSession(func(_ *Session) {
+			Expect(sdl.GetCurrentVideoDriver()).To(Equal("dummy"))
+		})()
+	})
+
+	It("coalesces wakes across windows and rejects stale producers through teardown", withSDLSession(func(session *Session) {
+		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := session.NewPlatform("second", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+		Expect(first.Wake()).To(Succeed())
+		Expect(second.Wake()).To(Succeed())
+		Expect(session.Wake()).To(Succeed())
+		var events [2]sdl.Event
+		Expect(sdl.PeepEvents(&events[0], 2, sdl.GetEvent, sdl.EventUser, sdl.EventLast)).To(Equal(int32(1)))
+
+		const producers = 8
+		var wg sync.WaitGroup
+		ready := make(chan struct{}, producers)
+		results := make(chan error, producers)
+		for i := range producers {
+			wake := []func() error{first.Wake, second.Wake, session.Wake}[i%3]
+			wg.Go(func() {
+				ready <- struct{}{}
+				for {
+					if err := wake(); err != nil {
+						results <- err
+						return
+					}
+					runtime.Gosched()
+				}
+			})
+		}
+		for range producers {
+			<-ready
+		}
+		firstClose := first.Close()
+		siblingWake := second.Wake()
+		closeErr := session.Close()
+		wg.Wait()
+		close(results)
+		Expect(firstClose).To(Succeed())
+		Expect(siblingWake).To(Succeed())
+		Expect(closeErr).To(Succeed())
+		for err := range results {
+			Expect(err).To(MatchError(ContainSubstring("is closed")))
+		}
+
+		next, err := OpenSession()
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(next.Close()).To(Succeed()) }()
+		Expect(first.Wake()).To(MatchError(ContainSubstring("Platform is closed")))
+		Expect(second.Wake()).To(MatchError(ContainSubstring("Platform is closed")))
+		Expect(session.Wake()).To(MatchError(ContainSubstring("Session is closed")))
+		Expect(sdl.HasEvents(sdl.EventUser, sdl.EventLast)).To(BeFalse())
+		Expect(next.Wake()).To(Succeed())
+		Expect(sdl.HasEvents(sdl.EventUser, sdl.EventLast)).To(BeTrue())
+	}))
+})
