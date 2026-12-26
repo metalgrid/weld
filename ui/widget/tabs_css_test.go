@@ -11,6 +11,37 @@ import (
 )
 
 var _ = ginkgo.Describe("Fitted Tabs captions", func() {
+	ginkgo.It("bounds an oversized selected underline to the second wrapped row", func() {
+		style := DefaultStyle()
+		style.Padding = 4
+		state := NewTabState()
+		state.Select("second")
+		tabs := NewTabs("tabs", []TabItem{
+			{ID: "first", Label: "First"}, {ID: "second", Label: "Second"},
+		}, state, style, nil)
+		paths := newFileThemePaths(`
+			tabs::part(tab) { justify-content: center; }
+			tabs::part(fill) { height: 100px; border-radius: 200px; margin: 0 3px 0 5px; background-color: #789; }
+		`, "", "")
+		Expect(paths.load(tabs)).Error().NotTo(HaveOccurred())
+		layout := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 28, Height: 10}, nil
+		}}
+		Expect(tabs.Layout(layout, ui.Constraints{Max: ui.Size{Width: 55, Height: 150}})).Error().NotTo(HaveOccurred())
+		Expect(tabs.tabRects).To(Equal([]ui.Rect{{Y: 4, Width: 36, Height: 18}, {Y: 22, Width: 36, Height: 18}}))
+		var underlines []ui.PaintCommand
+		for _, c := range hostPaintCommands(tabs) {
+			if c.Color == (ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}) {
+				underlines = append(underlines, c)
+			}
+		}
+		Expect(underlines).To(ConsistOf(And(
+			HaveField("Type", ui.PaintRoundedRect),
+			HaveField("Rect", ui.Rect{X: 5, Y: 22, Width: 28, Height: 18}),
+			HaveField("RoundedRect.Radius", float32(9)),
+		)))
+	})
+
 	ginkgo.It("opts in through the tab part without changing tab wrapping or selected panel routing", func() {
 		style := DefaultStyle()
 		style.Padding = 4

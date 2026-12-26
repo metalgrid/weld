@@ -12,6 +12,59 @@ import (
 )
 
 var _ = Describe("Prism tab cells", func() {
+	It("keeps extreme underline CSS inside the cell and within the renderer radius limit", func() {
+		dir := GinkgoT().TempDir()
+		base := filepath.Join(dir, "base.css")
+		const theme = `
+			.tab { width: 220px; }
+			.tab::part(fill) { height: 200px; border-radius: 200px; background-color: #456; }
+		`
+		Expect(os.WriteFile(base, []byte(theme), 0o600)).To(Succeed())
+		for _, name := range []string{"light.css", "dark.css"} {
+			Expect(os.WriteFile(filepath.Join(dir, name), nil, 0o600)).To(Succeed())
+		}
+		g, err := newGallery(dir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		g.tabs.Select(basics)
+		underlines := func(width, height float32) []ui.PaintCommand {
+			view := galleryButtonView(g, nil, chromeMetrics)
+			g.hits = nil
+			view.tabs(rect(0, 0, width, height))
+			Expect(view.err).NotTo(HaveOccurred())
+			var result []ui.PaintCommand
+			for _, c := range view.ctx.Commands() {
+				if c.Color == (ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}) {
+					result = append(result, c)
+				}
+			}
+			return result
+		}
+		Expect(underlines(900, 150)).To(ConsistOf(And(
+			HaveField("Rect", rect(8, 2, 218, 148)), HaveField("RoundedRect.Radius", float32(64)),
+		)))
+		Expect(underlines(900, 37)).To(ConsistOf(And(
+			HaveField("Rect", rect(8, 2, 218, 35)), HaveField("RoundedRect.Radius", float32(17.5)),
+		)))
+		Expect(underlines(26, 37)).To(ConsistOf(And(
+			HaveField("Rect", rect(8, 2, .5, 35)), HaveField("RoundedRect.Radius", float32(.25)),
+		)))
+		Expect(underlines(24, 37)).To(BeEmpty(), "zero cell width")
+		Expect(underlines(900, 2)).To(BeEmpty(), "zero cell height")
+
+		published := g.theme.current()
+		for _, property := range []string{"margin", "margin-left", "margin-right"} {
+			Expect(os.WriteFile(base, []byte(theme+`.tab::part(fill) { `+property+`: -1px; }`), 0o600)).To(Succeed())
+			Expect(g.theme.refresh()).To(MatchError(ContainSubstring("invalid value")))
+			Expect(g.theme.current()).To(Equal(published))
+		}
+		Expect(os.WriteFile(base, []byte(theme+`.tab::part(fill) { height: 0; }`), 0o600)).To(Succeed())
+		Expect(g.theme.refresh()).To(Succeed())
+		Expect(underlines(900, 37)).To(BeEmpty(), "zero underline height")
+		Expect(os.WriteFile(base, []byte(theme+`.tab::part(fill) { margin: 0 110px; }`), 0o600)).To(Succeed())
+		Expect(g.theme.refresh()).To(Succeed())
+		Expect(underlines(900, 37)).To(BeEmpty(), "horizontal insets consume the full cell")
+	})
+
 	It("reloads caption and underline slots independently for each cell without moving the hits", func() {
 		dir := GinkgoT().TempDir()
 		for _, name := range []string{"base.css", "light.css", "dark.css"} {
@@ -23,14 +76,17 @@ var _ = Describe("Prism tab cells", func() {
 		Expect(err).NotTo(HaveOccurred())
 		g.tabs.Select(basics)
 		g.hover = "tab-inputs"
-		paint := func() []ui.PaintCommand {
+		paint := func(width float32) []ui.PaintCommand {
 			g.hits = nil
 			view := galleryButtonView(g, nil, chromeMetrics)
-			view.tabs(rect(0, 0, 500, 37))
+			view.tabs(rect(0, 0, width, 37))
 			Expect(view.err).NotTo(HaveOccurred())
 			return view.ctx.Commands()
 		}
-		before := paint()
+		Expect(paint(66)).To(ContainElement(And(
+			HaveField("Rect", rect(13, 34, .5, 3)), HaveField("RoundedRect.Radius", float32(.25)),
+		)))
+		before := paint(500)
 		beforeHits := g.hits
 		generation := g.theme.current().Generation()
 		light := filepath.Join(dir, "light.css")
@@ -43,7 +99,7 @@ var _ = Describe("Prism tab cells", func() {
 		Expect(g.event(ui.Event{Type: ui.EventKeyDown, Key: "F5"})).To(BeTrue())
 		Expect(g.problem).To(BeFalse())
 		Expect(g.theme.current().Generation()).To(Equal(generation + 1))
-		after := paint()
+		after := paint(500)
 		Expect(after).NotTo(Equal(before))
 		Expect(after).To(ContainElements(
 			And(HaveField("Text", "Inputs"), HaveField("Color", ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}),
@@ -58,9 +114,9 @@ var _ = Describe("Prism tab cells", func() {
 			Expect(h.rect).To(Equal(beforeHits[i].rect))
 		}
 		Expect(g.theme.SwitchTheme(css.ThemeDark)).To(Succeed())
-		Expect(paint()).NotTo(ContainElement(HaveField("Color", ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255})))
+		Expect(paint(500)).NotTo(ContainElement(HaveField("Color", ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255})))
 		Expect(g.theme.SwitchTheme(css.ThemeLight)).To(Succeed())
-		Expect(paint()).To(Equal(after))
+		Expect(paint(500)).To(Equal(after))
 	})
 
 	It("retains tab traversal, pressed ownership and selection side effects", func() {

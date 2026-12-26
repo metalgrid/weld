@@ -93,12 +93,22 @@ func (c *Cell) Fit(measure textfit.Measurer, full *ui.Size) error {
 // Paint draws the fitted caption followed by the optional selected underline.
 func (c Cell) Paint(context *ui.PaintContext, snap textcell.Snap, selected bool) {
 	c.run.Paint(context, c.caption, c.style.align, snap)
-	if selected {
-		u := c.style.underline
-		bounds := ui.Rect{
-			X: c.bounds.X + u.left, Y: c.bounds.Y + c.bounds.Height - u.height,
-			Width: c.bounds.Width - (u.left + u.right), Height: u.height,
-		}
-		surface.Painter{Context: context}.Solid(bounds, u.color, u.radius)
+	if !selected {
+		return
 	}
+	u := c.style.underline
+	height := min(u.height, c.bounds.Height)
+	// The CSS compiler rejects negative margins, so the insets can only
+	// shrink the underline. Do not draw it if either dimension is empty.
+	width := c.bounds.Width - (u.left + u.right)
+	if width <= 0 || height <= 0 {
+		return
+	}
+	bounds := ui.Rect{
+		X: c.bounds.X + u.left, Y: c.bounds.Y + (c.bounds.Height - height), Width: width, Height: height,
+	}
+	// Match surface fills: the radius fits the actual rectangle and the
+	// GPU backend accepts at most 64 logical pixels.
+	radius := min(u.radius, width/2, height/2, 64)
+	surface.Painter{Context: context}.Solid(bounds, u.color, radius)
 }
