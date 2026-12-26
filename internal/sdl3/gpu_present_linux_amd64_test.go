@@ -132,6 +132,64 @@ var _ = Describe("GPU presentation ownership", func() {
 		Entry("success uses the acquired dimensions and actual format", "", "", []string{"command", "paint", "swap", "format", "blit", "submit", "wait", "release fence"}),
 	)
 
+	DescribeTable("selects the GPU present mode after claiming the window",
+		func(session *Session, supported bool, failure string, wantCalls []string) {
+			window, device := new(sdl.Window), new(sdl.GPUDevice)
+			var calls []string
+			p := gpuPresenter{device: device, api: gpuPresentAPI{
+				claim: func(d *sdl.GPUDevice, w *sdl.Window) bool {
+					Expect(d).To(BeIdenticalTo(device))
+					Expect(w).To(BeIdenticalTo(window))
+					calls = append(calls, "claim")
+					return true
+				},
+				supportsMode: func(d *sdl.GPUDevice, w *sdl.Window, mode sdl.GPUPresentMode) bool {
+					Expect(d).To(BeIdenticalTo(device))
+					Expect(w).To(BeIdenticalTo(window))
+					Expect(mode).To(Equal(sdl.GPUPresentModeMailbox))
+					calls = append(calls, "query")
+					return supported
+				},
+				setSwapchain: func(d *sdl.GPUDevice, w *sdl.Window, composition sdl.GPUSwapchainComposition, mode sdl.GPUPresentMode) bool {
+					Expect(d).To(BeIdenticalTo(device))
+					Expect(w).To(BeIdenticalTo(window))
+					Expect(composition).To(Equal(sdl.GPUSwapchainCompositionSDR))
+					Expect(mode).To(Equal(sdl.GPUPresentModeMailbox))
+					calls = append(calls, "set")
+					return failure == ""
+				},
+				release: func(d *sdl.GPUDevice, w *sdl.Window) {
+					Expect(d).To(BeIdenticalTo(device))
+					Expect(w).To(BeIdenticalTo(window))
+					calls = append(calls, "release")
+				},
+			}}
+			err := p.claimWindow(window, session, func() string {
+				calls = append(calls, "error")
+				return failure
+			})
+			if failure == "" {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(p.window).To(BeIdenticalTo(window))
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("configure mailbox swapchain")))
+				Expect(err).To(MatchError(ContainSubstring(failure)))
+				Expect(errors.Is(err, ErrGPUDeviceFailed)).To(Equal(failure == "VK_ERROR_DEVICE_LOST"))
+				Expect(p.window).To(BeNil())
+				Expect(calls).To(Equal(wantCalls))
+			}
+			p.close()
+			p.close()
+			Expect(calls).To(Equal(wantCalls))
+		},
+		Entry("prefers mailbox where supported in a shared session", new(Session), true, "", []string{"claim", "query", "set", "release"}),
+		Entry("keeps default VSYNC where mailbox is unsupported", new(Session), false, "", []string{"claim", "query", "release"}),
+		Entry("returns a startup error and releases a failed configuration", new(Session), true, "injected SDL error", []string{"claim", "query", "set", "error", "release"}),
+		Entry("preserves terminal device loss and releases the claim", new(Session), true, "VK_ERROR_DEVICE_LOST", []string{"claim", "query", "set", "error", "release"}),
+		Entry("keeps default VSYNC on a standalone platform", new(Session{standalone: true}), true, "", []string{"claim", "release"}),
+		Entry("keeps default VSYNC on a standalone presenter proof", nil, true, "", []string{"claim", "release"}),
+	)
+
 	It("releases paint resources before releasing a successful claim, and only once", func() {
 		window := new(sdl.Window)
 		var allowClaim bool
@@ -144,11 +202,11 @@ var _ = Describe("GPU presentation ownership", func() {
 			},
 		}}
 		lastError := func() string { return "injected SDL error" }
-		Expect(p.claimWindow(window, lastError)).To(MatchError(ContainSubstring("claim window")))
+		Expect(p.claimWindow(window, nil, lastError)).To(MatchError(ContainSubstring("claim window")))
 		p.close()
 		Expect(releases).To(BeEmpty())
 		allowClaim = true
-		Expect(p.claimWindow(window, lastError)).To(Succeed())
+		Expect(p.claimWindow(window, nil, lastError)).To(Succeed())
 		p.paint = &gpuPaintRenderer{frame: &gpuFrame{target: new(sdl.GPUTexture), api: gpuFrameAPI{
 			releaseTexture: func(*sdl.GPUDevice, *sdl.GPUTexture) { releases = append(releases, "target") },
 		}}}
