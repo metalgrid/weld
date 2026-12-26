@@ -41,6 +41,74 @@ var _ = ginkgo.Describe("Slider", func() {
 		Expect(err).To(MatchError(ContainSubstring("slider state is required")))
 	})
 
+	ginkgo.DescribeTable("keeps plain Slider geometry and clips paint in tight cells",
+		func(mode string) {
+			style := DefaultStyle()
+			state := NewSliderState()
+			slider := NewSlider("slider", state, 0, 10, 1, style, nil)
+			trackColor, thumbColor := style.BackgroundColor, style.SelectionColor
+			switch mode {
+			case "resolved":
+				// The attached CSS would otherwise select the surface path.
+				paths := newFileThemePaths(`slider { width: 20px; }`, "", "")
+				_, err := paths.load(slider)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(slider.Layout(nil, ui.Constraints{Max: ui.Size{Width: 100, Height: 32}})).Error().NotTo(HaveOccurred())
+			case "named":
+				paths := newFileThemePaths(`
+					slider::part(track) { background-color: #123; }
+					slider::part(thumb) { background-color: #456; }
+				`, "", "")
+				_, err := paths.load(slider)
+				Expect(err).NotTo(HaveOccurred())
+				trackColor = ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}
+				thumbColor = ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255}
+			}
+			layout := func(size ui.Size) {
+				constraints := ui.Constraints{Max: size}
+				if mode == "resolved" {
+					Expect(slider.LayoutResolved(nil, constraints, style)).To(Equal(size))
+				} else {
+					Expect(slider.Layout(nil, constraints)).To(Equal(size))
+				}
+			}
+			var router ui.Router
+			Expect(router.Register(slider)).To(Succeed())
+
+			layout(ui.Size{Width: 16, Height: 32})
+			state.SetValue(5)
+			clip := new(ui.Rect{Width: 16, Height: 32})
+			Expect(hostPaintCommands(slider)).To(Equal([]ui.PaintCommand{
+				{Rect: ui.Rect{X: 16, Y: 14, Height: 4}, Color: trackColor, Clip: clip},
+				{Rect: ui.Rect{X: 8, Y: 8, Width: 16, Height: 16}, Color: thumbColor, Clip: clip},
+			}))
+			Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: slider.ID(), Pointer: ui.Point{X: 12, Y: 16}})).To(BeTrue())
+			Expect(router.Focused()).To(Equal(slider.ID()))
+			Expect(state.Value()).To(Equal(float32(0)))
+			router.CancelPointer()
+
+			layout(ui.Size{Width: 40, Height: 2})
+			for _, move := range []struct {
+				kind    ui.EventType
+				x, want float32
+			}{{ui.EventPointerDown, 16, 0}, {ui.EventPointerMove, 20, 5}} {
+				Expect(route(&router, ui.Event{Type: move.kind, Target: slider.ID(), Pointer: ui.Point{X: move.x, Y: 1}})).To(BeTrue())
+				Expect(state.Value()).To(Equal(move.want))
+			}
+			clip = new(ui.Rect{Width: 40, Height: 2})
+			Expect(hostPaintCommands(slider)).To(Equal([]ui.PaintCommand{
+				{Rect: ui.Rect{X: 16, Y: -1, Width: 8, Height: 4}, Color: trackColor, Clip: clip},
+				{Rect: ui.Rect{X: 16, Y: -1, Width: 4, Height: 4}, Color: style.SelectionColor, Clip: clip},
+				{Rect: ui.Rect{X: 12, Y: -7, Width: 16, Height: 16}, Color: thumbColor, Clip: clip},
+			}))
+			Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: ui.Point{X: 24, Y: 1}})).To(BeTrue())
+			Expect(state.Value()).To(Equal(float32(10)))
+		},
+		ginkgo.Entry("unattached", "unattached"),
+		ginkgo.Entry("with background-only named parts", "named"),
+		ginkgo.Entry("using LayoutResolved after CSS layout", "resolved"),
+	)
+
 	ginkgo.It("uses the latest resolved track for painting and a routed drag", func() {
 		defaults := DefaultStyle()
 		state := NewSliderState()

@@ -145,19 +145,8 @@ func (p Painter) Surface(r ui.Rect, s Style) {
 	}
 	radius := min(s.radius, r.Width/2, r.Height/2)
 	for _, e := range s.effects {
-		if e.color.A == 0 {
-			continue
-		}
 		e.shadow.Radius = radius
-		// PaintContext expands shadow clips to their full bounds. Skip effects
-		// crossing a viewport rather than painting over adjacent content.
-		if clip := p.EffectsClip; clip != nil {
-			b := e.shadow.Bounds(r)
-			if b.X < clip.X || b.Y < clip.Y || b.X+b.Width > clip.X+clip.Width || b.Y+b.Height > clip.Y+clip.Height {
-				continue
-			}
-		}
-		p.Context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: r, Color: e.color, Shadow: e.shadow})
+		p.Shadow(r, e.color, e.shadow)
 	}
 	if w := min(s.borderWidth, r.Width/2, r.Height/2); s.border.A > 0 && w > 0 {
 		p.Solid(r, s.border, radius)
@@ -185,6 +174,22 @@ func (p Painter) Surface(r ui.Rect, s Style) {
 	x := max(1, radius*.75)
 	h := min(s.highlightHeight, r.Height)
 	p.Solid(ui.Rect{X: r.X + x, Y: r.Y, Width: r.Width - 2*x, Height: h}, s.highlight, min(h/2, 64))
+}
+
+// Shadow paints an effect only when it fits inside the inherited viewport.
+func (p Painter) Shadow(r ui.Rect, color ui.Color, shadow ui.Shadow) {
+	if color.A == 0 || !drawable(r) {
+		return
+	}
+	// PaintContext expands shadow clips to their full bounds. Skip effects
+	// crossing a viewport rather than painting over adjacent content.
+	if clip := p.EffectsClip; clip != nil {
+		b := shadow.Bounds(r)
+		if b.X < clip.X || b.Y < clip.Y || b.X+b.Width > clip.X+clip.Width || b.Y+b.Height > clip.Y+clip.Height {
+			return
+		}
+	}
+	p.Context.Add(ui.PaintCommand{Type: ui.PaintShadow, Rect: r, Color: color, Shadow: shadow})
 }
 
 // Fill paints a fraction of the supplied inner track bounds from the left.

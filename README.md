@@ -260,6 +260,10 @@ items in the widget, so the number of rows, cells, tabs, or options does not
 affect the budget. An optional part counts toward the name and registry budgets
 only if an applicable rule with declarations targets it in either palette. Switch
 parts still count toward the name and dense-registry limits even when unused.
+All supported part names, including optional ones, count against the 32,768
+aggregate part capacity. A Slider supports 11 names, so at most 2,978 Sliders
+fit that budget even if none of their parts are targeted. Targeted states and
+parts may exhaust the compiled entries sooner.
 The sparse planner also bounds selector count (16,384 across the three
 files) and matching work. Registration allows at most 64 classes per widget,
 4 KiB of type, ID, class and part names per subject, and 4 MiB of those names
@@ -284,7 +288,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
-| Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius` |
+| Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height` |
 | ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
 | Dropdown (`dropdown`) | `color`, `font-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
@@ -296,8 +300,9 @@ with these states. There are no selectors for individual rows, cells, tabs, or
 options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
 imply a widget uses the property: only Button, InputBox, PasswordBox,
-Checkbox, standalone Radio, Switch, and ProgressBar use host width and border fields, and flex
-slots do not configure layout.
+Checkbox, standalone Radio, Switch, and ProgressBar use host width and border fields together.
+Slider uses host width and height, but draws borders on its parts. Flex slots
+do not configure layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. Set font paths and
 nine-slice images through typed styles, not CSS.
@@ -428,12 +433,25 @@ Focusing the nested search field keeps editing active without matching
 committed by successful ordinary layout and cleared by successful
 `LayoutResolved`. They do not change geometry, hit testing, or text clipping.
 
-Slider exposes `::part(track)`, `::part(range)`, and `::part(thumb)`.
-For example, `slider:focus::part(thumb) { background-color: #abc; }` changes
-its focused thumb fill. These parts consume only `background-color`.
-Omitting it keeps the existing fill, including any gradient or image.
-Declaring it replaces that part's fill; `transparent` skips the fill without
-removing its shadow or changing slider input or geometry.
+Slider exposes `::part(track)`, `::part(range)`, and `::part(thumb)`. Style
+track height and thumb width and height independently. The constrained track
+spans the minimum and maximum thumb centers, and pointer input uses those same
+endpoints. If the track has no travel, pointer input selects the minimum and
+keyboard input still works. Track `padding` insets only the colored range, not
+the thumb travel.
+`::part(range)` can use `color` and `background-color` as the upper and lower
+gradient stops, or a single stop for a solid fill on the CSS surface path.
+Track and thumb use `background-color`, `border-width`, `border-color`, and
+`border-radius`. Their flat `track-top`, `track-highlight`, `track-shadow`,
+`track-glow` and corresponding `thumb-*` parts use the same surface slots as
+other CSS controls. Put state selectors before `::part(...)`, for example
+`slider:focus::part(thumb-glow)`.
+
+Slider themes with only named background colors keep the plain paint path.
+An explicit background color replaces the typed fill, including any gradient
+or image. `transparent` does not restore that fill. Named styles and Slider
+geometry follow the last successful ordinary layout. The current value stays
+live. `LayoutResolved` clears the named styles and uses the supplied typed style.
 
 ProgressBar takes a fixed normalized value at construction. File theme `width`
 and `height` prefer the track's border-box size, excluding margin and space

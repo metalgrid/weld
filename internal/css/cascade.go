@@ -49,7 +49,8 @@ func (s Source) locate(err error, original *Span) error {
 // A part uses its host's identity, classes and state as well as its own name.
 type Registry struct {
 	targets []registeredSubject
-	order   []int // Parents precede children; indices still refer to caller order.
+	order   []int            // Parents precede children; indices still refer to caller order.
+	parts   map[string][]int // The empty name indexes hosts and the root.
 }
 
 type registeredSubject struct {
@@ -70,7 +71,10 @@ func NewRegistry(subjects []Subject) (*Registry, error) {
 	if len(subjects) > MaxSubjects {
 		return nil, fmt.Errorf("css: registry subject limit exceeded (%d)", MaxSubjects)
 	}
-	r := &Registry{targets: make([]registeredSubject, len(subjects)), order: make([]int, 0, len(subjects))}
+	r := &Registry{
+		targets: make([]registeredSubject, len(subjects)), order: make([]int, 0, len(subjects)),
+		parts: make(map[string][]int),
+	}
 	indices := make(map[subjectKey]int, len(subjects))
 	keys := make([]subjectKey, len(subjects))
 	root := -1
@@ -107,6 +111,7 @@ func NewRegistry(subjects []Subject) (*Registry, error) {
 		}
 		indices[key], keys[i] = i, key
 		r.targets[i] = registeredSubject{Subject: s, parent: -1, classBytes: len(key.classes)}
+		r.parts[s.Part] = append(r.parts[s.Part], i)
 	}
 	if root == -1 {
 		return nil, errors.New("css: registry requires a root subject")
@@ -167,7 +172,10 @@ func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
 	if len(base) > MaxSources || len(theme) > MaxSources-len(base) {
 		return nil, fmt.Errorf("css: cascade source count limit exceeded (%d)", MaxSources)
 	}
-	c := cascadeCompiler{registry: registry, work: maxCascadeWork, rules: make([][]matchedRule, len(registry.targets))}
+	c := cascadeCompiler{
+		registry: registry, work: maxCascadeWork,
+		rules: make([][]matchedRule, len(registry.targets)), ranks: make([]ruleRank, len(registry.targets)),
+	}
 	for _, sources := range [][]Source{base, theme} {
 		for _, source := range sources {
 			if err := c.addSource(source); err != nil {
@@ -198,6 +206,8 @@ func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
 type cascadeCompiler struct {
 	registry    *Registry
 	rules       [][]matchedRule
+	ranks       []ruleRank // Scratch space indexed by target; only matched entries are touched.
+	matched     []int
 	sourceBytes int
 	work        int
 	expansion   expansionBudget
@@ -269,9 +279,8 @@ func (c *cascadeCompiler) addSource(source Source) error {
 	if err != nil {
 		return err
 	}
-	ranks := make([]ruleRank, len(c.registry.targets))
 	for _, rule := range sheet.rules {
-		if err := c.addRule(source, rule, ranks); err != nil {
+		if err := c.addRule(source, rule); err != nil {
 			return err
 		}
 	}
@@ -300,11 +309,8 @@ func (c *cascadeCompiler) validateReferences(source Source, value TokenRange) (b
 	return dynamic, nil
 }
 
-func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) error {
-	if len(rule.declarations) > 0 {
-		clear(ranks)
-	}
-	matched := false
+func (c *cascadeCompiler) addRule(source Source, rule Rule) error {
+	c.matched = c.matched[:0]
 	for _, tokens := range rule.selectors {
 		sel, err := compileSelector(tokens)
 		if err != nil {
@@ -314,16 +320,19 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 		if len(rule.declarations) == 0 {
 			continue
 		}
-		for i, target := range c.registry.targets {
+		// Part names match exactly, so no other bucket can contain a match.
+		for _, i := range c.registry.parts[sel.part] {
+			target := c.registry.targets[i]
 			// Charge the worst case for class searches and byte comparisons even
-			// if a selector actually short-circuits on a nonmatching field.
+			// if a candidate actually short-circuits on a nonmatching field.
 			cost := 1 + len(target.Type) + len(target.ID) + len(target.Part) +
 				len(sel.classes)*(1+len(target.Classes)+target.classBytes)
 			if err := c.charge(cost, source, tokens.Span()); err != nil {
 				return err
 			}
-			if ranks[i].consider(sel, target.Subject) {
-				matched = true
+			first := !c.ranks[i].matched
+			if c.ranks[i].consider(sel, target.Subject) && first {
+				c.matched = append(c.matched, i)
 			}
 		}
 	}
@@ -352,7 +361,7 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 			if slot, _, _ := lookupProperty(name); slot == "" {
 				return source.diagnostic(declaration.Name().Span(), fmt.Sprintf("unknown property %q", name))
 			}
-			if d.dynamic && !matched {
+			if d.dynamic && len(c.matched) == 0 {
 				return source.diagnostic(d.value.Span(), "variable-dependent property has no registered validation scope")
 			}
 			if !d.dynamic {
@@ -364,13 +373,12 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule, ranks []ruleRank) er
 		}
 		declarations = append(declarations, d)
 	}
-	for i, rank := range ranks {
-		if rank.matched {
-			if err := c.charge(matchWork, source, rule.Span()); err != nil {
-				return err
-			}
-			c.rules[i] = append(c.rules[i], matchedRule{source, rank.specificity, declarations})
+	for _, i := range c.matched {
+		if err := c.charge(matchWork, source, rule.Span()); err != nil {
+			return err
 		}
+		c.rules[i] = append(c.rules[i], matchedRule{source, c.ranks[i].specificity, declarations})
+		c.ranks[i] = ruleRank{}
 	}
 	return nil
 }
