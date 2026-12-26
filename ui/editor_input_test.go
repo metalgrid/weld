@@ -9,8 +9,17 @@ import (
 
 type editorRouteElement struct {
 	routingStateElement
-	onDispatch func(*EventContext, Event) bool
-	keys       []editor.Modifiers
+	onDispatch   func(*EventContext, Event) bool
+	onDeactivate func()
+	keys         []editor.Modifiers
+}
+
+func (e *editorRouteElement) SetStateMetadata(metadata StateMetadata) {
+	deactivated := e.metadata.Active && !metadata.Active
+	e.routingStateElement.SetStateMetadata(metadata)
+	if deactivated && e.onDeactivate != nil {
+		e.onDeactivate()
+	}
 }
 
 func (e *editorRouteElement) HandleEvent(context *EventContext, event Event) bool {
@@ -105,6 +114,71 @@ var _ = Describe("Private editor routing", func() {
 		Expect(sibling.events).To(HaveLen(1))
 		Expect(router.Route(Event{Type: EventPointerMove, Target: root.id, Pointer: Point{X: 99}})).To(BeTrue())
 		Expect(sibling.metadata.Hover).To(BeTrue())
+	})
+
+	It("preserves a replacement capture started while forwarding a down", func() {
+		parent := &editorRouteElement{}
+		parent.id = "parent"
+		parent.onDispatch = func(context *EventContext, event Event) bool {
+			if event.Type != EventPointerDown {
+				return false
+			}
+			event.Target = field.id
+			return context.HandleEvent(field, event)
+		}
+		for _, element := range []Element{parent, field, sibling} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		parent.onDeactivate = func() {
+			Expect(router.Route(Event{Type: EventPointerDown, Target: sibling.id})).To(BeTrue())
+		}
+
+		Expect(router.Route(Event{Type: EventPointerDown, Target: parent.id})).To(BeFalse())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: field.id})).To(BeTrue())
+		Expect(field.events).To(BeEmpty())
+		Expect(sibling.events).To(Equal([]Event{
+			{Type: EventPointerDown, Target: sibling.id},
+			{Type: EventPointerUp, Target: sibling.id},
+		}))
+		Expect(sibling.metadata.Active).To(BeFalse())
+	})
+
+	It("drops an ordinary release when deactivation starts a replacement capture", func() {
+		for _, element := range []Element{field, sibling} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		field.onDispatch = func(*EventContext, Event) bool { return true }
+		field.onDeactivate = func() {
+			Expect(router.Route(Event{Type: EventPointerDown, Target: sibling.id})).To(BeTrue())
+		}
+
+		Expect(router.Route(Event{Type: EventPointerDown, Target: field.id})).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: field.id})).To(BeFalse())
+		Expect(field.events).To(Equal([]Event{
+			{Type: EventPointerDown, Target: field.id},
+			{Type: EventPointerCancel, Target: field.id},
+		}))
+		Expect(sibling.metadata.Active).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: field.id})).To(BeTrue())
+		Expect(sibling.events).To(Equal([]Event{
+			{Type: EventPointerDown, Target: sibling.id},
+			{Type: EventPointerUp, Target: sibling.id},
+		}))
+	})
+
+	It("does not cancel a replacement capture on the same owner", func() {
+		Expect(router.Register(field)).To(Succeed())
+		down := Event{Type: EventPointerDown, Target: field.id}
+		Expect(router.Route(down)).To(BeTrue())
+		field.onDeactivate = func() {
+			field.onDeactivate = nil
+			Expect(router.Route(down)).To(BeTrue())
+		}
+
+		router.CancelPointer()
+		Expect(field.metadata.Active).To(BeTrue())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: sibling.id})).To(BeTrue())
+		Expect(field.events).To(Equal([]Event{down, down, {Type: EventPointerUp, Target: field.id}}))
 	})
 
 	DescribeTable("ends capture when the gesture becomes invalid", func(invalidate func(*Router, ID)) {
