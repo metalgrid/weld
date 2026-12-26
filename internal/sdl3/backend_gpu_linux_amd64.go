@@ -10,8 +10,7 @@ import (
 
 type platformGPUBackend struct {
 	session   *Session
-	gpu       *hardwareGPU
-	presenter *gpuPresenter
+	presenter *gpuPresenter // Holds a lease until the presenter is closed.
 }
 
 func (p *Platform) startGPU(title string, width, height int32) (err error) {
@@ -21,7 +20,7 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 	if !sdl.IsMainThread() {
 		return errors.New("sdl3 gpu: startup requires the SDL main thread")
 	}
-	gpu, _, err := newHardwareGPU()
+	gpu, err := p.session.gpuDevice.acquire(newHardwareGPU)
 	if err != nil {
 		return err
 	}
@@ -32,7 +31,7 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 			if window != nil {
 				sdl.DestroyWindow(window)
 			}
-			err = errors.Join(err, gpu.close())
+			err = errors.Join(err, p.session.gpuDevice.release())
 		}
 	}()
 	if window == nil {
@@ -49,7 +48,7 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 		return err
 	}
 	p.window, p.windowID = window, id
-	p.gpu = &platformGPUBackend{session: p.session, gpu: gpu, presenter: presenter}
+	p.gpu = &platformGPUBackend{session: p.session, presenter: presenter}
 	return nil
 }
 
@@ -105,5 +104,5 @@ func (b *platformGPUBackend) close() error {
 	}
 	b.presenter.close()
 	b.presenter = nil
-	return b.gpu.close()
+	return b.session.gpuDevice.release()
 }

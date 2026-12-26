@@ -149,7 +149,7 @@ func checkGPUPlatform() (_ FrameResult, err error) {
 	if ink == 0 {
 		return FrameResult{}, errors.New("sdl3 gpu: platform capture did not contain text ink")
 	}
-	gpu := b.gpu
+	gpu := p.session.gpuDevice.device
 	props := sdl.GetGPUDeviceProperties(gpu.device)
 	fmt.Printf("video=%s backend=%s physical=%q logical=%v drawable=%v text=%v (%d ink pixels)\n",
 		sdl.GetCurrentVideoDriver(), sdl.GetGPUDeviceDriver(gpu.device), sdl.GetStringProperty(props, sdl.PropGPUDeviceNameString, ""),
@@ -159,7 +159,7 @@ func checkGPUPlatform() (_ FrameResult, err error) {
 	b.presenter.api.acquire = func(*sdl.GPUCommandBuffer, *sdl.Window, **sdl.GPUTexture, *uint32, *uint32) bool { return false }
 	failed, err := p.DrawFrame(platformGPUClear, commands, true)
 	if !errors.Is(err, ErrGPUDeviceFailed) || !strings.Contains(err.Error(), "acquire swapchain texture") || failed != (FrameResult{}) ||
-		gpu.device != nil || gpu.abi != nil || b.presenter != nil || p.renderer != nil ||
+		p.session.gpuDevice.device != nil || gpu.device != nil || gpu.abi != nil || b.presenter != nil || p.renderer != nil ||
 		p.Backend() != BackendGPU || p.FallbackReason() != nil {
 		return FrameResult{}, fmt.Errorf("sdl3 gpu: platform did not tear down the failed GPU backend: %v, %v", failed, err)
 	}

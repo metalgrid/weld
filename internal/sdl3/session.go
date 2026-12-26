@@ -26,6 +26,7 @@ type Session struct {
 	platforms  map[sdl.WindowID]*Platform
 	standalone bool
 	ttfReady   bool // One reference held until all window text resources are closed.
+	gpuDevice  sessionGPUDevice
 	gpuError   error // The first terminal failure persists even after device teardown.
 
 	wakeMu    sync.Mutex // Protects wakeEvent and each child's wakeEnabled.
