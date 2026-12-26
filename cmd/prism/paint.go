@@ -23,8 +23,9 @@ type painter struct {
 	ctx            *ui.PaintContext
 	effectsClip    *ui.Rect
 	layout         ui.LayoutContext
-	choiceLayout   ui.LayoutContext
+	widgetLayout   ui.LayoutContext
 	sizeChoiceMark func(float32) float32
+	sizeButtonIcon func(string, float32) float32
 	measured       map[textKey]ui.Size
 	fonts          [16]fontKey
 	fontCount      int
@@ -71,6 +72,14 @@ func (p *painter) measure(text, font string, size float32) ui.Size {
 		p.err = err
 	}
 	return m
+}
+
+// cachedLayout shares the frame's text measurement cache across bound widgets.
+func (p *painter) cachedLayout() *ui.LayoutContext {
+	if p.widgetLayout.Measure == nil {
+		p.widgetLayout.Measure = p.measureWidgetText
+	}
+	return &p.widgetLayout
 }
 
 func (p *painter) measureWidgetText(text, font string, size float32) (ui.Size, error) {

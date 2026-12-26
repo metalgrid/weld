@@ -82,15 +82,17 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 		base = on(id == "latched" && v.g.latched)
 	}
 	binding := v.binding(b.class, v.state(id, base))
+	if v.sizeButtonIcon == nil {
+		v.sizeButtonIcon = v.fontSize
+	}
 	style := presentation.LayoutStyle{
 		Binding:           binding,
 		TextColorFallback: v.style("window", 0).RGBA("color"),
 		FontSize:          v.textSize(binding.Slots(presentation.Host), actionFontSize),
-		SizeIconFont:      v.fontSize,
+		SizeIconFont:      v.sizeButtonIcon,
 	}
-	layout := ui.LayoutContext{Measure: v.measureWidgetText}
 	box := ui.Size{Width: r.Width, Height: r.Height}
-	if err := b.layoutInCell(&layout, box, style); err != nil {
+	if err := b.layoutInCell(v.cachedLayout(), box, style); err != nil {
 		if v.err == nil {
 			v.err = err
 		}
