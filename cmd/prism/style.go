@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
+	"math/bits"
 	"path/filepath"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/ui"
 )
 
 type visualState = presentation.State
@@ -29,7 +32,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 	}{
 		{"window", 0}, {"header", 0}, {"toolbar", 0}, {"sidebar", 0}, {"panel", 0},
 		{"tab", hovered | focused | pressed | checked}, {"nav", hovered | focused | pressed | checked},
-		{"primary", hovered | focused | pressed}, {"button", hovered | focused | pressed | checked | disabled},
+		{"primary", hovered | focused | pressed | disabled}, {"button", hovered | focused | pressed | checked | disabled},
 		{"input", hovered | focused | pressed}, {"check", hovered | focused | pressed | checked | disabled},
 		{"radio", hovered | focused | pressed | checked | disabled}, {"switch", hovered | focused | pressed | checked | disabled},
 		{"track", hovered | focused | pressed}, {"progress", 0}, {"thumb", hovered | focused | pressed},
@@ -37,9 +40,15 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		{"statusbar", 0}, {"line", 0}, {"muted", 0}, {"title", 0}, {"caption", 0}, {"icon", 0},
 		{"prism", 0}, {"ready", 0}, {"syncing", 0}, {"paused", 0}, {"error", 0},
 	}
-	specs := make([]presentation.ClassSpec, 0, len(classes))
+	specs := make([]presentation.SubjectSpec, 0, len(classes))
 	for _, class := range classes {
-		spec := presentation.ClassSpec{Class: class.name}
+		spec := presentation.SubjectSpec{Key: class.name, Classes: []string{class.name}}
+		if class.name == "primary" || class.name == "button" {
+			spec.Parts = []string{"label"}
+			// These controls consume surface decorations, not Fill or Mark.
+			// Leave those targets out so the label fits the cascade budget.
+			spec = spec.WithSurfaceParts()
+		}
 		for state := visualState(1); state < disabled*2; state++ {
 			if state & ^class.states != 0 || state&pressed != 0 && state&hovered == 0 || state&disabled != 0 && state & ^(disabled|checked) != 0 {
 				continue
@@ -48,7 +57,7 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		}
 		specs = append(specs, spec)
 	}
-	bindings, err := presentation.New(specs, initial)
+	bindings, err := presentation.NewSubjectsWithValidator(specs, initial, validateActionButtons)
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +66,30 @@ func newThemeStyles(dir string, initial css.Theme) (*themeStyles, error) {
 		return nil, err
 	}
 	return t, nil
+}
+
+// Validate the real Button layout using the same defaults as the controls. The
+// candidate is checked before any frame can render it or allocate font keys.
+func validateActionButtons(frame presentation.Frame) error {
+	fallback := styledFrame{frame}.style("window", 0).RGBA("color")
+	for _, class := range [...]string{"primary", "button"} {
+		button := newActionButton("theme-validation", class, "", nil)
+		states, ok := frame.HostStates(class)
+		if !ok || states == 0 {
+			return fmt.Errorf("prism: .%s button has no compiled states", class)
+		}
+		for states != 0 {
+			state := presentation.State(bits.TrailingZeros64(states))
+			binding, _ := frame.Lookup(class, state)
+			if err := button.layoutInCell(nil, ui.Size{}, presentation.LayoutStyle{
+				Binding: binding, TextColorFallback: fallback,
+			}); err != nil {
+				return fmt.Errorf("prism: .%s button state %#x: %w", class, state, err)
+			}
+			states &= states - 1
+		}
+	}
+	return nil
 }
 
 // The gallery uses one latch flag for both toggled and selected controls.

@@ -310,6 +310,31 @@ var _ = Describe("Widget subject bindings", func() {
 		Expect(bindings).To(BeNil())
 	})
 
+	It("keeps named parts and surface layers without allocating fill and mark targets", func() {
+		spec := presentation.SubjectSpec{Key: "action", Classes: []string{"action"}, Parts: []string{"label"}}
+		bindings, err := presentation.NewSubjects([]presentation.SubjectSpec{spec.WithSurfaceParts()}, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bindings.Reload(sources(`
+			.action::part(label) { padding: 3px; }
+			.action::part(top), .action::part(highlight), .action::part(shadow), .action::part(glow),
+			.action::part(fill), .action::part(mark) { background-color: #123456; }
+		`), nil, nil)).To(Succeed())
+		frame, _ := bindings.Snapshot()
+		binding := lookup(frame, spec.Key, 0)
+		label, ok := binding.PartSlots("label")
+		Expect(ok).To(BeTrue())
+		Expect(label.Pixels("padding-top", 0)).To(Equal(float32(3)))
+		for _, part := range []string{"top", "highlight", "shadow", "glow"} {
+			slots, ok := binding.PartSlots(part)
+			Expect(ok).To(BeTrue(), part)
+			Expect(slots.RGBA("background-color").A).To(Equal(uint8(255)), part)
+		}
+		for _, part := range []string{"fill", "mark"} {
+			_, ok := binding.PartSlots(part)
+			Expect(ok).To(BeFalse(), part)
+		}
+	})
+
 	It("counts the root, hosts and all parts against the registry limit", func() {
 		// One root plus one host, six built-in parts and the additional parts.
 		parts := make([]string, css.MaxSubjects-8)
