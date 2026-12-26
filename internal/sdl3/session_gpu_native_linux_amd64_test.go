@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
+	"math"
 	"runtime"
 	"testing"
 
@@ -92,12 +94,13 @@ func (s *Session) checkGPUPair(closeFirst bool) error {
 		a.presenter.paint.atlas == b.presenter.paint.atlas || a.presenter.paint.frame == b.presenter.paint.frame {
 		return fmt.Errorf("sdl3 gpu: windows did not share exactly the device; auto fallback: %v", second.FallbackReason())
 	}
-	firstColor, secondColor := ui.Color{R: 224, G: 65, B: 18, A: 255}, ui.Color{R: 18, G: 65, B: 224, A: 255}
-	beforeA, err := checkSessionGPUFrame(first, firstColor)
+	firstLabel := gpuSessionLabel{text: "Alpha 17", fill: ui.Color{R: 224, G: 65, B: 18, A: 255}}
+	secondLabel := gpuSessionLabel{text: "Bravo & violet", fill: ui.Color{R: 18, G: 65, B: 224, A: 255}}
+	beforeA, err := firstLabel.checkFrame(first)
 	if err != nil {
 		return err
 	}
-	beforeB, err := checkSessionGPUFrame(second, secondColor)
+	beforeB, err := secondLabel.checkFrame(second)
 	if err != nil {
 		return err
 	}
@@ -107,11 +110,11 @@ func (s *Session) checkGPUPair(closeFirst bool) error {
 	if !sdl.SetWindowSize(first.window, 340, 220) || !sdl.SyncWindow(first.window) {
 		return gpuFailure("resize and sync first shared GPU window", sdl.GetError())
 	}
-	afterA, err := checkSessionGPUFrame(first, firstColor)
+	afterA, err := firstLabel.checkFrame(first)
 	if err != nil {
 		return err
 	}
-	afterB, err := checkSessionGPUFrame(second, secondColor)
+	afterB, err := secondLabel.checkFrame(second)
 	if err != nil {
 		return err
 	}
@@ -120,10 +123,10 @@ func (s *Session) checkGPUPair(closeFirst bool) error {
 		return errors.New("sdl3 gpu: resizing one window did not replace only its own target")
 	}
 
-	closing, survivor, survivorColor := second, first, firstColor
+	closing, survivor, survivorLabel := second, first, firstLabel
 	closingBackend, survivingBackend := b, a
 	if closeFirst {
-		closing, survivor, survivorColor = first, second, secondColor
+		closing, survivor, survivorLabel = first, second, secondLabel
 		closingBackend, survivingBackend = a, b
 	}
 	if err := closing.Close(); err != nil {
@@ -132,7 +135,7 @@ func (s *Session) checkGPUPair(closeFirst bool) error {
 	if closingBackend.presenter != nil || s.gpuDevice.device != device || device.abi == nil || s.gpuDevice.leases != 1 {
 		return errors.New("sdl3 gpu: closing one window did not preserve the device for its sibling")
 	}
-	if _, err := checkSessionGPUFrame(survivor, survivorColor); err != nil {
+	if _, err := survivorLabel.checkFrame(survivor); err != nil {
 		return err
 	}
 	if err := survivor.Close(); err != nil {
@@ -159,10 +162,15 @@ func checkSessionRenderer(p *Platform) error {
 	return nil
 }
 
-func checkSessionGPUFrame(p *Platform, fill ui.Color) (image.Point, error) {
+type gpuSessionLabel struct {
+	text string
+	fill ui.Color
+}
+
+func (l gpuSessionLabel) checkFrame(p *Platform) (image.Point, error) {
 	commands := []ui.PaintCommand{
-		{Type: ui.PaintRect, Rect: ui.Rect{Width: 8, Height: 8}, Color: fill},
-		{Type: ui.PaintText, Rect: ui.Rect{X: 12, Y: 16}, Text: "shared device", FontSize: 16, Color: fill},
+		{Type: ui.PaintRect, Rect: ui.Rect{Width: 8, Height: 8}, Color: l.fill},
+		{Type: ui.PaintText, Rect: ui.Rect{X: 12, Y: 16}, Text: l.text, FontSize: 16, Color: l.fill},
 	}
 	frame, err := drawGPUPlatformFrame(p, commands, true)
 	if err != nil {
@@ -173,8 +181,32 @@ func checkSessionGPUFrame(p *Platform, fill ui.Color) (image.Point, error) {
 		return image.Point{}, gpuFailure("query shared window drawable size", sdl.GetError())
 	}
 	want := image.Pt(int(w), int(h))
-	if frame.Screenshot == nil || frame.Screenshot.Bounds().Size() != want || frame.Screenshot.RGBAAt(0, 0) != color.RGBA(fill) {
+	if frame.Screenshot == nil || frame.Screenshot.Bounds().Size() != want || frame.Screenshot.RGBAAt(0, 0) != color.RGBA(l.fill) {
 		return image.Point{}, fmt.Errorf("sdl3 gpu: window %d did not capture its own %v drawable and color", p.windowID, want)
+	}
+	logical, err := p.WindowSize()
+	if err != nil {
+		return image.Point{}, err
+	}
+	if logical.Width <= 0 || logical.Height <= 0 {
+		return image.Point{}, fmt.Errorf("sdl3 gpu: window %d had no logical viewport", p.windowID)
+	}
+	sx, sy := float64(w)/float64(logical.Width), float64(h)/float64(logical.Height)
+	cpu := image.NewRGBA(frame.Screenshot.Bounds())
+	draw.Draw(cpu, cpu.Bounds(), image.NewUniform(color.RGBA(platformGPUClear)), image.Point{}, draw.Src)
+	presenter := p.gpu.(*platformGPUBackend).presenter
+	if err := checkNativeText(presenter, cpu, commands[1], sx, sy); err != nil {
+		return image.Point{}, err
+	}
+	// Ignore the rectangle's rows. Compare the label against CPU rasterization
+	// on the same clear color, including every pixel where no ink is expected.
+	for y := int(math.Ceil(8 * sy)); y < want.Y; y++ {
+		for x := range want.X {
+			got, expected := frame.Screenshot.RGBAAt(x, y), cpu.RGBAAt(x, y)
+			if got.A != 255 || gpuPaintPixelDelta(got, expected) > 2 {
+				return image.Point{}, fmt.Errorf("sdl3 gpu: %q in window %d at (%d,%d) = %v; want %v", l.text, p.windowID, x, y, got, expected)
+			}
+		}
 	}
 	return want, nil
 }
