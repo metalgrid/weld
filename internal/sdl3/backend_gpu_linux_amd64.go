@@ -40,11 +40,18 @@ func (p *Platform) startGPUWindow(
 		return err
 	}
 	window := create()
+	var windowID sdl.WindowID
+	if window != nil {
+		windowID = sdl.GetWindowID(window)
+	}
 	defer func() {
 		if err != nil {
 			// Failed presenter construction has already released its claim.
 			if window != nil {
 				sdl.DestroyWindow(window)
+			}
+			if windowID != 0 {
+				p.session.discardWindowEvents(windowID)
 			}
 			err = errors.Join(err, p.session.gpuDevice.release())
 		}
@@ -52,15 +59,14 @@ func (p *Platform) startGPUWindow(
 	if window == nil {
 		return gpuFailure("create presentation window", sdl.GetError())
 	}
-	id := sdl.GetWindowID(window)
-	if id == 0 {
+	if windowID == 0 {
 		return gpuFailure("get presentation window ID", sdl.GetError())
 	}
 	presenter, err := present(gpu, window)
 	if err != nil {
 		return err
 	}
-	p.window, p.windowID = window, id
+	p.window, p.windowID = window, windowID
 	p.gpu = &platformGPUBackend{session: p.session, presenter: presenter}
 	return nil
 }

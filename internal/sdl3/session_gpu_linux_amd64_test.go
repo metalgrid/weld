@@ -68,6 +68,7 @@ var _ = Describe("SDL session GPU ownership", func() {
 			return device, gpuDeviceInfo{}, nil
 		}
 		released := 0
+		queueFailureEvents := false
 		start := func(fail bool) func(*Platform, string, int32, int32) error {
 			return func(p *Platform, title string, width, height int32) error {
 				return p.startGPUWindow(open, func() *sdl.Window {
@@ -78,6 +79,11 @@ var _ = Describe("SDL session GPU ownership", func() {
 					Expect(session.gpuDevice.leases).To(Equal(len(session.platforms) + 1))
 					Expect(sdl.GetWindows()).To(ContainElement(window))
 					if fail {
+						if queueFailureEvents {
+							failedID := sdl.GetWindowID(window)
+							Expect(failedID).NotTo(BeZero())
+							pushSessionEvent(syntheticTargetedEvent(sdl.EventMouseMotion, failedID))
+						}
 						return nil, wantErr
 					}
 					return &gpuPresenter{window: window, api: gpuPresentAPI{
@@ -98,6 +104,10 @@ var _ = Describe("SDL session GPU ownership", func() {
 		survivor, err := session.newPlatform("survivor", 64, 48, BackendGPU, start(false))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opened).To(HaveLen(2))
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+		pushSessionEvent(syntheticTargetedEvent(sdl.EventMouseMotion, survivor.windowID))
+		pushSessionGlobalEvent(sdl.EventQuit)
+		queueFailureEvents = true
 		failed, err = session.newPlatform("failed sibling", 64, 48, BackendGPU, start(true))
 		Expect(failed).To(BeNil())
 		Expect(err).To(MatchError(wantErr))
@@ -107,6 +117,15 @@ var _ = Describe("SDL session GPU ownership", func() {
 		Expect(sdl.GetWindows()).To(ConsistOf(survivor.window))
 		Expect(session.platforms).To(HaveLen(1))
 		Expect(released).To(BeZero())
+		// DestroyWindow can emit native lifecycle events; remove only those so
+		// the targeted pointer and global quit assertions stay focused.
+		sdl.FlushEvents(sdl.EventWindowFirst, sdl.EventWindowLast)
+		var motions [2]sdl.Event
+		Expect(sdl.PeepEvents(&motions[0], int32(len(motions)), sdl.GetEvent,
+			sdl.EventMouseMotion, sdl.EventMouseMotion)).To(Equal(int32(1)))
+		Expect(motions[0].Motion().WindowID).To(Equal(survivor.windowID))
+		var quit [1]sdl.Event
+		Expect(sdl.PeepEvents(&quit[0], 1, sdl.PeekEvent, sdl.EventQuit, sdl.EventQuit)).To(Equal(int32(1)))
 		Expect(survivor.Close()).To(Succeed())
 		Expect(released).To(Equal(1))
 		Expect(session.gpuDevice).To(BeZero())
