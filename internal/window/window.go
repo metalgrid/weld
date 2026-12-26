@@ -209,9 +209,10 @@ func (w *window) run() (err error) {
 		return err
 	}
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
-		Dirty: &w.dirty,
-		Size:  w.frameSize,
-		Draw:  w.draw,
+		Dirty:     &w.dirty,
+		Size:      w.frameSize,
+		Draw:      w.draw,
+		Deadlines: &w.deadlines,
 	})
 	if err == errCloseRequested {
 		return nil

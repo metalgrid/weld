@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 )
@@ -96,7 +97,7 @@ func (d *applicationDispatcher) loop() error {
 			}
 			hasFirst = true
 		} else if remaining := deadline.Sub(d.now()); remaining > 0 {
-			first, hasFirst, err = d.source.waitTimeout(remaining)
+			first, hasFirst, err = d.source.waitTimeout(runloop.BoundedWait(remaining))
 			if err != nil {
 				return fmt.Errorf("window: wait for application deadline: %w", err)
 			}
