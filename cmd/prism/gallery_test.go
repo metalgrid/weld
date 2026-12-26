@@ -366,6 +366,31 @@ var _ = Describe("Prism gallery", func() {
 		Expect(g.intent().Owner).To(Equal(owner))
 	})
 
+	It("refreshes hit and IME geometry on input-only layout after resizing", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		n := &nativePlatform{size: ui.Size{Width: defaultWidth, Height: defaultHeight}}
+		p := &prism{platform: n, gallery: g}
+		Expect(p.layoutForInput()).To(Succeed())
+		before, ok := g.find("editor")
+		Expect(ok).To(BeTrue())
+		beforeArea, ok := g.paintContext.TextInputArea("editor")
+		Expect(ok).To(BeTrue())
+
+		n.size.Width -= 80
+		p.layoutDirty = true
+		Expect(p.layoutForInput()).To(Succeed())
+		Expect(p.viewport).To(Equal(n.size))
+		after, ok := g.find("editor")
+		Expect(ok).To(BeTrue())
+		Expect(after.rect).NotTo(Equal(before.rect))
+		area, ok := g.paintContext.TextInputArea("editor")
+		Expect(ok).To(BeTrue())
+		Expect(area.Bounds).NotTo(Equal(beforeArea.Bounds))
+		Expect(area.Bounds.X).To(BeNumerically(">=", after.rect.X))
+		Expect(n.draws).To(BeZero())
+	})
+
 	It("emits layered native paint and reports clipped geometry for the focused input", func() {
 		g, err := newGallery(testThemeDir, css.ThemeLight)
 		Expect(err).NotTo(HaveOccurred())
@@ -405,6 +430,25 @@ func BenchmarkPrismEditor(b *testing.B) {
 		v.editor("editor", bounds)
 		if v.err != nil {
 			b.Fatal(v.err)
+		}
+	}
+}
+
+func BenchmarkGalleryInputLayout(b *testing.B) {
+	g, err := newGallery(testThemeDir, css.ThemeLight)
+	if err != nil {
+		b.Fatal(err)
+	}
+	size := ui.Size{Width: defaultWidth, Height: defaultHeight}
+	p := &prism{platform: &nativePlatform{size: size}, gallery: g}
+	if err := p.layoutForInput(); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		p.layoutDirty = true
+		if err := p.layoutForInput(); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

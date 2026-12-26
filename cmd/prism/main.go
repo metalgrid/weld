@@ -209,7 +209,7 @@ func (p *prism) layoutForInput() error {
 	if err != nil || size == (ui.Size{}) {
 		return err
 	}
-	if _, err := p.gallery.frame(size, p.platform.MeasureText, p.platform.ShapeText); err != nil {
+	if err := p.gallery.recordFrame(size, p.platform.MeasureText, p.platform.ShapeText); err != nil {
 		return fmt.Errorf("prism: layout for input: %w", err)
 	}
 	p.viewport, p.layoutDirty = size, false
