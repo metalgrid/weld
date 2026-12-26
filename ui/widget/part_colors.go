@@ -14,6 +14,10 @@ type partColors struct {
 
 func newPartColors(binding presentation.Binding, name string) partColors {
 	slots, _ := binding.PartSlots(name)
+	return partColorsFromSlots(slots)
+}
+
+func partColorsFromSlots(slots presentation.Slots) partColors {
 	text, hasText := slots.Color("color")
 	fill, hasFill := slots.Color("background-color")
 	return partColors{text: text, fill: fill, hasText: hasText, hasFill: hasFill}

@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/textcell"
+	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -14,9 +16,13 @@ import (
 // or scrolling state; callers provide a new element for a different data set.
 type DataTable struct {
 	styleMetadata
-	id           ui.ID
-	columns      []string
-	rows         [][]string
+	dataTableLayout
+	id      ui.ID
+	columns []string
+	rows    [][]string
+}
+
+type dataTableLayout struct {
 	style        Style
 	headerColors partColors
 	cellColors   partColors
@@ -27,18 +33,20 @@ type DataTable struct {
 	headerHeight float32
 	headerSizes  []ui.Size
 	cellSizes    [][]ui.Size
+	headerFit    []textcell.Caption
+	cellFit      [][]textcell.Caption
 }
 
 // NewDataTable creates a display-only table. Column and row slices are copied,
 // including each row, so later caller mutations do not change the table.
 func NewDataTable(id ui.ID, columns []string, rows [][]string, style Style) *DataTable {
 	return &DataTable{
-		id:           id,
-		columns:      slices.Clone(columns),
-		rows:         cloneDataTableRows(rows),
-		style:        style,
-		typeName:     "data-table",
-		defaultStyle: style,
+		id:              id,
+		columns:         slices.Clone(columns),
+		rows:            cloneDataTableRows(rows),
+		dataTableLayout: dataTableLayout{style: style},
+		typeName:        "data-table",
+		defaultStyle:    style,
 	}
 }
 
@@ -89,14 +97,16 @@ func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints
 	if err := t.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
+	// Stage paint data so a failed measurement or fit leaves it unchanged.
+	next := DataTable{id: t.id, columns: t.columns, rows: t.rows}
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = t.resolveStyleWithParts(t, &t.style)
+		binding, err = t.resolveStyleWithParts(t, &next.style)
 		if err != nil {
 			return ui.Size{}, err
 		}
-		if err := t.validateStyle(); err != nil {
+		if err := next.validateStyle(); err != nil {
 			return ui.Size{}, err
 		}
 	} else {
@@ -104,27 +114,33 @@ func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints
 		if err != nil {
 			return ui.Size{}, err
 		}
-		t.style = style
+		next.style = style
 	}
 	if err := t.validateSchema(); err != nil {
 		return ui.Size{}, err
 	}
-	if err := t.measure(context); err != nil {
+	if err := next.measure(context); err != nil {
 		return ui.Size{}, err
 	}
 
-	contentSize := t.contentSize()
-	if err := t.validateContentSize(contentSize); err != nil {
+	contentSize := next.contentSize()
+	if err := next.validateContentSize(contentSize); err != nil {
 		return ui.Size{}, err
 	}
-	contentConstraints := t.style.contentConstraints(constraints)
+	contentConstraints := next.style.contentConstraints(constraints)
 	contentSize = contentSize.Constrain(contentConstraints)
-	size := t.style.outerSize(contentSize).Constrain(constraints)
-	insets := t.style.layoutInsets()
-	t.width = max(0, size.Width-insets.Horizontal())
-	t.height = max(0, size.Height-insets.Vertical())
-	t.headerColors = newPartColors(binding, "header")
-	t.cellColors = newPartColors(binding, "cell")
+	size := next.style.outerSize(contentSize).Constrain(constraints)
+	insets := next.style.layoutInsets()
+	next.width = max(0, size.Width-insets.Horizontal())
+	next.height = max(0, size.Height-insets.Vertical())
+	header, _ := binding.PartSlots("header")
+	cell, _ := binding.PartSlots("cell")
+	next.headerColors = partColorsFromSlots(header)
+	next.cellColors = partColorsFromSlots(cell)
+	if err := next.fitCaptions(context, header, cell); err != nil {
+		return ui.Size{}, err
+	}
+	t.dataTableLayout = next.dataTableLayout
 	return size, nil
 }
 
@@ -253,6 +269,56 @@ func (t *DataTable) validateContentSize(size ui.Size) error {
 	return nil
 }
 
+func (t *DataTable) fitCaptions(context *ui.LayoutContext, header, cell presentation.Slots) error {
+	_, fitHeader := header.Alignment("justify-content")
+	_, fitCells := cell.Alignment("justify-content")
+	if !fitHeader && !fitCells {
+		return nil
+	}
+	padding := uniformPadding(t.style.Padding)
+	if fitHeader {
+		style := textcell.NewCaptionStyle(header, padding, textcell.Left)
+		fitted, err := t.fitRow(context, 0, t.headerHeight, t.columns, t.headerSizes, style, t.headerColors)
+		if err != nil {
+			return fmt.Errorf("widget: fit data table %q header: %w", t.id, err)
+		}
+		t.headerFit = fitted
+	}
+	if fitCells {
+		style := textcell.NewCaptionStyle(cell, padding, textcell.Left)
+		t.cellFit = make([][]textcell.Caption, len(t.rows))
+		y := t.headerHeight
+		for i, row := range t.rows {
+			fitted, err := t.fitRow(context, y, t.rowHeights[i], row, t.cellSizes[i], style, t.cellColors)
+			if err != nil {
+				return fmt.Errorf("widget: fit data table %q row %d: %w", t.id, i, err)
+			}
+			t.cellFit[i] = fitted
+			y += t.rowHeights[i]
+		}
+	}
+	return nil
+}
+
+func (t *DataTable) fitRow(context *ui.LayoutContext, y, height float32, texts []string, sizes []ui.Size, style textcell.CaptionStyle, colors partColors) ([]textcell.Caption, error) {
+	fitted := make([]textcell.Caption, len(texts))
+	run := textcell.Run{Font: t.style.FontPath, FontSize: t.style.FontSize, Color: colors.textColor(t.style.TextColor)}
+	x := float32(0)
+	for i, text := range texts {
+		width := t.columnWidths[i]
+		if sizes[i].Width > 0 && sizes[i].Height > 0 {
+			run.Text = text
+			caption := style.Place(ui.Rect{X: x, Y: y, Width: width, Height: height}, run)
+			if err := caption.Fit(textfit.Measurer(context.MeasureText), &sizes[i]); err != nil {
+				return nil, fmt.Errorf("cell %d: %w", i, err)
+			}
+			fitted[i] = caption
+		}
+		x += width
+	}
+	return fitted, nil
+}
+
 // Paint emits the table background and clipped text cells. Missing cells in
 // ragged rows and cells beyond the current clip produce no paint commands.
 func (t *DataTable) Paint(context *ui.PaintContext) {
@@ -272,13 +338,17 @@ func (t *DataTable) Paint(context *ui.PaintContext) {
 		tableContext := contentContext.Child(ui.Point{X: padding, Y: padding})
 		tableContext.SetClip(ui.Rect{Width: viewport.Width, Height: viewport.Height})
 		y := float32(0)
-		t.paintRow(tableContext, y, t.headerHeight, t.columns, t.headerSizes, viewport, t.headerColors)
+		t.paintRow(tableContext, y, t.headerHeight, t.columns, t.headerSizes, viewport, t.headerColors, t.headerFit)
 		y += t.headerHeight
 		for i := range t.rows {
 			if y >= viewport.Height {
 				break
 			}
-			t.paintRow(tableContext, y, t.rowHeights[i], t.rows[i], t.cellSizes[i], viewport, t.cellColors)
+			var fitted []textcell.Caption
+			if t.cellFit != nil {
+				fitted = t.cellFit[i]
+			}
+			t.paintRow(tableContext, y, t.rowHeights[i], t.rows[i], t.cellSizes[i], viewport, t.cellColors, fitted)
 			y += t.rowHeights[i]
 		}
 		contentContext.Append(tableContext.Commands())
@@ -286,7 +356,7 @@ func (t *DataTable) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
-func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, texts []string, sizes []ui.Size, viewport ui.Size, colors partColors) {
+func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, texts []string, sizes []ui.Size, viewport ui.Size, colors partColors, fitted []textcell.Caption) {
 	if rowHeight <= 0 || y >= viewport.Height {
 		return
 	}
@@ -302,8 +372,9 @@ func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, tex
 					Color: colors.fill,
 				})
 			}
-			textSize := sizes[column]
-			if textSize.Width > 0 && textSize.Height > 0 {
+			if fitted != nil {
+				fitted[column].Paint(context, textcell.SnapWindow)
+			} else if textSize := sizes[column]; textSize.Width > 0 && textSize.Height > 0 {
 				cellContext := context.Child(ui.Point{
 					X: x + t.style.Padding,
 					Y: y + t.style.Padding,
