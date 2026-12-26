@@ -371,7 +371,7 @@ func (r *gpuPresentTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		return gpuFailure("create resizable presentation window", sdl.GetError())
 	}
 	defer sdl.DestroyWindow(window)
-	presenter, err := newGPUPresenter(abi, device, window, width, height)
+	presenter, err := newGPUPresenter(abi, device, window, width, height, nil)
 	if err != nil {
 		return err
 	}
@@ -430,7 +430,7 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 		return gpuFailure("create responsive presentation window", sdl.GetError())
 	}
 	defer sdl.DestroyWindow(window)
-	p, err := newGPUPresenter(abi, device, window, 1, 1)
+	p, err := newGPUPresenter(abi, device, window, 1, 1, nil)
 	if err != nil {
 		return err
 	}

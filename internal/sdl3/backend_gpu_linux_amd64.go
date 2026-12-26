@@ -43,7 +43,7 @@ func (p *Platform) startGPU(title string, width, height int32) (err error) {
 	}
 	// The first frame sizes the source from the current drawable, not the
 	// requested window dimensions, which the compositor can change.
-	b.presenter, err = newGPUPresenter(gpu.abi, gpu.device, window, 1, 1)
+	b.presenter, err = newGPUPresenter(gpu.abi, gpu.device, window, 1, 1, p.session)
 	if err != nil {
 		return err
 	}

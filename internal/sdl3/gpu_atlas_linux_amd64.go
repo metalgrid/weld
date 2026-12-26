@@ -162,6 +162,7 @@ type gpuAtlasRenderer struct {
 
 // gpuAtlasResources owns atlas drawing resources, not the output target.
 type gpuAtlasResources struct {
+	ownsTTF     bool // Only isolated GPU proofs own a reference rather than borrowing one.
 	device      *sdl.GPUDevice
 	engine      *ttf.TextEngine
 	fonts       []gpuFontEntry // Least recently used first.
@@ -178,7 +179,7 @@ func newGPUAtlasRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 	if err != nil {
 		return nil, err
 	}
-	atlas, err := newGPUAtlasResources(device, gpuAtlasMaxVertices)
+	atlas, err := newGPUAtlasResources(device, gpuAtlasMaxVertices, nil)
 	if err != nil {
 		frame.close()
 		return nil, err
@@ -199,11 +200,11 @@ func gpuAtlasProofFont(face fontSource) gpuFontKey {
 	return gpuFontKey{face: face, size64: uint16(size * 64)}
 }
 
-func newGPUAtlasResources(device *sdl.GPUDevice, maxVertices int) (_ *gpuAtlasResources, err error) {
-	if !ttf.Init() {
-		return nil, gpuFailure("initialize SDL_ttf for GPU text", sdl.GetError())
-	}
+func newGPUAtlasResources(device *sdl.GPUDevice, maxVertices int, session *Session) (_ *gpuAtlasResources, err error) {
 	r := &gpuAtlasResources{device: device, maxVertices: maxVertices}
+	if err := r.openTTF(session); err != nil {
+		return nil, err
+	}
 	defer func() {
 		if err != nil {
 			r.close()
@@ -245,6 +246,17 @@ func (r *gpuAtlasRenderer) close() {
 	r.frame, r.gpuAtlasResources = nil, nil
 }
 
+func (r *gpuAtlasResources) openTTF(session *Session) error {
+	if session != nil {
+		return session.ensureTTF()
+	}
+	if !ttf.Init() {
+		return gpuFailure("initialize SDL_ttf for GPU text", sdl.GetError())
+	}
+	r.ownsTTF = true
+	return nil
+}
+
 func (r *gpuAtlasResources) close() {
 	device := r.device
 	if r.upload != nil {
@@ -264,7 +276,10 @@ func (r *gpuAtlasResources) close() {
 		entry.font.close()
 	}
 	r.fonts = nil
-	ttf.Quit()
+	if r.ownsTTF {
+		ttf.Quit()
+		r.ownsTTF = false
+	}
 }
 
 func (r *gpuAtlasResources) ensureEngine() error {

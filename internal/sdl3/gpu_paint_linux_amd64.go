@@ -41,18 +41,18 @@ func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) 
 	if err != nil {
 		return nil, err
 	}
-	return newGPUPaintRendererForFrame(abi, frame)
+	return newGPUPaintRendererForFrame(abi, frame, nil)
 }
 
 // newGPUPaintRendererForFrame takes ownership of frame even on failure.
-func newGPUPaintRendererForFrame(abi *gpuABI, frame *gpuFrame) (*gpuPaintRenderer, error) {
+func newGPUPaintRendererForFrame(abi *gpuABI, frame *gpuFrame, session *Session) (*gpuPaintRenderer, error) {
 	r := &gpuPaintRenderer{abi: abi, frame: frame,
 		geometry: gpuAtlasGeometry{maxVertices: gpuPaintMaxVertices, coalesce: true}}
 	device := frame.device
 	var err error
 	r.rect, err = newGPURectPipeline(device)
 	if err == nil {
-		r.atlas, err = newGPUAtlasResources(device, r.geometry.maxVertices)
+		r.atlas, err = newGPUAtlasResources(device, r.geometry.maxVertices, session)
 	}
 	if err != nil {
 		r.close()

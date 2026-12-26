@@ -174,7 +174,7 @@ func (b hardwareScrollBenchmark) newGPU() (*gpuPaintRenderer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newGPUPaintRendererForFrame(b.abi, frame)
+	return newGPUPaintRendererForFrame(b.abi, frame, nil)
 }
 
 func (b hardwareScrollBenchmark) waitIdle() error {

@@ -358,14 +358,15 @@ driver compatibility.
 
 ## T07f: Wayland/Vulkan presentation
 
-On Linux/amd64, `newGPUPresenter(abi, device, window, sourceWidth, sourceHeight)`
+On Linux/amd64, `newGPUPresenter(abi, device, window, sourceWidth, sourceHeight, session)`
 claims a resizable Wayland window on its locked SDL main thread. The caller owns
 SDL, the hardware Vulkan device and the window; it pumps window events, uses
 `present(commands, screenshot)` serially, and calls `close()` before destroying
 its window or device. The presenter releases its paint resources and then the
 window claim. The child destroys the window, destroys the device, quits SDL and
 closes the adapter. The GPU `Platform` uses this same presenter in responsive
-mode; the fixed-size path remains a private test path.
+mode and borrows SDL_ttf from the session. The fixed-size test path passes a nil
+session and owns a separate SDL_ttf reference.
 
 `present` interprets the T07d mixed list at 1× and keeps the fixed constructor
 source size; the blit can stretch it on resize. `presentResponsive` instead
