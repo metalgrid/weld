@@ -72,6 +72,7 @@ var _ = Describe("Label fitting", func() {
 		Entry("when a probe matches the original trailing ellipsis", "ABCD…", float32(45), "ABC…", []string{"ABCD…", "ABC…"}),
 		Entry("when the original is just an ellipsis and cannot fit", "…", float32(9), "", []string{"…", "……"}),
 		Entry("when trimming changes the winning run", "é  猫🙂", float32(40), "é…", []string{"é  猫🙂", "é  …", "é  猫…", "é…"}),
+		Entry("when trimming matches an earlier fitting probe", "ab cxxxx", float32(40), "ab…", []string{"ab cxxxx", "ab c…", "ab…", "ab …"}),
 		Entry("for a multibyte prefix", "é猫🙂Z", float32(39.5), "é猫…", []string{"é猫🙂Z", "é猫…", "é猫🙂…"}),
 	)
 

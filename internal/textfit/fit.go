@@ -44,7 +44,8 @@ func (measure Measurer) FitMeasured(text, font string, size, width float32, full
 		// Search complete runes and keep the last fitting probe's metrics.
 		prefix := []rune(text)
 		lo, hi := 0, len(prefix)
-		var fitted string
+		var fitted, lastNonSpaceRun string
+		var lastNonSpaceSize ui.Size
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
 			run := string(prefix[:mid]) + ellipsis
@@ -54,18 +55,25 @@ func (measure Measurer) FitMeasured(text, font string, size, width float32, full
 			}
 			if candidate.Width <= width {
 				lo, fitted, m = mid, run, candidate
+				if prefix[mid-1] != ' ' {
+					lastNonSpaceRun, lastNonSpaceSize = run, candidate
+				}
 			} else {
 				hi = mid - 1
 			}
 		}
-		// Measure the final run only if there was no winning probe or trimming
-		// changes its text. Alignment needs the size of the run we actually draw.
+		// Trimming may return to an earlier fitting probe. Only the longest
+		// fitting prefix without trailing spaces can match the trimmed winner.
 		if lo == 0 || prefix[lo-1] == ' ' {
 			fitted = strings.TrimRight(string(prefix[:lo]), " ") + ellipsis
-			var err error
-			m, err = measureRun(fitted)
-			if err != nil {
-				return "", ui.Size{}, err
+			if fitted == lastNonSpaceRun {
+				m = lastNonSpaceSize
+			} else {
+				var err error
+				m, err = measureRun(fitted)
+				if err != nil {
+					return "", ui.Size{}, err
+				}
 			}
 		}
 		text = fitted
