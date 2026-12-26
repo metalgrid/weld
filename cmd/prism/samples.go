@@ -42,8 +42,8 @@ func (v *galleryView) valueControls(r ui.Rect) float32 {
 }
 
 func newGalleryProgress(fraction float32) *widget.ProgressBar {
-	// Use the original one-unit inset and leave the paint colors to CSS.
-	return widget.NewProgressBar("gallery-progress", fraction, widget.Style{FontSize: 14, Padding: 1})
+	// CSS supplies the fill inset and paint colors.
+	return widget.NewProgressBar("gallery-progress", fraction, widget.Style{FontSize: 14})
 }
 
 func (v *galleryView) progress(r ui.Rect, fraction float32) {

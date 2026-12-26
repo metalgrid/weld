@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/ui"
@@ -105,6 +106,35 @@ var _ = Describe("Prism progress binding", func() {
 		Expect(g.event(ui.Event{Type: ui.EventKeyDown, Key: "Home"})).To(BeTrue())
 		clipped.fillWidth = 0
 		Expect(clipped.galleryCommands(g)).To(Equal(clipped.referenceCommands(edited)))
+	})
+
+	It("reloads CSS fill padding without moving the bar or changing progress", func() {
+		before := c.galleryCommands(g)
+		Expect(before).To(Equal(c.referenceCommands(lightInks)))
+		checkFill := func(want ui.Rect) {
+			GinkgoHelper()
+			g.reloadTheme()
+			Expect(g.problem).To(BeFalse())
+			Expect(g.slider.Value()).To(Equal(float32(37.5)))
+			commands := c.galleryCommands(g)
+			Expect(commands).To(HaveLen(3))
+			Expect(commands[:2]).To(Equal(before[:2]), "the bar border and track stay in place")
+			Expect(commands[2].Type).To(Equal(ui.PaintGradient))
+			Expect(commands[2].Rect).To(Equal(want))
+		}
+
+		edit(light, `.progress { padding: 3px; }`)
+		checkFill(ui.Rect{X: 15.375, Y: 66.75, Width: 45.9375, Height: 8})
+
+		noInset := ui.Rect{X: 12.375, Y: 63.75, Width: 48.1875, Height: 14}
+		edit(light, `.progress { padding: 0; }`)
+		checkFill(noInset)
+
+		// With neither sheet setting padding, no Go fallback should add an inset.
+		sources["base.css"] = strings.Replace(sources["base.css"], `.progress { height: 14px; padding: 1px;`, `.progress { height: 14px;`, 1)
+		edit("base.css", "")
+		edit(light, "")
+		checkFill(noInset)
 	})
 
 	DescribeTable("rejects fixed-cell insets in either inactive palette without publishing any edits",
