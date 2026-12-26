@@ -13,12 +13,12 @@ const (
 )
 
 func TestCounterWindowsLayoutAndPaint(t *testing.T) {
-	for _, primary := range []bool{true, false} {
-		t.Run(map[bool]string{true: "main", false: "secondary"}[primary], func(t *testing.T) {
-			c := newTestCounter(t, primary)
+	for _, main := range []bool{true, false} {
+		t.Run(map[bool]string{true: "main", false: "secondary"}[main], func(t *testing.T) {
+			c := newTestCounter(t, main)
 			frame := c.paintFrame(t)
 			buttons := []ui.ID{"increment", "close", "send", "reload", "quit"}
-			if primary {
+			if main {
 				buttons = append(buttons, "reopen-secondary")
 			}
 			for _, id := range buttons {
@@ -42,7 +42,7 @@ func TestCounterWindowsLayoutAndPaint(t *testing.T) {
 
 			wantFill := ui.Color{R: 0xdc, G: 0xe8, B: 0xf7, A: 255}
 			wantInk := ui.Color{R: 0x17, G: 0x20, B: 0x33, A: 255}
-			if !primary {
+			if !main {
 				wantFill = ui.Color{R: 0x29, G: 0x36, B: 0x4b, A: 255}
 				wantInk = ui.Color{R: 0xf5, G: 0xf9, B: 0xff, A: 255}
 			}
@@ -55,7 +55,7 @@ func TestCounterWindowsLayoutAndPaint(t *testing.T) {
 func TestCounterUpdatesAccessibilityNames(t *testing.T) {
 	c := newTestCounter(t, true)
 	c.increment()
-	if got, want := accessibilityName(t, c.label), "Main counter counter: 1"; got != want {
+	if got, want := accessibilityName(t, c.label), "Main counter: 1"; got != want {
 		t.Fatalf("counter name = %q; want %q", got, want)
 	}
 	c.setStatus("Updated status")
@@ -64,10 +64,10 @@ func TestCounterUpdatesAccessibilityNames(t *testing.T) {
 	}
 }
 
-func newTestCounter(t *testing.T, primary bool) *counter {
+func newTestCounter(t *testing.T, main bool) *counter {
 	t.Helper()
 	d := &demo{themeDir: "theme", primary: true}
-	c := &counter{demo: d, primary: primary}
+	c := &counter{demo: d, main: main}
 	root, err := c.build(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func assertButtonColors(t *testing.T, frame *ui.PaintContext, fill, ink ui.Color
 
 func assertLabelNames(t *testing.T, c *counter) {
 	t.Helper()
-	if got, want := accessibilityName(t, c.label), c.heading()+" counter: 0"; got != want {
+	if got, want := accessibilityName(t, c.label), c.heading()+": 0"; got != want {
 		t.Errorf("counter name = %q; want %q", got, want)
 	}
 	want := c.heading() + " status: Edit the CSS files while this app runs."

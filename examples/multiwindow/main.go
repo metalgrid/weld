@@ -55,19 +55,19 @@ type demo struct {
 }
 
 type counter struct {
-	demo    *demo
-	handle  *weld.Window
-	primary bool
-	count   int
-	label   *widget.Label
-	status  *widget.Label
-	theme   *widget.FileTheme
-	root    ui.Element
+	demo   *demo
+	handle *weld.Window
+	main   bool
+	count  int
+	label  *widget.Label
+	status *widget.Label
+	theme  *widget.FileTheme
+	root   ui.Element
 }
 
-func (d *demo) open(primary bool) (*counter, error) {
-	c := &counter{demo: d, primary: primary}
-	handle, err := d.app.NewWindow(d.options(primary), c.build)
+func (d *demo) open(main bool) (*counter, error) {
+	c := &counter{demo: d, main: main}
+	handle, err := d.app.NewWindow(d.options(main), c.build)
 	if err != nil {
 		return nil, err
 	}
@@ -75,15 +75,15 @@ func (d *demo) open(primary bool) (*counter, error) {
 	return c, nil
 }
 
-func (d *demo) options(primary bool) weld.Options {
+func (d *demo) options(main bool) weld.Options {
 	title := "Weld — Secondary counter"
-	if primary {
+	if main {
 		title = "Weld — Main counter"
 	}
 	return weld.Options{
 		Title: title, Width: 500, Height: 420,
 		Backend: d.backend, Background: ui.Color{R: 24, G: 32, B: 45, A: 255},
-		Primary: primary && d.primary, AccessibilityName: "Weld multiwindow example",
+		Primary: main && d.primary, AccessibilityName: "Weld multiwindow example",
 	}
 }
 
@@ -104,10 +104,11 @@ func (c *counter) build(w *weld.Window) (ui.Element, error) {
 		}
 	})
 	var reopen *widget.Button
-	if c.primary {
+	if c.main {
 		reopen = button("reopen-secondary", "Reopen secondary", func() {
 			if err := c.demo.openSecondary(); err != nil {
-				c.setStatus(err.Error())
+				fmt.Fprintln(os.Stderr, err)
+				c.setStatus("Could not reopen secondary window.")
 			}
 		})
 	}
@@ -140,20 +141,21 @@ func (c *counter) build(w *weld.Window) (ui.Element, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.theme.SetDark(!c.primary); err != nil {
+	if err := c.theme.SetDark(!c.main); err != nil {
 		return nil, fmt.Errorf("multiwindow: select window palette: %w", err)
 	}
 	title.SetAccessibleName(c.heading())
+	windowActions := []ui.Element{send}
+	if reopen != nil {
+		windowActions = append(windowActions, reopen)
+	}
 	children := []ui.Element{
 		title,
 		c.label,
 		ui.NewRow("counter-actions", increment, closeWindow),
-		ui.NewRow("window-actions", send),
+		ui.NewRow("window-actions", windowActions...),
 		ui.NewRow("application-actions", reload, quit),
 		c.status,
-	}
-	if reopen != nil {
-		children = append(children[:3], append([]ui.Element{reopen}, children[3:]...)...)
 	}
 	root := ui.NewColumn("root", children...)
 	c.root = ui.NewSpaced(root, ui.Edges{Top: 24, Right: 24, Bottom: 24, Left: 24}, ui.Edges{})
@@ -161,7 +163,7 @@ func (c *counter) build(w *weld.Window) (ui.Element, error) {
 }
 
 func (c *counter) heading() string {
-	if c.primary {
+	if c.main {
 		return "Main counter"
 	}
 	return "Secondary counter"
@@ -175,7 +177,7 @@ func (c *counter) increment() {
 func (c *counter) setCount(count int) {
 	text := fmt.Sprintf("Count: %d", count)
 	c.label.SetText(text)
-	c.label.SetAccessibleName(fmt.Sprintf("%s counter: %d", c.heading(), count))
+	c.label.SetAccessibleName(fmt.Sprintf("%s: %d", c.heading(), count))
 }
 
 func (c *counter) setStatus(text string) {
