@@ -188,28 +188,33 @@ var _ = ginkgo.Describe("Editor caret paint", func() {
 		var router ui.Router
 		Expect(router.Register(dropdown)).To(Succeed())
 		Expect(router.Register(dropdown.SearchInput())).To(Succeed())
-		var previous uint64
-		for i, focus := range []ui.ID{dropdown.ID(), dropdown.SearchInput().ID(), dropdown.SearchInput().ID(), dropdown.ID()} {
-			if i == 3 {
-				// Blur and restore between paints must restart the visible phase.
-				router.Blur()
-			}
-			Expect(router.Focus(focus)).To(Succeed())
-			if i == 2 {
-				state.SetSearchText("t")
-			}
+		paintRevision := func() uint64 {
+			ginkgo.GinkgoHelper()
 			Expect(dropdown.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
 			frame := ui.NewPaintContext(ui.Point{})
 			caret.Begin(frame, string(dropdown.ID()), caretPhaseFunc(func(string, uint64) bool { return true }))
 			dropdown.Paint(frame)
 			owner, revision := caret.End(frame)
 			Expect(owner).To(Equal(string(dropdown.ID())))
-			Expect(revision != previous).To(Equal(i != 1))
 			_, ok := frame.TextInputArea(dropdown.ID())
 			Expect(ok).To(BeTrue())
 			_, ok = frame.TextInputArea(dropdown.SearchInput().ID())
 			Expect(ok).To(BeFalse())
-			previous = revision
+			return revision
 		}
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		initial := paintRevision()
+		Expect(router.Focus(dropdown.SearchInput().ID())).To(Succeed())
+		Expect(paintRevision()).To(Equal(initial), "same native owner")
+		state.SetSearchText("t")
+		edited := paintRevision()
+		Expect(edited).NotTo(Equal(initial))
+		router.Blur()
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		restored := paintRevision()
+		Expect(restored).NotTo(Equal(edited))
+		state.SetOpen(false)
+		state.SetOpen(true)
+		Expect(paintRevision()).NotTo(Equal(restored))
 	})
 })

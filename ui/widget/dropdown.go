@@ -48,6 +48,8 @@ func (s *DropdownState) SetOpen(open bool) {
 	if s != nil && s.open != open {
 		s.open = open
 		s.menuRevision++
+		// A reopened search starts visible even if no paint saw it close.
+		s.search.revision++
 	}
 }
 

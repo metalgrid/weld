@@ -44,7 +44,10 @@ accessibility and points the child's bus addresses to nonexistent sockets.
   actual public API is exercised separately by the one-window sample and
   runtime/registry proofs.
 - **Prism:** the default 960×684 light gallery with its real event loop, theme,
-  native routing, text work, and painting. SDL wakes invalidate it in the same
+  native routing, text work, and painting. The fixture clears editor focus
+  before the first frame so caret deadlines cannot interrupt idle. Establish
+  a new baseline before comparing with runs that used a focused editor.
+  SDL wakes invalidate it in the same
   way as other wake events. This is not the Prism smoke scenario, a scripted
   user interaction or a screenshot workload.
 

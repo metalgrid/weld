@@ -29,6 +29,9 @@ func measurePrism(mode string, options runtimemeasure.ChildOptions) (err error) 
 	if err != nil {
 		return err
 	}
+	// The idle probe requires an untimed wait. A visible focused editor
+	// would schedule caret frames before the producer can start.
+	g.setFocus("", false)
 	g.backend = string(native.Backend())
 	measured := runtimemeasure.New(native, options)
 	p := &prism{platform: measured, gallery: g, dirty: true, layoutDirty: true}
