@@ -18,8 +18,10 @@ type applicationPlatform interface {
 }
 
 type applicationWindowOptions struct {
-	primary    bool
-	background ui.Color
+	primary           bool
+	background        ui.Color
+	title             string
+	accessibilityName string
 }
 
 type applicationState uint8
@@ -48,6 +50,8 @@ type application struct {
 	onThread func() bool
 	wake     func() error
 	open     func(applicationWindowOptions) (applicationPlatform, error)
+
+	accessibility applicationAccessibility
 }
 
 // applicationWindow tracks lifetime independently of the platform's native
@@ -150,6 +154,9 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if build == nil {
 		return nil, errors.New("window: build callback is required")
 	}
+	if err := a.accessibility.checkName(options.accessibilityName); err != nil {
+		return nil, err
+	}
 	a.building = true
 	defer func() { a.building = false }()
 
@@ -165,6 +172,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 		entry.core.background = options.background
 	}
 	entry.core.closeRequest = entry.requestClose
+	entry.prepareAccessibility(options)
 	entry.handle.core.Store(entry.core)
 	defer func() {
 		if handle != nil {
@@ -194,10 +202,14 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if err := entry.core.attachRoot(root); err != nil {
 		return nil, err
 	}
+	initial, err := entry.initialAccessibility()
+	if err != nil {
+		return nil, err
+	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.state != applicationActive {
+		a.mu.Unlock()
 		return nil, errors.New("window: application is shutting down")
 	}
 	entry.committed = true
@@ -207,6 +219,9 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 			a.stopLocked()
 		}
 	}
+	a.mu.Unlock()
+	// Startup may use a service. Never hold the lifecycle lock across it.
+	a.accessibility.commit(entry.core.a11y, initial)
 	return entry.handle, nil
 }
 
@@ -237,6 +252,7 @@ func (entry *applicationWindow) requestClose() error {
 		return err
 	}
 	entry.closing = true
+	entry.stopAccessibility()
 	if a.primary == entry {
 		a.stopLocked()
 	}
@@ -255,6 +271,7 @@ func (a *application) nativeClose(handle *Handle) error {
 		}
 		entry.closing = true
 		entry.core.mailbox.Stop()
+		entry.stopAccessibility()
 		if a.primary == entry {
 			a.stopLocked()
 		}
@@ -288,15 +305,18 @@ func (a *application) stopLocked() {
 	for _, entry := range a.windows {
 		entry.closing = true
 		entry.core.mailbox.Stop()
+		entry.stopAccessibility()
 	}
 }
 
-func (a *application) shutdown() error {
+func (a *application) shutdown() (err error) {
 	a.mu.Lock()
 	a.stopLocked()
 	a.state = applicationStopped
 	a.mu.Unlock()
-	return a.reap()
+	defer func() { err = a.reap() }()
+	a.accessibility.close()
+	return nil
 }
 
 // reap detaches all selected handles before running UI cleanup. A cleanup
@@ -322,6 +342,7 @@ func (a *application) reap() (err error) {
 func (a *application) detachLocked(entry *applicationWindow) {
 	entry.closing = true
 	entry.core.mailbox.Stop()
+	entry.stopAccessibility()
 	entry.handle.core.Store(nil)
 	delete(a.windows, entry.handle)
 	if a.primary == entry {
@@ -335,6 +356,7 @@ func (entry *applicationWindow) dispose() (err error) {
 	defer func() {
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
+	entry.closeAccessibility()
 	w.pointerDown = false
 	w.router.Stop()
 	return nil

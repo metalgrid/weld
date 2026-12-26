@@ -1,0 +1,207 @@
+package window
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"sync/atomic"
+
+	"github.com/metalgrid/weld/internal/semantics"
+	"github.com/metalgrid/weld/ui"
+)
+
+// The UI thread owns application accessibility except for the immutable
+// publication read by the transport's action producers.
+type applicationAccessibility struct {
+	name      string
+	open      func(string, accessibilityDispatch) (accessibilityTransport, error)
+	transport accessibilityTransport
+	nextScope uint64
+	windows   []*applicationAccessibilityWindow
+	current   atomic.Pointer[applicationAccessibilityPublication]
+}
+
+type applicationAccessibilityPublication struct {
+	tree     semantics.Snapshot
+	handoffs map[uint64]*semantics.ActionHandoff
+}
+
+// One window's publisher contributes a local tree, but never owns or closes
+// the shared transport. It is installed only for a committed, opted-in window.
+type applicationAccessibilityWindow struct {
+	owner   *applicationAccessibility
+	local   semantics.WindowSnapshot
+	handoff *semantics.ActionHandoff
+}
+
+func (a *applicationAccessibility) checkName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if err := ValidateAccessibilityName(name); err != nil {
+		return fmt.Errorf("window: %w", err)
+	}
+	if a.name != "" && a.name != name {
+		return errors.New("window: accessibility application name conflicts with the committed name")
+	}
+	if len(a.windows) == semantics.MaxWindows || a.nextScope == math.MaxUint64 {
+		return errors.New("window: application accessibility window limit reached")
+	}
+	return nil
+}
+
+func (a *applicationAccessibility) commit(w *windowAccessibility, initial semantics.Snapshot) {
+	if w == nil {
+		return
+	}
+	if a.name == "" {
+		// Reserve the name independently of transport availability. Do not
+		// reconnect on subsequent windows or when the last opt-in closes.
+		a.name = w.options.name
+		open := a.open
+		if open == nil {
+			open = openAccessibilityTransport
+		}
+		transport, err := open(a.name, a.request)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "weld: accessibility unavailable: %v\n", err)
+		} else {
+			a.transport = transport
+		}
+	}
+	if a.transport == nil || w.stopped.Load() {
+		w.stopActions()
+		return
+	}
+	a.nextScope++
+	pub := &applicationAccessibilityWindow{
+		owner: a, handoff: w.handoff,
+		local: semantics.WindowSnapshot{Scope: a.nextScope, Tree: initial},
+	}
+	a.windows = append(a.windows, pub)
+	w.transport = pub
+	a.publish()
+}
+
+func (a *applicationAccessibility) publish() {
+	windows := make([]semantics.WindowSnapshot, 0, len(a.windows))
+	handoffs := make(map[uint64]*semantics.ActionHandoff, len(a.windows))
+	for _, w := range a.windows {
+		windows = append(windows, w.local)
+		handoffs[w.local.Scope] = w.handoff
+	}
+	tree, err := semantics.NewApplicationSnapshot(windows)
+	if err != nil {
+		// Retire both the visible tree and its ingress if composition fails.
+		a.current.Store(nil)
+		fmt.Fprintf(os.Stderr, "weld: accessibility publication failed: %v\n", err)
+	} else {
+		a.current.Store(&applicationAccessibilityPublication{tree: tree, handoffs: handoffs})
+	}
+	a.transport.Publish(tree)
+}
+
+func (a *applicationAccessibility) request(ctx context.Context, id ui.ID, action semantics.Action) bool {
+	current := a.current.Load()
+	if current == nil {
+		return false
+	}
+	scope, local, ok := semantics.SplitScopedID(id)
+	if !ok {
+		return false
+	}
+	if node, ok := current.tree.Node(id); !ok || node.Disabled || !node.Allows(action) {
+		return false
+	}
+	// The handoff can outlive lookup but not the window. Closing the window
+	// stops it before detaching, even for requests holding an old publication.
+	return current.handoffs[scope].Request(ctx, local, action)
+}
+
+func (a *applicationAccessibility) close() {
+	a.current.Store(nil)
+	a.windows = nil
+	if transport := a.transport; transport != nil {
+		a.transport = nil
+		transport.Publish(semantics.Snapshot{})
+		// No producer can reach native state now. Registry I/O belongs to
+		// the detached transport and must not delay native session teardown.
+		go func() {
+			if err := transport.Close(); err != nil {
+				fmt.Fprintf(os.Stderr, "weld: close application accessibility transport: %v\n", err)
+			}
+		}()
+	}
+}
+
+func (w *applicationAccessibilityWindow) Publish(snapshot semantics.Snapshot) {
+	w.local.Tree = snapshot
+	w.owner.publish()
+}
+
+func (w *applicationAccessibilityWindow) Close() error {
+	a := w.owner
+	if i := slices.Index(a.windows, w); i >= 0 {
+		a.windows = slices.Delete(a.windows, i, i+1)
+		a.publish()
+	}
+	return nil
+}
+
+func (entry *applicationWindow) prepareAccessibility(options applicationWindowOptions) {
+	if options.accessibilityName != "" {
+		entry.core.a11y = &windowAccessibility{
+			options: accessibilityOptions{name: options.accessibilityName, title: options.title},
+			handoff: semantics.NewActionHandoff(entry.app.wake),
+		}
+	}
+}
+
+func (entry *applicationWindow) initialAccessibility() (semantics.Snapshot, error) {
+	w := entry.core
+	if a := w.a11y; a != nil {
+		return w.input.accessibilitySnapshot(&w.router, a.options.title, a.frame)
+	}
+	return semantics.Snapshot{}, nil
+}
+
+func (entry *applicationWindow) stopAccessibility() {
+	if a := entry.core.a11y; a != nil {
+		a.stopActions()
+	}
+}
+
+func (entry *applicationWindow) closeAccessibility() {
+	if a := entry.core.a11y; a != nil {
+		// The application's per-window publisher only removes its subtree.
+		_ = a.close()
+	}
+}
+
+// serviceApplicationCallbacks drains one scheduler batch without also taking
+// an accessibility action. The scheduler must exhaust the target's queued
+// callbacks before servicing an action, even across several bounded batches.
+func (w *window) serviceApplicationCallbacks() error {
+	quit, err := w.mailbox.Drain()
+	if err != nil {
+		return fmt.Errorf("window: service wake: %w", err)
+	}
+	if quit {
+		return errCloseRequested
+	}
+	return w.syncTextInput()
+}
+
+// applicationAccessibilityPending reports work independently of the mailbox.
+// A request waiting for repaint must not keep the dispatcher spinning during
+// a frame retry. Recheck after draw, even if no native event arrived.
+func (w *window) applicationAccessibilityPending() semantics.PendingAction {
+	a := w.a11y
+	if a == nil || a.transport == nil || (a.frameDirty && a.frame.viewport != (ui.Rect{})) {
+		return semantics.PendingAction{}
+	}
+	return a.handoff.CapturePending()
+}
