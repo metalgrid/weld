@@ -8,6 +8,10 @@ type LayoutStyle struct {
 	Binding           Binding
 	TextColorFallback ui.Color
 	FontSize          float32
+
+	// FixedBorderBox requires the widget's border box to occupy its layout
+	// bounds, without reserving any external space for margins or shadows.
+	FixedBorderBox bool
 }
 
 // LayoutSlot lets a widget accept a binding for one layout without attaching a

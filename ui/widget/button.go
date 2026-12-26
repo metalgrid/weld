@@ -52,6 +52,9 @@ func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: resolve style %.32q: %w", b.ID(), err)
 		}
+		if scoped.FixedBorderBox && style.layoutInsets() != (ui.Edges{}) {
+			return ui.Size{}, fmt.Errorf("widget: button %.32q: fixed border box does not support nonzero margin or outward host shadow", b.ID())
+		}
 		if scoped.FontSize > 0 {
 			style.FontSize = scoped.FontSize
 		}
