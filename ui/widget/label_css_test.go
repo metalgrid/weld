@@ -3,6 +3,7 @@ package widget_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -121,6 +122,91 @@ func TestLabelCSSWidthBudget(t *testing.T) {
 			}
 			if got := paint.Commands(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("Paint() = %+v; want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestLabelCSSNaturalWidthWithFractionalInsets(t *testing.T) {
+	const defaultPadding = float32(1.7)
+	const glyphPadding = float32(3.4)
+	for _, tc := range []struct {
+		name, text, font, width, height      string
+		padding, margin, maxWidth, maxHeight float32
+		measuredWidth                        float32
+		want                                 string
+	}{
+		{name: "custom glyph at natural width", text: string(icons.IconMinus), font: icons.FontIdentifier, padding: glyphPadding, want: string(icons.IconMinus)},
+		{name: "default text at auto width with margin", text: "A", width: "auto", margin: 2.1, want: "A"},
+		{name: "one float below natural width omits custom glyph", text: string(icons.IconMinus), font: icons.FontIdentifier, padding: glyphPadding, maxWidth: math.Nextafter32(5+glyphPadding, 0)},
+		{name: "one float below natural width shortens text with margin", text: "A", width: "auto", margin: 2.1, maxWidth: math.Nextafter32(float32(5+defaultPadding)+2.1, 0), want: "…"},
+		{name: "explicit narrower width", text: "A", width: "6.5px", want: "…"},
+		{name: "explicit zero width", text: "A", width: "0px"},
+		{name: "explicit zero height", text: "A", height: "0px"},
+		{name: "vertical padding consumes parent limit", text: "A", maxHeight: .75},
+		{name: "positive vertical clip still draws full width", text: "A", maxHeight: 3, want: "A"},
+		{name: "infinite natural width can still truncate to a finite parent", text: "A", measuredWidth: float32(math.Inf(1)), maxWidth: 6, want: "…"},
+		{name: "infinite natural width cannot produce a clip", text: "A", measuredWidth: float32(math.Inf(1))},
+		{name: "NaN parent width cannot produce a clip", text: "A", maxWidth: float32(math.NaN())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			style := widget.DefaultStyle()
+			style.FontPath = tc.font
+			label := widget.NewLabel("caption", tc.text, style)
+			padding := tc.padding
+			if padding == 0 {
+				padding = defaultPadding
+			}
+			source := fmt.Sprintf(`label { justify-content: center; padding: .25px %gpx .5px 0; margin-right: %gpx;`, padding, tc.margin)
+			if tc.width != "" {
+				source += " width: " + tc.width + ";"
+			}
+			if tc.height != "" {
+				source += " height: " + tc.height + ";"
+			}
+			files := newFileThemeScaleFiles(t)
+			files.write(t, source+" }", "", "")
+			files.load(t, []ui.Element{label})
+
+			constraints := ui.Constraints{Max: ui.Size{Width: float32(math.Inf(1)), Height: float32(math.Inf(1))}}
+			if tc.maxWidth != 0 {
+				constraints.Max.Width = tc.maxWidth
+			}
+			if tc.maxHeight > 0 {
+				constraints.Max.Height = tc.maxHeight
+			}
+			var fullCalls int
+			layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+				if text == tc.text {
+					fullCalls++
+					if tc.measuredWidth != 0 {
+						return ui.Size{Width: tc.measuredWidth, Height: 9}, nil
+					}
+				}
+				if text == "…" {
+					return ui.Size{Width: 2, Height: 9}, nil
+				}
+				return labelMetrics(text, "", 0)
+			}}
+			size, err := label.Layout(layout, constraints)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fullCalls != 1 || size.Width > constraints.Max.Width || size.Height > constraints.Max.Height {
+				t.Fatalf("Layout() = %+v after %d full probes; constraints %+v", size, fullCalls, constraints)
+			}
+			paint := ui.NewPaintContext(ui.Point{})
+			label.Paint(paint)
+			commands := paint.Commands()
+			if tc.want == "" {
+				if len(commands) != 0 {
+					t.Fatalf("Paint() = %+v; want no run", commands)
+				}
+				return
+			}
+			wantClip := ui.Rect{Y: .25, Width: size.Width - tc.margin - padding, Height: size.Height - .75}
+			if len(commands) != 1 || commands[0].Text != tc.want || commands[0].Clip == nil || *commands[0].Clip != wantClip {
+				t.Fatalf("Paint() = %+v; want %q with unchanged clip %+v", commands, tc.want, wantClip)
 			}
 		})
 	}

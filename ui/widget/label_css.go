@@ -28,10 +28,12 @@ func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 		return ui.Size{}, err
 	}
 	padding, _ := paddingFromSlots(host, uniformPadding(style.Padding))
-	preferred := ui.Size{
-		Width:  host.Pixels("width", textSize.Width+padding.Horizontal()),
-		Height: host.Pixels("height", textSize.Height+padding.Vertical()),
+	preferredWidth := host.Pixels("width", -1)
+	autoWidth := preferredWidth < 0
+	if autoWidth {
+		preferredWidth = textSize.Width + padding.Horizontal()
 	}
+	preferred := ui.Size{Width: preferredWidth, Height: host.Pixels("height", textSize.Height+padding.Vertical())}
 	size := style.outerSize(preferred.Constrain(style.contentConstraints(constraints))).Constrain(constraints)
 	insets := style.layoutInsets()
 	paint := fittedLabel{cell: ui.Rect{
@@ -46,8 +48,15 @@ func (l *Label) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 	case "end":
 		paint.align = textcell.Right
 	}
-	if paint.cell.Height > 0 && style.TextColor.A != 0 {
-		text, fittedSize, err := textfit.Measurer(context.MeasureText).FitMeasured(l.text, style.FontPath, style.FontSize, paint.cell.Width, textSize)
+	if paint.cell.Width > 0 && paint.cell.Height > 0 && finiteDimension(paint.cell.Width) && finiteDimension(paint.cell.Height) && style.TextColor.A != 0 {
+		fitWidth := paint.cell.Width
+		// An auto box that reached its natural outer width already includes the
+		// full run. Subtracting fractional insets can lose a bit of that width;
+		// keep the measured run eligible without enlarging the paint clip.
+		if autoWidth && size.Width >= preferredWidth+insets.Horizontal() {
+			fitWidth = max(fitWidth, textSize.Width)
+		}
+		text, fittedSize, err := textfit.Measurer(context.MeasureText).FitMeasured(l.text, style.FontPath, style.FontSize, fitWidth, textSize)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: fit label %q: %w", l.id, err)
 		}
