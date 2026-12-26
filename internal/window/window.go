@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/runloop"
@@ -62,6 +63,8 @@ type window struct {
 	filter   func(ui.ID) bool
 
 	deadlines   runloop.Deadlines
+	blink       runloop.Blink
+	caretOwner  ui.ID // Last synchronized keyboard-focused text input owner.
 	ran         bool
 	dirty       bool
 	layoutDirty bool
@@ -284,6 +287,12 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 			return errCloseRequested
 		}
 	}
+	if result.FocusLost || result.GeometryChanged && result.CancelPointer {
+		// SDL marks hide and minimize as geometry changes that cancel the
+		// pointer. A second event in the batch can show the window again
+		// before the frame-size probe gets to see the hidden state.
+		w.blink.Stop()
+	}
 	if result.FocusLost || result.CancelPointer {
 		w.cancelPointer()
 	}
@@ -493,6 +502,7 @@ func (w *window) frameSize() (ui.Size, error) {
 	w.frameHidden = size.Width <= 0 || size.Height <= 0
 	if w.frameHidden {
 		size = ui.Size{}
+		w.blink.Stop()
 		w.cancelPointer()
 	}
 	if a := w.a11y; a != nil {
@@ -526,6 +536,8 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	a := w.a11y
 	collectBounds := a != nil && a.transport != nil
 	var frame *ui.PaintContext
+	var owner string
+	var revision uint64
 	if size != (ui.Size{}) {
 		if err := w.layout(size); err != nil {
 			return false, err
@@ -535,7 +547,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		if collectBounds {
 			ctx.EnableAccessibilityBounds()
 		}
-		w.root.Paint(ctx)
+		owner, revision = w.paintRoot(ctx)
 		result, err := w.platform.DrawFrame(w.background, ctx.Commands(), false)
 		if err != nil {
 			return false, fmt.Errorf("window: draw frame: %w", err)
@@ -549,6 +561,14 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	}
 	if err := w.syncTextInputArea(frame); err != nil {
 		return false, err
+	}
+	// Keep the phase through a presentation retry without arming another
+	// half-cycle. A successful frame must contain the editor after clipping.
+	if frame != nil && owner != "" && ui.ID(owner) == w.caretOwner && !w.layoutDirty {
+		_, visible := frame.TextInputArea(w.caretOwner)
+		w.blink.Sync(&w.deadlines, &w.dirty, owner, revision, visible, time.Now())
+	} else if frame != nil || size == (ui.Size{}) {
+		w.blink.Stop()
 	}
 	if collectBounds {
 		// Input cleanup during layout or after painting can invalidate the
@@ -566,6 +586,17 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		a.actionRetry = semantics.PendingAction{}
 	}
 	return frame != nil, nil
+}
+
+func (w *window) paintRoot(ctx *ui.PaintContext) (owner string, revision uint64) {
+	if w.keyboardFocused() {
+		if target := w.editableOwner(w.router.TextInput()); target != "" {
+			caret.Begin(ctx, string(target), &w.blink)
+			defer func() { owner, revision = caret.End(ctx) }()
+		}
+	}
+	w.root.Paint(ctx)
+	return
 }
 
 func (w *window) syncTextInput() error {
@@ -588,7 +619,27 @@ func (w *window) syncTextInput() error {
 	return w.setTextInput(w.router.TextInput())
 }
 
+func (w *window) keyboardFocused() bool {
+	p, ok := w.platform.(interface{ KeyboardFocused() bool })
+	return ok && p.KeyboardFocused()
+}
+
+func (w *window) editableOwner(intent ui.TextInputIntent) ui.ID {
+	if !w.frameHidden && (intent.Mode == ui.TextInputText || intent.Mode == ui.TextInputPassword) {
+		return intent.Owner
+	}
+	return ""
+}
+
 func (w *window) setTextInput(intent ui.TextInputIntent) error {
+	owner := w.editableOwner(intent)
+	if owner != "" && !w.keyboardFocused() {
+		owner = ""
+	}
+	if owner != w.caretOwner {
+		w.blink.Stop()
+		w.caretOwner = owner
+	}
 	if intent.Mode != ui.TextInputText || intent.Owner != w.preeditOwner {
 		w.preeditOwner, w.preeditHandled = "", false
 	}

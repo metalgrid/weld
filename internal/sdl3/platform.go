@@ -156,6 +156,11 @@ func (p *Platform) WindowSize() (ui.Size, error) {
 	return ui.Size{Width: float32(width), Height: float32(height)}, nil
 }
 
+// KeyboardFocused reports whether this live window has native keyboard focus.
+func (p *Platform) KeyboardFocused() bool {
+	return p.windowFocused && p.window != nil
+}
+
 // FrameSize returns the logical viewport for layout, or a zero size when the
 // window is hidden, minimized, or has no drawable area.
 func (p *Platform) FrameSize() (ui.Size, error) {
