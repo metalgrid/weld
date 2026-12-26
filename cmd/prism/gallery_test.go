@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -207,6 +208,36 @@ var _ = Describe("Prism gallery", func() {
 		}
 		Expect(len(keys)).To(BeNumerically("<=", 16))
 		Expect(commands).To(ContainElement(And(HaveField("Text", "Modified"), Not(HaveField("FontSize", float32(24))))))
+	})
+
+	It("does not leave an editor hit or IME area when its layout fails", func() {
+		g, err := newGallery(testThemeDir, css.ThemeLight)
+		Expect(err).NotTo(HaveOccurred())
+		size := ui.Size{Width: defaultWidth, Height: defaultHeight}
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		before, ok := g.find("editor")
+		Expect(ok).To(BeTrue())
+
+		failure := errors.New("editor measurement failed")
+		_, err = g.frame(size, func(text, _ string, _ float32) (ui.Size, error) {
+			if text == "Focused input" {
+				return ui.Size{}, failure
+			}
+			return ui.Size{Width: 16, Height: 14}, nil
+		}, nil)
+		Expect(err).To(MatchError(failure))
+		_, ok = g.find("editor")
+		Expect(ok).To(BeFalse())
+		_, ok = g.paintContext.TextInputArea("editor")
+		Expect(ok).To(BeFalse())
+		Expect(g.hitAt(ui.Point{X: before.rect.X + 1, Y: before.rect.Y + 1}).id).NotTo(Equal(ui.ID("editor")))
+		Expect(g.intent()).To(Equal(ui.TextInputIntent{}))
+		Expect(g.focus).To(Equal(ui.ID("editor")))
+
+		_, err = g.frame(size, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.intent().Owner).To(Equal(ui.ID("editor")))
 	})
 
 	It("emits layered native paint and reports clipped geometry for the focused input", func() {

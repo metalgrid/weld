@@ -50,7 +50,7 @@ var _ = Describe("Prism file-themed input", Ordered, func() {
 		for _, palette := range palettes {
 			for _, c := range cases {
 				By(palette.name + ": " + c.name)
-				frame := c.paintEditor(frames[palette.mode], layout, bounds, (*galleryView).referenceEditor)
+				frame := c.paintReference(frames[palette.mode], layout, bounds)
 				c.checkReference(frame, bounds, palette.mark)
 			}
 		}
@@ -60,8 +60,8 @@ var _ = Describe("Prism file-themed input", Ordered, func() {
 		for _, palette := range palettes {
 			for _, c := range cases {
 				By(palette.name + ": " + c.name)
-				want := c.paintEditor(frames[palette.mode], layout, bounds, (*galleryView).referenceEditor)
-				got := c.paintEditor(frames[palette.mode], layout, bounds, (*galleryView).editor)
+				want := c.paintReference(frames[palette.mode], layout, bounds)
+				got := c.paintEditor(frames[palette.mode], layout, bounds, newEditor(inputParityID), (*galleryView).editor)
 				Expect(got.visibleCommands()).To(Equal(want.visibleCommands()), "ordered visible commands, with exact geometry and clips")
 				Expect(got.area).To(Equal(want.area), "IME candidate area, including its cursor and presence")
 			}
@@ -85,7 +85,7 @@ var _ = Describe("Prism file-themed input", Ordered, func() {
 
 			for _, c := range cases {
 				By(palette.name + ": " + c.name)
-				want := c.paintEditor(frames[palette.mode], layout, bounds, (*galleryView).referenceEditor)
+				want := c.paintReference(frames[palette.mode], layout, bounds)
 				text.SetText(c.text)
 				box.SetStateMetadata(ui.StateMetadata{})
 				box.SetStateMetadata(c.state)
@@ -129,10 +129,14 @@ func (c inputParityCase) applyPreedit(box *widget.InputBox) {
 	}
 }
 
-func (c inputParityCase) paintEditor(frame styledFrame, layout *ui.LayoutContext, bounds ui.Rect, paint func(*galleryView, ui.ID, ui.Rect)) inputParityFrame {
+func (c inputParityCase) paintReference(frame styledFrame, layout *ui.LayoutContext, bounds ui.Rect) inputParityFrame {
 	text := widget.NewTextState()
-	text.SetText(c.text)
 	ed := &editor{text: text, box: widget.NewInputBox(inputParityID, text, widget.DefaultStyle(), nil)}
+	return c.paintEditor(frame, layout, bounds, ed, (*galleryView).referenceEditor)
+}
+
+func (c inputParityCase) paintEditor(frame styledFrame, layout *ui.LayoutContext, bounds ui.Rect, ed *editor, paint func(*galleryView, ui.ID, ui.Rect)) inputParityFrame {
+	ed.text.SetText(c.text)
 	g := &gallery{editors: map[ui.ID]*editor{inputParityID: ed}}
 	if c.state.Focus {
 		g.setFocus(inputParityID, false)
