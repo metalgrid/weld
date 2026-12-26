@@ -65,7 +65,7 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 		TextColorFallback: v.style("window", 0).RGBA("color"),
 		FontSize:          v.textSize(binding.Slots(presentation.Host), actionFontSize),
 	}
-	layout := ui.LayoutContext{Measure: v.measureButtonText}
+	layout := ui.LayoutContext{Measure: v.measureWidgetText}
 	box := ui.Size{Width: r.Width, Height: r.Height}
 	if err := b.layoutInCell(&layout, box, style); err != nil {
 		if v.err == nil {
@@ -79,17 +79,4 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton) {
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	b.Paint(ctx)
 	v.ctx.Append(ctx.Commands())
-}
-
-func (v *galleryView) measureButtonText(text, font string, size float32) (ui.Size, error) {
-	key := textKey{text, font, size}
-	if measured, ok := v.measured[key]; ok {
-		return measured, nil
-	}
-	measured, err := v.layout.MeasureText(text, font, size)
-	if err != nil {
-		return ui.Size{}, err
-	}
-	v.measured[key] = measured
-	return measured, nil
 }

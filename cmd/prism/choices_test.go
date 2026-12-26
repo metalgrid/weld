@@ -157,12 +157,15 @@ var _ = Describe("Prism choice controls", func() {
 					return r.Contains(ui.Point{X: label.X, Y: label.Y})
 				})))
 			}
+			target := find(tc.id).target.(ui.AccessibilityProvider)
 			Expect(commands).To(ContainElement(label(tc.before)))
+			Expect(target.Accessibility().Name).To(Equal(tc.before))
 			g.setFocus(tc.id, true)
 			Expect(key("Space")).To(BeTrue())
 			updated := frame()
 			Expect(find(tc.id).rect).To(Equal(r))
 			Expect(updated).To(ContainElement(label(tc.after)))
+			Expect(target.Accessibility().Name).To(Equal(tc.after))
 			Expect(updated).NotTo(ContainElement(label(tc.before)))
 		}
 	})

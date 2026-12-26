@@ -64,19 +64,24 @@ func (p *painter) surface(r ui.Rect, class string, state visualState) {
 func (p *painter) separator(r ui.Rect) { p.flat(r, p.style("line", 0).RGBA("background-color"), 0) }
 
 func (p *painter) measure(text, font string, size float32) ui.Size {
-	key := textKey{text, font, size}
-	if m, ok := p.measured[key]; ok {
-		return m
+	m, err := p.measureWidgetText(text, font, size)
+	if err != nil && p.err == nil {
+		p.err = err
 	}
-	m, err := p.layout.MeasureText(text, font, size)
-	if err != nil {
-		if p.err == nil {
-			p.err = err
-		}
-		return ui.Size{}
-	}
-	p.measured[key] = m
 	return m
+}
+
+func (p *painter) measureWidgetText(text, font string, size float32) (ui.Size, error) {
+	key := textKey{text, font, size}
+	if measured, ok := p.measured[key]; ok {
+		return measured, nil
+	}
+	measured, err := p.layout.MeasureText(text, font, size)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	p.measured[key] = measured
+	return measured, nil
 }
 
 // fontSize keeps physical text in the GPU's 6–128px range at 1–2x.

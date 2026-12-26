@@ -128,8 +128,6 @@ func newGallery(dir string, initial css.Theme) (*gallery, error) {
 
 func (g *gallery) initChoices() {
 	style := widget.DefaultStyle()
-	// These widgets handle activation only. Prism paints the CSS indicators
-	// and labels in gallery rows, so there is no widget geometry to lay out.
 	for i, suffix := range [...]ui.ID{"a", "b", "disabled"} {
 		g.checks[i] = widget.NewCheckboxState()
 		g.switches[i] = widget.NewSwitchState()

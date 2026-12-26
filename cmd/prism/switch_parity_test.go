@@ -50,7 +50,9 @@ var _ = Describe("Prism file-themed switch", Ordered, ContinueOnFailure, func() 
 			Expect(galleryTheme.SwitchTheme(p.mode)).To(Succeed())
 			for _, c := range cases {
 				By(c.name)
-				commands, g, state := c.gallery(galleryTheme.current(), layout)
+				commands, _, _ := c.gallery(galleryTheme.current(), layout, false)
+				actual, g, state := c.gallery(galleryTheme.current(), layout, true)
+				Expect(actual).To(Equal(commands), "shared gallery Switch versus frozen reference")
 				Expect(commands).To(Equal(c.referenceCommands(p.mode)), "ordered gallery commands")
 				c.checkGalleryHit(g, state)
 			}
@@ -62,7 +64,7 @@ var _ = Describe("Prism file-themed switch", Ordered, ContinueOnFailure, func() 
 			for _, c := range cases {
 				It(p.name+": "+c.name, func() {
 					Expect(galleryTheme.SwitchTheme(p.mode)).To(Succeed())
-					want, _, _ := c.gallery(galleryTheme.current(), layout)
+					want, _, _ := c.gallery(galleryTheme.current(), layout, false)
 					got := c.widgetCommands(p.mode, layout)
 					Expect(got).To(Equal(want), "exact ordered commands: ordinary Switch versus gallery choice")
 				})
@@ -93,7 +95,7 @@ func (c switchParityCase) context() *ui.PaintContext {
 	return ctx
 }
 
-func (c switchParityCase) gallery(frame styledFrame, layout *ui.LayoutContext) ([]ui.PaintCommand, *gallery, *widget.SwitchState) {
+func (c switchParityCase) gallery(frame styledFrame, layout *ui.LayoutContext, shared bool) ([]ui.PaintCommand, *gallery, *widget.SwitchState) {
 	GinkgoHelper()
 	state := widget.NewSwitchState()
 	state.SetChecked(c.checked)
@@ -117,7 +119,14 @@ func (c switchParityCase) gallery(frame styledFrame, layout *ui.LayoutContext) (
 	v := galleryView{g: g, content: true, painter: &painter{
 		styledFrame: frame, ctx: ctx, effectsClip: c.clip, layout: *layout, measured: make(map[textKey]ui.Size),
 	}}
-	v.referenceChoice(c.row(), target, "switch", switchParityLabel, "", c.checked)
+	if shared {
+		ctx.EnableAccessibilityBounds()
+		v.choice(c.row(), target, "switch", switchParityLabel, "", c.checked)
+		checkChoicePaintBounds(ctx, target.ID(), c.row(), c.clip)
+		Expect(target.Accessibility().Name).To(Equal(switchParityLabel))
+	} else {
+		v.referenceChoice(c.row(), target, "switch", switchParityLabel, "", c.checked)
+	}
 	Expect(v.err).NotTo(HaveOccurred())
 	return ctx.Commands(), g, state
 }

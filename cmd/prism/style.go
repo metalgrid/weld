@@ -8,6 +8,7 @@ import (
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
 )
 
 type visualState = presentation.State
@@ -79,6 +80,9 @@ func validateFixedCells(frame presentation.Frame) error {
 		{"primary", "button", newActionButton("theme-validation", "primary", "", nil).layoutInCell},
 		{"button", "button", newActionButton("theme-validation", "button", "", nil).layoutInCell},
 		{"input", "editor", newEditor("theme-validation").layoutInCell},
+		{"check", "checkbox", choiceCellValidator(widget.NewCheckbox("theme-validation", "", widget.NewCheckboxState(), widget.DefaultStyle(), nil))},
+		{"radio", "radio", choiceCellValidator(widget.NewRadio("theme-validation", widget.NewRadioGroupState(), "", widget.DefaultStyle(), nil))},
+		{"switch", "switch", choiceCellValidator(widget.NewSwitch("theme-validation", "", widget.NewSwitchState(), widget.DefaultStyle(), nil))},
 	} {
 		states, ok := frame.HostStates(cell.class)
 		if !ok || states == 0 {
@@ -96,6 +100,17 @@ func validateFixedCells(frame presentation.Frame) error {
 		}
 	}
 	return nil
+}
+
+func choiceCellValidator(target choiceTarget) func(*ui.LayoutContext, ui.Size, presentation.LayoutStyle) error {
+	return func(ctx *ui.LayoutContext, box ui.Size, style presentation.LayoutStyle) error {
+		style.FixedBorderBox = true
+		// Isolate each state so a failure is reported against its own selector.
+		// At runtime the pair consists of separately validated states.
+		style.Choice = &presentation.ChoiceLayoutStyle{Bindings: [2]presentation.Binding{style.Binding, style.Binding}}
+		_, err := presentation.LayoutBound(target, ctx, ui.Constraints{Min: box, Max: box}, style)
+		return err
+	}
 }
 
 // The gallery uses one latch flag for both toggled and selected controls.
