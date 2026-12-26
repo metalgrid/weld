@@ -33,6 +33,8 @@ const (
 	RoleTextField
 	RolePasswordField
 	RoleLabel
+	// RoleWindow identifies a local root in an application snapshot.
+	RoleWindow
 )
 
 // Action is a bit set of operations the producer permits on a node. It does
@@ -110,12 +112,14 @@ func (n Node) validate() error {
 }
 
 // Snapshot is an immutable tree safe for concurrent readers. Its zero value
-// has no nodes. Copies of a snapshot share only read-only storage.
+// has no nodes. Copies share only read-only storage. An application snapshot
+// contains multiple independent trees, addressed by scoped IDs.
 type Snapshot struct {
 	nodes    []Node
 	byID     map[ui.ID]int
 	children map[ui.ID][]ui.ID
 	focused  ui.ID
+	app      *applicationTrees
 }
 
 // NewSnapshot accepts a single nonempty tree in parent-before-child order.
@@ -181,7 +185,8 @@ func NewSnapshot(nodes []Node) (Snapshot, error) {
 	return snapshot, nil
 }
 
-// Root returns the root ID, or an empty ID for the zero snapshot.
+// Root returns the root of a local tree, or an empty ID for a zero or
+// application snapshot. Use Roots for an application snapshot.
 func (s Snapshot) Root() ui.ID {
 	if len(s.nodes) == 0 {
 		return ""
@@ -189,13 +194,21 @@ func (s Snapshot) Root() ui.ID {
 	return s.nodes[0].ID
 }
 
-// Focused returns the focused node ID, or an empty ID when no node has focus.
+// Focused returns the focused node ID of a local tree, or an empty ID when
+// no node has focus or the snapshot describes multiple independent trees.
 func (s Snapshot) Focused() ui.ID {
 	return s.focused
 }
 
 // Node looks up the description of a node by ID.
 func (s Snapshot) Node(id ui.ID) (Node, bool) {
+	if s.app != nil {
+		t, local := s.app.lookup(id)
+		if node, ok := t.tree.Node(local); ok {
+			return t.scopeNode(node), true
+		}
+		return Node{}, false
+	}
 	if i, ok := s.byID[id]; ok {
 		return s.nodes[i], true
 	}
@@ -204,11 +217,22 @@ func (s Snapshot) Node(id ui.ID) (Node, bool) {
 
 // Nodes returns a caller-owned copy of the nodes in input order.
 func (s Snapshot) Nodes() []Node {
+	if s.app != nil {
+		return s.app.nodes()
+	}
 	return slices.Clone(s.nodes)
 }
 
 // Children returns the immediate child IDs in sibling order. The caller owns
 // the returned slice. A missing node or a leaf returns nil.
 func (s Snapshot) Children(parent ui.ID) []ui.ID {
+	if s.app != nil {
+		t, local := s.app.lookup(parent)
+		children := t.tree.Children(local)
+		for i, child := range children {
+			children[i] = t.prefix + child
+		}
+		return children
+	}
 	return slices.Clone(s.children[parent])
 }

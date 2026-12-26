@@ -3,11 +3,12 @@
 // Publish after each accessibility update, and Close at application shutdown.
 // A bus failure is optional to the caller: it can run the UI without a bridge.
 //
-// A synthetic Application root contains the snapshot tree. Node paths are stable
-// for the same semantic IDs on a connection; producers must not recycle IDs for
-// unrelated controls or derive IDs or labels from private editor contents.
+// A synthetic Application root contains the window trees. Node paths are stable
+// for the same semantic IDs on a connection. Application snapshots scope IDs to
+// the window lifetime; producers must not recycle IDs for unrelated controls or
+// derive IDs or labels from private editor contents.
 //
-// This is a query-based bridge for one logical window. It does not publish cache
+// This is a query-based bridge. It does not publish cache
 // or accessibility events, infer screen or parent coordinates, expose editor
 // text/value/preedit, or implement text editing, hit testing, or scrolling.
 // Registration is not automatically retried after bus loss. The transport is
