@@ -33,6 +33,7 @@ type applicationAccessibilityPublication struct {
 // the shared transport. It is installed only for a committed, opted-in window.
 type applicationAccessibilityWindow struct {
 	owner   *applicationAccessibility
+	handle  *Handle
 	local   semantics.WindowSnapshot
 	handoff *semantics.ActionHandoff
 }
@@ -53,7 +54,8 @@ func (a *applicationAccessibility) checkName(name string) error {
 	return nil
 }
 
-func (a *applicationAccessibility) commit(w *windowAccessibility, initial semantics.Snapshot) {
+func (a *applicationAccessibility) commit(entry *applicationWindow, initial semantics.Snapshot) {
+	w := entry.core.a11y
 	if w == nil {
 		return
 	}
@@ -78,7 +80,7 @@ func (a *applicationAccessibility) commit(w *windowAccessibility, initial semant
 	}
 	a.nextScope++
 	pub := &applicationAccessibilityWindow{
-		owner: a, handoff: w.handoff,
+		owner: a, handle: entry.handle, handoff: w.handoff,
 		local: semantics.WindowSnapshot{Scope: a.nextScope, Tree: initial},
 	}
 	a.windows = append(a.windows, pub)
@@ -142,13 +144,18 @@ func (w *applicationAccessibilityWindow) Publish(snapshot semantics.Snapshot) {
 	w.owner.publish()
 }
 
-func (w *applicationAccessibilityWindow) Close() error {
-	a := w.owner
-	if i := slices.Index(a.windows, w); i >= 0 {
-		a.windows = slices.Delete(a.windows, i, i+1)
+// Close does not own transport shutdown or subtree retirement. The application
+// retires the whole detached batch before disposing any of its windows.
+func (w *applicationAccessibilityWindow) Close() error { return nil }
+
+func (a *applicationAccessibility) retireDetached() {
+	previous := len(a.windows)
+	a.windows = slices.DeleteFunc(a.windows, func(w *applicationAccessibilityWindow) bool {
+		return w.handle.core.Load() == nil
+	})
+	if len(a.windows) != previous {
 		a.publish()
 	}
-	return nil
 }
 
 func (entry *applicationWindow) prepareAccessibility(options applicationWindowOptions) {
@@ -171,13 +178,6 @@ func (entry *applicationWindow) initialAccessibility() (semantics.Snapshot, erro
 func (entry *applicationWindow) stopAccessibility() {
 	if a := entry.core.a11y; a != nil {
 		a.stopActions()
-	}
-}
-
-func (entry *applicationWindow) closeAccessibility() {
-	if a := entry.core.a11y; a != nil {
-		// The application's per-window publisher only removes its subtree.
-		_ = a.close()
 	}
 }
 

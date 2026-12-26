@@ -18,6 +18,8 @@ type applicationAccessibilityProbe struct {
 	dispatch     accessibilityDispatch
 	opens        []string
 	openErr      error
+	publishes    int
+	onPublish    func()
 	closeStarted chan struct{}
 	closeRelease chan struct{}
 	closeDone    chan struct{}
@@ -30,6 +32,26 @@ func (p *applicationAccessibilityProbe) open(name string, dispatch accessibility
 		return nil, p.openErr
 	}
 	return p, nil
+}
+
+func (p *applicationAccessibilityProbe) Publish(snapshot semantics.Snapshot) {
+	p.fakeAccessibilityTransport.Publish(snapshot)
+	p.publishes++
+	if p.onPublish != nil {
+		p.onPublish()
+	}
+}
+
+type accessibilityCleanupPlatform struct {
+	applicationPlatform
+	onTextCleanup func()
+}
+
+func (p *accessibilityCleanupPlatform) SetTextInput(intent ui.TextInputIntent) error {
+	if p.onTextCleanup != nil {
+		p.onTextCleanup()
+	}
+	return p.applicationPlatform.SetTextInput(intent)
 }
 
 func (p *applicationAccessibilityProbe) Close() error {
@@ -85,6 +107,50 @@ var _ = Describe("Application accessibility", func() {
 		}, func() error { return nil })).To(Succeed())
 		Expect(probe.opens).To(Equal([]string{"actual"}))
 		Expect(probe.closeStarted).NotTo(BeClosed())
+	})
+
+	It("retires an entire close batch before the first cleanup callback", func() {
+		var platforms []*accessibilityCleanupPlatform
+		a.open = func(options applicationWindowOptions) (applicationPlatform, error) {
+			p, err := f.open(options)
+			wrapped := &accessibilityCleanupPlatform{applicationPlatform: p}
+			platforms = append(platforms, wrapped)
+			return wrapped, err
+		}
+		var handles []*Handle
+		Expect(a.run(func() error {
+			for range 3 {
+				h, err := a.newWindow(applicationWindowOptions{accessibilityName: "App"}, f.build)
+				Expect(err).NotTo(HaveOccurred())
+				handles = append(handles, h)
+			}
+			return nil
+		}, func() error {
+			roots := probe.snapshot.Roots()
+			Expect(roots).To(HaveLen(3))
+			before := probe.publishes
+			cleanups := 0
+			probe.onPublish = func() {
+				Expect(a.mu.TryLock()).To(BeTrue(), "transport called under application lock")
+				a.mu.Unlock()
+			}
+			for _, p := range platforms[:2] {
+				p.onTextCleanup = func() {
+					cleanups++
+					Expect(handles[0].core.Load()).To(BeNil())
+					Expect(handles[1].core.Load()).To(BeNil())
+					Expect(probe.snapshot.Roots()).To(Equal(roots[2:]))
+					Expect(probe.publishes).To(Equal(before + 1))
+				}
+			}
+			Expect(a.turn(func() error {
+				Expect(handles[0].Close()).To(Succeed())
+				return handles[1].Close()
+			})).To(Succeed())
+			Expect(cleanups).To(Equal(2))
+			Expect(probe.closeStarted).NotTo(BeClosed())
+			return nil
+		})).To(Succeed())
 	})
 
 	It("routes only to the scoped target and retires queued and stale targets without closing siblings", func(ctx SpecContext) {

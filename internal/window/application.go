@@ -221,7 +221,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	}
 	a.mu.Unlock()
 	// Startup may use a service. Never hold the lifecycle lock across it.
-	a.accessibility.commit(entry.core.a11y, initial)
+	a.accessibility.commit(entry, initial)
 	return entry.handle, nil
 }
 
@@ -319,16 +319,19 @@ func (a *application) shutdown() (err error) {
 	return nil
 }
 
-// reap detaches all selected handles before running UI cleanup. A cleanup
-// handler can call a handle method or panic without leaking sibling windows.
+// reap detaches all selected handles and retires their accessibility subtrees
+// before UI cleanup. A cleanup handler can call a handle method or panic
+// without leaking sibling windows.
 // Cleanup is not a dispatch callback and cannot start another turn.
 func (a *application) reap() (err error) {
 	a.reaping = true
 	defer func() { a.reaping = false }()
+	var detached bool
 	a.mu.Lock()
 	for _, entry := range a.windows {
 		if entry.closing {
 			a.detachLocked(entry)
+			detached = true
 			defer func() { err = errors.Join(err, entry.dispose()) }()
 		}
 	}
@@ -336,6 +339,9 @@ func (a *application) reap() (err error) {
 		a.state = applicationStopping
 	}
 	a.mu.Unlock()
+	if detached {
+		a.accessibility.retireDetached()
+	}
 	return nil
 }
 
@@ -356,7 +362,6 @@ func (entry *applicationWindow) dispose() (err error) {
 	defer func() {
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
-	entry.closeAccessibility()
 	w.pointerDown = false
 	w.router.Stop()
 	return nil
