@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -66,6 +67,9 @@ type demo struct {
 	count                   *widget.Label
 	clicks                  int
 	paintCommands           []ui.PaintCommand
+	blink                   runloop.Blink
+	blinkDeadlines          *runloop.Deadlines
+	blinkOwner              ui.ID
 }
 
 func init() {
@@ -407,9 +411,16 @@ func (d *demo) validateDimensions(width, height int) error {
 
 func (d *demo) runEventLoop() error {
 	d.dirty, d.hitLayoutDirty = true, true
+	deadlines := &runloop.Deadlines{}
+	d.blinkDeadlines = deadlines
+	defer func() {
+		d.stopBlink()
+		d.blinkDeadlines = nil
+	}()
 	return runloop.New(d.platform, d.routeNative).Run("demo", runloop.Frame{
-		Dirty: &d.dirty,
-		Size:  d.frameSize,
+		Dirty:     &d.dirty,
+		Size:      d.frameSize,
+		Deadlines: deadlines,
 		Draw: func(size ui.Size) (bool, error) {
 			frame, err := d.drawFrameAt(size, false)
 			return frame.Presented, err
@@ -422,6 +433,9 @@ func (d *demo) routeNative(result sdl3.EventResult) error {
 	cancelPointer := result.FocusLost || result.CancelPointer
 	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !cancelPointer && !result.Wake {
 		return nil
+	}
+	if cancelPointer {
+		d.stopBlink()
 	}
 	if result.Wake && d.onWake != nil {
 		if err := d.onWake(); err != nil {
@@ -518,6 +532,7 @@ func (d *demo) frameSize() (ui.Size, error) {
 	}
 	if size == (ui.Size{}) {
 		// Positional input can observe a missing drawable before any frame does.
+		d.stopBlink()
 		d.router.CancelPointer()
 		d.viewport, d.hitLayoutDirty = ui.Size{}, true
 	}
@@ -546,6 +561,9 @@ func (d *demo) layout(size ui.Size) error {
 
 func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, frameErr error) {
 	var presented *ui.PaintContext
+	var owner string
+	var revision uint64
+	animate := d.blinkDeadlines != nil && !capture
 	defer func() {
 		// Synchronize the owner before publishing geometry. A skipped or
 		// failed frame must clear the previous native area.
@@ -556,6 +574,15 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 			}
 		}
 		frameErr = errors.Join(frameErr, d.syncTextInputArea(presented))
+		if animate {
+			intent := d.router.TextInput()
+			if frameErr != nil || owner == "" || string(intent.Owner) != owner || intent.Mode == ui.TextInputNone || !d.keyboardFocused() {
+				d.stopBlink()
+			} else if presented != nil {
+				d.blink.Sync(d.blinkDeadlines, &d.dirty, owner, revision, true, time.Now())
+				d.blinkOwner = ui.ID(owner)
+			}
+		}
 	}()
 	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
@@ -569,7 +596,11 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 	}
 	paintContext := ui.NewPaintContext(ui.Point{})
 	paintContext.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
-	d.content.Paint(paintContext)
+	if animate && d.keyboardFocused() {
+		owner, revision = d.paintCaret(paintContext)
+	} else {
+		d.content.Paint(paintContext)
+	}
 	d.paintCommands = paintContext.Commands()
 	result, err := d.platform.DrawFrame(clearColor, d.paintCommands, capture)
 	if err != nil {
@@ -579,6 +610,29 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 		presented = paintContext
 	}
 	return result, nil
+}
+
+func (d *demo) paintCaret(ctx *ui.PaintContext) (owner string, revision uint64) {
+	intent := d.router.TextInput()
+	caret.Begin(ctx, string(intent.Owner), &d.blink)
+	defer func() {
+		owner, revision = caret.End(ctx)
+		if _, ok := ctx.TextInputArea(ui.ID(owner)); !ok {
+			owner = ""
+		}
+	}()
+	d.content.Paint(ctx)
+	return
+}
+
+func (d *demo) keyboardFocused() bool {
+	platform, ok := d.platform.(interface{ KeyboardFocused() bool })
+	return ok && platform.KeyboardFocused()
+}
+
+func (d *demo) stopBlink() {
+	d.blink.Stop()
+	d.blinkOwner = ""
 }
 
 func (d *demo) syncTextInputArea(frame *ui.PaintContext) error {
@@ -622,7 +676,11 @@ func (d *demo) route(event ui.Event) error {
 
 func (d *demo) syncTextInput() error {
 	if d.platform != nil {
-		if err := d.platform.SetTextInput(d.router.TextInput()); err != nil {
+		intent := d.router.TextInput()
+		if d.blinkOwner != "" && (intent.Owner != d.blinkOwner || intent.Mode == ui.TextInputNone || !d.keyboardFocused()) {
+			d.stopBlink()
+		}
+		if err := d.platform.SetTextInput(intent); err != nil {
 			return fmt.Errorf("demo: sync text input: %w", err)
 		}
 	}

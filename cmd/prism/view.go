@@ -38,15 +38,20 @@ func (g *gallery) frame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShap
 // recordFrame refreshes hit and IME geometry without copying commands for callers
 // that do not present a frame.
 func (g *gallery) recordFrame(size ui.Size, measure ui.TextMeasurer, shape ui.TextShaper) error {
+	return g.recordFrameWithDraw(size, measure, shape, (*galleryView).draw)
+}
+
+// recordFrameWithDraw allows interactive presentation to observe each paint pass.
+func (g *gallery) recordFrameWithDraw(size ui.Size, measure ui.TextMeasurer, shape ui.TextShaper, draw func(*galleryView, ui.Size) bool) error {
 	p := &painter{
 		styledFrame: g.theme.current(), ctx: ui.NewPaintContext(ui.Point{}),
 		layout: ui.LayoutContext{Measure: measure, Shape: shape}, measured: make(map[textKey]ui.Size),
 	}
 	v := galleryView{painter: p, g: g}
-	if v.draw(size) && p.err == nil {
+	if draw(&v, size) && p.err == nil {
 		p.ctx = ui.NewPaintContext(ui.Point{})
 		p.fontCount = 0
-		v.draw(size)
+		draw(&v, size)
 	}
 	if p.err != nil {
 		// Neither pass of a failed frame provides usable input geometry.

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -40,11 +41,14 @@ type prismPlatform interface {
 // prism owns the SDL platform and the gallery. All methods run on the locked
 // SDL thread; native results invalidate frames and update native text state.
 type prism struct {
-	platform    prismPlatform
-	gallery     *gallery
-	dirty       bool
-	layoutDirty bool
-	viewport    ui.Size
+	platform       prismPlatform
+	gallery        *gallery
+	dirty          bool
+	layoutDirty    bool
+	viewport       ui.Size
+	blink          runloop.Blink
+	blinkDeadlines *runloop.Deadlines
+	blinkOwner     ui.ID
 }
 
 func init() {
@@ -142,9 +146,16 @@ func validatePrismDimensions(width, height int) error {
 
 // runEventLoop draws only when SDL reports invalidation or a GPU frame was skipped.
 func (p *prism) runEventLoop() error {
+	deadlines := &runloop.Deadlines{}
+	p.blinkDeadlines = deadlines
+	defer func() {
+		p.stopBlink()
+		p.blinkDeadlines = nil
+	}()
 	return runloop.New(p.platform, p.routeNative).Run("prism", runloop.Frame{
-		Dirty: &p.dirty,
-		Size:  p.frameSize,
+		Dirty:     &p.dirty,
+		Size:      p.frameSize,
+		Deadlines: deadlines,
 		Draw: func(size ui.Size) (bool, error) {
 			frame, err := p.drawFrameAt(size, false)
 			return frame.Presented, err
@@ -169,6 +180,7 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 		g.cancelPreedit()
 	}
 	if cancelPointer {
+		p.stopBlink()
 		g.event(ui.Event{Type: ui.EventPointerCancel})
 	}
 	p.layoutDirty = p.layoutDirty || result.GeometryChanged || result.Wake
@@ -224,6 +236,9 @@ func (p *prism) recordGalleryLayout(size ui.Size) error {
 
 func (p *prism) syncTextInput() error {
 	intent := p.gallery.intent()
+	if p.blinkOwner != "" && (intent.Owner != p.blinkOwner || intent.Mode == ui.TextInputNone || !p.keyboardFocused()) {
+		p.stopBlink()
+	}
 	if intent.Mode == ui.TextInputNone {
 		// Stopping SDL's session discards native preedit; discard the logical
 		// composition too so it cannot reappear when the editor is revealed.
@@ -241,6 +256,7 @@ func (p *prism) frameSize() (ui.Size, error) {
 		return ui.Size{}, errors.Join(fmt.Errorf("prism: frame size: %w", err), p.syncTextInputArea(nil))
 	}
 	if size == (ui.Size{}) {
+		p.stopBlink()
 		p.gallery.event(ui.Event{Type: ui.EventPointerCancel})
 		p.gallery.hits = p.gallery.hits[:0]
 		p.gallery.body = ui.Rect{}
@@ -307,6 +323,9 @@ func (p *prism) drawFrame(capture bool) (sdl3.FrameResult, error) {
 
 func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, frameErr error) {
 	var presented *ui.PaintContext
+	var owner string
+	var revision uint64
+	animate := p.blinkDeadlines != nil && !capture
 	defer func() {
 		// Publish geometry only after a successful presentation. A skipped or
 		// failed frame clears the previous native text-input area.
@@ -317,11 +336,33 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 			}
 		}
 		frameErr = errors.Join(frameErr, p.syncTextInputArea(presented))
+		if animate {
+			intent := p.gallery.intent()
+			if frameErr != nil || owner == "" || string(intent.Owner) != owner || intent.Mode == ui.TextInputNone || !p.keyboardFocused() {
+				p.stopBlink()
+			} else if presented != nil {
+				p.blink.Sync(p.blinkDeadlines, &p.dirty, owner, revision, true, time.Now())
+				p.blinkOwner = ui.ID(owner)
+			}
+		}
 	}()
 	if size == (ui.Size{}) {
 		return sdl3.FrameResult{}, nil
 	}
-	if err := p.recordGalleryLayout(size); err != nil {
+	draw := (*galleryView).draw
+	if animate && p.keyboardFocused() {
+		draw = func(view *galleryView, size ui.Size) bool {
+			ctx := view.ctx
+			// The previous layout may not contain the editor. Observe the logical
+			// focus, and verify visibility against the final pass below.
+			caret.Begin(ctx, string(p.gallery.focus), &p.blink)
+			defer func() { owner, revision = caret.End(ctx) }()
+			return view.draw(size)
+		}
+	}
+	if err := sdl3.WithLayoutText(p.platform, func(measure ui.TextMeasurer, shape ui.TextShaper) error {
+		return p.gallery.recordFrameWithDraw(size, measure, shape, draw)
+	}); err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("prism: gallery frame: %w", err)
 	}
 	// The gallery owns the paint context because its text-input collector is
@@ -331,6 +372,9 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 		return sdl3.FrameResult{}, errors.New("prism: gallery frame returned no paint context")
 	}
 	p.viewport, p.layoutDirty = size, false
+	if _, ok := paintContext.TextInputArea(ui.ID(owner)); !ok {
+		owner = ""
+	}
 
 	result, err := p.platform.DrawFrame(p.clearColor(), paintContext.Commands(), capture)
 	if err != nil {
@@ -351,6 +395,16 @@ func (p *prism) clearColor() ui.Color {
 	}
 	color.A = 255
 	return color
+}
+
+func (p *prism) keyboardFocused() bool {
+	platform, ok := p.platform.(interface{ KeyboardFocused() bool })
+	return ok && platform.KeyboardFocused()
+}
+
+func (p *prism) stopBlink() {
+	p.blink.Stop()
+	p.blinkOwner = ""
 }
 
 func (p *prism) syncTextInputArea(frame *ui.PaintContext) error {
