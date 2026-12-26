@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
@@ -14,10 +12,12 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// TextState stores editable text outside an input element.
+// TextState stores editable text and its selection outside an input element.
+// Its zero value is empty with the caret at byte offset zero.
 type TextState struct {
-	text     string
-	revision uint64
+	text           string
+	anchor, active int
+	revision       uint64
 }
 
 // NewTextState creates an empty text state.
@@ -33,56 +33,29 @@ func (s *TextState) Text() string {
 	return s.text
 }
 
-// SetText replaces the current text.
+// SetText replaces the current text. If the value changes, the selection
+// collapses at the end of the new text.
 func (s *TextState) SetText(text string) {
 	if s != nil && s.text != text {
 		s.text = text
-		s.revision++
+		s.updateSelection(len(text), len(text), true)
 	}
 }
 
-// Append adds text to the current value.
+// Append adds text at the end of the current value, regardless of the
+// selection. A nonempty append collapses the selection at the new end.
 func (s *TextState) Append(text string) {
 	if s != nil && text != "" {
 		s.SetText(s.text + text)
 	}
 }
 
-// Backspace removes the last extended grapheme cluster.
+// Backspace removes the final extended grapheme cluster, regardless of the
+// selection, and collapses the selection at the new end.
 func (s *TextState) Backspace() {
-	if s == nil || s.text == "" {
-		return
+	if s != nil && s.text != "" {
+		s.SetText(s.text[:s.graphemeBefore(len(s.text))])
 	}
-	_, lastStart := s.graphemeStats()
-	s.SetText(s.text[:lastStart])
-}
-
-// graphemeStats counts clusters and locates the last one in the original text.
-// Segment only valid UTF-8 runs; each malformed byte is a standalone unit so
-// backspace makes progress without rewriting or discarding neighboring text.
-func (s *TextState) graphemeStats() (count, lastStart int) {
-	scan := func(start, end int) {
-		iter := graphemes.FromString(s.text[start:end])
-		for iter.Next() {
-			count++
-			lastStart = start + iter.Start()
-		}
-	}
-
-	start := 0
-	for i, r := range s.text {
-		if r != utf8.RuneError {
-			continue
-		}
-		if _, size := utf8.DecodeRuneInString(s.text[i:]); size == 1 {
-			scan(start, i)
-			count++
-			lastStart = i
-			start = i + 1
-		}
-	}
-	scan(start, len(s.text))
-	return count, lastStart
 }
 
 // preedit retains SDL character offsets, including unknown values, until the
