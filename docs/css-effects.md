@@ -44,8 +44,9 @@ changing only its color or gradient does not affect that layout space.
 
 ## Surface parts
 
-A file-themed Button, InputBox, or PasswordBox can add these optional layers.
-Put a state selector on its host, for example `input:focus::part(glow)`.
+A file-themed Button, InputBox, PasswordBox, or Checkbox can add these optional
+layers. Checkbox applies them to the indicator, not the whole row. Put a state
+selector on the host, for example `checkbox:focus::part(glow)`.
 
 - `::part(top)` uses `background-color` as the top stop of a vertical gradient;
   the resolved host `background-color` is the bottom stop.
@@ -66,5 +67,6 @@ gradient. Otherwise a declared top stop takes precedence over the host
 `gradient`, and an absent top stop lets the host's usual fill apply. An
 explicit transparent top color still defines a gradient stop; a missing or
 transparent shadow, glow, or highlight color emits no corresponding layer.
-None of these widgets paint `::part(fill)`. InputBox uses `::part(mark)`
-only for the IME preedit selection, not as a surface layer.
+None of these widgets paint `::part(fill)`. `::part(mark)` is not a surface
+layer: InputBox uses it for the IME preedit selection, and Checkbox uses it for
+the check icon. See [Checkbox sizing and paint](../README.md#file-themes).
