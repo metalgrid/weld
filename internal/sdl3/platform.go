@@ -139,8 +139,11 @@ func (p *Platform) closeWindow() error {
 	return err
 }
 
-// WindowSize returns the current window client size.
+// WindowSize returns the current window client size, or an error after Close.
 func (p *Platform) WindowSize() (ui.Size, error) {
+	if p.window == nil {
+		return ui.Size{}, errors.New("sdl3: Platform is closed")
+	}
 	var width int32
 	var height int32
 	if !sdl.GetWindowSize(p.window, &width, &height) {
