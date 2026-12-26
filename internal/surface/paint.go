@@ -36,17 +36,22 @@ func NewStyle(base css.Style, parts Parts) Style {
 	top, hasTop := parts.Top.Color("background-color")
 	background, hasBackground := base.Color("background-color")
 	radius, hasRadius := base.Length("border-radius")
-	return Style{
-		radius:      min(64, pixels(base, "border-radius", 0)),
-		hasRadius:   hasRadius && !radius.Auto,
-		borderWidth: pixels(base, "border-width", 0),
-		border:      paintColor(base, "border-color"),
-		background:  ui.Color(background), hasBackground: hasBackground,
+	s := Style{
+		radius:     min(64, radius.PX),
+		hasRadius:  hasRadius && !radius.Auto,
+		border:     paintColor(base, "border-color"),
+		background: ui.Color(background), hasBackground: hasBackground,
 		top: ui.Color(top), hasTop: hasTop,
-		highlight:       paintColor(parts.Highlight, "background-color"),
-		highlightHeight: pixels(parts.Highlight, "height", 1),
-		effects:         [2]effect{newEffect(parts.Shadow), newEffect(parts.Glow)},
+		highlight: paintColor(parts.Highlight, "background-color"),
+		effects:   [2]effect{newEffect(parts.Shadow), newEffect(parts.Glow)},
 	}
+	if s.border.A != 0 {
+		s.borderWidth = pixels(base, "border-width", 0)
+	}
+	if s.highlight.A != 0 {
+		s.highlightHeight = pixels(parts.Highlight, "height", 1)
+	}
+	return s
 }
 
 // WithBackground supplies the resolved host background and radius. CSS values
@@ -92,8 +97,12 @@ func (s Style) HasLayers() bool {
 }
 
 func newEffect(s css.Style) effect {
+	color := paintColor(s, "background-color")
+	if color.A == 0 {
+		return effect{}
+	}
 	return effect{
-		color: paintColor(s, "background-color"),
+		color: color,
 		shadow: ui.Shadow{
 			Blur:   min(64, pixels(s, "height", 4)),
 			Spread: min(64, pixels(s, "width", 0)),
