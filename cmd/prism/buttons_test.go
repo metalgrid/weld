@@ -161,7 +161,7 @@ var _ = Describe("Prism action buttons", func() {
 		}
 		r := rect(2.375, 3.75, width, 38)
 		legacy := newView()
-		legacy.button(r, "primary", "primary", "Primary", 0, 0, nil)
+		legacy.referenceButton(r, "primary", "primary", "Primary", 0, 0, nil)
 		Expect(legacy.ctx.Commands()).To(ContainElement(HaveField("Text", label)))
 		g.hits = nil
 		measurements = 0
