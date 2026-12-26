@@ -7,6 +7,9 @@ import (
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/tabcell"
+	"github.com/metalgrid/weld/internal/textcell"
+	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -294,12 +297,19 @@ func (v *galleryView) tabs(r ui.Rect) {
 		id := "tab-" + t.id
 		s := v.state(id, on(t.id == g.tabs.Selected()))
 		v.add(id, b, func() { g.selectTab(t.id) })
-		v.surface(b, "tab", s)
-		v.text(inset(b, 3, 0), t.text, "tab", s, center)
-		if s&checked != 0 {
-			c := v.binding("tab", s).Slots(presentation.Fill).RGBA("background-color")
-			v.flat(rect(b.X+5, b.Y+b.Height-3, b.Width-10, 3), c, 1.5)
+		binding := v.binding("tab", s)
+		v.surfacePainter().Surface(b, binding.Surface())
+		slots := binding.Slots(presentation.Host)
+		color, ok := slots.Color("color")
+		if !ok {
+			color = v.style("window", 0).RGBA("color")
 		}
+		style := tabcell.NewStyle(slots, binding.Slots(presentation.Fill), ui.Edges{}, center)
+		cell := style.Place(b, textcell.Run{Text: t.text, FontSize: v.textSize(slots, 14), Color: color})
+		if err := cell.Fit(textfit.Measurer(v.measureWidgetText), nil); err != nil && v.err == nil {
+			v.err = err
+		}
+		cell.Paint(v.ctx, textcell.SnapLocal, s&checked != 0)
 	}
 }
 
