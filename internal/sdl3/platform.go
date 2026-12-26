@@ -44,21 +44,28 @@ func NewPlatformWithBackend(title string, width, height int32, backend Backend) 
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.newPlatform(title, width, height, backend)
+	p, err := s.newPlatform(title, width, height, backend, (*Platform).startGPU)
 	if err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return p, nil
 }
 
-func (s *Session) newPlatform(title string, width, height int32, backend Backend) (*Platform, error) {
+func (s *Session) newPlatform(title string, width, height int32, backend Backend, startGPU func(*Platform, string, int32, int32) error) (*Platform, error) {
+	if s.gpuError != nil {
+		return nil, s.gpuError
+	}
 	p := &Platform{session: s}
 	if backend != BackendRenderer {
-		if err := p.startGPU(title, width, height); err == nil {
+		err := startGPU(p, title, width, height)
+		switch {
+		case err == nil:
 			p.backend = BackendGPU
-		} else if backend == BackendGPU {
+		case errors.Is(err, ErrGPUDeviceFailed):
+			return nil, errors.Join(s.failGPU(err), p.closeWindow())
+		case backend == BackendGPU:
 			return nil, errors.Join(err, p.closeWindow())
-		} else {
+		default:
 			p.fallback = err
 		}
 	}
@@ -123,12 +130,16 @@ func (p *Platform) closeWindow() error {
 		err = errors.Join(err, p.gpu.close())
 		p.gpu = nil
 	}
+	windowID := p.windowID
 	if p.window != nil {
 		sdl.DestroyWindow(p.window)
 		p.window = nil
 	}
 	p.windowID = 0
 	p.windowFocused = false
+	if windowID != 0 {
+		p.session.discardWindowEvents(windowID)
+	}
 	return err
 }
 
