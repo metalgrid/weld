@@ -122,7 +122,7 @@ type bindingSlot = presentation.LayoutSlot
 func (m *styleMetadata) resolveScopedHostStyle(id ui.ID, scoped presentation.LayoutStyle) (Style, error) {
 	defaults := m.defaultStyle
 	defaults.TextColor = scoped.TextColorFallback
-	style, err := defaults.withHostSlotsFor(scoped.Binding.Slots(presentation.Host), m.typeName)
+	style, err := defaults.withHostSlotsForBox(scoped.Binding.Slots(presentation.Host), m.typeName, scoped.FixedBorderBox)
 	if err != nil {
 		return Style{}, fmt.Errorf("widget: resolve style %.32q: %w", id, err)
 	}

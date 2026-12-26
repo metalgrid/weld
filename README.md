@@ -273,16 +273,17 @@ is exceeded, a dense retry is possible if all host/state/part entries fit the
 same registry budget.
 
 All supported widgets use `margin` and `padding` (including side longhands).
-Button, InputBox, and PasswordBox accept unequal padding sides; the other
-controls require uniform padding after filling in absent sides from the
-constructor. The table lists the other CSS fields each control uses; lengths
+Button, InputBox, PasswordBox, and Label with explicit `justify-content`
+accept unequal padding sides. The other controls require uniform padding after
+filling in absent sides from the constructor. The table lists the other CSS
+fields each control uses; lengths
 are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 
 | Widget (type selector) | Other fields used |
 | --- | --- |
 | Button (`button`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
-| Label (`label`) | `color`, `font-size` |
+| Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default IME selection where applicable) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
@@ -301,8 +302,9 @@ options, child or descendant selectors, or automatic reflow. Define custom
 properties at `:root` and use them with `var()`. Compiler acceptance does not
 imply a widget uses the property: only Button, InputBox, PasswordBox,
 Checkbox, standalone Radio, Switch, and ProgressBar use host width and border fields together.
-Slider uses host width and height, but draws borders on its parts. Flex slots
-do not configure layout.
+Slider uses host width and height, but draws borders on its parts. Label uses
+width and height only as described below. Widget flex slots do not configure
+flex layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](docs/css-effects.md) on the host. Set font paths and
 nine-slice images through typed styles, not CSS.
@@ -311,6 +313,29 @@ too tall.
 
 `indicator-size` takes a finite, nonnegative number (unitless pixels or `px`),
 like `gap`. An explicit zero differs from an absent declaration.
+
+For fitted single-line labels, explicitly set the Label host's `justify-content`:
+
+```css
+label.caption { justify-content: center; width: 120px; height: 24px; padding: 2px 6px; }
+```
+
+A single run is left-aligned for `start` and `space-between`, centered for
+`center`, `space-around`, and `space-evenly`, and right-aligned for `end`.
+Width and height are preferred border-box dimensions, excluding margin and
+subject to parent constraints. Absent or `auto` dimensions use the full text's
+measured size plus padding. The run is vertically centered in the padded
+interior. Its origin is snapped to whole window pixels, but the interior and
+any inherited clip are not rounded.
+
+Default-font text that exceeds the width can be shortened at rune boundaries
+with an ellipsis. A custom-font run (including an icon glyph) is omitted if it
+is too wide; no run is drawn when the cell cannot fit even an ellipsis. This
+is not wrapping, grapheme-aware truncation, or support for Label backgrounds,
+borders, `min-*`, or `max-*`. Without `justify-content`, Label keeps its original
+unfitted paint and ignores CSS width and height. On a fitted Label, paint
+uses the last successful layout, even after a text or font setter or a
+failed layout. `LayoutResolved` restores ordinary typed paint on success.
 
 Button `width` and `height` prefer a fixed border box, subject to the parent's
 minimum and maximum constraints. Margin and the host `shadow`'s outward
@@ -527,10 +552,10 @@ does not change constructor defaults or detach the theme; the next ordinary
 live selector state, without measuring text or including named parts. For
 example, use it to read a CSS color or adjust a font before `LayoutResolved`.
 `HostStyle` only represents fields in `widget.Style`. For Button, InputBox,
-and PasswordBox it reports uniform effective padding, or the constructor's
-scalar padding when the sides are unequal. It does not report width, height,
-border width/color, or any part; `LayoutResolved` will not reproduce those
-CSS declarations.
+PasswordBox, and fitted Label it reports uniform effective padding, or the
+constructor's scalar padding when the sides are unequal. It does not report
+width, height, alignment, border width/color, or any part; `LayoutResolved`
+will not reproduce those CSS declarations.
 
 Runnable examples using only public packages:
 

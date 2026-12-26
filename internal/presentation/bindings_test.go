@@ -41,7 +41,7 @@ var _ = Describe("Compiled presentation bindings", func() {
 		Expect(bindings.Reload(sources(`
 			:root { --ink: #123456; }
 			.sample { color: var(--ink); width: auto; height: 0px; }
-			.sample:hover:focus:active { height: 12px; }
+			.sample:hover:focus:active { height: 12px; justify-content: flex-end; }
 			.sample:hover:focus:active:checked::part(mark) { background-color: #cccccc; }
 			.sample:selected { color: #777777; }
 			.sample:disabled:checked { color: #444444; }
@@ -59,6 +59,13 @@ var _ = Describe("Compiled presentation bindings", func() {
 		Expect(host.Pixels("width", 90)).To(Equal(float32(90)))
 		Expect(host.RGBA("color")).To(Equal(ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 255}))
 		_, ok = host.Color("height")
+		Expect(ok).To(BeFalse())
+		justify, ok := host.Alignment("justify-content")
+		Expect(ok).To(BeTrue())
+		Expect(justify).To(Equal("end"))
+		_, ok = host.Alignment("height")
+		Expect(ok).To(BeFalse())
+		_, ok = lookup(f, "sample", 0).Slots(presentation.Host).Alignment("justify-content")
 		Expect(ok).To(BeFalse())
 		Expect(control.Slots(presentation.Mark).RGBA("background-color")).To(BeZero())
 		Expect(lookup(f, "sample", 0).Slots(presentation.Host).Pixels("height", 90)).To(BeZero())
