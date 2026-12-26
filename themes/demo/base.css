@@ -9,7 +9,7 @@ list, password, radio-group, tabs, tree {
   shadow: 0 4 6 1 var(--shadow-ink);
 }
 
-/* Keep selectable fills and the search gradient on the host paint path. */
+/* Leave unselected rows and the search gradient on the host paint path. */
 list::part(row), tree::part(row) {
   color: var(--collection-row-ink, var(--ink));
 }
@@ -25,6 +25,12 @@ dropdown::part(search) {
 list:focus::part(row), tree:focus::part(row), dropdown:focus::part(option),
 dropdown:focus::part(search), radio-group:focus::part(option) {
   color: var(--collection-focus-ink, var(--ink));
+}
+
+/* Paint a solid selection over the host gradient, without changing ordinary rows. */
+list::part(selection), tree::part(selection), dropdown::part(selection) {
+  color: var(--collection-selected-ink);
+  background-color: var(--collection-selected-fill);
 }
 
 /* The window clear reads this host's color, independently of label paint. */

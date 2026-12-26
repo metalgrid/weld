@@ -2,6 +2,8 @@
   --ink: #182030;
   --surface: #e0ebfa;
   --selection: #2d5fd2;
+  --collection-selected-fill: #214fb9;
+  --collection-selected-ink: #ffffff;
   --gradient-direction: to bottom;
   --gradient-start: #ffffff;
   --gradient-end: #bed7fa;

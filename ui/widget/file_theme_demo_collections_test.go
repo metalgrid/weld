@@ -1,8 +1,10 @@
 package widget_test
 
 import (
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -11,46 +13,46 @@ import (
 )
 
 var _ = ginkgo.Describe("Shipped Demo collection file themes", func() {
-	ginkgo.It("keeps selected and search gradients while resolving row, option and search ink from files", func() {
+	ginkgo.It("paints a legible selection over the retained host and search gradients", func() {
 		c := newThemedCollections("demo")
-		check := func(surface, selection, ink uint32, gradient ui.Gradient) [4][]ui.PaintCommand {
+		check := func(surface, fill, selectedInk, mark, ink uint32, gradient ui.Gradient) [4][]ui.PaintCommand {
 			ginkgo.GinkgoHelper()
 			frames := c.paint()
 			for _, frame := range frames {
 				c.expectRoot(frame, ui.PaintGradient, surface)
-				Expect(frame).To(ContainElement(HaveField("Gradient", gradient)))
+				Expect(frame).To(ContainElement(And(HaveField("Type", ui.PaintGradient),
+					HaveField("Rect", frame[0].Rect), HaveField("Gradient", gradient))))
 			}
-			for i, labels := range [3][2]string{{"First", "Second"}, {"Child", "Branch"}, {"Alpha", "Alpine"}} {
-				c.expectSelection(frames[i], ui.PaintGradient, collectionColor(selection), labels[0], labels[1])
-				Expect(frames[i]).To(ContainElement(And(HaveField("Type", ui.PaintGradient),
-					HaveField("Color", collectionColor(selection)), HaveField("Gradient", gradient))))
-			}
-			Expect(frames[1]).To(ContainElement(And(HaveField("Type", ui.PaintRoundedRect),
-				HaveField("Rect.Width", float32(8)), HaveField("Rect.Height", float32(8)), HaveField("Color", collectionColor(selection)))))
+			c.expectSelections(frames, fill, selectedInk, gradient.From, gradient.To)
+			c.expectDisclosures(frames[1])
 			Expect(frames[2]).To(ContainElement(And(HaveField("Type", ui.PaintGradient),
 				HaveField("Rect", c.searchWell(frames[2])), HaveField("Color", collectionColor(surface)), HaveField("Gradient", gradient))))
-			Expect(frames[3]).To(ContainElements(collectionText("●", selection), collectionText("○", ink)))
+			c.expectMarks(frames[3], mark, ink, gradient.From, gradient.To)
 			return frames
 		}
 		light := ui.Gradient{From: collectionColor(0xffffff), To: collectionColor(0xbed7fa), Direction: ui.GradientToBottom}
 		dark := ui.Gradient{From: collectionColor(0x2b3952), To: collectionColor(0x17202e), Direction: ui.GradientToRight}
-		c.expectInk(check(0xe0ebfa, 0x2d5fd2, 0x182030, light), 0x182030, 0x182030, 0x182030)
+		checkLight := func() {
+			c.expectInk(check(0xe0ebfa, 0x214fb9, 0xffffff, 0x2d5fd2, 0x182030, light), 0x182030, 0x182030, 0x182030)
+		}
+		checkLight()
 		Expect(c.theme.SetDark(true)).To(Succeed())
-		before := check(0x17202e, 0x294b7a, 0xeef2ff, dark)
+		before := check(0x17202e, 0xb8d2ff, 0x17202e, 0xb8d2ff, 0xeef2ff, dark)
 		c.expectInk(before, 0xeef2ff, 0xeef2ff, 0xeef2ff)
 
 		c.reload(`:root { --collection-row-ink: #e2c4fa; --collection-option-ink: #f5bfcd;
-			--dropdown-search-ink: #b6e2fc; --collection-focus-ink: #fff3bb; }`)
-		c.expectInk(check(0x17202e, 0x294b7a, 0xeef2ff, dark), 0xe2c4fa, 0xf5bfcd, 0xb6e2fc)
+			--dropdown-search-ink: #b6e2fc; --collection-focus-ink: #fff3bb; --collection-selected-ink: #17283e; }`)
+		c.expectInk(check(0x17202e, 0xb8d2ff, 0x17283e, 0xb8d2ff, 0xeef2ff, dark), 0xe2c4fa, 0xf5bfcd, 0xb6e2fc)
 		for i, host := range c.hosts {
 			Expect(c.router.Focus(host.ID())).To(Succeed())
 			frame := c.paint()[i]
-			for _, label := range [][]string{{"First", "Second"}, {"Branch", "Child"}, {"Alpha", "Al"}, {"One", "Two"}}[i] {
+			for _, label := range [][]string{{"Second"}, {"Branch"}, {"Alpine", "Al"}, {"One", "Two"}}[i] {
 				Expect(frame).To(ContainElement(collectionText(label, 0xfff3bb)))
 			}
 		}
+		c.router.Blur()
 		Expect(c.theme.SetDark(false)).To(Succeed())
-		c.expectInk(check(0xe0ebfa, 0x2d5fd2, 0x182030, light), 0x182030, 0x182030, 0x182030)
+		checkLight()
 	})
 })
 
@@ -60,6 +62,7 @@ type themedCollections struct {
 	router   ui.Router
 	darkPath string
 	dropdown *widget.DropdownState
+	tree     *widget.TreeState
 	sizes    [4]ui.Size
 }
 
@@ -73,7 +76,7 @@ func newThemedCollections(name string) *themedCollections {
 	radio := widget.NewRadioGroupState()
 	radio.Select("one")
 	style := widget.DefaultStyle()
-	c := &themedCollections{dropdown: widget.NewDropdownState()}
+	c := &themedCollections{dropdown: widget.NewDropdownState(), tree: tree}
 	c.dropdown.Select(1)
 	c.dropdown.SetOpen(true)
 	c.dropdown.SetSearchText("Al")
@@ -153,10 +156,98 @@ func (c *themedCollections) expectRoot(frame []ui.PaintCommand, kind ui.PaintCom
 
 func (c *themedCollections) expectInk(frames [4][]ui.PaintCommand, row, option, search uint32) {
 	ginkgo.GinkgoHelper()
-	Expect(frames[0]).To(ContainElements(collectionText("First", row), collectionText("Second", row)))
-	Expect(frames[1]).To(ContainElements(collectionText("Branch", row), collectionText("Child", row)))
-	Expect(frames[2]).To(ContainElements(collectionText("Alpha", option), collectionText("Alpine", option), collectionText("Al", search)))
+	Expect(frames[0]).To(ContainElement(collectionText("Second", row)))
+	Expect(frames[1]).To(ContainElement(collectionText("Branch", row)))
+	Expect(frames[2]).To(ContainElements(collectionText("Alpine", option), collectionText("Al", search)))
 	Expect(frames[3]).To(ContainElements(collectionText("One", option), collectionText("Two", option)))
+}
+
+func (c *themedCollections) expectSelections(frames [4][]ui.PaintCommand, fill, ink uint32, surfaces ...ui.Color) {
+	ginkgo.GinkgoHelper()
+	for i, labels := range [3][2]string{{"First", "Second"}, {"Child", "Branch"}, {"Alpha", "Alpine"}} {
+		selected, other := c.lastText(frames[i], labels[0]), c.lastText(frames[i], labels[1])
+		bg := c.interiorBackground(frames[i], selected.Rect)
+		Expect(bg).To(Equal(collectionColor(fill)), "effective fill beneath %q", selected.Text)
+		Expect(selected.Color).To(Equal(collectionColor(ink)), "ink of %q", selected.Text)
+		Expect(collectionContrast(selected.Color, bg)).To(BeNumerically(">=", 4.5))
+		Expect(collectionContrast(bg, c.interiorBackground(frames[i], other.Rect))).To(BeNumerically(">=", 3))
+		for _, surface := range surfaces {
+			Expect(collectionContrast(bg, surface)).To(BeNumerically(">=", 3), "selection against surface %v", surface)
+		}
+	}
+}
+
+func (c *themedCollections) expectDisclosures(unselected []ui.PaintCommand) {
+	ginkgo.GinkgoHelper()
+	check := func(frame []ui.PaintCommand) {
+		txt := c.lastText(frame, "Branch")
+		for _, command := range frame {
+			if (command.Type == ui.PaintRect || command.Type == ui.PaintRoundedRect) && command.Rect.Width == 8 && command.Rect.Height == 8 {
+				mark := c.interiorBackground(frame, command.Rect)
+				Expect(mark).To(Equal(txt.Color), "disclosure uses the effective branch ink")
+				Expect(collectionContrast(mark, c.interiorBackground(frame, txt.Rect))).To(BeNumerically(">=", 3))
+				return
+			}
+		}
+		ginkgo.Fail("missing branch disclosure")
+	}
+	check(unselected)
+	c.tree.Select("branch")
+	defer c.tree.Select("child")
+	check(c.paint()[1])
+}
+
+func (c *themedCollections) expectMarks(frame []ui.PaintCommand, mark, ink uint32, surfaces ...ui.Color) {
+	ginkgo.GinkgoHelper()
+	Expect(frame).To(ContainElements(collectionText("●", mark), collectionText("○", ink)))
+	glyph := c.lastText(frame, "●")
+	for _, surface := range append(surfaces, c.interiorBackground(frame, glyph.Rect)) {
+		Expect(collectionContrast(glyph.Color, surface)).To(BeNumerically(">=", 3), "checked radio mark against %v", surface)
+	}
+}
+
+// Sample solid and gradient layers in command order at an interior point.
+// Glyphs and the soft edges of rounded corners and shadows are not sampled.
+func (c *themedCollections) interiorBackground(frame []ui.PaintCommand, rect ui.Rect) ui.Color {
+	point := ui.Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}
+	result := ui.Color{A: 255}
+	for _, command := range frame {
+		if !command.Rect.Contains(point) || (command.Clip != nil && !command.Clip.Contains(point)) {
+			continue
+		}
+		color := command.Color
+		switch command.Type {
+		case ui.PaintGradient:
+			x := (point.Y - command.Rect.Y) / command.Rect.Height
+			if command.Gradient.Direction == ui.GradientToRight {
+				x = (point.X - command.Rect.X) / command.Rect.Width
+			}
+			color = collectionMix(command.Gradient.From, command.Gradient.To, x)
+		case ui.PaintRect, ui.PaintRoundedRect:
+		default:
+			continue
+		}
+		result = collectionMix(result, color, float32(color.A)/255)
+	}
+	return result
+}
+
+func collectionMix(from, to ui.Color, t float32) ui.Color {
+	lerp := func(a, b uint8) uint8 { return uint8(math.Round(float64((1-t)*float32(a) + t*float32(b)))) }
+	return ui.Color{R: lerp(from.R, to.R), G: lerp(from.G, to.G), B: lerp(from.B, to.B), A: 255}
+}
+
+func collectionContrast(a, b ui.Color) float64 {
+	linear := func(c uint8) float64 {
+		x := float64(c) / 255
+		if x <= 0.04045 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	luminance := func(c ui.Color) float64 { return .2126*linear(c.R) + .7152*linear(c.G) + .0722*linear(c.B) }
+	x, y := luminance(a), luminance(b)
+	return (max(x, y) + .05) / (min(x, y) + .05)
 }
 
 func (c *themedCollections) expectSelection(frame []ui.PaintCommand, kind ui.PaintCommandType, fill ui.Color, selected, unselected string) {
@@ -176,9 +267,9 @@ func (c *themedCollections) expectSelection(frame []ui.PaintCommand, kind ui.Pai
 
 func (c *themedCollections) lastText(frame []ui.PaintCommand, label string) ui.PaintCommand {
 	ginkgo.GinkgoHelper()
-	for i := len(frame) - 1; i >= 0; i-- {
-		if frame[i].Type == ui.PaintText && frame[i].Text == label {
-			return frame[i]
+	for _, command := range slices.Backward(frame) {
+		if command.Type == ui.PaintText && command.Text == label {
+			return command
 		}
 	}
 	ginkgo.Fail("missing text: " + label)
