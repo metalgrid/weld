@@ -214,6 +214,35 @@ These methods change logical keyboard focus only; they do not activate a
 control or give the window native keyboard focus. Native text input ownership
 is synchronized before the next queued callback.
 
+### Report progress from a worker
+
+Use a `widget.ProgressState` for one or more bars. Its zero value means
+no progress. `SetValue` clamps fractions to the range 0–1. NaN and negative
+infinity become zero. Positive infinity becomes one.
+
+```go
+state := widget.NewProgressState()
+bar := widget.NewProgressBarWithState("export", state, widget.DefaultStyle())
+status := widget.NewLabel("status", "Ready", widget.DefaultStyle())
+// Include bar and status in the retained tree.
+```
+
+Change the state only on the UI thread. From a worker, post an update:
+
+```go
+err := w.Post(func() error {
+    state.SetValue(0.5)
+    status.SetText("Halfway")
+    return nil
+})
+```
+
+Check the error before assuming the window accepted the update. For frequent
+reports, keep the latest value instead of posting each one. The
+[progress example](../examples/progress/README.md) handles cancellation,
+restarts, a full queue and terminal results. Updating shared state does not
+schedule a redraw in another window. Post work to each affected window.
+
 ### Read and set a text selection
 
 `InputBox` and `PasswordBox` use the selection in their `widget.TextState`.
