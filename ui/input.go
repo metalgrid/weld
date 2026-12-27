@@ -78,10 +78,13 @@ type Event struct {
 	EditLength int32
 }
 
+type localFocusRevision = editor.FocusRevision
+
 // Router registers elements and routes events by stable ID.
 type Router struct {
 	localCancellation
 	localEditorInput
+	localFocusRevision
 	elements        map[ID]Element
 	focused         ID
 	hovered         Element
@@ -146,7 +149,7 @@ func (r *Router) Focus(id ID) error {
 		return fmt.Errorf("ui: cannot focus ineligible element %q", id)
 	}
 	previous := r.focused
-	r.focused = id
+	r.setFocused(id)
 	// Make the new focus visible before clearing the old one. A composite
 	// editor can then distinguish an internal handoff from ownership loss.
 	r.updateState(id, func(metadata *StateMetadata) {
@@ -160,12 +163,19 @@ func (r *Router) Focus(id ID) error {
 	return nil
 }
 
+func (r *Router) setFocused(id ID) {
+	if r.focused != id {
+		r.localFocusRevision++
+		r.focused = id
+	}
+}
+
 // Blur clears logical keyboard focus.
 func (r *Router) Blur() {
 	r.updateState(r.focused, func(metadata *StateMetadata) {
 		metadata.Focus = false
 	})
-	r.focused = ""
+	r.setFocused("")
 }
 
 // TextInput returns the native text input intent of the focused enabled element.
@@ -215,7 +225,7 @@ func (r *Router) SetDisabled(id ID, disabled bool) error {
 		}
 	})
 	if disabled && r.focused == id {
-		r.focused = ""
+		r.setFocused("")
 	}
 	return nil
 }

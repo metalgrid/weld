@@ -150,6 +150,13 @@ func (r *Registry) Remove(id string) bool {
 	return true
 }
 
+// Empty reports whether the scope holds neither named commands nor active bindings.
+func (r *Registry) Empty() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.byID) == 0 && len(r.byChord) == 0
+}
+
 // Lookup returns the currently bound command without evaluating Enabled.
 func (r *Registry) Lookup(chord Chord) (Command, bool) {
 	r.mu.RLock()

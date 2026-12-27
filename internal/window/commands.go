@@ -3,24 +3,77 @@ package window
 import (
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/shortcut"
+	"github.com/metalgrid/weld/ui"
 )
 
-func (h *Handle) BindShortcut(chord string, execute func(), override bool) error {
-	if core := h.claimCommandCore(); core != nil {
-		return core.commands.Bind(chord, execute, override)
+// ShortcutRegistry returns the application scope only while RunApp accepts work.
+// A public shortcut set keeps the handle, never the registry or its callbacks.
+func (app *Application) ShortcutRegistry() *shortcut.Registry {
+	if a := app.active.Load(); a != nil && a.running() {
+		return &a.commands
 	}
-	return mailbox.ErrClosed
+	return nil
 }
 
-func (h *Handle) RegisterCommand(command shortcut.Command, override bool) error {
-	if core := h.claimCommandCore(); core != nil {
-		return core.commands.Register(command, override)
+// ShortcutRegistry looks up a scope without creating it. An empty ID selects the window.
+func (h *Handle) ShortcutRegistry(id ui.ID) *shortcut.Registry {
+	core := h.claimCommandCore()
+	if core == nil {
+		return nil
 	}
-	return mailbox.ErrClosed
+	if id == "" {
+		return &core.commands
+	}
+	return core.focusedCommands(id)
 }
 
-// AcceptsCommandRegistration checks liveness when public option validation fails
-// before a registration can be attempted. It does not reserve a later claim.
+// MutateShortcuts claims one operation, with an empty ID selecting the window.
+// A focused ID need not be mounted. The mutation may only validate input and
+// operate on the registry; it must not retain the pointer or call user code.
+// If create is false and the focused scope is absent, mutate receives nil.
+func (h *Handle) MutateShortcuts(id ui.ID, create bool, mutate func(*shortcut.Registry) error) error {
+	core := h.claimCommandCore()
+	if core == nil {
+		return mailbox.ErrClosed
+	}
+	if id == "" {
+		return mutate(&core.commands)
+	}
+
+	// Serialize mutation with publication and removal so another mutation
+	// cannot add commands to a registry we are detaching.
+	core.scopeMu.Lock()
+	defer core.scopeMu.Unlock()
+	r := core.scopes[id]
+	if r == nil {
+		if !create {
+			return mutate(nil)
+		}
+		r = new(shortcut.Registry)
+	}
+	err := mutate(r)
+	if r.Empty() {
+		delete(core.scopes, id)
+	} else if core.scopes[id] == nil {
+		core.setFocusedCommandsLocked(id, r)
+	}
+	return err
+}
+
+func (w *window) focusedCommands(id ui.ID) *shortcut.Registry {
+	w.scopeMu.RLock()
+	defer w.scopeMu.RUnlock()
+	return w.scopes[id]
+}
+
+func (w *window) setFocusedCommandsLocked(id ui.ID, r *shortcut.Registry) {
+	if w.scopes == nil {
+		w.scopes = make(map[ui.ID]*shortcut.Registry)
+	}
+	w.scopes[id] = r
+}
+
+// AcceptsCommandRegistration reports whether the window can claim an operation.
 func (h *Handle) AcceptsCommandRegistration() bool { return h.claimCommandCore() != nil }
 
 func (h *Handle) claimCommandCore() *window {
