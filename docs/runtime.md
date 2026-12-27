@@ -314,7 +314,8 @@ A command needs a nonempty ID and a non-nil `Execute`. A nil `Enabled` means
 always enabled. An empty `Shortcut` registers a named command without a key
 binding and clears any prior binding for that ID. `BindShortcut` requires a
 nonempty shortcut and non-nil callback. Registration does not invoke callbacks;
-when a shortcut runs, its callbacks run on the window thread.
+when a shortcut runs, its callbacks run on the window thread. Weld invalidates
+only the receiving window. Use `Post` to update other windows.
 
 You can register a focused binding during build, before the control exists.
 Use its exact, nonempty ID. A missing, hidden or disabled control cannot
@@ -327,7 +328,9 @@ if err := source.RegisterCommand(weld.Command{
 }); err != nil {
     return nil, err
 }
-key, found := source.CommandShortcut("save") // "Ctrl+S", true
+if key, found := source.CommandShortcut("save"); found {
+    setSaveMenuLabel(key) // Receives "Ctrl+S".
+}
 ```
 
 `CommandShortcut` returns the canonical shortcut for menu labels. It does

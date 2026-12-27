@@ -212,6 +212,28 @@ func (t commandTest) sharedShortcutSets() {
 		})
 		t.requireOK(err)
 		sibling := t.mustOpen(app, false)
+		// Use one command ID and chord concurrently in three independent scopes.
+		var group sync.WaitGroup
+		failures := make(chan error, 3)
+		for _, set := range []weld.ShortcutSet{appSet, winSet, focusSet} {
+			group.Go(func() {
+				for range 16 {
+					if err := set.RegisterCommand(save); err != nil {
+						failures <- err
+						return
+					}
+					if key, found := set.CommandShortcut(save.ID); !found || key != canonical {
+						failures <- errors.New("lost concurrent shortcut registration")
+						return
+					}
+				}
+			})
+		}
+		group.Wait()
+		close(failures)
+		for err := range failures {
+			t.requireOK(err)
+		}
 		t.shortcut(sibling.ShortcutsFor("field"), "save", "", false)
 		otherFocus := w.ShortcutsFor("other")
 		t.shortcut(otherFocus, "save", "", false)
