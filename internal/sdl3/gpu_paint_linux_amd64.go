@@ -40,6 +40,8 @@ type gpuPaintRenderer struct {
 	textStats       gpuPaintTextStats
 	painting        bool
 	imageCacheBytes int64
+	bitmaps         bitmapCache[*sdl.GPUTexture]
+	bitmapPipeline  *gpuBitmapPipeline
 }
 
 func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuPaintRenderer, error) {
@@ -72,6 +74,11 @@ func (r *gpuPaintRenderer) close() {
 	if r.frame == nil {
 		return
 	}
+	r.bitmaps.clear(r.releaseBitmap)
+	if r.bitmapPipeline != nil {
+		r.bitmapPipeline.close()
+		r.bitmapPipeline = nil
+	}
 	if r.atlas != nil {
 		r.atlas.close()
 	}
@@ -91,6 +98,7 @@ type gpuPaintDraw struct {
 	run        gpuAtlasRun
 	font       gpuFontKey
 	first, end int
+	bitmap     *ui.ImageDraw
 }
 
 func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, error) {
@@ -109,8 +117,12 @@ func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, erro
 
 // renderDraws reads back a preflighted batch, including draws prepared at scale.
 func (r *gpuPaintRenderer) renderDraws(draws []gpuPaintDraw) (*image.RGBA, error) {
+	images, err := r.bitmapFrame(draws)
+	if err != nil {
+		return nil, err
+	}
 	var pixels *image.RGBA
-	err := r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
+	err = r.withPaint(draws, images, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
 		var renderErr error
 		pixels, renderErr = r.frame.render(func(cmd *sdl.GPUCommandBuffer) error {
 			if err := record(cmd); err != nil {
@@ -125,7 +137,7 @@ func (r *gpuPaintRenderer) renderDraws(draws []gpuPaintDraw) (*image.RGBA, error
 		}
 		return renderErr
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errBitmapTexture) {
 		// No more writes or atlas reuse after a native failure. The device
 		// owner must tear down the device, as with the standalone proofs.
 		r.close()
@@ -207,6 +219,19 @@ func (p *gpuPaintPreparation) prepare(commands []ui.PaintCommand, width, height 
 			if err := scale.command(&command); err != nil {
 				return fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
 			}
+		}
+		if command.Type == ui.PaintImage {
+			if _, _, err := resolveBitmap(command); err != nil {
+				return fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
+			}
+			draw, err := preparePhysicalGPURect(i, command, width, height)
+			if err != nil {
+				return err
+			}
+			if draw.scissor.W > 0 && draw.scissor.H > 0 {
+				draws = append(draws, gpuPaintDraw{index: i, rect: draw, bitmap: command.Image})
+			}
+			continue
 		}
 		if command.Type != ui.PaintText {
 			if scale == nil {
@@ -336,7 +361,7 @@ func (r *gpuPaintRenderer) textFont(text, fontPath string, fontSize float32) (*t
 
 // withPaint keeps text and its atlas slots alive while run records and
 // consumes the command buffer. Run must wait for submitted work before returning.
-func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run func(record func(*sdl.GPUCommandBuffer) error) error) error {
+func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, images bitmapFrame, clear sdl.FColor, run func(record func(*sdl.GPUCommandBuffer) error) error) error {
 	if r.painting {
 		return errors.New("sdl3 gpu: paint is already in use")
 	}
@@ -347,6 +372,11 @@ func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, clear sdl.FColor, run
 	for _, d := range draws {
 		if d.run.text != "" && !fonts.add(d.font) {
 			return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", d.index, gpuFontCapacity)
+		}
+	}
+	if len(images.sources) != 0 {
+		if err := r.prepareBitmaps(images); err != nil {
+			return err
 		}
 	}
 	if fonts.used != 0 {
@@ -410,6 +440,12 @@ func (r *gpuPaintRenderer) recordDraws(cmd *sdl.GPUCommandBuffer, pass *sdl.GPUR
 			}
 			r.atlas.recordDraws(pass, atlasDraws[d.first:d.end])
 			r.textStats.draws += d.end - d.first
+		} else if d.bitmap != nil {
+			if pipeline != r.bitmapPipeline.pipeline {
+				r.bitmapPipeline.bind(pass)
+				pipeline = r.bitmapPipeline.pipeline
+			}
+			r.drawBitmap(cmd, pass, d)
 		} else {
 			if pipeline != r.rect {
 				sdl.BindGPUGraphicsPipeline(pass, r.rect)

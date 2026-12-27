@@ -118,7 +118,11 @@ func (p *gpuPresenter) present(commands []ui.PaintCommand, screenshot bool) (gpu
 	if err != nil {
 		return gpuPresentation{}, err
 	}
-	return p.presentPrepared(sdl.FColor{A: 1}, draws, screenshot, false)
+	images, err := p.paint.bitmapFrame(draws)
+	if err != nil {
+		return gpuPresentation{}, err
+	}
+	return p.presentPrepared(sdl.FColor{A: 1}, draws, images, screenshot, false)
 }
 
 // presentResponsive interprets commands in current logical window coordinates
@@ -149,10 +153,14 @@ func (p *gpuPresenter) presentResponsive(clear ui.Color, commands []ui.PaintComm
 	if err := prep.prepare(commands, uint32(scale.physical.X), uint32(scale.physical.Y), &scale); err != nil {
 		return gpuPresentation{}, err
 	}
+	images, err := paint.bitmapFrame(prep.draws)
+	if err != nil {
+		return gpuPresentation{}, err
+	}
 	if err := p.resizeTarget(scale.physical); err != nil {
 		return gpuPresentation{}, err
 	}
-	return p.presentPrepared(sdlColor(clear), prep.draws, screenshot, true)
+	return p.presentPrepared(sdlColor(clear), prep.draws, images, screenshot, true)
 }
 
 // measureLogicalText uses the drawable scale, optionally shared for one layout,
@@ -273,10 +281,13 @@ func (p *gpuPresenter) resizeTarget(size image.Point) error {
 	return nil
 }
 
-func (p *gpuPresenter) presentPrepared(clear sdl.FColor, draws []gpuPaintDraw, screenshot, nativeSize bool) (gpuPresentation, error) {
-	result, err := p.presentValidated(clear, draws, screenshot, nativeSize)
+func (p *gpuPresenter) presentPrepared(clear sdl.FColor, draws []gpuPaintDraw, images bitmapFrame, screenshot, nativeSize bool) (gpuPresentation, error) {
+	result, err := p.presentValidated(clear, draws, images, screenshot, nativeSize)
+	if errors.Is(err, errBitmapTexture) {
+		return gpuPresentation{}, err
+	}
 	if err != nil {
-		// Errors after pre-validation are terminal here, including preparation
+		// Other errors after pre-validation are terminal, including preparation
 		// failures before submission, such as exhausting the expanded atlas
 		// vertex budget. The owner invalidates the device for all presenters.
 		p.close()
@@ -285,14 +296,14 @@ func (p *gpuPresenter) presentPrepared(clear sdl.FColor, draws []gpuPaintDraw, s
 	return result, nil
 }
 
-func (p *gpuPresenter) presentValidated(clear sdl.FColor, draws []gpuPaintDraw, screenshot, nativeSize bool) (result gpuPresentation, err error) {
+func (p *gpuPresenter) presentValidated(clear sdl.FColor, draws []gpuPaintDraw, images bitmapFrame, screenshot, nativeSize bool) (result gpuPresentation, err error) {
 	frame := p.paint.frame
 	if screenshot {
 		if err := frame.ensureTransfer(); err != nil {
 			return result, err
 		}
 	}
-	err = p.paint.withPaint(draws, clear, func(record func(*sdl.GPUCommandBuffer) error) error {
+	err = p.paint.withPaint(draws, images, clear, func(record func(*sdl.GPUCommandBuffer) error) error {
 		var submitErr error
 		result, submitErr = p.submitFrame(frame, nativeSize, func(cmd *sdl.GPUCommandBuffer) error {
 			if err := record(cmd); err != nil {

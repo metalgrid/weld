@@ -1,0 +1,88 @@
+# Images
+
+Load an image once. Keep the `ui.Image` value for later frames and windows.
+The zero value is invalid. The constructors return an error without a partial image.
+
+```go
+//go:embed assets/*.png
+var assets embed.FS
+
+func logo() (*widget.Image, error) {
+    sheet, err := ui.LoadImageFS(assets, "assets/icons.png")
+    if err != nil {
+        return nil, err
+    }
+    icon, err := sheet.Region(image.Rect(32, 0, 64, 32))
+    if err != nil {
+        return nil, err
+    }
+    return widget.NewImage("logo", icon), nil
+}
+```
+
+Import `embed`, `image`, `github.com/metalgrid/weld/ui` and `github.com/metalgrid/weld/ui/widget`.
+`LoadImageFS` accepts trusted PNG and static WebP data. It checks the signature, not the extension.
+Use the [same file name rules as embedded CSS](styling.md#file-themes). Weld closes the file and does not retain the file system.
+The application controls access. Use only a trusted source that opens regular files without blocking indefinitely.
+
+`ui.NewImage(rgba)` copies the visible pixels from a Go `*image.RGBA`.
+Every color channel must be less than or equal to alpha. Padded rows and nonzero origins are valid.
+Do not change the input during the copy. Later changes to the input do not change the image.
+
+`img.Size()` gives the visible size in pixels. `img.Region(rect)` uses integer coordinates relative to the current view.
+The minimum corner is inclusive. The maximum corner is exclusive. Empty or out-of-range rectangles return an error.
+All views share the complete source buffer. A small crop keeps the entire image alive.
+
+## Layout and drawing
+
+`widget.NewImage(id, img)` creates a noninteractive widget. Its preferred size uses one logical unit per source pixel.
+Layout constrains each axis and then fits the image inside that box. The default is centered `widget.ImageContain`.
+
+- `SetFit(widget.ImageContain)` shows the whole image and preserves its proportions.
+- `SetFit(widget.ImageCover)` fills the box and clips overflow without distortion.
+- `SetFit(widget.ImageStretch)` scales both axes independently.
+- `SetAlignment(widget.ImageTopRight)` anchors the result. Choose the center, any corner, or the middle of any side.
+- `SetFilter(ui.FilterNearest)` selects individual pixels. `ui.FilterLinear` is the default.
+- `SetImage(next)` replaces the source. Load the replacement successfully before calling this method.
+
+Setters take effect on the next successful layout. Update the widget on the UI thread.
+The image does not supply an accessible name or a CSS selector. Provide a visible label for essential information.
+
+For custom drawing, call `ctx.DrawImage(img, destination)` or `ctx.DrawImage(img, destination, ui.FilterNearest)`.
+The destination is a local `ui.Rect` in logical units. Drawing scales the view to the whole destination.
+The clip limits visibility without changing the mapping. Linear filtering does not sample neighboring atlas regions.
+The method returns an error for an invalid source, destination or filter without adding a command.
+Use keyed `ui.PaintCommand` literals. The new `Image` field changes the size of positional literals.
+
+## Limits and ownership
+
+The default encoded limit is 16 MiB per file. The default decoded limit is 64 MiB per root image.
+The decoded limit covers four bytes per pixel, not decoder workspace or additional application copies.
+Set one optional `ui.ImageLimits` argument on either constructor. `NewImage` needs no encoded input.
+Set `weld.Options.ImageCacheBytes` separately for each window. Zero selects the default for each limit. Negative values are invalid.
+
+```go
+img, err := ui.LoadImageFS(assets, "assets/background.png", ui.ImageLimits{
+    MaxEncodedBytes: 128 << 20,
+    MaxDecodedBytes: 1 << 30,
+})
+// Check err before using img.
+options := weld.Options{Width: 960, Height: 640, ImageCacheBytes: 1 << 30}
+```
+
+A 16,384 × 16,384 RGBA image requires 1 GiB for its pixels alone. Allow for decoder memory, transfer buffers and driver overhead.
+Weld does not impose a 4,096-pixel limit. The device must support the texture dimensions.
+For an image wider or taller than 4,096 pixels, the Vulkan backend checks the sampled RGBA8 format limits.
+It queries SDL's Vulkan loader on first use and caches the limits for that device.
+If several adapters have the same name, Weld uses the lowest matching limits.
+If the query fails or no name matches, Weld rejects the large upload.
+The Vulkan path needs one SDL transfer buffer per upload, with a size that fits in `uint32`. Weld does not split oversized source textures.
+
+Each window caches up to 64 MiB of image texture payload by default. This is not a process memory limit.
+The cache identifies each root by its dimensions and premultiplied pixel contents, not its path.
+Loading a file again decodes it again. Reusing the image avoids decoding. Reusing a resident root avoids a new root upload.
+The cache protects the visible roots for the frame. It evicts unused textures when necessary.
+A frame that needs more than the budget returns an error. Releasing Go image handles does not immediately evict native textures.
+Window teardown releases the cache. The GPU waits for the upload fence before it uses a new texture.
+The SDL software renderer uses temporary tiles of at most 256 KiB for scaling or fractional placement.
+These tiles do not count as resident source textures. Driver memory and existing nine-slice resources are separate.

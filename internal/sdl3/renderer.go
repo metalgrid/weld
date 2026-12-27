@@ -15,8 +15,18 @@ func (p *Platform) Render(commands []ui.PaintCommand) error {
 	if err := p.requireRenderer("render"); err != nil {
 		return err
 	}
+	var viewport sdl.Rect
+	if err := p.prepareBitmaps(commands, &viewport); err != nil {
+		return err
+	}
 	defer sdl.SetRenderClipRect(p.renderer, nil)
 	for _, command := range commands {
+		if command.Type == ui.PaintImage {
+			if err := p.renderBitmap(command, viewport); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := p.applyClip(command.RenderClip()); err != nil {
 			return err
 		}

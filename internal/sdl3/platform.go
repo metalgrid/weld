@@ -45,6 +45,7 @@ type Platform struct {
 	text            *textRenderer
 	images          map[string]*sdl.Texture
 	imageCacheBytes int64
+	bitmaps         bitmapCache[*sdl.Texture]
 	textInput       textInputSession
 
 	wakeEnabled bool // Protected by session.wakeMu.
@@ -145,6 +146,7 @@ func (p *Platform) closeWindow() error {
 
 	err := p.textInput.sync(ui.TextInputIntent{})
 	p.textInput = textInputSession{}
+	p.bitmaps.clear(sdl.DestroyTexture)
 	p.closeImages()
 	if p.text != nil {
 		p.text.close()

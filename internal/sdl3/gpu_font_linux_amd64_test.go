@@ -125,7 +125,7 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 		return err
 	}
 	abort := errors.New("fixture aborted before recording")
-	if err := renderer.withPaint(draws, sdl.FColor{}, func(func(*sdl.GPUCommandBuffer) error) error {
+	if err := renderer.withPaint(draws, bitmapFrame{}, sdl.FColor{}, func(func(*sdl.GPUCommandBuffer) error) error {
 		if _, err := renderer.measureText("Ag", "", 77.5); err == nil || !strings.Contains(err.Error(), "while paint is in use") {
 			return fmt.Errorf("active font batch did not reject measurement: %v", err)
 		}

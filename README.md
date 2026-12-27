@@ -63,7 +63,7 @@ uses the SDL renderer. Run `go run ./cmd/prism --backend gpu` to require Vulkan.
 ## Documentation
 
 - **Applications:** [Window lifecycle and input](docs/runtime.md) · [Linux accessibility](docs/accessibility.md)
-- **Design:** [Layout](docs/layout.md) · [CSS and widget parts](docs/styling.md) · [Gradients and shadows](docs/css-effects.md)
+- **Design:** [Layout](docs/layout.md) · [Images](docs/images.md) · [CSS and widget parts](docs/styling.md) · [Gradients and shadows](docs/css-effects.md)
 - **Examples:** [OneWindow source](examples/onewindow/main.go) · [Multiwindow](examples/multiwindow/README.md) · [SplitBill](examples/splitbill/README.md) · [Progress](examples/progress/README.md) · [Demo](cmd/demo/README.md)
 - **Development:** [Style migration](docs/styling-migration.md) · [Performance measurements](docs/runtime-measurement.md) · [Linux packaging](docs/linux-packaging.md)
 

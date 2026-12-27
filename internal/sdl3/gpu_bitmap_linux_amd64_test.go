@@ -54,6 +54,17 @@ var _ = Describe("GPU bitmap primitives", func() {
 		Expect(u.calls).To(Equal([]string{"texture", "transfer", "map", "unmap", "acquire", "begin", "upload", "end", "submit", "wait", "release fence", "release transfer"}))
 	})
 
+	It("distinguishes a refused texture from device loss", func() {
+		u := &gpuBitmapUploadStub{fail: "texture"}
+		api := u.api()
+		_, err := api.upload(nil, 2, 1, u.pixels())
+		Expect(err).To(MatchError(errBitmapTexture))
+		api.lastError = func() string { return "VK_ERROR_DEVICE_LOST" }
+		_, err = api.upload(nil, 2, 1, u.pixels())
+		Expect(err).To(MatchError(ErrGPUDeviceFailed))
+		Expect(err).NotTo(MatchError(errBitmapTexture))
+	})
+
 	DescribeTable("fails closed and releases only acquired SDL handles",
 		func(fail, message string, cleanup ...string) {
 			u := &gpuBitmapUploadStub{fail: fail}

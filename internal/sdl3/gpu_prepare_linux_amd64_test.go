@@ -35,6 +35,23 @@ func newPreparationTestPresenter() *gpuPresenter {
 }
 
 var _ = Describe("Responsive GPU preparation scratch", func() {
+	It("rejects an oversized image before resize without closing the presenter", func() {
+		p := newPreparationTestPresenter()
+		p.paint.imageCacheBytes = 4
+		img, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+		Expect(err).NotTo(HaveOccurred())
+		cmd := ui.PaintCommand{Type: ui.PaintImage, Image: &ui.ImageDraw{Image: img}, Rect: ui.Rect{Width: 2, Height: 2}}
+		_, err = p.presentResponsive(ui.Color{A: 255}, []ui.PaintCommand{cmd}, false)
+		Expect(err).To(MatchError(ContainSubstring("texture budget")))
+		Expect(p.paint).NotTo(BeNil())
+		_, err = p.paint.render([]ui.PaintCommand{cmd})
+		Expect(err).To(MatchError(ContainSubstring("texture budget")))
+		Expect(p.paint.frame).NotTo(BeNil())
+		cmd.Clip = new(ui.Rect{})
+		_, err = p.presentResponsive(ui.Color{A: 255}, []ui.PaintCommand{cmd}, false)
+		Expect(err).To(MatchError(ContainSubstring(preparationResizeFailure)))
+	})
+
 	It("refuses reentry while the outer draw batch is reserved across resize", func() {
 		p := newPreparationTestPresenter()
 		var nested error

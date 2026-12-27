@@ -91,6 +91,9 @@ func checkBitmapPixels(renderer *gpuPaintRenderer) error {
 		if err != nil {
 			return fmt.Errorf("bitmap pixel proof %s: render: %w", frame.name, err)
 		}
+		if renderer.bitmaps.uploads != 1 || renderer.bitmaps.bytes != 80 {
+			return fmt.Errorf("bitmap pixel proof %s: %d uploads, %d resident bytes; want one 80-byte upload", frame.name, renderer.bitmaps.uploads, renderer.bitmaps.bytes)
+		}
 		bounds := image.Rectangle{Max: physical}
 		if got == nil || got.Bounds() != bounds {
 			return fmt.Errorf("bitmap pixel proof %s: expected readback bounds %v", frame.name, bounds)
@@ -125,6 +128,28 @@ func checkBitmapPixels(renderer *gpuPaintRenderer) error {
 					return fmt.Errorf("bitmap pixel proof %s at (%d,%d): got %v, want %v (channel tolerance %d)", frame.name, x, y, pixel, want, tolerance)
 				}
 			}
+		}
+	}
+	// Query only after the small-image frames. A rejected size must leave
+	// the original texture and renderer available for another draw.
+	if renderer.abi.bitmapLimits.width != 0 {
+		return fmt.Errorf("small image unexpectedly queried Vulkan limits")
+	}
+	if err := renderer.abi.checkBitmapSize(renderer.frame.device, bitmapSource{width: 65536, height: 1}); err != nil && renderer.abi.bitmapLimits.width == 0 {
+		return err
+	}
+	limits := renderer.abi.bitmapLimits
+	if limits.width < 4096 || limits.height < 4096 {
+		return fmt.Errorf("invalid Vulkan image limits %+v", limits)
+	}
+	if limits.width < 65536 {
+		oversized, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, int(limits.width)+1, 1)))
+		if err != nil {
+			return err
+		}
+		_, err = renderer.render([]ui.PaintCommand{{Type: ui.PaintImage, Image: &ui.ImageDraw{Image: oversized}, Rect: ui.Rect{Width: 10, Height: 10}}})
+		if err == nil || renderer.frame == nil || renderer.bitmaps.uploads != 1 {
+			return fmt.Errorf("oversized image did not fail before native work: %v", err)
 		}
 	}
 	return nil

@@ -140,6 +140,9 @@ func (p *gpuBitmapPipeline) draw(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderP
 	sdl.DrawGPUPrimitives(pass, 3, 1, 0, 0)
 }
 
+// A rejected texture size need not invalidate other windows on the device.
+var errBitmapTexture = errors.New("sdl3 gpu: cannot allocate image texture")
+
 // uploadGPUBitmap submits a private copy command and waits for completion.
 // The input is tightly packed, premultiplied RGBA8. Call only on cache misses,
 // on the device's owning thread. The caller owns a returned texture.
@@ -180,7 +183,11 @@ func (api gpuBitmapUploadAPI) upload(device *sdl.GPUDevice, width, height int, r
 		NumLevels:         1,
 	}))
 	if texture == nil {
-		return nil, gpuFailure("create RGBA bitmap texture", api.lastError())
+		failure := gpuFailure("create RGBA bitmap texture", api.lastError())
+		if errors.Is(failure, ErrGPUDeviceFailed) {
+			return nil, failure
+		}
+		return nil, fmt.Errorf("%w (%dx%d): %w", errBitmapTexture, width, height, failure)
 	}
 	// SDL defers destruction of textures and transfer buffers until they
 	// are no longer in use, including after a submission or wait failure.
