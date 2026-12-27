@@ -81,6 +81,11 @@ func (s *Session) NewPlatformWithOptions(options PlatformOptions) (*Platform, er
 	if err := options.validate(); err != nil {
 		return nil, err
 	}
+	fonts, err := snapshotFonts(options.Fonts, options.FontBytes)
+	if err != nil {
+		return nil, err
+	}
+	options.Fonts = fonts
 	return s.newPlatform(options, (*Platform).startGPU)
 }
 

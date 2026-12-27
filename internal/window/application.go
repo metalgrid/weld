@@ -29,6 +29,8 @@ type applicationWindowOptions struct {
 	width, height     int32
 	backend           sdl3.Backend
 	imageCacheBytes   int64
+	fonts             map[string]ui.Font
+	fontBytes         int64
 }
 
 type applicationState uint8

@@ -18,6 +18,8 @@ type PlatformOptions struct {
 	Width, Height   int32
 	Backend         Backend
 	ImageCacheBytes int64
+	Fonts           map[string]ui.Font
+	FontBytes       int64
 }
 
 func (o PlatformOptions) validate() error {
@@ -45,6 +47,7 @@ type Platform struct {
 	text            *textRenderer
 	images          map[string]*sdl.Texture
 	imageCacheBytes int64
+	fonts           map[string]ui.Font
 	bitmaps         bitmapCache[*sdl.Texture]
 	textInput       textInputSession
 
@@ -69,6 +72,11 @@ func NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
 	if err := options.validate(); err != nil {
 		return nil, err
 	}
+	fonts, err := snapshotFonts(options.Fonts, options.FontBytes)
+	if err != nil {
+		return nil, err
+	}
+	options.Fonts = fonts
 	s, err := openSession(true)
 	if err != nil {
 		return nil, err
@@ -80,11 +88,14 @@ func NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
 	return p, nil
 }
 
+// newPlatform requires validated options with a private font snapshot.
 func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, string, int32, int32) error) (*Platform, error) {
 	if s.gpuError != nil {
 		return nil, s.gpuError
 	}
-	p := &Platform{session: s, imageCacheBytes: cmp.Or(options.ImageCacheBytes, defaultImageCacheBytes)}
+	p := &Platform{
+		session: s, imageCacheBytes: cmp.Or(options.ImageCacheBytes, defaultImageCacheBytes), fonts: options.Fonts,
+	}
 	if options.Backend != BackendRenderer {
 		err := startGPU(p, options.Title, options.Width, options.Height)
 		switch {
@@ -160,6 +171,7 @@ func (p *Platform) closeWindow() error {
 		err = errors.Join(err, p.gpu.close())
 		p.gpu = nil
 	}
+	p.fonts = nil
 	windowID := p.windowID
 	if p.window != nil {
 		sdl.DestroyWindow(p.window)

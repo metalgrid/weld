@@ -18,6 +18,7 @@ func checkDummyApplication() {
 	t := applicationTest{}
 	t.zeroWindowsDuringSetup()
 	t.rejectsNegativeImageCacheBytes()
+	t.rejectsInvalidFontOptions()
 	t.duplicateWidgetIDsAndIndependentClose()
 	t.queuedFocus()
 	t.primaryClosePolicies()
@@ -103,6 +104,24 @@ func (t applicationTest) rejectsNegativeImageCacheBytes() {
 		t.assert(w == nil && err != nil && strings.Contains(err.Error(), "image cache bytes must not be negative"),
 			"negative image cache budget must be rejected", err)
 		return nil
+	}))
+}
+
+func (t applicationTest) rejectsInvalidFontOptions() {
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		negativeBudget := t.options(false)
+		negativeBudget.FontBytes = -1
+		invalidFace := t.options(false)
+		var invalidFont ui.Font
+		invalidFace.Fonts = map[string]ui.Font{"custom": invalidFont}
+		for _, options := range []weld.Options{negativeBudget, invalidFace} {
+			w, err := app.NewWindow(options, func(*weld.Window) (ui.Element, error) {
+				panic("invalid font options reached build")
+			})
+			t.assert(w == nil && err != nil && strings.Contains(strings.ToLower(err.Error()), "font"),
+				"invalid font options must be rejected", err)
+		}
+		return t.mustOpen(app, true).Close()
 	}))
 }
 

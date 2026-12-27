@@ -162,6 +162,10 @@ func checkDummyRuntime() {
 	invalid.AccessibilityName = "bad\x00name"
 	err = weld.Run(invalid, unusedBuild)
 	assert(err != nil && strings.Contains(err.Error(), "invalid accessibility application name"), "accessibility validation before native init", err)
+	invalid = opts
+	invalid.FontBytes = -1
+	err = weld.Run(invalid, unusedBuild)
+	assert(err != nil && strings.Contains(strings.ToLower(err.Error()), "font"), "font budget validation before native init", err)
 	err = weld.Run(opts, unusedBuild)
 	assert(err != nil && strings.Contains(err.Error(), "initialize video"), "invalid driver startup", err)
 	requireOK(os.Setenv("SDL_VIDEODRIVER", "dummy"))
