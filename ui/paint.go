@@ -33,6 +33,8 @@ const (
 	PaintGradient
 	// PaintShadow marks an outward soft shadow command.
 	PaintShadow
+	// PaintImage draws an image or a region of an image.
+	PaintImage
 )
 
 // NineTile describes a nine-slice background image.
@@ -126,10 +128,8 @@ func (s Shadow) Bounds(rect Rect) Rect {
 
 // PaintCommand describes one paint operation.
 //
-// The new payloads are values so their zero values are valid. Existing
-// PaintCommandType values and field order are preserved. Unkeyed PaintCommand
-// literals must add values for RoundedRect, Gradient, and Shadow, or use keyed
-// fields; existing keyed literals remain source-compatible.
+// Use keyed literals. The Image field extends the previous command layout.
+// Treat pointer payloads as immutable after submitting the command.
 type PaintCommand struct {
 	Type        PaintCommandType
 	Rect        Rect
@@ -142,6 +142,7 @@ type PaintCommand struct {
 	RoundedRect RoundedRect
 	Gradient    Gradient
 	Shadow      Shadow
+	Image       *ImageDraw
 }
 
 // Bounds returns the layout bounds occupied by the command.
