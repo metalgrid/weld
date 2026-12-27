@@ -50,6 +50,18 @@ var _ = Describe("Shortcut registry", func() {
 		Expect(registry.Lookup(Chord{})).To(BeZero())
 	})
 
+	It("is empty only after the last named command and anonymous binding are gone", func() {
+		Expect(registry.Empty()).To(BeTrue())
+		Expect(registry.Register(save, false)).To(Succeed())
+		Expect(registry.Unbind(chord)).To(BeTrue())
+		Expect(registry.Empty()).To(BeFalse())
+		Expect(registry.Bind(save.Shortcut, func() {}, false)).To(Succeed())
+		Expect(registry.Remove(save.ID)).To(BeTrue())
+		Expect(registry.Empty()).To(BeFalse())
+		Expect(registry.Unbind(chord)).To(BeTrue())
+		Expect(registry.Empty()).To(BeTrue())
+	})
+
 	It("replaces the same named owner without an override and drops the stale chord", func() {
 		Expect(registry.Register(save, false)).To(Succeed())
 		save.Label = "Save all"

@@ -90,62 +90,59 @@ func (w *Window) RegisterCommand(command Command, options ...BindOption) error {
 // Execute must not be nil. An existing binding in this scope is unchanged
 // unless Override is supplied; a conflict returns a *ShortcutConflictError.
 func (s ShortcutSet) BindShortcut(chord string, execute func(), options ...BindOption) error {
-	registry, err := s.bindingRegistry(options)
-	if err != nil {
-		return err
-	}
-	return bindError(registry.Bind(chord, execute, len(options) != 0))
+	return s.bind(options, func(r *shortcut.Registry) error {
+		return r.Bind(chord, execute, len(options) != 0)
+	})
 }
 
 // RegisterCommand adds or updates an action by ID in this scope. An empty
 // Shortcut registers the command without a binding. A shortcut held by another
 // action in this scope causes a *ShortcutConflictError unless Override is supplied.
 func (s ShortcutSet) RegisterCommand(command Command, options ...BindOption) error {
-	registry, err := s.bindingRegistry(options)
-	if err != nil {
-		return err
-	}
-	return bindError(registry.Register(shortcut.Command(command), len(options) != 0))
+	return s.bind(options, func(r *shortcut.Registry) error {
+		return r.Register(shortcut.Command(command), len(options) != 0)
+	})
 }
 
 // UnbindShortcut removes the binding for a valid, nonempty chord in this scope
 // without removing its named command, if any. An absent binding is not an error.
 func (s ShortcutSet) UnbindShortcut(chord string) error {
-	registry, err := s.registry(false)
-	if err != nil {
-		return err
-	}
-	parsed, err := shortcut.Parse(chord)
-	if err != nil {
-		return err
-	}
-	if registry != nil {
-		registry.Unbind(parsed)
-	}
-	return nil
+	return s.mutate(false, func(r *shortcut.Registry) error {
+		parsed, err := shortcut.Parse(chord)
+		if err != nil {
+			return err
+		}
+		if r != nil {
+			r.Unbind(parsed)
+		}
+		return nil
+	})
 }
 
 // RemoveCommand removes a named command and its binding in this scope. The ID
 // must not be empty. An absent command is not an error.
 func (s ShortcutSet) RemoveCommand(id string) error {
-	registry, err := s.registry(false)
-	if err != nil {
-		return err
-	}
-	if id == "" {
-		return errors.New("weld: missing command ID")
-	}
-	if registry != nil {
-		registry.Remove(id)
-	}
-	return nil
+	return s.mutate(false, func(r *shortcut.Registry) error {
+		if id == "" {
+			return errors.New("weld: missing command ID")
+		}
+		if r != nil {
+			r.Remove(id)
+		}
+		return nil
+	})
 }
 
 // CommandShortcut returns the canonical chord and true for a named command in
 // this scope. A known unbound command returns an empty chord and true. An
 // unknown command or an invalid or closed scope returns an empty chord and false.
 func (s ShortcutSet) CommandShortcut(id string) (string, bool) {
-	registry, _ := s.registry(false)
+	var registry *shortcut.Registry
+	if s.app != nil {
+		registry = s.app.ShortcutRegistry()
+	} else if s.window != nil && (!s.focused || s.focusID != "") {
+		registry = s.window.ShortcutRegistry(s.focusID)
+	}
 	if registry == nil {
 		return "", false
 	}
@@ -153,42 +150,35 @@ func (s ShortcutSet) CommandShortcut(id string) (string, bool) {
 	return command.Shortcut, found
 }
 
-func (s ShortcutSet) bindingRegistry(options []BindOption) (*shortcut.Registry, error) {
+func (s ShortcutSet) bind(options []BindOption, mutate func(*shortcut.Registry) error) error {
 	for _, option := range options {
 		if option != Override {
-			// Report a closed or invalid scope before the option error, without
-			// creating a focus registry for a registration that will fail.
-			if _, err := s.registry(false); err != nil {
-				return nil, err
-			}
-			return nil, fmt.Errorf("weld: unknown bind option %d", option)
+			// Report a closed or invalid scope before the option error without
+			// creating a registry for a registration that cannot succeed.
+			return s.mutate(false, func(*shortcut.Registry) error {
+				return fmt.Errorf("weld: unknown bind option %d", option)
+			})
 		}
 	}
-	return s.registry(true)
+	return bindError(s.mutate(true, mutate))
 }
 
-func (s ShortcutSet) registry(create bool) (*shortcut.Registry, error) {
+func (s ShortcutSet) mutate(create bool, mutate func(*shortcut.Registry) error) error {
 	if s.app != nil {
 		if registry := s.app.ShortcutRegistry(); registry != nil {
-			return registry, nil
+			return mutate(registry)
 		}
 	}
 	if s.window != nil {
 		if s.focused && s.focusID == "" {
 			if !s.window.AcceptsCommandRegistration() {
-				return nil, ErrWindowClosed
+				return ErrWindowClosed
 			}
-			return nil, errors.New("weld: missing focus ID")
+			return errors.New("weld: missing focus ID")
 		}
-		if registry := s.window.ShortcutRegistry(s.focusID, create); registry != nil {
-			return registry, nil
-		}
-		// A live window with no registry for this ID has an empty scope.
-		if !create && s.window.AcceptsCommandRegistration() {
-			return nil, nil
-		}
+		return s.window.MutateShortcuts(s.focusID, create, mutate)
 	}
-	return nil, ErrWindowClosed
+	return ErrWindowClosed
 }
 
 func bindError(err error) error {

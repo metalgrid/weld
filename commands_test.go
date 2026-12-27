@@ -159,6 +159,28 @@ func (t commandTest) concurrentRegistration() {
 			}
 		}
 		t.assert(winners == 1, "concurrent registrations must have exactly one winner", winners)
+
+		focus := w.ShortcutsFor("unmounted")
+		const lastChord = "F6"
+		for range 32 {
+			t.requireOK(focus.BindShortcut(lastChord, func() {}))
+			start := make(chan struct{})
+			var registerErr, unbindErr error
+			wg.Go(func() {
+				<-start
+				registerErr = focus.RegisterCommand(weld.Command{ID: "find", Shortcut: "F3", Execute: func() {}})
+			})
+			wg.Go(func() {
+				<-start
+				unbindErr = focus.UnbindShortcut(lastChord)
+			})
+			close(start)
+			wg.Wait()
+			t.requireOK(registerErr)
+			t.requireOK(unbindErr)
+			t.shortcut(focus, "find", "F3", true)
+			t.requireOK(focus.RemoveCommand("find"))
+		}
 		return ui.NewColumn("root"), w.Close()
 	}))
 }
