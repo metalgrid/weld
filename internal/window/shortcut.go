@@ -48,46 +48,78 @@ func nativeShortcut(result sdl3.EventResult) shortcutKey {
 	}
 }
 
-func (w *window) suppressShortcutRepeat(key shortcutKey, name ui.Key) bool {
+func (w *window) suppressShortcutRepeat(key shortcutKey, name ui.Key, focused ui.ID) bool {
 	if !key.repeat || w.preeditOwner != "" || (name != "Enter" && name != "Escape") {
 		return false
 	}
 	// Controls still receive their first press, but a bound activation
 	// key must not keep clicking buttons or opening menus on repeat.
-	_, bound := w.commands.Lookup(key.chord)
-	return bound
+	return w.shortcutRegistry(key.chord, focused) != nil
 }
 
-func (w *window) shortcutFallback(key shortcutKey) shortcut.Chord {
+func (w *window) shortcutFallback(key shortcutKey, focused ui.ID) shortcut.Chord {
 	if key.repeat || key.chord == (shortcut.Chord{}) || w.preeditOwner != "" {
 		return shortcut.Chord{}
 	}
 	if key.printable {
 		// Use the original focus, not a focus the handler may move to while
 		// processing this key. An unbound printable press needs no query.
-		if _, bound := w.commands.Lookup(key.chord); !bound || w.router.TextInput().Mode != ui.TextInputNone {
+		if w.shortcutRegistry(key.chord, focused) == nil || w.router.TextInput().Mode != ui.TextInputNone {
 			return shortcut.Chord{}
 		}
 	}
 	return key.chord
 }
 
-func (w *window) executeShortcut(chord shortcut.Chord) {
-	if chord == (shortcut.Chord{}) || w.preeditOwner != "" {
-		return
+// shortcutRegistry selects the first bound scope without evaluating Enabled.
+// A focused scope belongs only to the original control, not its ancestors.
+func (w *window) shortcutRegistry(chord shortcut.Chord, focused ui.ID) *shortcut.Registry {
+	var control *shortcut.Registry
+	if focused != "" && w.targetEligible(focused) {
+		control = w.focusedCommands(focused, false)
 	}
-	command, current, bound := w.commands.LookupCurrent(chord)
+	for _, registry := range [...]*shortcut.Registry{control, &w.commands, w.appCommands} {
+		if registry != nil {
+			if _, bound := registry.Lookup(chord); bound {
+				return registry
+			}
+		}
+	}
+	return nil
+}
+
+func (w *window) executeShortcut(chord shortcut.Chord, focused, target ui.ID) error {
+	if chord == (shortcut.Chord{}) || w.preeditOwner != "" || !w.targetEligible(target) || !w.mailbox.Claim() {
+		return nil
+	}
+	registry := w.shortcutRegistry(chord, focused)
+	if registry == nil {
+		return nil
+	}
+	command, current, bound := registry.LookupCurrent(chord)
 	if !bound {
-		return
+		return nil
 	}
-	if command.Enabled != nil && (!w.mailbox.Claim() || !command.Enabled()) {
-		return
+	if command.Enabled != nil {
+		before := w.router.Focused()
+		eligible := w.targetEligible(focused)
+		if !command.Enabled() || !w.mailbox.Claim() {
+			return nil
+		}
+		if err := w.reconcileInput(); err != nil {
+			return err
+		}
+		// Enabled may change focus or eligibility, or install a higher-priority
+		// binding. This press may not retry dispatch with a different winner.
+		if w.router.Focused() != before || w.preeditOwner != "" || !w.targetEligible(target) || w.targetEligible(focused) != eligible {
+			return nil
+		}
 	}
-	// Enabled may have replaced this registration or requested close.
 	// Claim execution separately and never hold locks in user code.
-	if !w.mailbox.Claim() || !current() {
-		return
+	if !w.mailbox.Claim() || w.shortcutRegistry(chord, focused) != registry || !current() {
+		return nil
 	}
 	command.Execute()
 	w.invalidate()
+	return nil
 }

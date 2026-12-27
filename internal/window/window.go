@@ -431,12 +431,17 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		}
 		return nil
 	}
+	focused := w.router.Focused()
+	toFocus := event.Target == "" || event.Target == focused
+	var shortcutFocus ui.ID
+	if toFocus {
+		shortcutFocus = focused
+	}
 	keyboard := nativeShortcut(result)
-	if w.suppressShortcutRepeat(keyboard, event.Key) {
+	if w.suppressShortcutRepeat(keyboard, event.Key, shortcutFocus) {
 		return nil
 	}
-	fallback := w.shortcutFallback(keyboard)
-	toFocus := event.Target == "" || event.Target == w.router.Focused()
+	fallback := w.shortcutFallback(keyboard, shortcutFocus)
 	var preeditOwner ui.ID
 	if event.Type == ui.EventTextEditing && event.Text != "" {
 		// Capture ownership before the editing handler can move focus.
@@ -446,7 +451,6 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	}
 	keys := result.EditorModifiers()
 	if event.Type == ui.EventKeyDown && keys.Ctrl && toFocus {
-		focused := w.router.Focused()
 		keys = result.EditorKeys(w.platform, func() ui.TextInputIntent {
 			if w.frameHidden || w.preeditOwner != "" || w.router.Focused() != focused || !w.mailbox.Claim() {
 				return ui.TextInputIntent{}
@@ -478,7 +482,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		return err
 	}
 	if !handled {
-		w.executeShortcut(fallback)
+		return w.executeShortcut(fallback, shortcutFocus, event.Target)
 	}
 	return nil
 }
