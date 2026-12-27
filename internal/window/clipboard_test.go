@@ -85,15 +85,18 @@ var _ = Describe("Window clipboard shortcuts", func() {
 		changes = nil
 	})
 
-	DescribeTable("gives the focused input first refusal without evaluating the window binding", func(name ui.Key, reads int, writes []string, text string, notifications []string) {
+	DescribeTable("gives the focused input first refusal before all shortcut scopes", func(name ui.Key, reads int, writes []string, text string, notifications []string) {
 		attachInput()
 		p.contents = "猫"
 		var calls []string
-		Expect(w.commands.Register(shortcut.Command{
-			ID: "clipboard", Shortcut: "Ctrl+" + string(name),
-			Enabled: func() bool { calls = append(calls, "enabled"); return true },
-			Execute: func() { calls = append(calls, "execute") },
-		}, false)).To(Succeed())
+		w.appCommands = new(shortcut.Registry)
+		for _, scope := range []*shortcut.Registry{w.focusedCommands("editor", true), &w.commands, w.appCommands} {
+			Expect(scope.Register(shortcut.Command{
+				ID: "clipboard", Shortcut: "Ctrl+" + string(name),
+				Enabled: func() bool { calls = append(calls, "enabled"); return true },
+				Execute: func() { calls = append(calls, "execute") },
+			}, false)).To(Succeed())
+		}
 
 		Expect(w.routeNative(keydown(name, sdl.KeymodRCtrl|sdl.KeymodCaps|sdl.KeymodNum|sdl.KeymodScroll))).To(Succeed())
 		Expect(calls).To(BeEmpty(), "a handled clipboard chord must not evaluate the binding")

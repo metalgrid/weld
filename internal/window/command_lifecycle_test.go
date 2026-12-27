@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/shortcut"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
@@ -51,6 +52,29 @@ var _ = Describe("Shortcut scope lifetime", func() {
 		})).To(Succeed())
 		Expect(app.ShortcutRegistry()).To(BeNil())
 	})
+	It("rejects execution when an application predicate quits with two windows open", func() {
+		var recipient *Handle
+		checks := 0
+		Expect(a.run(func() error {
+			f.openWindow(a, false)
+			recipient = f.openWindow(a, false)
+			return app.ShortcutRegistry().Register(shortcut.Command{
+				ID: "find", Shortcut: "F3",
+				Enabled: func() bool {
+					checks++
+					Expect(app.Quit()).To(Succeed())
+					return true
+				},
+				Execute: func() { Fail("application quit before execution") },
+			}, false)
+		}, func() error {
+			return a.dispatchWindow(recipient, func(core *window) error {
+				return core.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F3"}})
+			})
+		})).To(Succeed())
+		Expect(checks).To(Equal(1))
+	})
+
 	It("publishes one registry per ID during concurrent registration before the tree exists", func() {
 		var failed *Handle
 		buildErr := errors.New("builder failed")
