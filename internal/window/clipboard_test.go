@@ -90,7 +90,7 @@ var _ = Describe("Window clipboard shortcuts", func() {
 		p.contents = "猫"
 		var calls []string
 		w.appCommands = new(shortcut.Registry)
-		for _, scope := range []*shortcut.Registry{w.focusedCommands("editor", true), &w.commands, w.appCommands} {
+		for _, scope := range []*shortcut.Registry{w.testFocusScope("editor"), &w.commands, w.appCommands} {
 			Expect(scope.Register(shortcut.Command{
 				ID: "clipboard", Shortcut: "Ctrl+" + string(name),
 				Enabled: func() bool { calls = append(calls, "enabled"); return true },

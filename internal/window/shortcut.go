@@ -94,7 +94,7 @@ func (w *window) shortcutFallback(key shortcutKey) shortcut.Chord {
 func (w *window) shortcutRegistry(chord shortcut.Chord, focused ui.ID) *shortcut.Registry {
 	var control *shortcut.Registry
 	if focused != "" && w.targetEligible(focused) {
-		control = w.focusedCommands(focused, false)
+		control = w.focusedCommands(focused)
 	}
 	for _, registry := range [...]*shortcut.Registry{control, &w.commands, w.appCommands} {
 		if registry != nil {

@@ -24,7 +24,7 @@ func (h *Handle) ShortcutRegistry(id ui.ID) *shortcut.Registry {
 	if id == "" {
 		return &core.commands
 	}
-	return core.focusedCommands(id, false)
+	return core.focusedCommands(id)
 }
 
 // MutateShortcuts claims one operation, with an empty ID selecting the window.
@@ -60,22 +60,9 @@ func (h *Handle) MutateShortcuts(id ui.ID, create bool, mutate func(*shortcut.Re
 	return err
 }
 
-// focusedCommands serves dispatch lookups and direct registry setup in tests.
-// Live mutations must use MutateShortcuts to coordinate with scope removal.
-func (w *window) focusedCommands(id ui.ID, create bool) *shortcut.Registry {
-	if id == "" {
-		return nil
-	}
-	if !create {
-		w.scopeMu.RLock()
-		defer w.scopeMu.RUnlock()
-		return w.scopes[id]
-	}
-	w.scopeMu.Lock()
-	defer w.scopeMu.Unlock()
-	if w.scopes[id] == nil {
-		w.setFocusedCommandsLocked(id, new(shortcut.Registry))
-	}
+func (w *window) focusedCommands(id ui.ID) *shortcut.Registry {
+	w.scopeMu.RLock()
+	defer w.scopeMu.RUnlock()
 	return w.scopes[id]
 }
 

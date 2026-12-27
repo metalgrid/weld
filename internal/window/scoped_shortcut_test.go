@@ -10,6 +10,15 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func (w *window) testFocusScope(id ui.ID) *shortcut.Registry {
+	w.scopeMu.Lock()
+	defer w.scopeMu.Unlock()
+	if w.scopes[id] == nil {
+		w.setFocusedCommandsLocked(id, new(shortcut.Registry))
+	}
+	return w.scopes[id]
+}
+
 var _ = Describe("Scoped keyboard shortcuts", func() {
 	var w *window
 	var root, child, other *testElement
@@ -38,8 +47,8 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 			calls = append(calls, "control")
 			return consume
 		}
-		Expect(w.focusedCommands(root.ID(), true).Bind("F8", func() { Fail("shortcut reached the root scope") }, false)).To(Succeed())
-		focus := w.focusedCommands(child.ID(), true)
+		Expect(w.testFocusScope(root.ID()).Bind("F8", func() { Fail("shortcut reached the root scope") }, false)).To(Succeed())
+		focus := w.testFocusScope(child.ID())
 		Expect(focus.Register(shortcut.Command{
 			ID: "focus", Shortcut: "F8",
 			Enabled: func() bool { calls = append(calls, "enabled"); return true },
@@ -64,7 +73,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 	DescribeTable("lets a disabled winning binding block lower scopes", func(inFocus bool) {
 		winner := &w.commands
 		if inFocus {
-			winner = w.focusedCommands(child.ID(), true)
+			winner = w.testFocusScope(child.ID())
 			Expect(w.commands.Bind("F8", func() { Fail("disabled focus binding fell through to window") }, false)).To(Succeed())
 		}
 		Expect(w.appCommands.Bind("F8", func() { Fail("disabled binding fell through to application") }, false)).To(Succeed())
@@ -89,7 +98,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 		press("Enter", 0, false)
 		search := menu.SearchInput().ID()
 		Expect(w.router.Focus(search)).To(Succeed())
-		Expect(w.focusedCommands(search, true).Bind("Enter", func() { Fail("search owns Enter") }, false)).To(Succeed())
+		Expect(w.testFocusScope(search).Bind("Enter", func() { Fail("search owns Enter") }, false)).To(Succeed())
 		press("Enter", 0, false)
 		Expect(w.router.Focused()).To(Equal(menu.ID()))
 		Expect(state.Open()).To(BeFalse())
@@ -126,7 +135,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 	})
 
 	It("resolves the binding after a declining control changes it", func() {
-		focus := w.focusedCommands(child.ID(), true)
+		focus := w.testFocusScope(child.ID())
 		Expect(focus.Bind("F8", func() { Fail("control replaced the binding") }, false)).To(Succeed())
 		calls := 0
 		child.event = func(_ *ui.EventContext, _ ui.Event) bool {
@@ -144,8 +153,8 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 			w.eligible = func(id ui.ID) bool { return id != child.ID() || originalEligible }
 			return false
 		}
-		Expect(w.focusedCommands(child.ID(), true).Bind("F8", func() { calls = append(calls, "original") }, false)).To(Succeed())
-		Expect(w.focusedCommands(other.ID(), true).Bind("F8", func() { calls = append(calls, "new focus") }, false)).To(Succeed())
+		Expect(w.testFocusScope(child.ID()).Bind("F8", func() { calls = append(calls, "original") }, false)).To(Succeed())
+		Expect(w.testFocusScope(other.ID()).Bind("F8", func() { calls = append(calls, "new focus") }, false)).To(Succeed())
 		Expect(w.appCommands.Bind("F8", func() { calls = append(calls, "app") }, false)).To(Succeed())
 		press("F8", 0, false)
 		press("F8", 0, false)
@@ -190,7 +199,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 				switch mutation {
 				case "focus":
 					Expect(w.router.Focus(other.ID())).To(Succeed())
-					Expect(w.focusedCommands(other.ID(), true).Bind("F8", func() { next = "other" }, false)).To(Succeed())
+					Expect(w.testFocusScope(other.ID()).Bind("F8", func() { next = "other" }, false)).To(Succeed())
 				case "eligibility":
 					w.eligible = func(id ui.ID) bool { return id != child.ID() }
 				case "close":
@@ -200,7 +209,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 				case "shadow":
 					Expect(w.commands.Bind("F8", func() { next = "window" }, false)).To(Succeed())
 				case "new focus registry":
-					Expect(w.focusedCommands(child.ID(), true).Bind("F8", func() { next = "focus" }, false)).To(Succeed())
+					Expect(w.testFocusScope(child.ID()).Bind("F8", func() { next = "focus" }, false)).To(Succeed())
 				}
 				return true
 			},
@@ -233,7 +242,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 			}
 			return false
 		}
-		focus := w.focusedCommands(child.ID(), true)
+		focus := w.testFocusScope(child.ID())
 		Expect(focus.Bind("A", func() { Fail("focused binding stole a printable press") }, false)).To(Succeed())
 		Expect(w.appCommands.Bind("B", func() { Fail("application binding stole a printable press") }, false)).To(Succeed())
 		Expect(focus.Bind("Enter", func() { Fail("focused binding executed on repeat") }, false)).To(Succeed())
