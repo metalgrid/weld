@@ -357,9 +357,10 @@ trigger commands. Editors keep printable input without Ctrl or Super.
 When Enter or Escape has a matching binding, holding that key does not
 repeat a button or menu action.
 
-Weld checks `Enabled` before execution. If that check replaces the binding or
-closes the window, Weld skips the original action. Rebinding does not stop
-an action that has already started.
+If a control moves focus while handling a key, Weld skips command lookup for
+that press. Weld checks `Enabled` before execution. If that check moves focus,
+replaces the binding, adds a higher-priority binding or closes the window,
+Weld skips the action. Rebinding does not stop an action that has already started.
 
 Re-registering the same ID updates the command, but a shortcut held by another
 command or an anonymous action is left unchanged unless you pass `weld.Override`.

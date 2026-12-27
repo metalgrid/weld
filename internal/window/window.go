@@ -481,7 +481,9 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	if err := w.reconcileInput(); err != nil {
 		return err
 	}
-	if !handled {
+	// A focus transfer ends this press. Neither the old control nor its
+	// replacement should activate a command for the same event.
+	if !handled && w.router.Focused() == focused {
 		return w.executeShortcut(fallback, shortcutFocus, event.Target)
 	}
 	return nil

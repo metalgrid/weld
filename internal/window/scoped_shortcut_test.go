@@ -89,7 +89,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 		Expect(calls).To(Equal(1))
 	})
 
-	DescribeTable("never gives a new focus scope the key declined by the original control", func(originalEligible bool, first string) {
+	DescribeTable("does not reuse a press after the declining control moves focus", func(originalEligible bool) {
 		var calls []string
 		child.event = func(ctx *ui.EventContext, _ ui.Event) bool {
 			Expect(ctx.Focus(other.ID())).To(Succeed())
@@ -101,10 +101,10 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 		Expect(w.appCommands.Bind("F8", func() { calls = append(calls, "app") }, false)).To(Succeed())
 		press("F8", 0, false)
 		press("F8", 0, false)
-		Expect(calls).To(Equal([]string{first, "new focus"}))
+		Expect(calls).To(Equal([]string{"new focus"}))
 	},
-		Entry("when the original control stays eligible", true, "original"),
-		Entry("when the original control becomes ineligible", false, "app"),
+		Entry("when the original control stays eligible", true),
+		Entry("when the original control becomes ineligible", false),
 	)
 
 	DescribeTable("does not execute or retry a winner invalidated by Enabled", func(mutation string) {
