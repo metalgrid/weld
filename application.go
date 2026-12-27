@@ -46,13 +46,8 @@ func (app *Application) NewWindow(options Options, build func(*Window) (ui.Eleme
 	if app.handle == nil {
 		return nil, errors.New("weld: application is not running")
 	}
-	options = options.withDefaults()
 	var w *Window
-	_, err := app.handle.NewWindow(window.WindowOptions{
-		Title: options.Title, AccessibilityName: options.AccessibilityName,
-		Width: int32(options.Width), Height: int32(options.Height), Backend: string(options.Backend),
-		Background: options.Background, Primary: options.Primary,
-	}, func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
+	_, err := app.handle.NewWindow(options.windowOptions(), func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
 		w = &Window{handle: h, backend: Backend(backend), fallback: fallback}
 		return build(w)
 	})

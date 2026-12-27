@@ -42,6 +42,10 @@ type Options struct {
 	// Primary makes this window's closure end RunApp. At most one window may
 	// be primary. Run always exits when its sole window closes.
 	Primary bool
+
+	// ImageCacheBytes is the per-window image cache budget in bytes.
+	// Zero uses 64 MiB. Negative values are invalid.
+	ImageCacheBytes int64
 }
 
 // Window is a handle to one window created by Run or Application.NewWindow.
@@ -77,9 +81,8 @@ func Run(options Options, build func(*Window) (ui.Element, error)) error {
 	if err := options.validate(build == nil); err != nil {
 		return err
 	}
-	options = options.withDefaults()
 	return withRuntime(func() error {
-		return window.Run(options.Title, options.AccessibilityName, int32(options.Width), int32(options.Height), string(options.Backend), options.Background,
+		return window.Run(options.windowOptions(),
 			func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
 				return build(&Window{handle: h, backend: Backend(backend), fallback: fallback})
 			})
@@ -95,6 +98,15 @@ func withRuntime(run func() error) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	return run()
+}
+
+func (o Options) windowOptions() window.WindowOptions {
+	o = o.withDefaults()
+	return window.WindowOptions{
+		Title: o.Title, AccessibilityName: o.AccessibilityName,
+		Width: int32(o.Width), Height: int32(o.Height), Backend: string(o.Backend),
+		Background: o.Background, Primary: o.Primary, ImageCacheBytes: o.ImageCacheBytes,
+	}
 }
 
 func (o Options) withDefaults() Options {
@@ -133,6 +145,9 @@ func (o Options) validate(missingBuild bool) error {
 	}
 	if o.Background != (ui.Color{}) && o.Background.A != 255 {
 		errs = append(errs, errors.New("weld: background must be opaque"))
+	}
+	if o.ImageCacheBytes < 0 {
+		errs = append(errs, fmt.Errorf("weld: image cache bytes must not be negative, got %d", o.ImageCacheBytes))
 	}
 	return errors.Join(errs...)
 }

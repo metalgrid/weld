@@ -31,14 +31,15 @@ type gpuPaintTextStats struct {
 // gpuPaintRenderer draws in physical pixels. It borrows the Vulkan device
 // and adapter and must be used serially on their owning thread.
 type gpuPaintRenderer struct {
-	abi         *gpuABI
-	frame       *gpuFrame
-	rect        *sdl.GPUGraphicsPipeline
-	atlas       *gpuAtlasResources
-	geometry    gpuAtlasGeometry
-	preparation gpuPaintPreparation
-	textStats   gpuPaintTextStats
-	painting    bool
+	abi             *gpuABI
+	frame           *gpuFrame
+	rect            *sdl.GPUGraphicsPipeline
+	atlas           *gpuAtlasResources
+	geometry        gpuAtlasGeometry
+	preparation     gpuPaintPreparation
+	textStats       gpuPaintTextStats
+	painting        bool
+	imageCacheBytes int64
 }
 
 func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuPaintRenderer, error) {

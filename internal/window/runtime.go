@@ -50,19 +50,19 @@ func (h *Handle) Close() error {
 
 // Run adapts the retained window to SDL on the caller's locked startup thread.
 // The public entry point validates options before calling this adapter.
-func Run(title, accessibilityName string, width, height int32, backend string, background ui.Color, build func(*Handle, string, error) (ui.Element, error)) (err error) {
+func Run(options WindowOptions, build func(*Handle, string, error) (ui.Element, error)) (err error) {
 	if err := checkStartupThread("Run"); err != nil {
 		return err
 	}
-	native, err := sdl3.NewPlatformWithBackend(title, width, height, sdl3.Backend(backend))
+	native, err := sdl3.NewPlatformWithOptions(options.platformOptions())
 	if err != nil {
 		return fmt.Errorf("window: create platform: %w", err)
 	}
 	defer func() { err = errors.Join(err, native.Close()) }()
 
 	selected, reason := reportBackend(native)
-	accessibility := accessibilityOptions{name: accessibilityName, title: title, open: openAccessibilityTransport}
-	return runWindow(native, background, accessibility, func(h *Handle) (ui.Element, error) {
+	accessibility := accessibilityOptions{name: options.AccessibilityName, title: options.Title, open: openAccessibilityTransport}
+	return runWindow(native, options.Background, accessibility, func(h *Handle) (ui.Element, error) {
 		return build(h, selected, reason)
 	})
 }

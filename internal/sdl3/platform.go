@@ -2,6 +2,7 @@
 package sdl3
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -9,21 +10,42 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
+const defaultImageCacheBytes int64 = 64 << 20
+
+// PlatformOptions configures one SDL window. A zero ImageCacheBytes uses 64 MiB.
+type PlatformOptions struct {
+	Title           string
+	Width, Height   int32
+	Backend         Backend
+	ImageCacheBytes int64
+}
+
+func (o PlatformOptions) validate() error {
+	if err := o.Backend.validate(); err != nil {
+		return err
+	}
+	if o.ImageCacheBytes < 0 {
+		return fmt.Errorf("sdl3: image cache bytes must not be negative, got %d", o.ImageCacheBytes)
+	}
+	return nil
+}
+
 // Platform owns one SDL window and one rendering backend. Except for Wake,
 // use it serially on the SDL main thread with the caller locked to that thread.
 // A Platform must not be copied.
 type Platform struct {
-	session       *Session // Set before publication and never changed.
-	window        *sdl.Window
-	windowID      sdl.WindowID
-	windowFocused bool
-	backend       Backend
-	fallback      error
-	gpu           platformGPU
-	renderer      *sdl.Renderer
-	text          *textRenderer
-	images        map[string]*sdl.Texture
-	textInput     textInputSession
+	session         *Session // Set before publication and never changed.
+	window          *sdl.Window
+	windowID        sdl.WindowID
+	windowFocused   bool
+	backend         Backend
+	fallback        error
+	gpu             platformGPU
+	renderer        *sdl.Renderer
+	text            *textRenderer
+	images          map[string]*sdl.Texture
+	imageCacheBytes int64
+	textInput       textInputSession
 
 	wakeEnabled bool // Protected by session.wakeMu.
 }
@@ -37,40 +59,46 @@ func NewPlatform(title string, width, height int32) (*Platform, error) {
 // Session. Closing the window also closes that Session. Only BackendAuto
 // falls back to the SDL renderer. Call on the locked SDL main thread.
 func NewPlatformWithBackend(title string, width, height int32, backend Backend) (*Platform, error) {
-	if err := backend.validate(); err != nil {
+	return NewPlatformWithOptions(PlatformOptions{Title: title, Width: width, Height: height, Backend: backend})
+}
+
+// NewPlatformWithOptions opens a standalone window on the locked SDL main thread.
+// Closing the window also closes its private Session.
+func NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
+	if err := options.validate(); err != nil {
 		return nil, err
 	}
 	s, err := openSession(true)
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.newPlatform(title, width, height, backend, (*Platform).startGPU)
+	p, err := s.newPlatform(options, (*Platform).startGPU)
 	if err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return p, nil
 }
 
-func (s *Session) newPlatform(title string, width, height int32, backend Backend, startGPU func(*Platform, string, int32, int32) error) (*Platform, error) {
+func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, string, int32, int32) error) (*Platform, error) {
 	if s.gpuError != nil {
 		return nil, s.gpuError
 	}
-	p := &Platform{session: s}
-	if backend != BackendRenderer {
-		err := startGPU(p, title, width, height)
+	p := &Platform{session: s, imageCacheBytes: cmp.Or(options.ImageCacheBytes, defaultImageCacheBytes)}
+	if options.Backend != BackendRenderer {
+		err := startGPU(p, options.Title, options.Width, options.Height)
 		switch {
 		case err == nil:
 			p.backend = BackendGPU
 		case errors.Is(err, ErrGPUDeviceFailed):
 			return nil, errors.Join(s.failGPU(err), p.closeWindow())
-		case backend == BackendGPU:
+		case options.Backend == BackendGPU:
 			return nil, errors.Join(err, p.closeWindow())
 		default:
 			p.fallback = err
 		}
 	}
 	if p.backend != BackendGPU {
-		if err := p.startRenderer(title, width, height); err != nil {
+		if err := p.startRenderer(options.Title, options.Width, options.Height); err != nil {
 			return nil, errors.Join(p.fallback, err, p.closeWindow())
 		}
 		p.backend = BackendRenderer

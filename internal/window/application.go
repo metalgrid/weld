@@ -28,6 +28,7 @@ type applicationWindowOptions struct {
 	accessibilityName string
 	width, height     int32
 	backend           sdl3.Backend
+	imageCacheBytes   int64
 }
 
 type applicationState uint8

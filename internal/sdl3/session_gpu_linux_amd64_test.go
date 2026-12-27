@@ -86,14 +86,14 @@ var _ = Describe("SDL session GPU ownership", func() {
 						}
 						return nil, wantErr
 					}
-					return &gpuPresenter{window: window, api: gpuPresentAPI{
+					return &gpuPresenter{window: window, paint: &gpuPaintRenderer{}, api: gpuPresentAPI{
 						release: func(*sdl.GPUDevice, *sdl.Window) { released++ },
 					}}, nil
 				})
 			}
 		}
 
-		failed, err := session.newPlatform("first attempt", 64, 48, BackendGPU, start(true))
+		failed, err := session.newPlatform(PlatformOptions{Title: "first attempt", Width: 64, Height: 48, Backend: BackendGPU}, start(true))
 		Expect(failed).To(BeNil())
 		Expect(err).To(MatchError(wantErr))
 		Expect(opened).To(HaveLen(1))
@@ -101,14 +101,18 @@ var _ = Describe("SDL session GPU ownership", func() {
 		Expect(sdl.GetWindows()).To(BeEmpty())
 		Expect(session.platforms).To(BeEmpty())
 
-		survivor, err := session.newPlatform("survivor", 64, 48, BackendGPU, start(false))
+		const budget int64 = 1 << 30
+		survivor, err := session.newPlatform(PlatformOptions{
+			Title: "survivor", Width: 64, Height: 48, Backend: BackendGPU, ImageCacheBytes: budget,
+		}, start(false))
 		Expect(err).NotTo(HaveOccurred())
+		Expect(survivor.gpu.(*platformGPUBackend).presenter.paint.imageCacheBytes).To(Equal(budget))
 		Expect(opened).To(HaveLen(2))
 		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
 		pushSessionEvent(syntheticTargetedEvent(sdl.EventMouseMotion, survivor.windowID))
 		pushSessionGlobalEvent(sdl.EventQuit)
 		queueFailureEvents = true
-		failed, err = session.newPlatform("failed sibling", 64, 48, BackendGPU, start(true))
+		failed, err = session.newPlatform(PlatformOptions{Title: "failed sibling", Width: 64, Height: 48, Backend: BackendGPU}, start(true))
 		Expect(failed).To(BeNil())
 		Expect(err).To(MatchError(wantErr))
 		Expect(opened).To(HaveLen(2))

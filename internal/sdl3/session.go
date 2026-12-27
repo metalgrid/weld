@@ -70,13 +70,18 @@ func openSession(standalone bool) (_ *Session, err error) {
 // and never for a terminal GPU failure.
 // A shared Platform does not consume events; the queue belongs to the Session.
 func (s *Session) NewPlatform(title string, width, height int32, backend Backend) (*Platform, error) {
+	return s.NewPlatformWithOptions(PlatformOptions{Title: title, Width: width, Height: height, Backend: backend})
+}
+
+// NewPlatformWithOptions opens a window in this Session with its own options.
+func (s *Session) NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
 	if s.wakeEvent == 0 {
 		return nil, errors.New("sdl3: Session is closed")
 	}
-	if err := backend.validate(); err != nil {
+	if err := options.validate(); err != nil {
 		return nil, err
 	}
-	return s.newPlatform(title, width, height, backend, (*Platform).startGPU)
+	return s.newPlatform(options, (*Platform).startGPU)
 }
 
 // Close disables all wakes, closes any remaining windows, and shuts down
