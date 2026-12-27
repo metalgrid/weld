@@ -26,6 +26,13 @@ individual shadow layers. It interpolates straight RGBA before source-over
 blending, and uses the original rectangle rather than the clipped scissor for
 the gradient ramp.
 
+The shape vector stores the physical radius and gradient mode. Zero selects
+a solid color. Modes 1 and 2 select vertical and horizontal gradients.
+A negative mode marks a solid base under a matching gradient. The last two
+components then hold the gradient stop alphas. The shader counts covered
+columns per sample row only at curved boundary pixels. It multiplies straight
+alpha by coverage, not RGB.
+
 The T07c atlas vertex input is a 32-byte interleaved record with position,
 UV and straight tint at locations 0, 1 and 2 (byte offsets 0, 8 and 16).
 The fragment stage samples coverage alpha from one atlas at descriptor set 2,

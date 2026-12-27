@@ -218,6 +218,18 @@ func (p *gpuPaintPreparation) prepare(commands []ui.PaintCommand, width, height 
 				return err
 			}
 			if draw.scissor.W > 0 && draw.scissor.H > 0 {
+				if command.Type == ui.PaintGradient && draw.uniform.shape[0] > 0 && i > 0 &&
+					commands[i-1].Type == ui.PaintRoundedRect && len(draws) > 0 {
+					base := &draws[len(draws)-1]
+					if base.index == i-1 && base.rect.scissor == draw.scissor &&
+						base.rect.uniform.bounds == draw.uniform.bounds && base.rect.uniform.shape[0] == draw.uniform.shape[0] {
+						// Negative mode marks a base under the same curved gradient.
+						// Pass both stop alphas so the two draws share one edge.
+						base.rect.uniform.shape[1] = -draw.uniform.shape[1]
+						base.rect.uniform.shape[2] = draw.uniform.rgba[3]
+						base.rect.uniform.shape[3] = draw.uniform.stop[3]
+					}
+				}
 				draws = append(draws, gpuPaintDraw{index: i, rect: draw})
 			}
 			continue
