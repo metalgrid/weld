@@ -4,6 +4,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/shortcut"
 	"github.com/metalgrid/weld/ui"
@@ -22,8 +23,8 @@ func nativeShortcut(result sdl3.EventResult) shortcutKey {
 	const known = sdl.KeymodCtrl | sdl.KeymodAlt | sdl.KeymodShift | sdl.KeymodGui | sdl.KeymodCaps | sdl.KeymodNum | sdl.KeymodScroll
 	modifiers := result.Modifiers
 	if modifiers & ^known != 0 {
-		// AltGr and level five select another character, not a command.
-		return shortcutKey{}
+		// Layout selectors reject the chord but do not start a new press.
+		return shortcutKey{repeat: result.Repeat}
 	}
 	var mods shortcut.Modifiers
 	if modifiers&sdl.KeymodCtrl != 0 {
@@ -118,7 +119,7 @@ func (w *window) executeShortcut(chord shortcut.Chord, focused, target ui.ID) er
 		return nil
 	}
 	if command.Enabled != nil {
-		before := w.router.Focused()
+		before := editor.Revision(&w.router)
 		eligible := w.targetEligible(focused)
 		if !command.Enabled() || !w.mailbox.Claim() {
 			return nil
@@ -128,7 +129,7 @@ func (w *window) executeShortcut(chord shortcut.Chord, focused, target ui.ID) er
 		}
 		// Enabled may change focus or eligibility, or install a higher-priority
 		// binding. This press may not retry dispatch with a different winner.
-		if w.router.Focused() != before || w.preeditOwner != "" || !w.targetEligible(target) || w.targetEligible(focused) != eligible {
+		if editor.Revision(&w.router) != before || w.preeditOwner != "" || !w.targetEligible(target) || w.targetEligible(focused) != eligible {
 			return nil
 		}
 	}

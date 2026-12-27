@@ -441,6 +441,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		}
 		return nil
 	}
+	focusRevision := editor.Revision(&w.router)
 	focused := w.router.Focused()
 	toFocus := event.Target == "" || event.Target == focused
 	var shortcutFocus ui.ID
@@ -462,7 +463,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	keys := result.EditorModifiers()
 	if event.Type == ui.EventKeyDown && keys.Ctrl && toFocus {
 		keys = result.EditorKeys(w.platform, func() ui.TextInputIntent {
-			if w.frameHidden || w.preeditOwner != "" || w.router.Focused() != focused || !w.mailbox.Claim() {
+			if w.frameHidden || w.preeditOwner != "" || editor.Revision(&w.router) != focusRevision || !w.mailbox.Claim() {
 				return ui.TextInputIntent{}
 			}
 			return w.router.TextInput()
@@ -493,7 +494,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	}
 	// A focus transfer ends this press. Neither the old control nor its
 	// replacement should activate a command for the same event.
-	if !handled && w.router.Focused() == focused {
+	if !handled && editor.Revision(&w.router) == focusRevision {
 		return w.executeShortcut(fallback, shortcutFocus, event.Target)
 	}
 	return nil

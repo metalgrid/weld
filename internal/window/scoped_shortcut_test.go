@@ -93,7 +93,7 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 		press("Enter", 0, false)
 		Expect(w.router.Focused()).To(Equal(menu.ID()))
 		Expect(state.Open()).To(BeFalse())
-		press("Enter", 0, true)
+		press("Enter", sdl.KeymodMode, true)
 		Expect(state.Open()).To(BeFalse())
 		press("Enter", 0, true)
 		Expect(selections).To(Equal(1))
@@ -154,6 +154,30 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 		Entry("when the original control stays eligible", true),
 		Entry("when the original control becomes ineligible", false),
 	)
+
+	DescribeTable("rejects a stale key even if focus returns to its original ID", func(inHandler bool) {
+		switchBack := func() {
+			Expect(w.router.Focus(other.ID())).To(Succeed())
+			Expect(w.router.Focus(child.ID())).To(Succeed())
+		}
+		child.event = func(_ *ui.EventContext, _ ui.Event) bool {
+			if inHandler {
+				switchBack()
+			}
+			return false
+		}
+		Expect(w.commands.Register(shortcut.Command{
+			ID: "find", Shortcut: "F8",
+			Enabled: func() bool {
+				if !inHandler {
+					switchBack()
+				}
+				return true
+			},
+			Execute: func() { Fail("focus was lost during dispatch") },
+		}, false)).To(Succeed())
+		press("F8", 0, false)
+	}, Entry("during event handling", true), Entry("during Enabled", false))
 
 	DescribeTable("does not execute or retry a winner invalidated by Enabled", func(mutation string) {
 		winning := w.appCommands
