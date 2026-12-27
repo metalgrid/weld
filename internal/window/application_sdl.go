@@ -24,6 +24,14 @@ type WindowOptions struct {
 	Backend                  string
 	Background               ui.Color
 	Primary                  bool
+	ImageCacheBytes          int64
+}
+
+func (o WindowOptions) platformOptions() sdl3.PlatformOptions {
+	return sdl3.PlatformOptions{
+		Title: o.Title, Width: o.Width, Height: o.Height,
+		Backend: sdl3.Backend(o.Backend), ImageCacheBytes: o.ImageCacheBytes,
+	}
 }
 
 // RunApp gives the dispatcher one SDL session on the caller's locked startup thread.
@@ -54,7 +62,7 @@ func (app *Application) NewWindow(options WindowOptions, build func(*Handle, str
 	return a.newWindow(applicationWindowOptions{
 		title: options.Title, accessibilityName: options.AccessibilityName,
 		width: options.Width, height: options.Height, backend: sdl3.Backend(options.Backend),
-		background: options.Background, primary: options.Primary,
+		background: options.Background, primary: options.Primary, imageCacheBytes: options.ImageCacheBytes,
 	}, func(h *Handle) (ui.Element, error) {
 		// The SDL dispatcher only opens *sdl3.Platform windows.
 		selected, fallback := reportBackend(h.core.Load().platform.(*sdl3.Platform))
@@ -75,7 +83,10 @@ type sdlApplicationSource struct {
 }
 
 func (s sdlApplicationSource) open(options applicationWindowOptions) (applicationPlatform, error) {
-	return s.session.NewPlatform(options.title, options.width, options.height, options.backend)
+	return s.session.NewPlatformWithOptions(sdl3.PlatformOptions{
+		Title: options.title, Width: options.width, Height: options.height,
+		Backend: options.backend, ImageCacheBytes: options.imageCacheBytes,
+	})
 }
 
 func (s sdlApplicationSource) poll() (applicationEvent, bool) {

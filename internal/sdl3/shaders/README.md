@@ -4,7 +4,7 @@ Run from the repository root with locally available `glslc` and `spirv-val`:
 
 ```sh
 cd internal/sdl3/shaders
-for shader in rounded.vert rounded.frag paint_rect.frag atlas.vert atlas.frag; do
+for shader in rounded.vert rounded.frag paint_rect.frag bitmap.frag atlas.vert atlas.frag; do
     glslc --target-env=vulkan1.0 -O "$shader" -o "$shader.spv" || exit 1
     spirv-val --target-env vulkan1.0 "$shader.spv" || exit 1
 done
@@ -32,6 +32,11 @@ A negative mode marks a solid base under a matching gradient. The last two
 components then hold the gradient stop alphas. The shader counts covered
 columns per sample row only at curved boundary pixels. It multiplies straight
 alpha by coverage, not RGB.
+
+The bitmap fragment shader uses the same fullscreen triangle. It binds a sampled
+RGBA texture at set 2, binding 0. Its two `vec4` uniforms at set 3, binding 0
+hold the original destination and half-open source bounds. The source pixels
+already include alpha, so its pipeline uses a source color factor of one.
 
 The T07c atlas vertex input is a 32-byte interleaved record with position,
 UV and straight tint at locations 0, 1 and 2 (byte offsets 0, 8 and 16).

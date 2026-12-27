@@ -3,6 +3,7 @@ package weld_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -16,6 +17,7 @@ type applicationTest struct{}
 func checkDummyApplication() {
 	t := applicationTest{}
 	t.zeroWindowsDuringSetup()
+	t.rejectsNegativeImageCacheBytes()
 	t.duplicateWidgetIDsAndIndependentClose()
 	t.queuedFocus()
 	t.primaryClosePolicies()
@@ -91,6 +93,19 @@ func (t applicationTest) zeroWindowsDuringSetup() {
 	}
 }
 
+func (t applicationTest) rejectsNegativeImageCacheBytes() {
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		options := t.options(false)
+		options.ImageCacheBytes = -1
+		w, err := app.NewWindow(options, func(*weld.Window) (ui.Element, error) {
+			panic("negative image cache budget reached build")
+		})
+		t.assert(w == nil && err != nil && strings.Contains(err.Error(), "image cache bytes must not be negative"),
+			"negative image cache budget must be rejected", err)
+		return nil
+	}))
+}
+
 func (t applicationTest) duplicateWidgetIDsAndIndependentClose() {
 	build := func(*weld.Window) (ui.Element, error) {
 		return ui.NewColumn("root", widget.NewButton("shared-widget", "Duplicate", widget.DefaultStyle(), nil)), nil
@@ -99,7 +114,9 @@ func (t applicationTest) duplicateWidgetIDsAndIndependentClose() {
 	var secondRan bool
 	t.requireOK(weld.RunApp(func(app *weld.Application) error {
 		var err error
-		first, err = app.NewWindow(t.options(false), build)
+		options := t.options(false)
+		options.ImageCacheBytes = 1 << 30
+		first, err = app.NewWindow(options, build)
 		t.requireOK(err)
 		second, err = app.NewWindow(t.options(false), build)
 		t.requireOK(err)

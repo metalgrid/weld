@@ -505,6 +505,13 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 		{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 103.125, Y: 26.375, Width: 133.25, Height: 98.75},
 			RoundedRect: ui.RoundedRect{Radius: 44.875}, Color: ui.Color{R: 225, G: 87, B: 146, A: 255}},
 	}
+	// Keep the source oracle unchanged while exercising an actual upload
+	// across a swapchain resize. The bitmap pixel oracle checks visible ink.
+	transparent, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 2, 1)))
+	if err != nil {
+		return err
+	}
+	commands = append(commands, ui.PaintCommand{Type: ui.PaintImage, Rect: ui.Rect{Width: 12, Height: 6}, Image: &ui.ImageDraw{Image: transparent}})
 	pipeline, atlas := p.paint.rect, p.paint.atlas
 	present := func(commands []ui.PaintCommand, capture bool) (gpuPresentation, error) {
 		return p.presentResponsive(ui.Color{A: 255}, commands, capture)
@@ -525,6 +532,9 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 	}
 	initial := bytes.Clone(r.nativeInitial.source.Pix)
 	old := p.paint.frame
+	if p.paint.bitmaps.uploads != 1 || p.paint.bitmaps.bytes != 8 {
+		return errors.New("sdl3 gpu: responsive bitmap did not upload exactly once")
+	}
 
 	if !sdl.SetWindowSize(window, 379, 213) || !sdl.SyncWindow(window) {
 		return gpuFailure("resize and sync responsive window", sdl.GetError())
@@ -536,6 +546,9 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 	}
 	if p.paint.frame == old || old.target != nil || old.transfer != nil || p.paint.rect != pipeline || p.paint.atlas != atlas {
 		return errors.New("sdl3 gpu: resize did not replace only the frame resources")
+	}
+	if p.paint.bitmaps.uploads != 1 || p.paint.bitmaps.bytes != 8 {
+		return errors.New("sdl3 gpu: resize discarded the cached bitmap")
 	}
 	if !bytes.Equal(initial, r.nativeInitial.source.Pix) {
 		return errors.New("sdl3 gpu: resize modified the earlier native-size snapshot")

@@ -204,7 +204,7 @@ func (b hardwareScrollBenchmark) drawGPU(r *gpuPaintRenderer, offset int) error 
 	if err != nil {
 		return err
 	}
-	if err := r.withPaint(draws, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
+	if err := r.withPaint(draws, bitmapFrame{}, sdl.FColor{}, func(record func(*sdl.GPUCommandBuffer) error) error {
 		cmd := sdl.AcquireGPUCommandBuffer(b.device)
 		if cmd == nil {
 			return gpuFailure("acquire workload command buffer", sdl.GetError())

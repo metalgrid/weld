@@ -51,6 +51,7 @@ func TestInvalidOptions(t *testing.T) {
 	}{
 		{"zero width", func(o *weld.Options) { o.Width = 0 }, "width must be"},
 		{"negative height", func(o *weld.Options) { o.Height = -1 }, "height must be"},
+		{"negative image cache", func(o *weld.Options) { o.ImageCacheBytes = -1 }, "image cache bytes must not be negative"},
 		{"unknown backend", func(o *weld.Options) { o.Backend = "gup" }, "unknown backend"},
 		{"translucent clear", func(o *weld.Options) { o.Background = ui.Color{A: 120} }, "background must be opaque"},
 		{"NUL in title", func(o *weld.Options) { o.Title = "a\x00b" }, "title must be UTF-8 without NUL"},
@@ -171,6 +172,7 @@ func checkDummyRuntime() {
 
 	// Zero backend means auto. Closing during build must cancel pre-loop work.
 	opts.Backend = ""
+	opts.ImageCacheBytes = 1 << 30
 	var handle *weld.Window
 	requireOK(weld.Run(opts, func(w *weld.Window) (ui.Element, error) {
 		handle = w
@@ -193,6 +195,7 @@ func checkDummyRuntime() {
 	assert(handle.Backend() == weld.BackendRenderer && handle.FallbackReason() != nil, "cached auto fallback after shutdown", handle.FallbackReason())
 
 	opts.Backend = weld.BackendRenderer
+	opts.ImageCacheBytes = 0
 	accessible := opts
 	accessible.AccessibilityName = "Weld lifecycle test"
 	wantBuild := errors.New("test build error")

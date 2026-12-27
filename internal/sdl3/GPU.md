@@ -39,7 +39,7 @@ contain the rendered source before compositor processing, not compositor output
 or display scanout.
 
 GPU paint supports clipped solid and rounded rectangles, two-stop gradients,
-layered outward shadows, and embedded Go Regular, Go Mono, and Font Awesome
+layered outward shadows, [RGBA images](../../docs/images.md), and embedded Go Regular, Go Mono, and Font Awesome
 Free Solid icon text. There is no nine-slice support or arbitrary font-file
 support on GPU. See T07d and T07m below for text budgets and effect limits.
 
@@ -280,6 +280,10 @@ preparing SDL_ttf texts or acquiring a paint command buffer. Supported operation
 - `PaintRect` and `PaintRoundedRect`, with the T07b coverage rules.
   The 1× path rejects radii outside `[0, 64]` before clamping to the box.
 - `PaintGradient` and `PaintShadow`, using the same shape pipeline (see T07m).
+- `PaintImage`, using a separate premultiplied pipeline and per-window texture cache.
+  The shader clamps samples to the source region. Preflight checks the visible
+  working set before resize. A texture allocation refusal does not establish
+  device loss. A reported Vulkan device loss still invalidates the session.
 - `PaintText` with `FontPath == ""` or `"go-regular"` (embedded Go Regular),
   `"go-mono"` (embedded Go Mono), or `"prism-icons"` (embedded Font Awesome
   Free Solid). Icons use `PaintText` with an icon glyph, not a separate paint

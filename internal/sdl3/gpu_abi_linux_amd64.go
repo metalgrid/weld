@@ -11,6 +11,7 @@ import (
 // gpuABI fills only the gaps in the pinned binding. The signatures and
 // pointer argument layouts are checked against SDL_gpu.h in testdata/gpu.
 type gpuABI struct {
+	bitmapLimits vkBitmapFormat
 	library      uintptr
 	createDevice func(sdl.PropertiesID) *sdl.GPUDevice
 	cancel       func(*sdl.GPUCommandBuffer) bool

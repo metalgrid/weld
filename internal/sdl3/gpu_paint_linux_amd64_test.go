@@ -172,6 +172,7 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
 	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1×, unequal axes and 2×",
 		r.effectFrames, r.effectFrames*r.width*r.height, r.effectMaxDelta)
+	t.Log("3 image frames: 24576 pixels matched; one 80-byte texture upload across crops, scaling and replay")
 	t.Logf("%d visible repeated-font runs with interleaved rectangles; over-budget fonts and vertices rejected", r.repeatedRuns)
 	for _, frame := range r.workload {
 		t.Logf("1920×1080 1× offset %d (%s): %d ink, %d clipped ink pixels, max delta %d; %d text draw, %d vertex upload (%d vertices)",
@@ -294,6 +295,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 		return err
 	}
 	if err := r.checkEffects(renderer); err != nil {
+		return err
+	}
+	if err := checkBitmapPixels(renderer); err != nil {
 		return err
 	}
 	if err := r.checkPaintVertexLimit(abi, device); err != nil {

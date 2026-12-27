@@ -28,9 +28,11 @@ func newGPUPaintScale(logical ui.Size, physical image.Point) (gpuPaintScale, err
 
 func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 	switch c.Type {
-	case ui.PaintRect, ui.PaintRoundedRect, ui.PaintGradient:
-		if err := validateGPURectPayload(*c); err != nil {
-			return err
+	case ui.PaintRect, ui.PaintRoundedRect, ui.PaintGradient, ui.PaintImage:
+		if c.Type != ui.PaintImage {
+			if err := validateGPURectPayload(*c); err != nil {
+				return err
+			}
 		}
 		origin, originOK := s.coordinates.ToPhysical(ui.Point{X: c.Rect.X, Y: c.Rect.Y})
 		size, sizeOK := s.coordinates.ToPhysical(ui.Point{X: c.Rect.Width, Y: c.Rect.Height})
@@ -41,7 +43,7 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 			return errors.New("rectangle bounds cannot be scaled to finite pixel geometry")
 		}
 		c.Rect = pixel
-		if c.Type != ui.PaintRect {
+		if c.Type == ui.PaintRoundedRect || c.Type == ui.PaintGradient {
 			x := float64(c.RoundedRect.Radius) * float64(s.physical.X) / float64(s.logical.Width)
 			y := float64(c.RoundedRect.Radius) * float64(s.physical.Y) / float64(s.logical.Height)
 			radius := min(x, y)
