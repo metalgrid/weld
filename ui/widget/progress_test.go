@@ -10,7 +10,117 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+var _ = ginkgo.Describe("ProgressState", func() {
+	ginkgo.It("starts at zero, can be reset, and treats nil as empty", func() {
+		var zero ProgressState
+		for _, state := range []*ProgressState{&zero, NewProgressState()} {
+			Expect(state.Value()).To(BeZero())
+			state.SetValue(0.75)
+			Expect(state.Value()).To(Equal(float32(0.75)))
+			state.SetValue(0)
+			Expect(state.Value()).To(BeZero())
+		}
+
+		var absent *ProgressState
+		absent.SetValue(1)
+		Expect(absent.Value()).To(BeZero())
+	})
+
+	ginkgo.DescribeTable("normalizes updates like static progress bars",
+		func(value, want float32) {
+			state := NewProgressState()
+			state.SetValue(0.5)
+			state.SetValue(value)
+			Expect(state.Value()).To(Equal(want))
+			Expect(state.Value()).To(Equal(NewProgressBar("static", value, DefaultStyle()).Value()))
+		},
+		ginkgo.Entry("negative", float32(-1), float32(0)),
+		ginkgo.Entry("excessive", float32(2), float32(1)),
+		ginkgo.Entry("NaN", float32(math.NaN()), float32(0)),
+		ginkgo.Entry("negative infinity", float32(math.Inf(-1)), float32(0)),
+		ginkgo.Entry("positive infinity", float32(math.Inf(1)), float32(1)),
+	)
+})
+
 var _ = ginkgo.Describe("ProgressBar", func() {
+	ginkgo.It("repaints shared progress and resets the fill without layout or input handling", func() {
+		state := NewProgressState()
+		style := DefaultStyle()
+		style.Padding = 0
+		first := NewProgressBarWithState("first", state, style)
+		second := NewProgressBarWithState("second", state, style)
+		absent := NewProgressBarWithState("absent", nil, style)
+		for _, tc := range []struct {
+			bar   *ProgressBar
+			width float32
+		}{{first, 80}, {second, 100}, {absent, 80}} {
+			size := ui.Size{Width: tc.width, Height: 10}
+			Expect(tc.bar.Layout(nil, ui.Constraints{Min: size, Max: size})).To(Equal(size))
+			Expect(hostPaintCommands(tc.bar)).To(HaveLen(1))
+		}
+
+		state.SetValue(0.5)
+		for _, bar := range []*ProgressBar{first, second} {
+			Expect(bar.Value()).To(Equal(float32(0.5)))
+			Expect(bar.HandleEvent(nil, ui.Event{Type: ui.EventPointerUp, Target: bar.ID()})).To(BeFalse())
+			Expect(bar.HandleEvent(nil, ui.Event{Type: ui.EventKeyDown, Target: bar.ID(), Key: "End"})).To(BeFalse())
+		}
+		Expect(state.Value()).To(Equal(float32(0.5)))
+		Expect(hostPaintCommands(first)).To(HaveLen(2))
+		Expect(hostPaintCommands(first)[1].Rect.Width).To(Equal(float32(40)))
+		Expect(hostPaintCommands(second)).To(HaveLen(2))
+		Expect(hostPaintCommands(second)[1].Rect.Width).To(Equal(float32(50)))
+		Expect(absent.Value()).To(BeZero())
+		Expect(hostPaintCommands(absent)).To(HaveLen(1))
+
+		state.SetValue(0)
+		for _, bar := range []*ProgressBar{first, second} {
+			Expect(bar.Value()).To(BeZero())
+			Expect(hostPaintCommands(bar)).To(HaveLen(1))
+		}
+	})
+
+	ginkgo.It("retains its CSS attachment and live value in both palettes", func() {
+		state := NewProgressState()
+		state.SetValue(0.25)
+		bar := NewProgressBarWithState("loading", state, DefaultStyle())
+		bar.SetStyleClasses("job")
+		paths := newFileThemePaths(`
+			progress-bar#loading.job { width: 80px; height: 10px; padding: 0; }
+		`, `
+			progress-bar#loading.job::part(track) { background-color: #123; }
+			progress-bar#loading.job::part(range) { background-color: #456; }
+		`, `
+			progress-bar#loading.job::part(track) { background-color: #789; }
+			progress-bar#loading.job::part(range) { background-color: #abc; }
+		`)
+		theme, err := paths.load(bar)
+		Expect(err).NotTo(HaveOccurred())
+		attachment := bar.hostBinding
+		Expect(attachment).NotTo(BeNil())
+		constraints := ui.Constraints{Max: ui.Size{Width: 150, Height: 50}}
+		checkPaint := func(width float32, trackColor, fillColor ui.Color) {
+			ginkgo.GinkgoHelper()
+			Expect(bar.ID()).To(Equal(ui.ID("loading")))
+			Expect(bar.hostBinding).To(BeIdenticalTo(attachment))
+			commands := hostPaintCommands(bar)
+			Expect(commands).To(HaveLen(2))
+			Expect(commands[0].Color).To(Equal(trackColor))
+			Expect(commands[1].Color).To(Equal(fillColor))
+			Expect(commands[1].Rect).To(Equal(ui.Rect{Width: width, Height: 10}))
+		}
+
+		Expect(bar.Layout(nil, constraints)).To(Equal(ui.Size{Width: 80, Height: 10}))
+		checkPaint(20, ui.Color{R: 0x11, G: 0x22, B: 0x33, A: 255}, ui.Color{R: 0x44, G: 0x55, B: 0x66, A: 255})
+		state.SetValue(0.5)
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(bar.Layout(nil, constraints)).To(Equal(ui.Size{Width: 80, Height: 10}))
+		Expect(bar.Value()).To(Equal(float32(0.5)))
+		track, fill := ui.Color{R: 0x77, G: 0x88, B: 0x99, A: 255}, ui.Color{R: 0xAA, G: 0xBB, B: 0xCC, A: 255}
+		checkPaint(40, track, fill)
+		state.SetValue(0.75)
+		checkPaint(60, track, fill)
+	})
 	ginkgo.It("clamps every construction value without exposing mutable state", func() {
 		cases := []struct {
 			value float32
