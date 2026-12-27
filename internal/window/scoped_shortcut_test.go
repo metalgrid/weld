@@ -5,6 +5,7 @@ import (
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/shortcut"
 	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -76,6 +77,53 @@ var _ = Describe("Scoped keyboard shortcuts", func() {
 		press("F8", 0, false)
 		Expect(checks).To(Equal(1))
 	}, Entry("for a focused binding", true), Entry("for a window binding", false))
+
+	It("suppresses a held Enter after search transfers focus to its parent", func() {
+		state := widget.NewDropdownState()
+		selections := 0
+		menu := widget.NewDropdown("menu", []string{"One", "Two"}, state, widget.DefaultStyle(), func(int) { selections++ }, true)
+		var err error
+		w, err = newWindow(&fakePlatform{size: testViewport, focus: true}, menu)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.router.Focus(menu.ID())).To(Succeed())
+		press("Enter", 0, false)
+		search := menu.SearchInput().ID()
+		Expect(w.router.Focus(search)).To(Succeed())
+		Expect(w.focusedCommands(search, true).Bind("Enter", func() { Fail("search owns Enter") }, false)).To(Succeed())
+		press("Enter", 0, false)
+		Expect(w.router.Focused()).To(Equal(menu.ID()))
+		Expect(state.Open()).To(BeFalse())
+		press("Enter", 0, true)
+		Expect(state.Open()).To(BeFalse())
+		press("Enter", 0, true)
+		Expect(selections).To(Equal(1))
+		press("Enter", 0, false)
+		Expect(state.Open()).To(BeTrue())
+	})
+
+	It("does not run commands between a hide and the next frame or while hidden", func() {
+		calls := 0
+		Expect(w.appCommands.Bind("F8", func() { calls++ }, false)).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{GeometryChanged: true, CancelPointer: true})).To(Succeed())
+		press("F8", 0, false)
+		Expect(calls).To(BeZero())
+		w.frameHidden = true
+		press("F8", 0, false)
+		Expect(calls).To(BeZero())
+		Expect(w.routeNative(sdl3.EventResult{GeometryChanged: true, Redraw: true})).To(Succeed())
+		press("F8", 0, false)
+		Expect(calls).To(Equal(1))
+	})
+
+	It("resolves printable commands after a non-editor declines the press", func() {
+		calls := 0
+		child.event = func(_ *ui.EventContext, _ ui.Event) bool {
+			Expect(w.commands.Bind("A", func() { calls++ }, false)).To(Succeed())
+			return false
+		}
+		press("A", 0, false)
+		Expect(calls).To(Equal(1))
+	})
 
 	It("resolves the binding after a declining control changes it", func() {
 		focus := w.focusedCommands(child.ID(), true)

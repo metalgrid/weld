@@ -67,15 +67,16 @@ type window struct {
 	input    inputTree
 	filter   func(ui.ID) bool
 
-	deadlines   runloop.Deadlines
-	blink       runloop.Blink
-	caretOwner  ui.ID // Last synchronized keyboard-focused text input owner.
-	ran         bool
-	dirty       bool
-	layoutDirty bool
-	frameHidden bool
-	viewport    ui.Size
-	pointerDown bool // An accepted native down still awaiting an up.
+	deadlines      runloop.Deadlines
+	blink          runloop.Blink
+	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
+	ran            bool
+	dirty          bool
+	layoutDirty    bool
+	frameHidden    bool
+	heldActivation activationKeys
+	viewport       ui.Size
+	pointerDown    bool // An accepted native down still awaiting an up.
 
 	preeditOwner   ui.ID // The native session with preedit delivered to logical focus.
 	preeditHandled bool  // Only editors that accepted preedit need cancellation on hide.
@@ -299,9 +300,18 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		w.blink.Stop()
 	}
 	if result.FocusLost || result.CancelPointer {
+		w.heldActivation = activationKeys{}
 		w.cancelPointer()
 	}
 	if result.GeometryChanged {
+		// A key can follow hide or restore before the next draw probes the size.
+		if result.CancelPointer {
+			w.frameHidden = true
+		} else if w.frameHidden {
+			if _, err := w.frameSize(); err != nil {
+				return err
+			}
+		}
 		w.invalidate()
 		if w.a11y != nil {
 			if err := w.dropAccessibilityFrame(); err != nil {
@@ -312,7 +322,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if result.Redraw {
 		w.dirty = true
 	}
-	if result.SuppressKeyboard {
+	if result.SuppressKeyboard || (w.frameHidden && result.Event.Type == ui.EventKeyDown) {
 		return nil
 	}
 
@@ -438,10 +448,10 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		shortcutFocus = focused
 	}
 	keyboard := nativeShortcut(result)
-	if w.suppressShortcutRepeat(keyboard, event.Key, shortcutFocus) {
+	if w.suppressShortcutRepeat(keyboard, event, shortcutFocus) {
 		return nil
 	}
-	fallback := w.shortcutFallback(keyboard, shortcutFocus)
+	fallback := w.shortcutFallback(keyboard)
 	var preeditOwner ui.ID
 	if event.Type == ui.EventTextEditing && event.Text != "" {
 		// Capture ownership before the editing handler can move focus.

@@ -48,25 +48,42 @@ func nativeShortcut(result sdl3.EventResult) shortcutKey {
 	}
 }
 
-func (w *window) suppressShortcutRepeat(key shortcutKey, name ui.Key, focused ui.ID) bool {
-	if !key.repeat || w.preeditOwner != "" || (name != "Enter" && name != "Escape") {
+type activationKeys struct{ enter, escape bool }
+
+func (w *window) suppressShortcutRepeat(key shortcutKey, event ui.Event, focused ui.ID) bool {
+	var held *bool
+	switch event.Key {
+	case "Enter":
+		held = &w.heldActivation.enter
+	case "Escape":
+		held = &w.heldActivation.escape
+	default:
 		return false
 	}
-	// Controls still receive their first press, but a bound activation
-	// key must not keep clicking buttons or opening menus on repeat.
-	return w.shortcutRegistry(key.chord, focused) != nil
+	if event.Type == ui.EventKeyUp {
+		*held = false
+		return false
+	}
+	if event.Type != ui.EventKeyDown {
+		return false
+	}
+	// The initial press can close a menu and move focus out of the scope
+	// that owned the binding. Keep suppression until a fresh press.
+	if !key.repeat {
+		*held = w.shortcutRegistry(key.chord, focused) != nil
+		return false
+	}
+	return w.preeditOwner == "" && (*held || w.shortcutRegistry(key.chord, focused) != nil)
 }
 
-func (w *window) shortcutFallback(key shortcutKey, focused ui.ID) shortcut.Chord {
+func (w *window) shortcutFallback(key shortcutKey) shortcut.Chord {
 	if key.repeat || key.chord == (shortcut.Chord{}) || w.preeditOwner != "" {
 		return shortcut.Chord{}
 	}
-	if key.printable {
-		// Use the original focus, not a focus the handler may move to while
-		// processing this key. An unbound printable press needs no query.
-		if w.shortcutRegistry(key.chord, focused) == nil || w.router.TextInput().Mode != ui.TextInputNone {
-			return shortcut.Chord{}
-		}
+	// Protect text input before dispatch, but resolve bindings only after
+	// the focused control has had its chance to handle the key.
+	if key.printable && w.router.TextInput().Mode != ui.TextInputNone {
+		return shortcut.Chord{}
 	}
 	return key.chord
 }
