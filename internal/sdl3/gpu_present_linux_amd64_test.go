@@ -633,11 +633,15 @@ func (r *gpuPresentTestResult) checkNativeSource(p *gpuPresenter, frame gpuPrese
 			if image.Pt(x, y).In(clip) {
 				want = color.RGBA(commands[0].Color)
 			}
+			tolerance := 0
 			if px, _ := referenceGPURectPixel([]ui.PaintCommand{rounded}, x, y); px[3] != 0 {
-				want = color.RGBA{R: px[0], G: px[1], B: px[2], A: px[3]}
+				// This shape is over the opaque black clear, not a transparent target.
+				want = color.RGBA{R: px[0], G: px[1], B: px[2], A: 255}
+				if px[3] < 255 {
+					tolerance = 1
+				}
 				roundedPixels++
 			}
-			tolerance := 0
 			if ink := text.RGBAAt(x, y); ink.A != 0 {
 				if want != (color.RGBA{A: 255}) {
 					return fmt.Errorf("sdl3 gpu: native text reference overlaps a shape at (%d,%d)", x, y)
@@ -738,7 +742,10 @@ func (r *gpuPresentTestResult) checkSource(got *image.RGBA, bounds, left image.R
 	for y := range bounds.Dy() {
 		for x := range bounds.Dx() {
 			if px, _ := referenceGPURectPixel(commands[2:], x, y); px[3] != 0 {
-				want.SetRGBA(x, y, color.RGBA{R: px[0], G: px[1], B: px[2], A: px[3]})
+				// The rounded edge can partially cover a glyph.
+				draw.Draw(want, image.Rect(x, y, x+1, y+1), image.NewUniform(color.RGBA{
+					R: px[0], G: px[1], B: px[2], A: px[3],
+				}), image.Point{}, draw.Over)
 			}
 			gp, wp := got.RGBAAt(x, y), want.RGBAAt(x, y)
 			delta := gpuPaintPixelDelta(gp, wp)

@@ -40,6 +40,7 @@ func (r *gpuPaintTestResult) checkEffects(renderer *gpuPaintRenderer) error {
 	}{
 		{name: "1×", sx: 1, sy: 1},
 		{name: "unequal axes", sx: 1.6, sy: 2},
+		{name: "2×", sx: 2, sy: 2},
 	} {
 		var scale *gpuPaintScale
 		if tc.sx != 1 || tc.sy != 1 {
@@ -102,6 +103,39 @@ func (r *gpuPaintTestResult) checkEffects(renderer *gpuPaintRenderer) error {
 				return fmt.Errorf("effects %s order %d: fixture cannot distinguish changed shadow radius or paint order", tc.name, order)
 			}
 			r.effectFrames++
+		}
+	}
+	return checkGradientEdge(renderer)
+}
+
+// A gradient over a coincident rounded base covers one silhouette. Composite
+// the two colors at full coverage first, then mask the result once.
+func checkGradientEdge(renderer *gpuPaintRenderer) error {
+	base := ui.PaintCommand{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 2, Y: 2, Width: 24, Height: 24},
+		RoundedRect: ui.RoundedRect{Radius: 12}, Color: ui.Color{R: 255, A: 160}}
+	gradient := base
+	gradient.Type = ui.PaintGradient
+	for _, direction := range []ui.GradientDirection{ui.GradientToBottom, ui.GradientToRight} {
+		gradient.Gradient = ui.Gradient{Direction: direction, From: ui.Color{B: 255, A: 32}, To: ui.Color{B: 255, A: 255}}
+		got, err := renderer.render([]ui.PaintCommand{base, gradient})
+		if err != nil {
+			return err
+		}
+		for y := range 24 {
+			for x := range 24 {
+				coverage := referenceCornerCoverage(float64(x)+0.5, float64(y)+0.5, 24, 24, 12)
+				axis := y
+				if direction == ui.GradientToRight {
+					axis = x
+				}
+				blue := 32 + 223*(float64(axis)+0.5)/24
+				red := 160 * (1 - blue/255)
+				masked := func(v float64) uint8 { return uint8(math.Round(v * coverage)) }
+				want := color.RGBA{R: masked(red), B: masked(blue), A: masked(red + blue)}
+				if pixel := got.RGBAAt(x+2, y+2); gpuPaintPixelDelta(pixel, want) > 2 {
+					return fmt.Errorf("gradient direction %d over base at (%d,%d) = %v; want %v", direction, x, y, pixel, want)
+				}
+			}
 		}
 	}
 	return nil
@@ -202,10 +236,7 @@ func referenceGPUEffects(bounds image.Rectangle, commands []ui.PaintCommand, sx,
 					if dx < 0 || dy < 0 || dx >= w || dy >= h || !inClip(px, py) {
 						continue
 					}
-					nearX, nearY := min(dx, w-dx), min(dy, h-dy)
-					if nearX < radius && nearY < radius && math.Hypot(radius-nearX, radius-nearY) > radius {
-						continue
-					}
+					coverage := referenceCornerCoverage(dx, dy, w, h, radius)
 					ink := from
 					if c.Type == ui.PaintGradient {
 						f := dy / h
@@ -216,7 +247,7 @@ func referenceGPUEffects(bounds image.Rectangle, commands []ui.PaintCommand, sx,
 							ink[i] = from[i]*(1-f) + to[i]*f
 						}
 					}
-					blend(x, y, ink, 1, false)
+					blend(x, y, ink, coverage, false)
 				}
 			}
 		}

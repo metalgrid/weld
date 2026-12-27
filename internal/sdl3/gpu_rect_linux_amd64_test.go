@@ -134,9 +134,13 @@ func (r *gpuRectTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 			Color: ui.Color{R: 41, G: 50, B: 238, A: 205}},
 		{Type: ui.PaintRect, Rect: ui.Rect{X: 22.5, Y: 17.25, Width: 7, Height: 2.25}, Color: ui.Color{R: 231, B: 121, A: 255}},
 	}
+	// The top row starts on a pixel center. Its tangent must not jump
+	// from half to full alpha where the arc joins the straight edge.
+	tangent := []ui.PaintCommand{{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 1.5, Y: 2.5, Width: 32, Height: 16},
+		RoundedRect: ui.RoundedRect{Radius: 8}, Color: ui.Color{R: 255, A: 255}}}
 	var first *image.RGBA
 	var saved []byte
-	for i, frame := range [][]ui.PaintCommand{commands, reordered, changed, nil} {
+	for i, frame := range [][]ui.PaintCommand{commands, reordered, changed, tangent, nil} {
 		got, err := renderer.render(frame)
 		if err != nil {
 			return fmt.Errorf("frame %d: %w", i, err)
@@ -170,8 +174,36 @@ func (r *gpuRectTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	return nil
 }
 
-// referenceGPURectPixel tests the original commands at one pixel center. It
-// uses corner circles rather than scissor quantization or shader uniforms.
+// referenceCornerCoverage counts a 16 by 16 grid of subpixel centers against
+// the four corner circles. Clipping and straight edges use the pixel center.
+func referenceCornerCoverage(dx, dy, w, h, radius float64) float64 {
+	// Count whole pixel cells between the first and last included centers.
+	// Use those edges for the curve, independently of any clip.
+	left, top := math.Floor(dx), math.Floor(dy)
+	w, h = left+math.Ceil(w-dx), top+math.Ceil(h-dy)
+	dx, dy = left+0.5, top+0.5
+	radius = min(radius, w/2, h/2)
+	if min(dx, w-dx) >= radius+0.5 || min(dy, h-dy) >= radius+0.5 {
+		return 1
+	}
+	const n = 16
+	inside := 0
+	for j := range n {
+		y := dy - 0.5 + (float64(j)+0.5)/n
+		for i := range n {
+			x := dx - 0.5 + (float64(i)+0.5)/n
+			cx := max(0, radius-min(x, w-x))
+			cy := max(0, radius-min(y, h-y))
+			if cx*cx+cy*cy <= radius*radius {
+				inside++
+			}
+		}
+	}
+	return float64(inside) / (n * n)
+}
+
+// referenceGPURectPixel composites the original commands without using GPU
+// scissors, prepared geometry or shader uniforms.
 func referenceGPURectPixel(commands []ui.PaintCommand, x, y int) (dst [4]byte, blended bool) {
 	px, py := float64(x)+0.5, float64(y)+0.5
 	inside := func(rect ui.Rect) bool {
@@ -182,22 +214,14 @@ func referenceGPURectPixel(commands []ui.PaintCommand, x, y int) (dst [4]byte, b
 		if !inside(c.Rect) || c.Clip != nil && !inside(*c.Clip) {
 			continue
 		}
+		a := int(c.Color.A)
 		if c.Type == ui.PaintRoundedRect {
 			w, h := float64(c.Rect.Width), float64(c.Rect.Height)
 			radius := min(float64(c.RoundedRect.Radius), w/2, h/2)
-			cx, cy := px-float64(c.Rect.X), py-float64(c.Rect.Y)
-			if cx > w/2 {
-				cx = w - cx
-			}
-			if cy > h/2 {
-				cy = h - cy
-			}
-			if cx < radius && cy < radius && math.Hypot(radius-cx, radius-cy) > radius {
-				continue
-			}
+			coverage := referenceCornerCoverage(px-float64(c.Rect.X), py-float64(c.Rect.Y), w, h, radius)
+			a = int(math.Round(float64(a) * coverage))
 		}
 		// Composite over the previous RGBA8 value, rounding after each draw.
-		a := int(c.Color.A)
 		if a != 0 {
 			blended = a != 255
 		}

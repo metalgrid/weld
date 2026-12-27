@@ -20,6 +20,32 @@ import (
 )
 
 var _ = Describe("mixed offscreen paint", func() {
+	It("shares coverage only across adjacent rounded bases and gradients with the same physical mask", func() {
+		base := ui.PaintCommand{Type: ui.PaintRoundedRect, Rect: ui.Rect{Width: 15, Height: 20},
+			RoundedRect: ui.RoundedRect{Radius: 4}, Color: ui.Color{A: 144}}
+		gradient := base
+		gradient.Type = ui.PaintGradient
+		gradient.Gradient = ui.Gradient{Direction: ui.GradientToRight, From: ui.Color{A: 64}, To: ui.Color{A: 255}}
+		prepare := func(commands ...ui.PaintCommand) [4]float32 {
+			draws, err := prepareGPUPaint(commands, 30, 40, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(draws).To(HaveLen(2))
+			return draws[0].rect.uniform.shape
+		}
+		Expect(prepare(base, gradient)).To(Equal([4]float32{4, -2, 64.0 / 255, 1}))
+		solid := [4]float32{4}
+		Expect(prepare(base, ui.PaintCommand{Type: ui.PaintRect}, gradient)).To(Equal(solid))
+		changed := gradient
+		changed.Rect.X = 0.125
+		Expect(prepare(base, changed)).To(Equal(solid))
+		changed = gradient
+		changed.RoundedRect.Radius++
+		Expect(prepare(base, changed)).To(Equal(solid))
+		changed = gradient
+		changed.Clip = new(ui.Rect{Width: 12, Height: 20})
+		Expect(prepare(base, changed)).To(Equal(solid))
+	})
+
 	DescribeTable("rejects unsupported paint before touching native resources", func(change func(*ui.PaintCommand), diagnostic string) {
 		command := ui.PaintCommand{Type: ui.PaintText, Text: "Weld", FontSize: 20, Clip: new(ui.Rect{X: 100, Y: 100, Width: 10, Height: 10})}
 		change(&command)
@@ -144,7 +170,7 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	t.Logf("%d %dx%d frames, %d pixels matched (max delta %d); %d overlap pixels prove rect–text–rect order",
 		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
 	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
-	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1× and unequal axes",
+	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1×, unequal axes and 2×",
 		r.effectFrames, r.effectFrames*r.width*r.height, r.effectMaxDelta)
 	t.Logf("%d visible repeated-font runs with interleaved rectangles; over-budget fonts and vertices rejected", r.repeatedRuns)
 	for _, frame := range r.workload {

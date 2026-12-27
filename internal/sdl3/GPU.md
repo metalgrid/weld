@@ -151,10 +151,13 @@ Each frame clears to transparent black and draws `ui.PaintRect` and
 `ui.PaintRoundedRect` in list order at 1×. The scissor includes only pixel
 centers in the half-open intersection of the command bounds, `RenderClip`,
 and the target. An empty intersection does not draw. Rounded corners use
-unclipped geometry, clamp the radius to half the shorter side, and use a
-hard pixel-center mask (no antialiasing). Unsupported paint types and invalid
-geometry are rejected before acquiring a command buffer. The fragment uniform
-block packs bounds, straight RGBA, and radius/padding into three std140
+the unclipped box. The GPU aligns the box to the cells selected by the
+pixel-center rule. It clamps the radius to half the shorter side before
+and after alignment. This keeps the arc tangent to each sharp straight edge.
+The GPU samples curved boundaries on a 16×16 grid per target pixel. The SDL fallback uses triangles without
+this coverage calculation. Unsupported paint types and invalid geometry
+fail before command buffer acquisition. The fragment uniform block packs
+bounds, straight RGBA, shape data and the far gradient stop into four std140
 `vec4`s at set 3, binding 0. See the [offline shader commands](shaders/README.md).
 
 The shader emits straight RGBA, and fixed-function source-over accumulates
@@ -274,7 +277,7 @@ device on its owning thread and owns a fixed RGBA8 target and download buffer.
 Both paths preflight the entire list, even clipped-out commands, before
 preparing SDL_ttf texts or acquiring a paint command buffer. Supported operations:
 
-- `PaintRect` and `PaintRoundedRect`, with T07b's hard pixel-center geometry.
+- `PaintRect` and `PaintRoundedRect`, with the T07b coverage rules.
   The 1× path rejects radii outside `[0, 64]` before clamping to the box.
 - `PaintGradient` and `PaintShadow`, using the same shape pipeline (see T07m).
 - `PaintText` with `FontPath == ""` or `"go-regular"` (embedded Go Regular),
@@ -598,9 +601,15 @@ a candidate window.
 Mixed paint, including the GPU `Platform` backend, uses the rectangle pipeline
 for both effects. A two-stop gradient interpolates straight RGBA at pixel
 centers from top to bottom or left to right across the original rectangle; a
-clip does not move its stops. Its optional round corners use the same hard
-pixel-center mask as a solid rounded rectangle. Blending applies source alpha
-once and accumulates premultiplied RGBA in paint-list order.
+clip does not move its stops. Its rounded corners use the same coverage as a
+solid rounded rectangle. Blending applies source alpha once and accumulates
+premultiplied RGBA in paint-list order.
+
+Widgets can paint a rounded base immediately before a gradient with identical
+bounds, radius and scissor. The GPU adjusts the base alpha at partially covered
+pixels so the pair covers the curved edge once. Separate shapes, different clips
+and shadow layers retain their own coverage. This does not change hit bounds,
+layout, font rasterization or the original T04 probe.
 
 An outward shadow uses the SDL renderer's nested rounded layers, outermost
 first: one spread-and-offset layer at zero blur, or `ceil(blur)+1` layers with
