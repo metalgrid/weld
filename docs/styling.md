@@ -400,7 +400,11 @@ live. `LayoutResolved` clears the named styles and uses the supplied typed style
 
 ### Progress bars
 
-ProgressBar takes a fixed normalized value at construction. File theme `width`
+Use `NewProgressBar` for a fixed value. For live progress, pass a shared
+`ProgressState` to `NewProgressBarWithState`. The bar reads the current value
+during paint. Changing the value does not replace the bar or its theme.
+
+File theme `width`
 and `height` prefer the track's border-box size, excluding margin and space
 reserved for a host shadow. The parent's constraints still take precedence.
 An omitted or `auto` dimension uses the natural size (120 pixels by the
