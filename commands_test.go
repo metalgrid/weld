@@ -22,6 +22,42 @@ func TestZeroWindowRegistration(t *testing.T) {
 	}
 }
 
+func TestZeroShortcutSets(t *testing.T) {
+	var app weld.Application
+	var w weld.Window
+	for _, tc := range []struct {
+		name string
+		set  weld.ShortcutSet
+	}{
+		{"zero set", weld.ShortcutSet{}},
+		{"zero application", app.Shortcuts()},
+		{"zero window", w.Shortcuts()},
+		{"zero focus", w.ShortcutsFor("field")},
+		{"zero window takes precedence over empty focus ID", w.ShortcutsFor("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, err := range closedShortcutMutations(tc.set) {
+				if !errors.Is(err, weld.ErrWindowClosed) {
+					t.Errorf("mutation returned %v; want ErrWindowClosed", err)
+				}
+			}
+			if got, found := tc.set.CommandShortcut("save"); got != "" || found {
+				t.Errorf("CommandShortcut returned (%q, %t); want (empty, false)", got, found)
+			}
+		})
+	}
+}
+
+func closedShortcutMutations(set weld.ShortcutSet) []error {
+	return []error{
+		set.BindShortcut("Ctrl+S", func() {}),
+		set.BindShortcut("", nil, weld.BindOption(99)),
+		set.RegisterCommand(weld.Command{ID: "save", Execute: func() {}}),
+		set.UnbindShortcut(""),
+		set.RemoveCommand(""),
+	}
+}
+
 type commandTest struct{ applicationTest }
 
 func checkDummyCommands() {
@@ -29,6 +65,7 @@ func checkDummyCommands() {
 	t.registration()
 	t.concurrentRegistration()
 	t.failedBuild()
+	t.sharedShortcutSets()
 }
 
 func (t commandTest) conflict(err error, chord, owner string) {
@@ -155,4 +192,91 @@ func (t commandTest) closedRegistration(w *weld.Window) {
 	t.assert(errors.Is(err, weld.ErrWindowClosed), "closed Window.RegisterCommand must return ErrWindowClosed", err)
 	err = w.BindShortcut("Ctrl+S", func() {}, weld.BindOption(99))
 	t.assert(errors.Is(err, weld.ErrWindowClosed), "closed registration with invalid option must return ErrWindowClosed", err)
+}
+
+func (t commandTest) sharedShortcutSets() {
+	neverRun := func() { panic("shortcut operations must not execute a command") }
+	neverCheck := func() bool { panic("shortcut operations must not check Enabled") }
+	save := weld.Command{ID: "save", Shortcut: "shift+ctrl+s", Execute: neverRun, Enabled: neverCheck}
+	const canonical = "Ctrl+Shift+S"
+	var appSet, winSet, focusSet weld.ShortcutSet
+	t.requireOK(weld.RunApp(func(app *weld.Application) error {
+		appSet = app.Shortcuts()
+		t.requireOK(appSet.RegisterCommand(save)) // No window is required for application registration.
+
+		w, err := app.NewWindow(t.options(false), func(w *weld.Window) (ui.Element, error) {
+			winSet, focusSet = w.Shortcuts(), w.ShortcutsFor("field")
+			t.requireOK(w.RegisterCommand(save))
+			t.requireOK(focusSet.RegisterCommand(save)) // The focus ID need not be mounted.
+			return ui.NewColumn("root"), nil
+		})
+		t.requireOK(err)
+		sibling := t.mustOpen(app, false)
+		t.shortcut(sibling.ShortcutsFor("field"), "save", "", false)
+		otherFocus := w.ShortcutsFor("other")
+		t.shortcut(otherFocus, "save", "", false)
+		t.requireOK(otherFocus.UnbindShortcut(save.Shortcut))
+		t.requireOK(otherFocus.RemoveCommand("save"))
+
+		invalidFocus := w.ShortcutsFor("")
+		for _, err := range []error{
+			invalidFocus.BindShortcut(save.Shortcut, neverRun, weld.Override),
+			invalidFocus.RegisterCommand(save, weld.Override),
+			invalidFocus.UnbindShortcut(save.Shortcut),
+			invalidFocus.RemoveCommand("save"),
+		} {
+			t.assert(err != nil && strings.Contains(err.Error(), "focus ID"), "empty focus ID must fail", err)
+		}
+		t.shortcut(invalidFocus, "save", "", false)
+		t.conflict(w.BindShortcut(save.Shortcut, neverRun), canonical, "save")
+
+		for _, set := range []weld.ShortcutSet{focusSet, winSet, appSet} {
+			t.shortcut(set, "save", canonical, true)
+			t.conflict(set.BindShortcut(save.Shortcut, neverRun), canonical, "save")
+			t.requireOK(set.UnbindShortcut(save.Shortcut))
+			t.requireOK(set.UnbindShortcut(save.Shortcut))
+			t.shortcut(set, "save", "", true)
+
+			t.requireOK(set.BindShortcut(save.Shortcut, neverRun))
+			t.requireOK(set.RegisterCommand(save, weld.Override))
+			t.requireOK(set.BindShortcut(save.Shortcut, neverRun, weld.Override))
+			t.shortcut(set, "save", "", true)
+			t.requireOK(set.RegisterCommand(save, weld.Override))
+			t.requireOK(set.RemoveCommand("save"))
+			t.requireOK(set.RemoveCommand("save"))
+			t.shortcut(set, "save", "", false)
+			t.requireOK(set.BindShortcut(save.Shortcut, neverRun)) // Removal also frees the chord.
+		}
+		for _, err := range []error{
+			otherFocus.UnbindShortcut(""),
+			otherFocus.UnbindShortcut("Cmd+S"),
+			otherFocus.RemoveCommand(""),
+			otherFocus.BindShortcut("F1", neverRun, weld.BindOption(99)),
+		} {
+			t.assert(err != nil && !errors.Is(err, weld.ErrWindowClosed), "invalid input in a live empty scope must fail validation", err)
+		}
+
+		for _, set := range []weld.ShortcutSet{focusSet, winSet, appSet} {
+			t.requireOK(set.RegisterCommand(save, weld.Override))
+		}
+		t.requireOK(w.Close())
+		t.closedSet(winSet)
+		t.closedSet(focusSet)
+		t.closedSet(otherFocus)
+		t.shortcut(appSet, "save", canonical, true)
+		return sibling.Close()
+	}))
+	t.closedSet(appSet)
+}
+
+func (t commandTest) shortcut(set weld.ShortcutSet, id, want string, wantFound bool) {
+	got, found := set.CommandShortcut(id)
+	t.assert(got == want && found == wantFound, "unexpected shortcut lookup", []any{id, got, found, want, wantFound})
+}
+
+func (t commandTest) closedSet(set weld.ShortcutSet) {
+	for _, err := range closedShortcutMutations(set) {
+		t.assert(errors.Is(err, weld.ErrWindowClosed), "closed ShortcutSet mutation must return ErrWindowClosed", err)
+	}
+	t.shortcut(set, "save", "", false)
 }
