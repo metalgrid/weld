@@ -3,6 +3,7 @@ package widget
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"strconv"
 	"strings"
@@ -14,10 +15,10 @@ import (
 
 // FileTheme holds two compiled palettes for a fixed set of widgets. Use it
 // on the UI thread between frames, and lay out again after a successful change.
-// A FileTheme must be created with LoadFileTheme.
+// Create a FileTheme with LoadFileTheme or LoadThemeFS.
 type FileTheme struct {
-	bindings          *presentation.Bindings
-	base, light, dark string
+	bindings *presentation.Bindings
+	files    *css.ThemeFiles // Keep FileTheme comparable for map-backed sources.
 }
 
 const fileThemeInteractionCount = 16
@@ -52,6 +53,23 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // their host's resolved style without its margin. They are not separate
 // selector targets.
 func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
+	return loadTheme(css.ThemeFiles{Base: base, Light: light, Dark: dark}, elements)
+}
+
+// LoadThemeFS works like LoadFileTheme but reads relative names from a trusted
+// application file system, such as embed.FS. Use slash-separated file names
+// without a colon, backslash, NUL, empty component, "." or "..".
+// The theme retains assets for Reload. The caller owns the file system.
+// Weld closes each file after reading it and never falls back to local paths.
+func LoadThemeFS(assets fs.FS, base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
+	value := reflect.ValueOf(assets)
+	if assets == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
+		return nil, fmt.Errorf("widget: missing theme file system: %w", fs.ErrInvalid)
+	}
+	return loadTheme(css.ThemeFiles{FS: assets, Base: base, Light: light, Dark: dark}, elements)
+}
+
+func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) {
 	if len(elements) == 0 || len(elements) > css.MaxSparseHosts {
 		return nil, fmt.Errorf("widget: file theme requires 1 to %d elements, got %d", css.MaxSparseHosts, len(elements))
 	}
@@ -146,7 +164,8 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 			defaults: defaults,
 		}
 	}
-	if err := bindings.ReloadFiles(base, light, dark); err != nil {
+	theme := &FileTheme{bindings: bindings, files: &files}
+	if err := theme.reload(); err != nil {
 		return nil, fmt.Errorf("widget: load file theme: %w", err)
 	}
 	for i := range hosts {
@@ -161,7 +180,10 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 	for _, attachment := range attachments {
 		attachment.metadata.hostBinding = attachment.binding
 	}
-	return &FileTheme{bindings: bindings, base: strings.Clone(base), light: strings.Clone(light), dark: strings.Clone(dark)}, nil
+	theme.files.Base = strings.Clone(files.Base)
+	theme.files.Light = strings.Clone(files.Light)
+	theme.files.Dark = strings.Clone(files.Dark)
+	return theme, nil
 }
 
 type fileThemeChoice interface {
@@ -236,10 +258,23 @@ func (t *FileTheme) Reload() error {
 	if t == nil || t.bindings == nil {
 		return errors.New("widget: file theme is not loaded")
 	}
-	if err := t.bindings.ReloadFiles(t.base, t.light, t.dark); err != nil {
+	if err := t.reload(); err != nil {
 		return fmt.Errorf("widget: reload file theme: %w", err)
 	}
 	return nil
+}
+
+func (t *FileTheme) reload() error {
+	if t.files.FS == nil {
+		return t.bindings.ReloadFiles(t.files.Base, t.files.Light, t.files.Dark)
+	}
+	// Application file systems can call back into the theme. Finish all reads
+	// before Reload takes the palette writer lock.
+	sources, err := t.files.Read()
+	if err != nil {
+		return err
+	}
+	return t.bindings.Reload(sources[:1], sources[1:2], sources[2:])
 }
 
 // SetDark selects a previously compiled palette without rereading the files.

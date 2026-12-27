@@ -3,13 +3,80 @@ package css
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"testing/fstest"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// Use a plain FS so Stat cannot open and close a second handle.
+type sourceFS struct {
+	file  *sourceFile
+	opens int
+}
+
+func (s *sourceFS) Open(string) (fs.File, error) {
+	s.opens++
+	return s.file, nil
+}
+
+type sourceFile struct {
+	fs.File
+	reader            *strings.Reader
+	readErr, closeErr error
+	closes            int
+}
+
+func (f *sourceFile) Read(b []byte) (int, error) {
+	if f.readErr != nil {
+		return 0, f.readErr
+	}
+	return f.reader.Read(b)
+}
+
+func (f *sourceFile) Close() error {
+	f.closes++
+	return errors.Join(f.File.Close(), f.closeErr)
+}
+
+var _ = Describe("Application stylesheet reads", func() {
+	var file *sourceFile
+	var assets *sourceFS
+	BeforeEach(func() {
+		// Stat reports zero bytes. The reader can supply more than that.
+		files := fstest.MapFS{"base": {}}
+		f, err := files.Open("base")
+		Expect(err).NotTo(HaveOccurred())
+		file = &sourceFile{File: f, reader: strings.NewReader("")}
+		assets = &sourceFS{file: file}
+	})
+	read := func() error {
+		files := ThemeFiles{FS: assets, Base: "base", Light: "light", Dark: "dark"}
+		sources, err := files.Read()
+		Expect(sources).To(BeZero())
+		Expect(assets.opens).To(Equal(1))
+		Expect(file.closes).To(Equal(1))
+		return err
+	}
+	It("stops a growing source one byte beyond the limit", func() {
+		file.reader = strings.NewReader(strings.Repeat(" ", MaxSourceBytes+20))
+		Expect(read()).To(MatchError(ContainSubstring("source limit")))
+		Expect(file.reader.Len()).To(Equal(19))
+	})
+	It("rejects a close failure even after a successful read", func() {
+		file.closeErr = errors.New("close failure")
+		Expect(read()).To(MatchError(file.closeErr))
+	})
+	It("preserves both read and close errors", func() {
+		file.readErr = errors.New("read failure")
+		file.closeErr = errors.New("close failure")
+		Expect(read()).To(And(MatchError(file.readErr), MatchError(file.closeErr)))
+	})
+})
 
 var _ = Describe("CSS file reload", func() {
 	var reloader *Reloader

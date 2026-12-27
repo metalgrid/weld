@@ -1,7 +1,7 @@
 # Style widgets
 
-Use `widget.LoadFileTheme` for external CSS, or pass typed `widget.Style`
-defaults to widget constructors if you do not need CSS. For upgrades from
+Use `widget.LoadFileTheme` for external CSS or `widget.LoadThemeFS` for application assets.
+Pass typed `widget.Style` defaults to widget constructors if you do not need CSS. For upgrades from
 legacy stylesheets or built-in Prism helpers, see the
 [styling migration guide](styling-migration.md).
 
@@ -26,6 +26,44 @@ func loadSaveButton() (*widget.Button, *widget.FileTheme, error) {
 	return save, theme, nil
 }
 ```
+
+For embedded CSS, import `embed` and put the files in a `theme` directory beside the Go source:
+
+```go
+//go:embed theme/*.css
+var assets embed.FS
+
+func loadEmbeddedButton() (*widget.Button, *widget.FileTheme, error) {
+	save := widget.NewButton("save", "Save", widget.DefaultStyle(), nil)
+	save.SetStyleClasses("primary")
+	theme, err := widget.LoadThemeFS(assets,
+		"theme/base.css", "theme/light.css", "theme/dark.css", save)
+	if err != nil {
+		return nil, nil, err
+	}
+	return save, theme, nil
+}
+```
+
+`LoadThemeFS` takes a trusted Go `fs.FS`. It needs no extraction or working directory for `embed.FS`.
+Use relative UTF-8 names with `/` separators. Do not use empty components, `.`, `..`, backslashes, colons or NUL.
+Weld checks all three names before opening a file. It never searches the host filesystem if a name is missing.
+CSS cannot select a file system or request an external URL.
+
+The application owns the file system. Use a source that supports synchronous reads of regular files on the UI thread.
+Weld cannot restrict what a custom file system does. In particular, `os.DirFS` can follow symlinks outside its directory.
+Use trusted directories or a confined source such as `os.Root.FS()`.
+
+The theme retains the file system for `Reload`. Weld closes each file after reading at most 256 KiB plus one overflow byte.
+A read, close, parse or validation error prevents publication. Keep the source stable during each load.
+Weld publishes both palettes together but cannot make three separate reads atomic.
+
+Windows can share the source. Load a separate theme for each widget tree to keep palette changes independent.
+Each theme owns its compiled palettes. A source name identifies a role within that load, not a process-wide cache entry.
+The three source contents determine the stylesheet revision, not the paths or modification times. Weld recompiles on explicit reload.
+Replacing a file does not change a running theme until reload succeeds. Embedded content changes require a rebuild.
+Drop the theme and its widgets when finished. Close application-owned resources only after their last use.
+This API does not change how Weld loads external images or fonts.
 
 For example, `base.css` can contain:
 
