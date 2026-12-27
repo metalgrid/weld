@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/metalgrid/weld/internal/caret"
@@ -47,13 +48,16 @@ type windowMailbox interface {
 }
 
 type window struct {
-	platform   platform
-	mailbox    windowMailbox
-	root       ui.Element
-	router     ui.Router
-	background ui.Color
-	a11y       *windowAccessibility // Set before the handle is shared, then fixed for the run.
-	commands   shortcut.Registry
+	platform    platform
+	mailbox     windowMailbox
+	root        ui.Element
+	router      ui.Router
+	background  ui.Color
+	a11y        *windowAccessibility // Set before the handle is shared, then fixed for the run.
+	commands    shortcut.Registry
+	appCommands *shortcut.Registry // Shared by RunApp windows only.
+	scopeMu     sync.RWMutex
+	scopes      map[ui.ID]*shortcut.Registry
 
 	// An application installs its close policy before sharing the handle.
 	closeRequest func() error

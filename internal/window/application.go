@@ -9,6 +9,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
+	"github.com/metalgrid/weld/internal/shortcut"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -42,11 +43,12 @@ const (
 // Only Quit and handle methods may be called off the UI thread; newWindow
 // checks thread ownership before touching any UI-thread-only state.
 type application struct {
-	mu      sync.Mutex
-	state   applicationState
-	windows map[*Handle]*applicationWindow
-	closing map[*applicationWindow]struct{}
-	primary *applicationWindow
+	commands shortcut.Registry
+	mu       sync.Mutex
+	state    applicationState
+	windows  map[*Handle]*applicationWindow
+	closing  map[*applicationWindow]struct{}
+	primary  *applicationWindow
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
@@ -212,6 +214,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
+	entry.core.appCommands = &a.commands
 	entry.core.closeRequest = entry.requestClose
 	entry.prepareAccessibility(options)
 	entry.handle.core.Store(entry.core)

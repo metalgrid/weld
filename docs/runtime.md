@@ -280,9 +280,23 @@ editor's change callback.
 
 ## Keyboard shortcuts
 
-Register keyboard actions on the window that should receive them. Use
-`Window.BindShortcut("F1", showHelp)` for an anonymous action or give a command
-an ID to update it later:
+Choose a `weld.ShortcutSet` for the action:
+
+| Set | When it applies |
+| --- | --- |
+| `w.ShortcutsFor("source")` | The control with ID `source` has focus in `w`. |
+| `w.Shortcuts()` | The key press belongs to `w`. |
+| `app.Shortcuts()` | Any window in this `RunApp` receives the key press. |
+
+The focused control handles built-in behavior first. Weld then checks these
+sets in table order. The first matching binding wins, even if its command
+is disabled. No command in a lower scope runs for that press. For example,
+a disabled editor Save command prevents Ctrl+S from saving the whole project.
+The same chord and command ID can appear in different sets without conflict.
+
+Use `w.BindShortcut("F1", showHelp)` for an anonymous window action. Give a
+command an ID to update it later. The existing `w.BindShortcut` and
+`w.RegisterCommand` methods use `w.Shortcuts()`:
 
 ```go
 if err := w.RegisterCommand(weld.Command{
@@ -302,7 +316,27 @@ binding and clears any prior binding for that ID. `BindShortcut` requires a
 nonempty shortcut and non-nil callback. Registration does not invoke callbacks;
 when a shortcut runs, its callbacks run on the window thread.
 
-Shortcuts are window-local, not global hotkeys. Spell a chord as optional `Ctrl`,
+You can register a focused binding during build, before the control exists.
+Use its exact, nonempty ID. A missing, hidden or disabled control cannot
+activate its set. The same ID in another window has an independent set.
+
+```go
+source := w.ShortcutsFor("source")
+if err := source.RegisterCommand(weld.Command{
+    ID: "save", Shortcut: "Ctrl+S", Execute: saveSource,
+}); err != nil {
+    return nil, err
+}
+key, found := source.CommandShortcut("save") // "Ctrl+S", true
+```
+
+`CommandShortcut` returns the canonical shortcut for menu labels. It does
+not evaluate `Enabled`. `UnbindShortcut("Ctrl+S")` frees the chord but keeps
+its named command. The lookup then returns `"", true`. `RemoveCommand("save")`
+removes the command and its binding. The lookup then returns `"", false`.
+Removing an absent command or unbinding an absent valid chord succeeds.
+
+Application shortcuts are not system-wide hotkeys. Spell a chord as optional `Ctrl`,
 `Alt`, `Shift`, or `Super` modifiers separated by `+`, followed by one base key.
 Base keys are a Unicode letter, an ASCII digit, `F1` through `F24`, or a named
 key: `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`,
@@ -313,7 +347,7 @@ no whitespace, control characters, or repeated modifiers.
 Tab and Shift+Tab traverse controls. Weld reserves Tab for traversal even
 with other modifiers. For other keys, the focused control gets the first
 chance to handle the press. For example, Enter selects an item in an open
-dropdown instead of submitting the form. A window command runs only on a
+dropdown instead of submitting the form. A command runs only on a
 fresh, unhandled key press with the exact modifiers. Lock keys do not count.
 Releases, repeats, AltGr, level-five shifts and active IME composition do not
 trigger commands. Editors keep printable input without Ctrl or Super.
@@ -333,10 +367,11 @@ and the previous owner's `CommandID` (empty for anonymous actions). Weld does
 not log conflicts. Overrides replace the binding, not the displaced named
 command, which remains registered without a shortcut.
 
-Both methods take effect synchronously, including during build, and can be
-called from any goroutine. They do not consume `Post` queue slots. A closed
-window, a handle from a failed build, or the zero `Window` returns
-`ErrWindowClosed`.
+Shortcut operations are synchronous and safe from any goroutine, including
+during build. They do not consume `Post` queue slots. A window set expires
+when the window closes or its build fails. An application set lasts until
+application shutdown. Changes to an inactive set return `ErrWindowClosed`.
+Lookup on an inactive set returns `"", false`.
 
 ## Build outside the repository
 
