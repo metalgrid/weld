@@ -50,6 +50,17 @@ func (s Stroke) Expand(points []Point, closed bool, tolerance float64, emit func
 	if err := s.validate(tolerance, emit); err != nil {
 		return err
 	}
+	return s.expand(points, nil, closed, tolerance, emit)
+}
+
+// edgeTangents describes the edge ending at the corresponding point. Zero
+// tangents use the straight chord; smooth means the edge continues a curve.
+type edgeTangents struct {
+	start, end Point
+	smooth     bool
+}
+
+func (s Stroke) expand(points []Point, tangents []edgeTangents, closed bool, tolerance float64, emit func([]Point) error) error {
 	radius := s.Width / 2
 	if len(points) == 0 || radius == 0 {
 		return nil
@@ -59,9 +70,7 @@ func (s Stroke) Expand(points []Point, closed bool, tolerance float64, emit func
 	}
 	x := strokeExpansion{Stroke: s, radius: radius, emit: emit}
 	if s.Cap == capRound || s.Join == joinRound {
-		// Chord error is 2r*sin²(step/4). A quarter turn is the largest
-		// allowed step so semicircles and circles can't collapse to lines.
-		x.arcStep = min(math.Pi/2, 4*math.Asin(math.Sqrt(min(1, (tolerance/radius)/2))))
+		x.arcStep = chordStep(tolerance, radius)
 	}
 
 	first := points[0]
@@ -86,16 +95,25 @@ func (s Stroke) Expand(points []Point, closed bool, tolerance float64, emit func
 		if !delta.finite() {
 			return fmt.Errorf("pathgeom: segment ending at point %d overflows", i)
 		}
-		outgoing := delta.unit()
-		if err := x.strip(previous, next, outgoing); err != nil {
+		var edge edgeTangents
+		if i < len(tangents) {
+			edge = tangents[i]
+		}
+		if edge.start == (Point{}) {
+			edge.start = delta.unit()
+			edge.end = edge.start
+		}
+		if err := x.sweep(previous, next, edge); err != nil {
 			return err
 		}
 		if incoming == (Point{}) {
-			firstDirection = outgoing
-		} else if err := x.join(previous, incoming, outgoing); err != nil {
-			return err
+			firstDirection = edge.start
+		} else if !edge.smooth {
+			if err := x.join(previous, incoming, edge.start); err != nil {
+				return err
+			}
 		}
-		previous, incoming = next, outgoing
+		previous, incoming = next, edge.end
 	}
 
 	if incoming == (Point{}) {
@@ -147,9 +165,34 @@ func (x strokeExpansion) strip(a, b, direction Point) error {
 	return x.polygon(a.sub(normal), b.sub(normal), b.add(normal), a.add(normal))
 }
 
+func (x strokeExpansion) sweep(a, b Point, edge edgeTangents) error {
+	n0, n1 := edge.start.left(), edge.end.left()
+	u, v := n0.scale(x.radius), n1.scale(x.radius)
+	cross := n0.cross(n1)
+	if cross == 0 && n0.dot(n1) < 0 {
+		// A collinear reversal changes the tangent's sign but not the
+		// cross-section. Pair offsets on the same side of the line.
+		v = v.scale(-1)
+	}
+	if cross != 0 {
+		// A stroke wider than its bend can cross on the inside. Emit the
+		// two lobes separately so both have positive winding.
+		d := b.sub(a)
+		t, q := d.cross(n1)/cross, d.cross(n0)/cross
+		if math.Abs(t) <= x.radius && math.Abs(q) <= x.radius {
+			p := a.add(n0.scale(t))
+			if err := x.polygon(a.sub(u), b.sub(v), p); err != nil {
+				return err
+			}
+			return x.polygon(a.add(u), b.add(v), p)
+		}
+	}
+	return x.polygon(a.sub(u), b.sub(v), b.add(v), a.add(u))
+}
+
 func (x strokeExpansion) join(p, incoming, outgoing Point) error {
 	cross := incoming.cross(outgoing)
-	dot := incoming.X*outgoing.X + incoming.Y*outgoing.Y
+	dot := incoming.dot(outgoing)
 	start, end := incoming.left().scale(-x.radius), outgoing.left().scale(-x.radius)
 	if cross == 0 {
 		if dot < 0 && x.Join == joinRound {
@@ -206,6 +249,12 @@ func (x strokeExpansion) collapsed(p Point) error {
 	default:
 		return nil
 	}
+}
+
+func chordStep(tolerance, radius float64) float64 {
+	// Chord error is 2r*sin²(step/4). A quarter turn is the largest
+	// allowed step so semicircles and circles can't collapse to lines.
+	return min(math.Pi/2, 4*math.Asin(math.Sqrt(min(1, (tolerance/radius)/2))))
 }
 
 func (x strokeExpansion) arc(center, start, end Point, sweep float64) error {
@@ -270,6 +319,7 @@ func (p Point) sub(q Point) Point     { return Point{p.X - q.X, p.Y - q.Y} }
 func (p Point) scale(s float64) Point { return Point{p.X * s, p.Y * s} }
 func (p Point) left() Point           { return Point{-p.Y, p.X} }
 func (p Point) cross(q Point) float64 { return p.X*q.Y - p.Y*q.X }
+func (p Point) dot(q Point) float64   { return p.X*q.X + p.Y*q.Y }
 func (p Point) finite() bool {
 	return math.Abs(p.X) <= math.MaxFloat64 && math.Abs(p.Y) <= math.MaxFloat64
 }

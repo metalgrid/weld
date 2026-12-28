@@ -50,6 +50,107 @@ func (c contours) winding(p Point) int {
 	return winding
 }
 
+func (c *contours) strokeCurve(curve *Curve, s Stroke, closed bool) {
+	emit := func(p []Point) error {
+		*c = append(*c, p)
+		return nil
+	}
+	Expect(curve.Stroke(s, closed, emit)).To(Succeed())
+}
+
+var _ = Describe("Curve stroke tangents", func() {
+	It("places a wide arc's butt caps on the exact endpoint normals", func() {
+		curve := Curve{Tolerance: 1. / 128}
+		Expect(curve.Arc(Point{100, 100}, 1, 0, .2)).To(Succeed())
+		var c contours
+		c.strokeCurve(&curve, Stroke{Width: 100}, false)
+		Expect(c.winding(Point{149.0625, 101.0625})).To(BeNumerically(">", 0))
+		Expect(c.winding(Point{149.0625, 99.9375})).To(BeZero())
+		Expect(c.winding(Point{52, 99})).To(BeNumerically(">", 0))
+		Expect(c.winding(Point{52, 101})).To(BeZero())
+	})
+
+	It("refines the wide outline of a tiny circle without miter spikes", func() {
+		curve := Curve{Tolerance: .01}
+		Expect(curve.Arc(Point{}, .01, 0, float64(float32(2*math.Pi)))).To(Succeed())
+		var c contours
+		c.strokeCurve(&curve, Stroke{Width: 20}, true)
+		for _, polygon := range c {
+			for _, p := range polygon {
+				Expect(math.Hypot(p.X, p.Y)).To(BeNumerically("<=", 10.01+1e-12))
+			}
+		}
+		for i := range 256 {
+			sin, cos := math.Sincos(2 * math.Pi * (float64(i) + .5) / 256)
+			Expect(c.winding(Point{9.999 * cos, 9.999 * sin})).To(BeNumerically(">", 0))
+		}
+	})
+
+	It("uses the limiting Bézier tangents, even when endpoint controls coincide", func() {
+		curve := Curve{Tolerance: .05}
+		Expect(curve.Add(Point{})).To(Succeed())
+		Expect(curve.Cubic(Point{}, Point{}, Point{0, 1}, Point{1, 1}, 0)).To(Succeed())
+		var c contours
+		c.strokeCurve(&curve, Stroke{Width: 4}, false)
+		Expect(c.winding(Point{-1.8, .01})).To(BeNumerically(">", 0))
+		Expect(c.winding(Point{-1.8, -.01})).To(BeZero())
+		Expect(c.winding(Point{.99, 2.8})).To(BeNumerically(">", 0))
+		Expect(c.winding(Point{1.01, 2.8})).To(BeZero())
+	})
+
+	It("joins a Bézier to a line using the actual endpoint tangent", func() {
+		curve := Curve{Tolerance: .05}
+		Expect(curve.Add(Point{})).To(Succeed())
+		Expect(curve.Cubic(Point{}, Point{0, 1}, Point{0, 1}, Point{1, 1}, 0)).To(Succeed())
+		Expect(curve.Add(Point{1, 5})).To(Succeed())
+		var miter, bevel contours
+		miter.strokeCurve(&curve, Stroke{Width: 2, Join: joinMiter}, false)
+		bevel.strokeCurve(&curve, Stroke{Width: 2, Join: joinBevel}, false)
+		Expect(miter.winding(Point{1.95, .05})).To(BeNumerically(">", 0))
+		Expect(bevel.winding(Point{1.95, .05})).To(BeZero())
+	})
+
+	It("resets the contour without refunding the shared point budget", func() {
+		curve := Curve{Tolerance: .01}
+		Expect(curve.Arc(Point{}, .01, 0, float64(float32(2*math.Pi)))).To(Succeed())
+		flat := curve.Used()
+		var c contours
+		style := Stroke{Width: 20}
+		c.strokeCurve(&curve, style, true)
+		refined := curve.Used()
+		Expect(refined).To(BeNumerically(">", flat))
+		c.strokeCurve(&curve, style, true)
+		Expect(curve.Used()).To(Equal(refined))
+		curve.Reset()
+		Expect(curve.Points).To(BeEmpty())
+		Expect(curve.Used()).To(Equal(refined))
+		Expect(curve.Add(Point{42, 42})).To(Succeed())
+		Expect(curve.Add(Point{42, 42})).To(Succeed())
+		Expect(curve.Add(Point{45, 42})).To(Succeed())
+		var line contours
+		line.strokeCurve(&curve, style, false)
+		Expect(line).To(HaveLen(1))
+		Expect(line.winding(Point{43, 42})).To(BeNumerically(">", 0))
+		Expect(curve.Used()).To(Equal(refined + 2))
+		for i := range maxCurvePoints - curve.Used() {
+			Expect(curve.Add(Point{float64(i), 0})).To(Succeed())
+		}
+		curve.Reset()
+		Expect(curve.Add(Point{})).To(MatchError(ContainSubstring("flattened point limit")))
+	})
+
+	It("snaps only exact float32 full turns to their starting point", func() {
+		full := float64(float32(2 * math.Pi))
+		for _, sign := range []float64{-1, 1} {
+			for _, sweep := range []float64{float64(float32(6.283185)), 2 * math.Pi, full} {
+				curve := Curve{Tolerance: .01}
+				Expect(curve.Arc(Point{}, 1, 0, sign*sweep)).To(Succeed())
+				Expect(curve.Points[0] == curve.Points[len(curve.Points)-1]).To(Equal(sweep == full))
+			}
+		}
+	})
+})
+
 var _ = Describe("Stroke.Expand", func() {
 	DescribeTable("extends open endpoints according to the cap",
 		func(cap uint8, axial, diagonal bool) {
