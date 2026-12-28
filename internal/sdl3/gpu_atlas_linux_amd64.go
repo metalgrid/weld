@@ -101,6 +101,9 @@ func (g *gpuAtlasGeometry) appendRun(seq *ttf.GPUAtlasDrawSequence, run gpuAtlas
 		if n == gpuAtlasMaxSequence {
 			return errors.New("sdl3 gpu: atlas sequence limit exceeded")
 		}
+		if seq.ImageType == ttf.ImageColor || seq.ImageType == ttf.ImageSDF {
+			return fmt.Errorf("%w: unsupported atlas image type %d (only alpha is supported)", errApplicationFont, seq.ImageType)
+		}
 		if seq.ImageType != ttf.ImageAlpha {
 			return fmt.Errorf("sdl3 gpu: unsupported atlas image type %d (only alpha is supported)", seq.ImageType)
 		}

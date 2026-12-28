@@ -90,6 +90,7 @@ graph is not proof its code is in a particular executable.
 | `github.com/clipperhouse/uax29/v2` `v2.7.0` | Module `LICENSE`: MIT. The `graphemes` package also incorporates generated tables derived from Unicode 17.0.0 data. Both notices are reproduced below. |
 | `github.com/jupiterrider/purego-sdl3` `v0.0.0-20260514083405-8523da70a041` | Module `LICENSE`: Unlicense, reproduced below. This is the Go binding, not the native SDL libraries. |
 | `github.com/ebitengine/purego` `v0.8.3` | Module `LICENSE`: Apache-2.0; include a copy (the root `LICENSE` supplies the standard text). Keep applicable file-level attributions, including notices for the Go runtime-derived code under BSD-3-Clause identified in the module's `README.md`. The Go BSD text below also covers that code. |
+| `golang.org/x/text` `v0.45.0` | The font parser uses the encoding packages. The module `LICENSE` and `PATENTS` match the `x/image` texts below. |
 | `golang.org/x/image` `v0.49.0` | Module `LICENSE` matches the Go BSD-3-Clause text below; module `PATENTS` is reproduced below. The Bigelow & Holmes font notice above is separate. |
 | `github.com/tdewolff/parse/v2` `v2.25.0` | All four binaries; see the CSS lexer notice below. |
 | `github.com/godbus/dbus/v5` `v5.2.4` | OneWindow and SplitBill only; see the Linux AT-SPI notice below. SplitBill opts in to accessibility, while OneWindow links the library without opting in. |
@@ -396,7 +397,7 @@ module cache provides the following evidence:
 | `github.com/go-logr/logr` `v1.4.4`; `github.com/google/pprof` `v0.0.0-20261211224611-a146631e369a` | Apache-2.0 `LICENSE` files. `pprof` is a tooling/graph pin, not in the inspected `go test` package closure. |
 | `github.com/google/go-cmp` `v0.7.0` | Its own BSD-3-Clause `LICENSE` (different copyright notice from Go's). |
 | `go.yaml.in/yaml/v3` `v3.0.6` | Both MIT and Apache-2.0: the module's `LICENSE` identifies the MIT-covered libyaml ports and applies Apache-2.0 to the remaining files. Include that `LICENSE`, the full Apache-2.0 text, and the applicable upstream `NOTICE` when redistributing the module or a test binary incorporating it. |
-| `golang.org/x/mod` `v0.44.0`; `golang.org/x/net` `v0.65.0`; `golang.org/x/sync` `v0.25.0`; `golang.org/x/sys` `v0.51.0`; `golang.org/x/text` `v0.45.0`; `golang.org/x/tools` `v0.54.0` | BSD-3-Clause `LICENSE` and additional `PATENTS` files. |
+| `golang.org/x/mod` `v0.44.0`; `golang.org/x/net` `v0.65.0`; `golang.org/x/sync` `v0.25.0`; `golang.org/x/sys` `v0.51.0`; `golang.org/x/tools` `v0.54.0` | BSD-3-Clause `LICENSE` and additional `PATENTS` files. |
 
 ### YAML upstream NOTICE
 

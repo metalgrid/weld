@@ -68,6 +68,7 @@ func (p *Platform) startGPUWindow(
 		return err
 	}
 	presenter.paint.imageCacheBytes = p.imageCacheBytes
+	presenter.paint.preparation.fonts = p.fonts
 	p.window, p.windowID = window, windowID
 	p.gpu = &platformGPUBackend{session: p.session, presenter: presenter}
 	return nil

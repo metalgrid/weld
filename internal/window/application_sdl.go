@@ -25,12 +25,15 @@ type WindowOptions struct {
 	Background               ui.Color
 	Primary                  bool
 	ImageCacheBytes          int64
+	Fonts                    map[string]ui.Font
+	FontBytes                int64
 }
 
 func (o WindowOptions) platformOptions() sdl3.PlatformOptions {
 	return sdl3.PlatformOptions{
 		Title: o.Title, Width: o.Width, Height: o.Height,
 		Backend: sdl3.Backend(o.Backend), ImageCacheBytes: o.ImageCacheBytes,
+		Fonts: o.Fonts, FontBytes: o.FontBytes,
 	}
 }
 
@@ -63,6 +66,7 @@ func (app *Application) NewWindow(options WindowOptions, build func(*Handle, str
 		title: options.Title, accessibilityName: options.AccessibilityName,
 		width: options.Width, height: options.Height, backend: sdl3.Backend(options.Backend),
 		background: options.Background, primary: options.Primary, imageCacheBytes: options.ImageCacheBytes,
+		fonts: options.Fonts, fontBytes: options.FontBytes,
 	}, func(h *Handle) (ui.Element, error) {
 		// The SDL dispatcher only opens *sdl3.Platform windows.
 		selected, fallback := reportBackend(h.core.Load().platform.(*sdl3.Platform))
@@ -86,6 +90,7 @@ func (s sdlApplicationSource) open(options applicationWindowOptions) (applicatio
 	return s.session.NewPlatformWithOptions(sdl3.PlatformOptions{
 		Title: options.title, Width: options.width, Height: options.height,
 		Backend: options.backend, ImageCacheBytes: options.imageCacheBytes,
+		Fonts: options.fonts, FontBytes: options.fontBytes,
 	})
 }
 

@@ -283,7 +283,7 @@ func (p *gpuPresenter) resizeTarget(size image.Point) error {
 
 func (p *gpuPresenter) presentPrepared(clear sdl.FColor, draws []gpuPaintDraw, images bitmapFrame, screenshot, nativeSize bool) (gpuPresentation, error) {
 	result, err := p.presentValidated(clear, draws, images, screenshot, nativeSize)
-	if errors.Is(err, errBitmapTexture) {
+	if errors.Is(err, errBitmapTexture) || errors.Is(err, errApplicationFont) {
 		return gpuPresentation{}, err
 	}
 	if err != nil {

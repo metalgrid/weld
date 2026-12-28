@@ -3,6 +3,7 @@ package sdl3
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -14,16 +15,18 @@ import (
 )
 
 var _ = Describe("Platform text geometry", func() {
-	withPlatform := func(check func(*Platform)) {
+	withFonts := func(fonts map[string]ui.Font, check func(*Platform)) {
 		// Use one spec node for native creation, calls and teardown, all on
 		// the same OS thread.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		p, err := NewPlatform("text geometry", 100, 50)
+		p, err := NewPlatformWithOptions(PlatformOptions{Title: "text geometry", Width: 100, Height: 50, Backend: BackendRenderer, Fonts: fonts})
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { Expect(p.Close()).To(Succeed()) }()
 		check(p)
 	}
+
+	withPlatform := func(check func(*Platform)) { withFonts(nil, check) }
 
 	requireHarfBuzz := func() {
 		ttfMajor, ttfMinor, ttfPatch := ttf.Version()
@@ -104,12 +107,14 @@ var _ = Describe("Platform text geometry", func() {
 		if path == "" {
 			Skip("optional DejaVu Sans font not installed")
 		}
-		withPlatform(func(p *Platform) {
+		face, err := ui.LoadFontFS(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+		Expect(err).NotTo(HaveOccurred())
+		withFonts(map[string]ui.Font{"ligatures": face}, func(p *Platform) {
 			requireHarfBuzz()
 			const value = "ffi"
-			layout, err := p.ShapeText(value, path, 20)
+			layout, err := p.ShapeText(value, "ligatures", 20)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(p.MeasureText(value, path, 20)).To(Equal(layout.Size))
+			Expect(p.MeasureText(value, "ligatures", 20)).To(Equal(layout.Size))
 			Expect(layout.Clusters).To(HaveLen(1))
 			Expect(layout.Clusters[0].Start).To(BeZero())
 			Expect(layout.Clusters[0].End).To(Equal(len(value)))

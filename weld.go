@@ -46,6 +46,14 @@ type Options struct {
 	// ImageCacheBytes is the per-window image cache budget in bytes.
 	// Zero uses 64 MiB. Negative values are invalid.
 	ImageCacheBytes int64
+
+	// Fonts registers named fonts for this window. The runtime snapshots the
+	// registry before starting the window's renderer.
+	Fonts map[string]ui.Font
+
+	// FontBytes limits the bytes of unique registered font data in this window.
+	// Zero selects 64 MiB. Negative values are invalid.
+	FontBytes int64
 }
 
 // Window is a handle to one window created by Run or Application.NewWindow.
@@ -106,6 +114,7 @@ func (o Options) windowOptions() window.WindowOptions {
 		Title: o.Title, AccessibilityName: o.AccessibilityName,
 		Width: int32(o.Width), Height: int32(o.Height), Backend: string(o.Backend),
 		Background: o.Background, Primary: o.Primary, ImageCacheBytes: o.ImageCacheBytes,
+		Fonts: o.Fonts, FontBytes: o.FontBytes,
 	}
 }
 

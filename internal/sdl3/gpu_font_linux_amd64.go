@@ -1,11 +1,13 @@
 package sdl3
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 
 	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/ui"
 )
 
 const (
@@ -18,18 +20,19 @@ const (
 // before passing the size to FreeType. Use that same effective size as the key.
 type gpuFontKey struct {
 	face   fontSource
+	custom ui.Font
 	size64 uint16
 }
 
-func newGPUFontKey(path string, pixels float32) (gpuFontKey, error) {
-	face := newFontSource(path)
-	if face.embeddedData() == nil {
+func (fonts fontRegistry) gpuKey(path string, pixels float32) (gpuFontKey, error) {
+	face, custom, ok := fonts.resolve(path)
+	if !ok {
 		return gpuFontKey{}, fmt.Errorf("sdl3 gpu: unsupported font %q", path)
 	}
 	if !(pixels >= gpuFontMinPixels && pixels <= gpuFontMaxPixels) {
 		return gpuFontKey{}, fmt.Errorf("sdl3 gpu: unsupported font size %g px (want %d–%d px)", pixels, gpuFontMinPixels, gpuFontMaxPixels)
 	}
-	return gpuFontKey{face: face, size64: uint16(math.Round(float64(pixels) * 64))}, nil
+	return gpuFontKey{face: face, custom: custom, size64: uint16(math.Round(float64(pixels) * 64))}, nil
 }
 
 type gpuFontEntry struct {
@@ -45,6 +48,8 @@ func (r *gpuAtlasResources) fontFor(key gpuFontKey) *ttf.Font {
 	}
 	return nil
 }
+
+var errApplicationFont = errors.New("sdl3 gpu: unsupported font or glyph")
 
 // loadFonts reserves the whole batch before creating any text. Call it only
 // between submissions, after releasing the previous batch's frame references.
@@ -71,7 +76,10 @@ func (r *gpuAtlasResources) loadFonts(keys []gpuFontKey) error {
 		}
 		font := new(nativeFont)
 		size := float32(key.size64) / 64
-		if err := font.open(key.face.embeddedData(), size); err != nil {
+		if err := font.open(key.face.bytes(key.custom), size); err != nil {
+			if key.custom != (ui.Font{}) {
+				return fmt.Errorf("%w at %g px: %w", errApplicationFont, size, err)
+			}
 			return fmt.Errorf("sdl3 gpu: face %q at %g px: %w", key.face, size, err)
 		}
 		r.fonts = append(r.fonts, gpuFontEntry{key: key, font: font})

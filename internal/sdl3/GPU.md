@@ -40,8 +40,8 @@ or display scanout.
 
 GPU paint supports clipped solid and rounded rectangles, two-stop gradients,
 layered outward shadows, [RGBA images](../../docs/images.md), and embedded Go Regular, Go Mono, and Font Awesome
-Free Solid icon text. There is no nine-slice support or arbitrary font-file
-support on GPU. See T07d and T07m below for text budgets and effect limits.
+Free Solid icon text. Both backends support [registered fonts](../../docs/fonts.md).
+GPU paint does not support nine-slice commands. See T07d and T07m below for text budgets and effect limits.
 
 On 2026-12-25 the legacy demo smoke test passed on Wayland/Vulkan with SDL
 3.4.22 and SDL_ttf 3.2.2 (Hyprland, Intel Iris Xe, Mesa 26.3.3), including a
@@ -286,8 +286,8 @@ preparing SDL_ttf texts or acquiring a paint command buffer. Supported operation
   device loss. A reported Vulkan device loss still invalidates the session.
 - `PaintText` with `FontPath == ""` or `"go-regular"` (embedded Go Regular),
   `"go-mono"` (embedded Go Mono), or `"prism-icons"` (embedded Font Awesome
-  Free Solid). Icons use `PaintText` with an icon glyph, not a separate paint
-  type. All three faces accept physical sizes from 6 to 128 px inclusive; no
+  Free Solid), or a registered window font name. Icons use `PaintText` with an icon glyph, not a separate paint
+  type. All faces accept physical sizes from 6 to 128 px inclusive; no
   face or size is substituted.
   `Rect.X/Y` are integer pixel origins; `Rect.Width/Height` do not clip glyphs.
 

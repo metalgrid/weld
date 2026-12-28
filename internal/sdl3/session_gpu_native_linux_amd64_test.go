@@ -82,7 +82,11 @@ func checkGPUSession() (err error) {
 }
 
 func (s *Session) checkGPUPair(closeFirst bool) error {
-	first, err := s.NewPlatform("Weld shared GPU first", 240, 150, BackendGPU)
+	invalid, err := nativeRejectedFont()
+	if err != nil {
+		return err
+	}
+	first, err := s.NewPlatformWithOptions(PlatformOptions{Title: "Weld shared GPU first", Width: 240, Height: 150, Backend: BackendGPU, Fonts: map[string]ui.Font{"bad": invalid}})
 	if err != nil {
 		return err
 	}
@@ -97,6 +101,11 @@ func (s *Session) checkGPUPair(closeFirst bool) error {
 		a.presenter.device != device.device || b.presenter.device != device.device || a.presenter.window == b.presenter.window ||
 		a.presenter.paint.atlas == b.presenter.paint.atlas || a.presenter.paint.frame == b.presenter.paint.frame {
 		return fmt.Errorf("sdl3 gpu: windows did not share exactly the device; auto fallback: %v", second.FallbackReason())
+	}
+	// A face rejected before submission must not poison either presenter.
+	_, err = first.DrawFrame(ui.Color{A: 255}, []ui.PaintCommand{{Type: ui.PaintText, Text: "Bad", FontPath: "bad", FontSize: 16, Color: ui.Color{A: 255}}}, false)
+	if !errors.Is(err, errApplicationFont) || errors.Is(err, ErrGPUDeviceFailed) {
+		return fmt.Errorf("registered font rejection: %v", err)
 	}
 	firstLabel := gpuSessionLabel{text: "Alpha 17", fill: ui.Color{R: 224, G: 65, B: 18, A: 255}}
 	secondLabel := gpuSessionLabel{text: "Bravo & violet", fill: ui.Color{R: 18, G: 65, B: 224, A: 255}}

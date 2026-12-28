@@ -22,14 +22,13 @@ interface.
 | Old syntax | Supported alternative and limits |
 | --- | --- |
 | `background` and `background-path`; `background-slice` and its side longhands (`background-slice-top`, `background-slice-right`, `background-slice-bottom`, `background-slice-left`) | CSS cannot set or clear a nine-slice image. Set `widget.Style.Background` to `&ui.NineTile{Path: path, Slice: edges}` with `ui.Edges`, or to `nil` to remove it. On widgets that paint the image, it takes precedence over the gradient and solid fill. Use `background-color` for a CSS solid fill once competing images and gradients are cleared. To replace `background: none`, clear the image in Go and use `gradient: none` if needed. |
-| `font-path`, `font-family`, or `font-path: none` | Set a trusted local font path in `widget.Style.FontPath`; use an empty string for embedded Go Regular. CSS can set `font-size` where the widget uses it, but cannot load a font or use a font-family list. |
+| `font-path`, `font-family`, or `font-path: none` | Set a [registered font name](fonts.md) in `widget.Style.FontPath`; use an empty string for embedded Go Regular. CSS can set `font-size` where the widget uses it, but cannot load a font or use a font-family list. |
 | `box-shadow`, `shadow-radius`, or the old flexible `shadow` arguments | Use `shadow: X Y blur spread color` in that order, or `shadow: none`. Supply all four lengths and a color; CSS inherits the fill radius and has no separate radius. Use typed `Style.Shadow` (`*ui.Shadow`) and `Style.ShadowColor` for an explicit radius and color. See the [effect limits](css-effects.md). |
 | `background-gradient`, bare comma-separated stops, or a gradient with no direction or a hyphenated direction | Use `gradient: linear-gradient(to bottom, #fff, #bed7fa)` (or `to right`), or `gradient: none`. CSS requires exactly two stops and one of those two directions, with no positions or angle. Typed `Style.Gradient` (`*ui.Gradient`) has the same two-stop, two-direction model. |
 | Named colors such as `white`, `black`, `red`, `green`, or `blue` | Use `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `transparent`. `text-color` and `item-gap` remain aliases for `color` and `gap`. |
 
-For an external font file or nine-slice paint, set `Backend: weld.BackendRenderer`
-in `weld.Options`. The GPU backend accepts only embedded font IDs (an empty path
-selects Go Regular) and rejects nine-slice commands. `BackendAuto` falls back
+Both backends now reject font file paths. Use `ui.LoadFontFS` and register the face in `weld.Options.Fonts`.
+For nine-slice paint, set `Backend: weld.BackendRenderer` in `weld.Options`. `BackendAuto` falls back
 only on startup failure, not on unsupported paint.
 
 Start with `widget.DefaultStyle()` for typed defaults. Set assets before attaching

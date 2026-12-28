@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"testing/fstest"
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -29,9 +30,16 @@ var _ = Describe("SDL text fonts", func() {
 		})
 	}
 
-	It("keeps embedded faces and arbitrary files usable until the renderer closes", func() {
+	It("keeps only registered and embedded faces usable until the renderer closes", func() {
 		initialTTF := ttf.WasInit()
-		platform, err := NewPlatform("text font test", 160, 80)
+		assets := fstest.MapFS{"mono.ttf": {Data: gomono.TTF}}
+		monoFace, err := ui.LoadFontFS(assets, "mono.ttf")
+		Expect(err).NotTo(HaveOccurred())
+		alias, err := ui.LoadFontFS(assets, "mono.ttf")
+		Expect(err).NotTo(HaveOccurred())
+		faces := map[string]ui.Font{"body": monoFace, "alias": alias}
+		platform, err := NewPlatformWithOptions(PlatformOptions{Title: "text font test", Width: 160, Height: 80, Backend: BackendRenderer, Fonts: faces, FontBytes: int64(len(gomono.TTF))})
+		clear(faces)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(platform.Close)
 
@@ -51,12 +59,15 @@ var _ = Describe("SDL text fonts", func() {
 
 		path := filepath.Join(GinkgoT().TempDir(), "arbitrary.ttf")
 		_, err = platform.MeasureText("WWWW", path, size)
-		Expect(err).To(MatchError(ContainSubstring("sdl3: open font")))
+		Expect(err).To(MatchError(ContainSubstring("unknown font")))
 		Expect(os.WriteFile(path, gomono.TTF, 0o600)).To(Succeed())
-		Expect(measure("WWWW", path)).To(Equal(mono))
+		_, err = platform.MeasureText("WWWW", path, size)
+		Expect(err).To(MatchError(ContainSubstring("unknown font")))
+		Expect(measure("WWWW", "body")).To(Equal(mono))
+		Expect(measure("WWWW", "alias")).To(Equal(mono))
 
 		runtime.GC()
-		for i, path := range []string{GoRegularFontIdentifier, GoMonoFontIdentifier, path} {
+		for i, path := range []string{GoRegularFontIdentifier, GoMonoFontIdentifier, "body"} {
 			Expect(platform.Render([]ui.PaintCommand{{
 				Type: ui.PaintText, Text: "Weld", FontPath: path, FontSize: size,
 				Rect: ui.Rect{Y: float32(i * 20)}, Color: ui.Color{A: 255, R: 255},
