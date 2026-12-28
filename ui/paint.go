@@ -35,6 +35,8 @@ const (
 	PaintShadow
 	// PaintImage draws an image or a region of an image.
 	PaintImage
+	// PaintPath draws a stroked or filled path.
+	PaintPath
 )
 
 // NineTile describes a nine-slice background image.
@@ -128,8 +130,7 @@ func (s Shadow) Bounds(rect Rect) Rect {
 
 // PaintCommand describes one paint operation.
 //
-// Use keyed literals. The Image field extends the previous command layout.
-// Treat pointer payloads as immutable after submitting the command.
+// Use keyed literals. Treat pointer payloads as immutable after submitting the command.
 type PaintCommand struct {
 	Type        PaintCommandType
 	Rect        Rect
@@ -143,6 +144,7 @@ type PaintCommand struct {
 	Gradient    Gradient
 	Shadow      Shadow
 	Image       *ImageDraw
+	Path        *PathDraw
 }
 
 // Bounds returns the layout bounds occupied by the command.
