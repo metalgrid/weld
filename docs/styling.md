@@ -151,7 +151,7 @@ Slider uses host width and height, but draws borders on its parts. Label uses
 width and height only as described below. Widget flex slots do not configure
 flex layout.
 For widgets that paint these effects, CSS supports
-[gradients and shadows](css-effects.md) on the host. Set font paths and
+[gradients and shadows](css-effects.md) on the host. Set font names and
 nine-slice images through typed styles, not CSS.
 Layout can still fail, for example if text measurement makes a Switch track
 too tall.
@@ -222,7 +222,7 @@ the original centered, clipped label. See
 
 Use `button.SetText("Reload")` to change the caption and
 `button.SetIcon(fontPath, glyph)` to set a single glyph in a separate font
-run. An empty font path uses the default font; a zero rune clears the icon.
+run. An empty font name uses the default font; a zero rune clears the icon.
 These methods work with typed styles and file themes and do not require
 reattachment. Paint keeps the last successful layout, including both runs,
 if any measurement fails. The caption supplies the default accessible name,
@@ -242,7 +242,7 @@ and the glyph is omitted. An icon-only button centers the glyph in the full
 label inset, ignoring positive width and spacing values. The caption fits as
 above; the glyph is never ellipsized or scaled
 to fit. Both runs keep their own clips and align to whole window pixels.
-CSS cannot select the font path or glyph, and the icon part does not paint
+CSS cannot select the font name or glyph, and the icon part does not paint
 its own surface.
 
 ### Text and password inputs
@@ -478,11 +478,9 @@ selector metadata.
 Start with `widget.DefaultStyle()`, modify the fields you need, and pass the
 style to the constructor. An unattached widget uses its typed defaults in
 ordinary layout. The default font is embedded Go Regular; use `Style.FontPath`
-for a custom TrueType font and `Style.Background` for a nine-slice image on
-widgets that paint one. For either an external font file or nine-slice paint,
-set `Backend: weld.BackendRenderer` in `weld.Options`. The GPU backend accepts
-only embedded font IDs (an empty path selects Go Regular) and rejects nine-slice
-commands. `BackendAuto` falls back only on startup failure, not on unsupported
+for a [registered font name](fonts.md) and `Style.Background` for a nine-slice image.
+Both backends support registered fonts. For nine-slice paint, set
+`Backend: weld.BackendRenderer` in `weld.Options`. `BackendAuto` falls back only on startup failure, not on unsupported
 paint.
 
 When you own the layout call, `LayoutResolved(context, constraints, style)`

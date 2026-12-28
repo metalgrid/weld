@@ -135,7 +135,7 @@ type PaintCommand struct {
 	Rect        Rect
 	Color       Color
 	Text        string
-	FontPath    string
+	FontPath    string // Embedded or registered face name, not a file path.
 	FontSize    float32
 	NineTile    *NineTile
 	Clip        *Rect

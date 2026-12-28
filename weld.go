@@ -51,8 +51,8 @@ type Options struct {
 	// registry before starting the window's renderer.
 	Fonts map[string]ui.Font
 
-	// FontBytes limits the total bytes in the window's font registry.
-	// Zero uses the default limit. Negative values are invalid.
+	// FontBytes limits the bytes of unique registered font data in this window.
+	// Zero selects 64 MiB. Negative values are invalid.
 	FontBytes int64
 }
 

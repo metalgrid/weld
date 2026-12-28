@@ -17,7 +17,7 @@ type Style struct {
 	TextColor       ui.Color
 	BackgroundColor ui.Color
 	SelectionColor  ui.Color
-	FontPath        string
+	FontPath        string // Embedded or registered face name, not a file path.
 	FontSize        float32
 	Padding         float32
 	Margin          ui.Edges
