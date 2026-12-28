@@ -35,6 +35,26 @@ func newPreparationTestPresenter() *gpuPresenter {
 }
 
 var _ = Describe("Responsive GPU preparation scratch", func() {
+	It("rejects invalid and excessive paths before resize and clears frame budgets", func() {
+		p := newPreparationTestPresenter()
+		bad := ui.PaintCommand{Type: ui.PaintPath, Clip: new(ui.Rect{})}
+		_, err := p.presentResponsive(ui.Color{A: 255}, []ui.PaintCommand{bad}, false)
+		Expect(err).To(MatchError(ContainSubstring("invalid path")))
+		ctx := ui.NewPaintContext(ui.Point{})
+		Expect(ctx.DrawLine(ui.Point{}, ui.Point{X: workloadWidth, Y: workloadHeight}, ui.Stroke{Width: 2, Color: ui.Color{A: 255}})).To(Succeed())
+		frame := ctx.Commands()
+		excessive := make([]ui.PaintCommand, 256)
+		for i := range excessive {
+			excessive[i] = frame[0]
+		}
+		_, err = p.presentResponsive(ui.Color{A: 255}, excessive, false)
+		Expect(err).To(MatchError(ContainSubstring("work limit")))
+		Expect(p.paint.preparation.paths.work).To(BeZero())
+		Expect(p.paint.preparation.paths.data).To(BeEmpty())
+		Expect(p.paint.pathPipeline).To(BeNil())
+		_, err = p.presentResponsive(ui.Color{A: 255}, frame, false)
+		Expect(err).To(MatchError(ContainSubstring(preparationResizeFailure)))
+	})
 	It("rejects an oversized image before resize without closing the presenter", func() {
 		p := newPreparationTestPresenter()
 		p.paint.imageCacheBytes = 4

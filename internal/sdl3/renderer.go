@@ -19,8 +19,36 @@ func (p *Platform) Render(commands []ui.PaintCommand) error {
 	if err := p.prepareBitmaps(commands, &viewport); err != nil {
 		return err
 	}
+	var paths pathFrame
+	var pathDraws map[int]*pathDraw
+	for i := range commands {
+		if commands[i].Type != ui.PaintPath {
+			continue
+		}
+		if pathDraws == nil {
+			if !sdl.GetRenderViewport(p.renderer, &viewport) {
+				return fmt.Errorf("sdl3: get path viewport: %s", sdl.GetError())
+			}
+			pathDraws = make(map[int]*pathDraw)
+		}
+		d, err := paths.prepare(commands[i], int(viewport.W), int(viewport.H), 1, 1)
+		if err != nil {
+			return fmt.Errorf("sdl3: command %d: %w", i, err)
+		}
+		if d != nil {
+			pathDraws[i] = d
+		}
+	}
 	defer sdl.SetRenderClipRect(p.renderer, nil)
-	for _, command := range commands {
+	for i, command := range commands {
+		if command.Type == ui.PaintPath {
+			if d := pathDraws[i]; d != nil {
+				if err := p.renderPath(d); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if command.Type == ui.PaintImage {
 			if err := p.renderBitmap(command, viewport); err != nil {
 				return err

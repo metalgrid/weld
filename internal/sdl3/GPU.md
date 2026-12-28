@@ -39,7 +39,7 @@ contain the rendered source before compositor processing, not compositor output
 or display scanout.
 
 GPU paint supports clipped solid and rounded rectangles, two-stop gradients,
-layered outward shadows, [RGBA images](../../docs/images.md), and embedded Go Regular, Go Mono, and Font Awesome
+layered outward shadows, [paths](../../docs/drawing.md), [RGBA images](../../docs/images.md), and embedded Go Regular, Go Mono, and Font Awesome
 Free Solid icon text. Both backends support [registered fonts](../../docs/fonts.md).
 GPU paint does not support nine-slice commands. See T07d and T07m below for text budgets and effect limits.
 
@@ -284,6 +284,11 @@ preparing SDL_ttf texts or acquiring a paint command buffer. Supported operation
   The shader clamps samples to the source region. Preflight checks the visible
   working set before resize. A texture allocation refusal does not establish
   device loss. A reported Vulkan device loss still invalidates the session.
+- `PaintPath` with an immutable snapshot. The CPU flattens curves and expands strokes before resizing the target.
+  The renderer groups directed edges by eight-row bands and uploads one storage buffer before the paint pass.
+  The fragment shader evaluates nonzero or even-odd winding and applies premultiplied color once.
+  Each window allocates its pipeline on first use. Storage and transfer buffers grow to powers of two, up to 16 MiB each.
+  Those sizes are requested payloads, not driver residency. The previous submission fence protects reuse.
 - `PaintText` with `FontPath == ""` or `"go-regular"` (embedded Go Regular),
   `"go-mono"` (embedded Go Mono), or `"prism-icons"` (embedded Font Awesome
   Free Solid), or a registered window font name. Icons use `PaintText` with an icon glyph, not a separate paint

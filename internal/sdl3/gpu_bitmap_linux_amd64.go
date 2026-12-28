@@ -41,7 +41,7 @@ func newGPUBitmapPipeline(device *sdl.GPUDevice) (_ *gpuBitmapPipeline, err erro
 			p.close()
 		}
 	}()
-	p.pipeline, err = newGPUBitmapGraphicsPipeline(device)
+	p.pipeline, err = newOffscreenPipeline(device, "bitmap", gpuBitmapFragment, shaderBindings{uniforms: 1, samplers: 1}, gpuBitmapBlendState())
 	if err != nil {
 		return nil, err
 	}
@@ -54,33 +54,6 @@ func newGPUBitmapPipeline(device *sdl.GPUDevice) (_ *gpuBitmapPipeline, err erro
 		return nil, gpuFailure("create linear bitmap sampler", sdl.GetError())
 	}
 	return p, nil
-}
-
-func newGPUBitmapGraphicsPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error) {
-	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", 0, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer sdl.ReleaseGPUShader(device, vertex)
-	fragment, err := newOffscreenShader(device, gpuBitmapFragment, sdl.GPUShaderStageFragment, "bitmap fragment", 1, 1)
-	if err != nil {
-		return nil, err
-	}
-	defer sdl.ReleaseGPUShader(device, fragment)
-	pipeline := sdl.CreateGPUGraphicsPipeline(device, new(sdl.GPUGraphicsPipelineCreateInfo{
-		VertexShader:    vertex,
-		FragmentShader:  fragment,
-		PrimitiveType:   sdl.GPUPrimitiveTypeTrianglelist,
-		RasterizerState: sdl.GPURasterizerState{EnableDepthClip: true},
-		TargetInfo: sdl.GPUGraphicsPipelineTargetInfo{
-			ColorTargetDescriptions: new(sdl.GPUColorTargetDescription{Format: probeFormat, BlendState: gpuBitmapBlendState()}),
-			NumColorTargets:         1,
-		},
-	}))
-	if pipeline == nil {
-		return nil, gpuFailure("create bitmap graphics pipeline", sdl.GetError())
-	}
-	return pipeline, nil
 }
 
 func gpuBitmapBlendState() sdl.GPUColorTargetBlendState {

@@ -69,19 +69,20 @@ type Style struct {
 
 // Data is a validated path snapshot. Internal consumers must treat it and its
 // verbs as read-only. Bounds include stroke expansion and exclude translation
-// and clipping; subtract Bounds.X/Y from the command's Rect.X/Y for the origin.
+// and clipping. Origin is separate so large padding cannot erase translation.
 type Data struct {
 	Verbs  []Verb
 	Style  Style
 	Bounds Rect
+	Origin Point
 }
 
 // View holds a sealed reference to path data. Its zero value is invalid.
 type View struct{ data *Data }
 
 // New snapshots a validated path without retaining the builder's storage.
-func New(verbs []Verb, style Style, bounds Rect) View {
-	return View{data: &Data{Verbs: slices.Clone(verbs), Style: style, Bounds: bounds}}
+func New(verbs []Verb, style Style, bounds Rect, origin Point) View {
+	return View{data: &Data{Verbs: slices.Clone(verbs), Style: style, Bounds: bounds, Origin: origin}}
 }
 
 func (v View) pathDataView() View { return v }

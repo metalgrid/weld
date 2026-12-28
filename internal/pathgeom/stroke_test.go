@@ -3,6 +3,7 @@ package pathgeom
 import (
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,7 +19,7 @@ type contours [][]Point
 
 func (c *contours) expand(s Stroke, points []Point, closed bool, tolerance float64) {
 	Expect(s.Expand(points, closed, tolerance, func(p []Point) error {
-		*c = append(*c, p)
+		*c = append(*c, slices.Clone(p))
 		return nil
 	})).To(Succeed())
 	for _, p := range *c {
@@ -52,7 +53,7 @@ func (c contours) winding(p Point) int {
 
 func (c *contours) strokeCurve(curve *Curve, s Stroke, closed bool) {
 	emit := func(p []Point) error {
-		*c = append(*c, p)
+		*c = append(*c, slices.Clone(p))
 		return nil
 	}
 	Expect(curve.Stroke(s, closed, emit)).To(Succeed())
@@ -60,7 +61,7 @@ func (c *contours) strokeCurve(curve *Curve, s Stroke, closed bool) {
 
 var _ = Describe("Curve stroke tangents", func() {
 	It("places a wide arc's butt caps on the exact endpoint normals", func() {
-		curve := Curve{Tolerance: 1. / 128}
+		curve := Curve{Radius: 50, Tolerance: 1. / 128}
 		Expect(curve.Arc(Point{100, 100}, 1, 0, .2)).To(Succeed())
 		var c contours
 		c.strokeCurve(&curve, Stroke{Width: 100}, false)
@@ -71,7 +72,7 @@ var _ = Describe("Curve stroke tangents", func() {
 	})
 
 	It("refines the wide outline of a tiny circle without miter spikes", func() {
-		curve := Curve{Tolerance: .01}
+		curve := Curve{Radius: 10, Tolerance: .01}
 		Expect(curve.Arc(Point{}, .01, 0, float64(float32(2*math.Pi)))).To(Succeed())
 		var c contours
 		c.strokeCurve(&curve, Stroke{Width: 20}, true)
@@ -87,7 +88,7 @@ var _ = Describe("Curve stroke tangents", func() {
 	})
 
 	It("uses the limiting Bézier tangents, even when endpoint controls coincide", func() {
-		curve := Curve{Tolerance: .05}
+		curve := Curve{Radius: 2, Tolerance: .05}
 		Expect(curve.Add(Point{})).To(Succeed())
 		Expect(curve.Cubic(Point{}, Point{}, Point{0, 1}, Point{1, 1}, 0)).To(Succeed())
 		var c contours
@@ -99,7 +100,7 @@ var _ = Describe("Curve stroke tangents", func() {
 	})
 
 	It("joins a Bézier to a line using the actual endpoint tangent", func() {
-		curve := Curve{Tolerance: .05}
+		curve := Curve{Radius: 1, Tolerance: .05}
 		Expect(curve.Add(Point{})).To(Succeed())
 		Expect(curve.Cubic(Point{}, Point{0, 1}, Point{0, 1}, Point{1, 1}, 0)).To(Succeed())
 		Expect(curve.Add(Point{1, 5})).To(Succeed())
@@ -111,14 +112,15 @@ var _ = Describe("Curve stroke tangents", func() {
 	})
 
 	It("resets the contour without refunding the shared point budget", func() {
-		curve := Curve{Tolerance: .01}
+		curve := Curve{Radius: 10, Tolerance: .01}
 		Expect(curve.Arc(Point{}, .01, 0, float64(float32(2*math.Pi)))).To(Succeed())
 		flat := curve.Used()
 		var c contours
 		style := Stroke{Width: 20}
 		c.strokeCurve(&curve, style, true)
 		refined := curve.Used()
-		Expect(refined).To(BeNumerically(">", flat))
+		Expect(refined).To(Equal(flat))
+		Expect(refined).To(BeNumerically(">", 4))
 		c.strokeCurve(&curve, style, true)
 		Expect(curve.Used()).To(Equal(refined))
 		curve.Reset()
@@ -131,7 +133,7 @@ var _ = Describe("Curve stroke tangents", func() {
 		line.strokeCurve(&curve, style, false)
 		Expect(line).To(HaveLen(1))
 		Expect(line.winding(Point{43, 42})).To(BeNumerically(">", 0))
-		Expect(curve.Used()).To(Equal(refined + 2))
+		Expect(curve.Used()).To(Equal(refined + 3))
 		for i := range maxCurvePoints - curve.Used() {
 			Expect(curve.Add(Point{float64(i), 0})).To(Succeed())
 		}

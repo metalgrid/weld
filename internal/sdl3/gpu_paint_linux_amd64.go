@@ -42,6 +42,7 @@ type gpuPaintRenderer struct {
 	imageCacheBytes int64
 	bitmaps         bitmapCache[*sdl.GPUTexture]
 	bitmapPipeline  *gpuBitmapPipeline
+	pathPipeline    *gpuPathPipeline
 }
 
 func newGPUPaintRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (*gpuPaintRenderer, error) {
@@ -74,6 +75,10 @@ func (r *gpuPaintRenderer) close() {
 	if r.frame == nil {
 		return
 	}
+	if r.pathPipeline != nil {
+		r.pathPipeline.close()
+		r.pathPipeline = nil
+	}
 	r.bitmaps.clear(r.releaseBitmap)
 	if r.bitmapPipeline != nil {
 		r.bitmapPipeline.close()
@@ -99,6 +104,7 @@ type gpuPaintDraw struct {
 	font       gpuFontKey
 	first, end int
 	bitmap     *ui.ImageDraw
+	path       *pathDraw
 }
 
 func (r *gpuPaintRenderer) render(commands []ui.PaintCommand) (*image.RGBA, error) {
@@ -179,6 +185,7 @@ func (fonts fontRegistry) prepareGPUPaint(commands []ui.PaintCommand, width, hei
 // The batch is borrowed through recording and never returned to the caller.
 type gpuPaintPreparation struct {
 	fonts fontRegistry
+	paths *pathFrame
 	draws []gpuPaintDraw
 	inUse bool
 }
@@ -189,6 +196,9 @@ func (p *gpuPaintPreparation) reset() {
 	} else {
 		clear(p.draws) // The backing array must not keep strings or clips alive.
 		p.draws = p.draws[:0]
+	}
+	if p.paths != nil {
+		p.paths.reset()
 	}
 	p.inUse = false
 }
@@ -206,6 +216,24 @@ func (p *gpuPaintPreparation) prepare(commands []ui.PaintCommand, width, height 
 	var fonts gpuPaintFonts
 	runs := 0
 	for i, command := range commands {
+		if command.Type == ui.PaintPath {
+			if p.paths == nil {
+				p.paths = new(pathFrame)
+			}
+			sx, sy := 1.0, 1.0
+			if scale != nil {
+				sx = float64(scale.physical.X) / float64(scale.logical.Width)
+				sy = float64(scale.physical.Y) / float64(scale.logical.Height)
+			}
+			draw, err := p.paths.prepare(command, int(width), int(height), sx, sy)
+			if err != nil {
+				return fmt.Errorf("sdl3 gpu: command %d: %w", i, err)
+			}
+			if draw != nil {
+				draws = append(draws, gpuPaintDraw{index: i, path: draw})
+			}
+			continue
+		}
 		if command.Type == ui.PaintShadow {
 			next, err := appendGPUShadow(draws, i, command, width, height, scale)
 			if err != nil {
@@ -370,9 +398,25 @@ func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, images bitmapFrame, c
 	defer func() { r.painting = false }()
 
 	var fonts gpuPaintFonts
+	var paths *pathFrame
 	for _, d := range draws {
+		if d.path != nil {
+			paths = d.path.frame
+		}
 		if d.run.text != "" && !fonts.add(d.font) {
 			return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint font key limit (%d)", d.index, gpuFontCapacity)
+		}
+	}
+	if paths != nil {
+		if r.pathPipeline == nil {
+			pipeline, err := newGPUPathPipeline(r.frame.device)
+			if err != nil {
+				return err
+			}
+			r.pathPipeline = pipeline
+		}
+		if err := r.pathPipeline.stage(paths.data); err != nil {
+			return err
 		}
 	}
 	if len(images.sources) != 0 {
@@ -420,6 +464,17 @@ func (r *gpuPaintRenderer) withPaint(draws []gpuPaintDraw, images bitmapFrame, c
 			return nil
 		}
 	}
+	if paths != nil {
+		uploadText := upload
+		upload = func(cmd *sdl.GPUCommandBuffer) error {
+			if uploadText != nil {
+				if err := uploadText(cmd); err != nil {
+					return err
+				}
+			}
+			return r.pathPipeline.upload(cmd)
+		}
+	}
 	return run(func(cmd *sdl.GPUCommandBuffer) error {
 		return r.frame.recordPaint(cmd, clear, upload, func(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass) {
 			r.recordDraws(cmd, pass, draws, geometry.draws)
@@ -441,6 +496,9 @@ func (r *gpuPaintRenderer) recordDraws(cmd *sdl.GPUCommandBuffer, pass *sdl.GPUR
 			}
 			r.atlas.recordDraws(pass, atlasDraws[d.first:d.end])
 			r.textStats.draws += d.end - d.first
+		} else if path := d.path; path != nil {
+			r.pathPipeline.draw(cmd, pass, path.clip, path.color, path.base, path.evenOdd)
+			pipeline = nil
 		} else if d.bitmap != nil {
 			if pipeline != r.bitmapPipeline.pipeline {
 				r.bitmapPipeline.bind(pass)

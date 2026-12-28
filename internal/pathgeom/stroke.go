@@ -37,7 +37,7 @@ type Stroke struct {
 }
 
 // Expand emits implicitly closed contours with positive signed area for nonzero
-// filling. Contours can overlap, and each contour has its own backing storage. A closed
+// filling. Contours can overlap. The slice is valid only during emit. A closed
 // path joins its last point to its first; consecutive duplicate points are ignored.
 // An open path collapsed to one point gets a disk for a round cap, an axis-aligned
 // square for a square cap, and no contour for a butt cap. A collapsed closed path
@@ -68,7 +68,7 @@ func (s Stroke) expand(points []Point, tangents []edgeTangents, closed bool, tol
 	if s.MiterLimit == 0 {
 		s.MiterLimit = defaultMiterLimit
 	}
-	x := strokeExpansion{Stroke: s, radius: radius, emit: emit}
+	x := strokeExpansion{Stroke: s, radius: radius, emit: emit, scratch: new([4]Point)}
 	if s.Cap == capRound || s.Join == joinRound {
 		x.arcStep = chordStep(tolerance, radius)
 	}
@@ -155,6 +155,7 @@ func (s Stroke) validate(tolerance float64, emit func([]Point) error) error {
 }
 
 type strokeExpansion struct {
+	scratch *[4]Point
 	Stroke
 	radius, arcStep float64
 	emit            func([]Point) error
@@ -274,10 +275,14 @@ func (x strokeExpansion) arc(center, start, end Point, sweep float64) error {
 		// Use the original offset so the arc meets the segment exactly.
 		vertices = append(vertices, center.add(end))
 	}
-	return x.polygon(vertices...)
+	return x.emitPolygon(vertices)
 }
 
 func (x strokeExpansion) polygon(vertices ...Point) error {
+	return x.emitPolygon(append(x.scratch[:0], vertices...))
+}
+
+func (x strokeExpansion) emitPolygon(vertices []Point) error {
 	// Rounding an offset at a large translation can collapse coincident
 	// vertices or even flip a thin wedge. Check the actual emitted polygon.
 	vertices = slices.Compact(vertices)

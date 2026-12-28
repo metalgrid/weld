@@ -4,7 +4,7 @@ Run from the repository root with locally available `glslc` and `spirv-val`:
 
 ```sh
 cd internal/sdl3/shaders
-for shader in rounded.vert rounded.frag paint_rect.frag bitmap.frag atlas.vert atlas.frag; do
+for shader in rounded.vert rounded.frag paint_rect.frag bitmap.frag path.frag atlas.vert atlas.frag; do
     glslc --target-env=vulkan1.0 -O "$shader" -o "$shader.spv" || exit 1
     spirv-val --target-env vulkan1.0 "$shader.spv" || exit 1
 done
@@ -32,6 +32,11 @@ A negative mode marks a solid base under a matching gradient. The last two
 components then hold the gradient stop alphas. The shader counts covered
 columns per sample row only at curved boundary pixels. It multiplies straight
 alpha by coverage, not RGB.
+
+The path fragment shader uses the fullscreen triangle. Set 2, binding 0 holds a read-only array of vec4 records.
+Set 3, binding 0 holds premultiplied color, the block index, the scissor Y origin and the fill rule.
+Each eight-row band header gives the relative first edge, edge count and half-open horizontal extent.
+A directed edge stores both physical endpoints. The shader counts covered samples on an 8×8 lattice.
 
 The bitmap fragment shader uses the same fullscreen triangle. It binds a sampled
 RGBA texture at set 2, binding 0. Its two `vec4` uniforms at set 3, binding 0

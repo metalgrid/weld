@@ -14,8 +14,8 @@ import (
 var gpuPathFragment []byte
 
 const (
-	gpuPathMaxVec4    = 1 << 20
-	gpuPathBandHeight = 8
+	gpuPathMaxVec4    = maxPathRecords
+	gpuPathBandHeight = pathBandHeight
 	gpuPathVec4Bytes  = int(unsafe.Sizeof([4]float32{}))
 )
 
@@ -66,48 +66,9 @@ type gpuPathBufferAPI struct {
 }
 
 func newGPUPathPipeline(device *sdl.GPUDevice) (*gpuPathPipeline, error) {
-	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", 0, 0)
+	pipeline, err := newOffscreenPipeline(device, "path", gpuPathFragment, shaderBindings{uniforms: 1, storage: 1}, gpuBitmapBlendState())
 	if err != nil {
 		return nil, err
-	}
-	defer sdl.ReleaseGPUShader(device, vertex)
-
-	code := gpuPathFragment
-	if len(code) < 20 || len(code)%4 != 0 {
-		return nil, fmt.Errorf("sdl3 gpu: invalid embedded path fragment SPIR-V length: %d bytes", len(code))
-	}
-	// The shared shader helper cannot declare storage buffers. Align the
-	// embedded code to words here as it does for the other SPIR-V modules.
-	words := make([]uint32, len(code)/4)
-	aligned := (*byte)(unsafe.Pointer(&words[0]))
-	copy(unsafe.Slice(aligned, len(code)), code)
-	info := sdl.GPUShaderCreateInfo{
-		CodeSize:          uint64(len(code)),
-		Code:              aligned,
-		Format:            sdl.GPUShaderFormatSPIRV,
-		Stage:             sdl.GPUShaderStageFragment,
-		NumStorageBuffers: 1,
-		NumUniformBuffers: 1,
-	}
-	info.SetEntryPoint("main")
-	fragment := sdl.CreateGPUShader(device, &info)
-	if fragment == nil {
-		return nil, gpuFailure("create path fragment SPIR-V shader", sdl.GetError())
-	}
-	defer sdl.ReleaseGPUShader(device, fragment)
-
-	pipeline := sdl.CreateGPUGraphicsPipeline(device, new(sdl.GPUGraphicsPipelineCreateInfo{
-		VertexShader:    vertex,
-		FragmentShader:  fragment,
-		PrimitiveType:   sdl.GPUPrimitiveTypeTrianglelist,
-		RasterizerState: sdl.GPURasterizerState{EnableDepthClip: true},
-		TargetInfo: sdl.GPUGraphicsPipelineTargetInfo{
-			ColorTargetDescriptions: new(sdl.GPUColorTargetDescription{Format: probeFormat, BlendState: gpuBitmapBlendState()}),
-			NumColorTargets:         1,
-		},
-	}))
-	if pipeline == nil {
-		return nil, gpuFailure("create path graphics pipeline", sdl.GetError())
 	}
 	return &gpuPathPipeline{device: device, pipeline: pipeline, api: gpuPathBufferAPI{
 		createBuffer:    sdl.CreateGPUBuffer,

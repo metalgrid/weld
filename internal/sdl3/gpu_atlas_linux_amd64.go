@@ -430,12 +430,12 @@ func (r *gpuAtlasResources) recordDraws(pass *sdl.GPURenderPass, draws []gpuAtla
 }
 
 func newGPUAtlasPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error) {
-	vertex, err := newOffscreenShader(device, gpuAtlasVertexCode, sdl.GPUShaderStageVertex, "atlas vertex", 0, 0)
+	vertex, err := newOffscreenShader(device, gpuAtlasVertexCode, sdl.GPUShaderStageVertex, "atlas vertex", shaderBindings{})
 	if err != nil {
 		return nil, err
 	}
 	defer sdl.ReleaseGPUShader(device, vertex)
-	fragment, err := newOffscreenShader(device, gpuAtlasFragmentCode, sdl.GPUShaderStageFragment, "atlas fragment", 0, 1)
+	fragment, err := newOffscreenShader(device, gpuAtlasFragmentCode, sdl.GPUShaderStageFragment, "atlas fragment", shaderBindings{samplers: 1})
 	if err != nil {
 		return nil, err
 	}

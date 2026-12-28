@@ -81,7 +81,7 @@ func newGPURectRenderer(abi *gpuABI, device *sdl.GPUDevice, width, height int) (
 }
 
 func newGPURectPipeline(device *sdl.GPUDevice) (*sdl.GPUGraphicsPipeline, error) {
-	return newOffscreenPipeline(device, "paint rectangle", gpuRectFragment, 1, gpuPaintBlendState())
+	return newOffscreenPipeline(device, "paint rectangle", gpuRectFragment, shaderBindings{uniforms: 1}, gpuPaintBlendState())
 }
 
 // The shaders emit straight RGBA; the target accumulates premultiplied RGBA.

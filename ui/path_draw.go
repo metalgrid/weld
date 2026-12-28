@@ -156,11 +156,11 @@ func (c *PaintContext) paintPath(path *Path, style pathdata.Style, color Color) 
 	if !local.hasFinitePathBounds() || !window.hasFinitePathBounds() {
 		return errors.New("ui: path bounds must be finite and representable")
 	}
-	// Keep the full translated bounds under a clip: the renderer uses the
-	// difference between the translated and local bounds to recover the origin.
+	// Large miter bounds can lose a small translation in float32. Keep
+	// the original context offset as well as the translated bounds.
 	c.addAbsolute(PaintCommand{
 		Type: PaintPath, Rect: window, Color: color,
-		Path: &PathDraw{pathView: pathdata.New(path.verbs, style, pathdata.Rect(local))},
+		Path: &PathDraw{pathView: pathdata.New(path.verbs, style, pathdata.Rect(local), pathdata.Point(c.origin))},
 	})
 	return nil
 }

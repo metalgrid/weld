@@ -135,7 +135,7 @@ func (g *hardwareGPU) close() error {
 func probeRoundedGPU() (gpuProbeResult, error) {
 	var result gpuProbeResult
 	info, err := withHardwareGPU(func(abi *gpuABI, device *sdl.GPUDevice) error {
-		pipeline, err := newOffscreenPipeline(device, "rounded", probeFragment, 0, sdl.GPUColorTargetBlendState{})
+		pipeline, err := newOffscreenPipeline(device, "rounded", probeFragment, shaderBindings{}, sdl.GPUColorTargetBlendState{})
 		if err != nil {
 			return err
 		}
@@ -170,13 +170,15 @@ func (a *gpuABI) createHardwareVulkanDevice() (*sdl.GPUDevice, error) {
 	return device, nil
 }
 
-func newOffscreenPipeline(device *sdl.GPUDevice, name string, fragmentCode []byte, fragmentUniforms uint32, blend sdl.GPUColorTargetBlendState) (*sdl.GPUGraphicsPipeline, error) {
-	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", 0, 0)
+type shaderBindings struct{ uniforms, samplers, storage uint32 }
+
+func newOffscreenPipeline(device *sdl.GPUDevice, name string, fragmentCode []byte, bindings shaderBindings, blend sdl.GPUColorTargetBlendState) (*sdl.GPUGraphicsPipeline, error) {
+	vertex, err := newOffscreenShader(device, probeVertex, sdl.GPUShaderStageVertex, "offscreen vertex", shaderBindings{})
 	if err != nil {
 		return nil, err
 	}
 	defer sdl.ReleaseGPUShader(device, vertex)
-	fragment, err := newOffscreenShader(device, fragmentCode, sdl.GPUShaderStageFragment, name+" fragment", fragmentUniforms, 0)
+	fragment, err := newOffscreenShader(device, fragmentCode, sdl.GPUShaderStageFragment, name+" fragment", bindings)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +202,7 @@ func newOffscreenPipeline(device *sdl.GPUDevice, name string, fragmentCode []byt
 	return pipeline, nil
 }
 
-func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage, name string, uniforms, samplers uint32) (*sdl.GPUShader, error) {
+func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderStage, name string, bindings shaderBindings) (*sdl.GPUShader, error) {
 	if len(code) < 20 || len(code)%4 != 0 {
 		return nil, fmt.Errorf("sdl3 gpu: invalid embedded %s SPIR-V length: %d bytes", name, len(code))
 	}
@@ -214,8 +216,9 @@ func newOffscreenShader(device *sdl.GPUDevice, code []byte, stage sdl.GPUShaderS
 		Code:              aligned,
 		Format:            sdl.GPUShaderFormatSPIRV,
 		Stage:             stage,
-		NumUniformBuffers: uniforms,
-		NumSamplers:       samplers,
+		NumUniformBuffers: bindings.uniforms,
+		NumSamplers:       bindings.samplers,
+		NumStorageBuffers: bindings.storage,
 	}
 	info.SetEntryPoint("main")
 	shader := sdl.CreateGPUShader(device, &info)
