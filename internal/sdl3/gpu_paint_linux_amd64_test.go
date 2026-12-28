@@ -300,6 +300,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	if err := checkBitmapPixels(renderer); err != nil {
 		return err
 	}
+	if err := checkApplicationFonts(renderer); err != nil {
+		return err
+	}
 	if err := r.checkPaintVertexLimit(abi, device); err != nil {
 		return err
 	}

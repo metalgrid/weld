@@ -70,7 +70,7 @@ func newGPUPaintRendererForFrame(abi *gpuABI, frame *gpuFrame, session *Session)
 }
 
 func (r *gpuPaintRenderer) close() {
-	r.preparation.draws = nil
+	r.preparation = gpuPaintPreparation{}
 	if r.frame == nil {
 		return
 	}
@@ -137,7 +137,7 @@ func (r *gpuPaintRenderer) renderDraws(draws []gpuPaintDraw) (*image.RGBA, error
 		}
 		return renderErr
 	})
-	if err != nil && !errors.Is(err, errBitmapTexture) {
+	if err != nil && !errors.Is(err, errBitmapTexture) && !errors.Is(err, errApplicationFont) {
 		// No more writes or atlas reuse after a native failure. The device
 		// owner must tear down the device, as with the standalone proofs.
 		r.close()
@@ -163,12 +163,12 @@ func (f *gpuPaintFonts) add(key gpuFontKey) bool {
 }
 
 func (r *gpuPaintRenderer) prepare(commands []ui.PaintCommand) ([]gpuPaintDraw, error) {
-	return prepareGPUPaint(commands, r.frame.width, r.frame.height, nil)
+	return r.preparation.fonts.prepareGPUPaint(commands, r.frame.width, r.frame.height, nil)
 }
 
 // prepareGPUPaint returns caller-owned draws for the standalone paths.
-func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) ([]gpuPaintDraw, error) {
-	var prep gpuPaintPreparation
+func (fonts fontRegistry) prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gpuPaintScale) ([]gpuPaintDraw, error) {
+	prep := gpuPaintPreparation{fonts: fonts}
 	if err := prep.prepare(commands, width, height, scale); err != nil {
 		return nil, err
 	}
@@ -178,6 +178,7 @@ func prepareGPUPaint(commands []ui.PaintCommand, width, height uint32, scale *gp
 // gpuPaintPreparation holds CPU-only draws for a single responsive frame.
 // The batch is borrowed through recording and never returned to the caller.
 type gpuPaintPreparation struct {
+	fonts fontRegistry
 	draws []gpuPaintDraw
 	inUse bool
 }
@@ -264,7 +265,7 @@ func (p *gpuPaintPreparation) prepare(commands []ui.PaintCommand, width, height 
 		if runs > gpuPaintMaxTextCommands {
 			return fmt.Errorf("sdl3 gpu: command %d exceeds mixed paint text command limit (%d)", i, gpuPaintMaxTextCommands)
 		}
-		draw, err := prepareGPUText(i, command, width, height)
+		draw, err := p.fonts.prepareGPUText(i, command, width, height)
 		if err != nil {
 			return err
 		}
@@ -278,8 +279,8 @@ func (p *gpuPaintPreparation) prepare(commands []ui.PaintCommand, width, height 
 	return nil
 }
 
-func prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (gpuPaintDraw, error) {
-	key, err := newGPUFontKey(command.FontPath, command.FontSize)
+func (fonts fontRegistry) prepareGPUText(index int, command ui.PaintCommand, width, height uint32) (gpuPaintDraw, error) {
+	key, err := fonts.gpuKey(command.FontPath, command.FontSize)
 	if err != nil {
 		return gpuPaintDraw{}, fmt.Errorf("sdl3 gpu: command %d: %w", index, err)
 	}
@@ -319,7 +320,7 @@ func (r *gpuPaintRenderer) measureText(text, fontPath string, fontSize float32) 
 	if err != nil {
 		return ui.Size{}, err
 	}
-	return r.measureTextWithFont(font, text, ttf.GetStringSize)
+	return r.measureTextWithFont(font, text, r.preparation.fonts.measureFunc(fontPath))
 }
 
 func (r *gpuPaintRenderer) measureTextWithFont(font *ttf.Font, text string, measureString func(*ttf.Font, string, uint64, *int32, *int32) bool) (ui.Size, error) {
@@ -346,7 +347,7 @@ func (r *gpuPaintRenderer) textFont(text, fontPath string, fontSize float32) (*t
 	if r.painting {
 		return nil, errors.New("sdl3 gpu: cannot borrow text font while paint is in use")
 	}
-	key, err := newGPUFontKey(fontPath, fontSize)
+	key, err := r.preparation.fonts.gpuKey(fontPath, fontSize)
 	if err != nil {
 		return nil, err
 	}

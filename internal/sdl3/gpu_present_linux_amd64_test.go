@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"math"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -505,6 +506,17 @@ func (r *gpuPresentTestResult) checkResponsive(abi *gpuABI, device *sdl.GPUDevic
 		{Type: ui.PaintRoundedRect, Rect: ui.Rect{X: 103.125, Y: 26.375, Width: 133.25, Height: 98.75},
 			RoundedRect: ui.RoundedRect{Radius: 44.875}, Color: ui.Color{R: 225, G: 87, B: 146, A: 255}},
 	}
+	// Exercise a registered private-use face through resize and the stale
+	// target retry. The CPU reference uses the original icon bytes.
+	symbols, err := ui.LoadFontFS(fstest.MapFS{"icons.ttf": {Data: icons.FontTTF}}, "icons.ttf")
+	if err != nil {
+		return err
+	}
+	p.paint.preparation.fonts, err = snapshotFonts(map[string]ui.Font{"search": symbols}, 0)
+	if err != nil {
+		return err
+	}
+	commands[2].FontPath = "search"
 	// Keep the source oracle unchanged while exercising an actual upload
 	// across a swapchain resize. The bitmap pixel oracle checks visible ink.
 	transparent, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 2, 1)))
@@ -680,7 +692,7 @@ func checkNativeText(p *gpuPresenter, dst *image.RGBA, cmd ui.PaintCommand, sx, 
 	var cpu gpuAtlasFont
 	defer cpu.close()
 	data := goregular.TTF
-	if cmd.FontPath == icons.FontIdentifier {
+	if cmd.FontPath == "search" {
 		data = icons.FontTTF
 	}
 	// The CPU opens the raw scaled request independently of paint keys and

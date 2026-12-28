@@ -2,6 +2,8 @@ package sdl3
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -29,13 +31,32 @@ func (run applicationFontRun) load() (ui.Font, error) {
 	return ui.LoadFontFS(fstest.MapFS{name: {Data: run.data}}, name)
 }
 
+// The pinned sfnt parser accepts unitsPerEm=1. FreeType rejects it.
+func nativeRejectedFont() (ui.Font, error) {
+	broken := bytes.Clone(gomono.TTF)
+	for i := range int(binary.BigEndian.Uint16(broken[4:])) {
+		record := broken[12+16*i:]
+		if string(record[:4]) == "head" {
+			head := binary.BigEndian.Uint32(record[8:])
+			binary.BigEndian.PutUint16(broken[head+18:], 1)
+			break
+		}
+	}
+	return (applicationFontRun{data: broken}).load()
+}
+
 func checkApplicationFonts(renderer *gpuPaintRenderer) error {
+	cff2, err := os.ReadFile("../../ui/testdata/font/TestHVAROne.otf")
+	if err != nil {
+		return err
+	}
 	const size = 16
 	runs := []applicationFontRun{
 		{ui.PaintCommand{Type: ui.PaintText, FontPath: "app-bold", FontSize: size, Text: "Wiii", Rect: ui.Rect{X: 2, Y: 2}, Color: ui.Color{R: 255, A: 255}}, gobold.TTF},
 		{ui.PaintCommand{Type: ui.PaintText, FontPath: "app-mono", FontSize: size, Text: "Wiii", Rect: ui.Rect{X: 2, Y: 2}, Color: ui.Color{G: 255, A: 192}}, gomono.TTF},
 		{ui.PaintCommand{Type: ui.PaintText, FontPath: "app-icons", FontSize: size, Text: string(icons.IconSearch), Rect: ui.Rect{X: 48, Y: 2}, Color: ui.Color{B: 255, A: 255}}, icons.FontTTF},
 		{ui.PaintCommand{Type: ui.PaintText, FontPath: "app-bold-alias", FontSize: size, Text: "Wiii", Rect: ui.Rect{X: 2, Y: 16}, Color: ui.Color{R: 255, A: 255}}, gobold.TTF},
+		{ui.PaintCommand{Type: ui.PaintText, FontPath: "app-variable", FontSize: size, Text: "A", Rect: ui.Rect{X: 45, Y: 16}, Color: ui.Color{R: 255, B: 255, A: 255}}, cff2},
 	}
 	fonts := make(map[string]ui.Font, len(runs))
 	commands := make([]ui.PaintCommand, len(runs))
@@ -57,6 +78,18 @@ func checkApplicationFonts(renderer *gpuPaintRenderer) error {
 	renderer.preparation.fonts = snapshot
 	defer func() { renderer.preparation.fonts = previous }()
 
+	// A parser can accept a face that FreeType rejects. No command has
+	// been submitted at this point, so the renderer must remain usable.
+	rejected, err := nativeRejectedFont()
+	if err != nil {
+		return err
+	}
+	snapshot["invalid"] = rejected
+	bad := commands[0]
+	bad.FontPath = "invalid"
+	if _, err := renderer.render([]ui.PaintCommand{bad}); !errors.Is(err, errApplicationFont) || renderer.atlas == nil {
+		return fmt.Errorf("native font rejection failed to preserve the renderer: %v", err)
+	}
 	proof := applicationFontProof{renderer: renderer, runs: runs}
 	first, fonts1x, err := proof.checkGPUFrame(commands, 1)
 	if err != nil {
@@ -85,6 +118,15 @@ func checkApplicationFonts(renderer *gpuPaintRenderer) error {
 		if font != replayFonts[i] {
 			return fmt.Errorf("sdl3 test: %q reopened a resident 1x font", commands[i].FontPath)
 		}
+	}
+	// TestHVAROne only maps A–C. A missing glyph must not switch faces.
+	missing, err := renderer.textFont("Z", "app-variable", size)
+	if err != nil || missing != fonts1x[4] || ttf.FontHasGlyph(missing, 'Z') {
+		return fmt.Errorf("sdl3 test: missing glyph changed the selected face: %v", err)
+	}
+	commands[4].Text = "Z"
+	if _, err := renderer.render(commands[4:]); err != nil {
+		return err
 	}
 	if !bytes.Equal(first.Pix, replay.Pix) {
 		return fmt.Errorf("sdl3 test: application font alias replay changed the 1x readback")
@@ -185,7 +227,12 @@ func (p applicationFontProof) checkGPURun(want *image.RGBA, cmd ui.PaintCommand,
 		}
 	}
 	var width, height int32
-	if !ttf.GetStringSize(cpu.font, cmd.Text, uint64(len(cmd.Text)), &width, &height) || width <= 0 || height <= 0 {
+	layout := ttf.CreateText(nil, cpu.font, cmd.Text, uint64(len(cmd.Text)))
+	if layout == nil {
+		return fmt.Errorf("independent layout: %s", sdl.GetError())
+	}
+	defer ttf.DestroyText(layout)
+	if !ttf.GetTextSize(layout, &width, &height) || width <= 0 || height <= 0 {
 		return fmt.Errorf("sdl3 test: could not measure independent reference text: %s", sdl.GetError())
 	}
 	measured, err := p.renderer.measureText(cmd.Text, cmd.FontPath, pixels)
@@ -219,6 +266,8 @@ var _ = Describe("Registered application fonts on the SDL renderer", func() {
 	It("shapes, measures, paints, and closes native CFF and TrueType fonts", func() {
 		cff, err := ui.LoadFontFS(os.DirFS("../../ui/testdata/font"), "CFFTest.otf")
 		Expect(err).NotTo(HaveOccurred())
+		cff2, err := ui.LoadFontFS(os.DirFS("../../ui/testdata/font"), "TestHVAROne.otf")
+		Expect(err).NotTo(HaveOccurred())
 		bold, err := (applicationFontRun{data: gobold.TTF}).load()
 		Expect(err).NotTo(HaveOccurred())
 
@@ -228,12 +277,16 @@ var _ = Describe("Registered application fonts on the SDL renderer", func() {
 		initialTTF := ttf.WasInit()
 		p, err := NewPlatformWithOptions(PlatformOptions{
 			Title: "application font proof", Width: 140, Height: 48, Backend: BackendRenderer,
-			Fonts: map[string]ui.Font{"app-cff": cff, "app-bold": bold},
+			Fonts: map[string]ui.Font{"app-cff": cff, "app-bold": bold, "app-variable": cff2},
 		})
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { Expect(p.Close()).To(Succeed()) }()
 		Expect(sdl.GetCurrentVideoDriver()).To(Equal("dummy"))
 
+		variable, err := p.ShapeText("ABC", "app-variable", 20)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.MeasureText("ABC", "app-variable", 20)).To(Equal(variable.Size))
+		Expect(p.Render([]ui.PaintCommand{{Type: ui.PaintText, FontPath: "app-variable", FontSize: 20, Text: "ABC", Color: ui.Color{A: 255}}})).To(Succeed())
 		commands := []ui.PaintCommand{
 			{Type: ui.PaintText, FontPath: "app-cff", FontSize: 24, Text: "Q10", Rect: ui.Rect{X: 4, Y: 4}, Color: ui.Color{R: 255, A: 255}},
 			{Type: ui.PaintText, FontPath: "app-bold", FontSize: 24, Text: "AéB", Rect: ui.Rect{X: 72, Y: 4}, Color: ui.Color{G: 255, A: 255}},
@@ -283,7 +336,11 @@ var _ = Describe("Registered application fonts on the SDL renderer", func() {
 		}
 
 		text := p.text
-		Expect(text.fonts).To(HaveLen(2))
+		missingGlyph, err := text.font("app-variable", 20)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ttf.FontHasGlyph(missingGlyph, 'Z')).To(BeFalse())
+		Expect(p.Render([]ui.PaintCommand{{Type: ui.PaintText, FontPath: "app-variable", FontSize: 20, Text: "Z", Color: ui.Color{A: 255}}})).To(Succeed())
+		Expect(text.fonts).To(HaveLen(3))
 		var native []*nativeFont
 		var families []string
 		var styles []string
