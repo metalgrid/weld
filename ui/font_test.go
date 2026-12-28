@@ -59,6 +59,33 @@ var _ = Describe("Font assets", func() {
 		Expect(fontasset.Resolve(font).ID).To(Equal(sha256.Sum256(want)))
 	})
 
+	It("loads CFF2 and rejects corrupt table ranges and headers", func() {
+		data, err := os.ReadFile("testdata/font/TestHVAROne.otf")
+		Expect(err).NotTo(HaveOccurred())
+		input := fstest.MapFS{name: {Data: data}}
+		_, err = LoadFontFS(input, name)
+		Expect(err).NotTo(HaveOccurred())
+		for i := range int(binary.BigEndian.Uint16(data[4:])) {
+			record := 12 + 16*i
+			if string(data[record:record+4]) == "head" {
+				bad := bytes.Clone(data)
+				binary.BigEndian.PutUint32(bad[record+12:], 1)
+				input[name].Data = bad
+				_, err = LoadFontFS(input, name)
+				Expect(err).To(HaveOccurred(), "truncated head table")
+			}
+		}
+		Expect(string(data[12:16])).To(Equal("CFF2"))
+		offset := int(binary.BigEndian.Uint32(data[20:]))
+		for _, pos := range []int{4, 20, 24, offset, offset + 2, offset + 3, offset + 13} {
+			bad := bytes.Clone(data)
+			bad[pos] = 0xff
+			input[name].Data = bad
+			_, err = LoadFontFS(input, name)
+			Expect(err).To(HaveOccurred(), "byte %d", pos)
+		}
+	})
+
 	DescribeTable("rejects malformed or unsupported font data",
 		func(data []byte, message string) {
 			font, err := LoadFontFS(fstest.MapFS{name: {Data: data}}, name)

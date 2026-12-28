@@ -31,7 +31,7 @@ type FontLimits struct {
 
 // LoadFontFS loads a trusted single TrueType or OpenType font from an
 // application file system. It checks the contents, not the extension, using
-// sfnt's structural checks; it is not a sanitizer for untrusted fonts.
+// sfnt or a CFF2 container check; it is not a sanitizer for untrusted fonts.
 // Font collections are not supported.
 //
 // Use a slash-separated file name without a colon, backslash, NUL, empty
@@ -63,7 +63,7 @@ func LoadFontFS(assets fs.FS, name string, limits ...FontLimits) (Font, error) {
 	if bytes.HasPrefix(data, []byte("ttcf")) {
 		return Font{}, fmt.Errorf("ui: load font %q: font collections are not supported", name)
 	}
-	if _, err := sfnt.Parse(data); err != nil {
+	if _, err := sfnt.Parse(data); err != nil && !validCFF2Container(data) {
 		return Font{}, fmt.Errorf("ui: parse font %q: %w", name, err)
 	}
 	return Font{fontHandle: fontasset.New(data)}, nil
