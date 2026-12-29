@@ -138,6 +138,62 @@ Do not block, change the view or change the model inside a lookup.
 
 Use the existing `NewList` and `NewDataTable` for small in-memory collections.
 
+## Interactive tables
+
+Use `widget.NewTable` for two-axis scrolling, sortable headers, column resizing,
+selection and optional inline editing. See the [data browser](../examples/databrowser).
+The existing `DataTable` is display-only. The simple virtual table keeps
+equal-width columns.
+
+```go
+columns := []widget.TableColumn{
+    {ID: "item", Title: "Item", Width: 240, Sortable: true},
+    {ID: "quantity", Title: "Quantity", Editable: true},
+}
+var table *widget.Table
+table = widget.NewTable("stock", columns, model, widget.DefaultStyle(), widget.TableOptions{
+    AccessibilityName: "Stock",
+    OnSort: func(column ui.ID, descending bool) {
+        model.sortBy(column, descending)
+        if err := table.Refresh(); err != nil {
+            log.Printf("Cannot refresh stock: %v", err)
+        }
+    },
+    Commit: func(cell widget.TableCell, text string) error {
+        return model.update(cell.Row, cell.Column, text)
+    },
+})
+```
+
+The application supplies the model and its sort and update functions.
+Columns use stable, unique, nonempty IDs. Their original order determines
+the column indices for `RowModel.CellText`. Widths use logical pixels.
+The default width is 144, with a default minimum of 48.
+Drag a header divider to resize. Use `ColumnWidth` and `SetColumnWidth`
+to save and restore widths. Only user changes call `OnResize`.
+
+Click a sortable heading to request ascending order. Click it again to
+reverse the request. The application must sort and call `Refresh`.
+Refresh tracks the selection and top visible record by row ID.
+Keep `RowEnabled` fast and free of side effects. A nil callback enables all rows.
+Refresh after changing which rows the application enables.
+
+Click a cell to select it. Arrows move between cells, skipping disabled rows.
+Home and End move to the first and last enabled rows. Page Up and Page Down
+move by a page. Shift+Space selects the whole row. The `OnSelect` callback
+receives a `TableCell` with an empty column ID for a whole row.
+Use `Select` for a silent selection change, `Selected` to read it, and
+`ScrollTo` to move without changing selection. A zero `TableCell` clears selection.
+
+Enter or F2 opens an editable cell when the application supplies `Commit`.
+The editor uses the table's keyboard focus. Request table focus for edits
+that start with `BeginEdit`. Enter submits the draft after composition ends.
+Validate before changing data. Return an error to keep the draft open.
+The view shows a short version of the error. Do not include private data.
+On success, Weld refreshes the model. An external refresh, selection change,
+Escape, blur or disable cancels the draft. Applications can also call
+`CommitEdit` and `CancelEdit`. The table rejects a changed original value.
+
 ## Measured baseline (historical evidence)
 
 The focused specs in `ui/sizing_baseline_test.go` establish these observations:

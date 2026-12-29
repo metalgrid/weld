@@ -33,15 +33,13 @@ button:active { background-color: var(--button-pressed); }
 
 data-table {
   width: 944px;
-  height: 407px;
+  height: 390px;
   font-size: 15px;
   padding: 6px;
   color: var(--table-ink);
   background-color: var(--table);
-  border-width: 1px;
-  border-color: var(--table-edge);
 }
-data-table:focus { border-color: var(--accent); }
+data-table:focus::part(thumb) { background-color: var(--table-edge); }
 data-table::part(header) {
   color: var(--header-ink);
   background-color: var(--header);
