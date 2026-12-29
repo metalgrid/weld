@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/icons"
+	"github.com/metalgrid/weld/internal/paintclip"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -94,6 +95,30 @@ var _ = Describe("GPU paint scaling", func() {
 		}
 		Expect(draws[3].rect.uniform.shape[0]).To(Equal(float32(78.75)))
 		Expect(clip).To(Equal(ui.Rect{X: 20, Y: 20, Width: 2, Height: 2}))
+	})
+
+	It("scales a sealed shadow clip once and discards fully outside shadow layers", func() {
+		scale, err := newGPUPaintScale(ui.Size{Width: 100, Height: 80}, image.Pt(200, 100))
+		Expect(err).NotTo(HaveOccurred())
+		viewport := ui.NewPaintContext(ui.Point{X: 10, Y: 8})
+		viewport.SetClip(ui.Rect{Width: 10, Height: 12})
+		paintclip.Seal(viewport)
+		shadow := ui.PaintCommand{
+			Type: ui.PaintShadow, Rect: ui.Rect{X: 8, Y: 2, Width: 6, Height: 6},
+			Shadow: ui.Shadow{Blur: 2}, Color: ui.Color{A: 255},
+		}
+		viewport.Add(shadow)
+		shadow.Rect.X = 20
+		viewport.Add(shadow)
+
+		draws, err := prepareGPUPaint(viewport.Commands(), 200, 100, &scale)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(draws).To(HaveLen(3))
+		Expect(draws[0].rect.scissor.X).To(Equal(int32(32)))
+		for _, draw := range draws {
+			Expect(draw.index).To(BeZero())
+			Expect(draw.rect.scissor.X + draw.rect.scissor.W).To(Equal(int32(40)))
+		}
 	})
 
 	DescribeTable("rejects invalid conversions including commands hidden by clipping",

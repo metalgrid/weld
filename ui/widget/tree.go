@@ -363,16 +363,18 @@ func (t *Tree) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		}
 	case ui.EventMouseWheel:
 		step := max(20, t.style.FontSize*2)
+		before := t.state.Offset()
 		t.state.ScrollBy(-event.Wheel.Y * step)
-		return true
+		return before != t.state.Offset()
 	case ui.EventKeyDown:
 		if event.Key == "PageUp" || event.Key == "PageDown" {
+			before := t.state.Offset()
 			if event.Key == "PageUp" {
 				t.state.ScrollBy(-t.viewportHeight)
 			} else {
 				t.state.ScrollBy(t.viewportHeight)
 			}
-			return true
+			return t.state.Offset() != before
 		}
 		if len(t.rows) == 0 || (event.Key != "ArrowDown" && event.Key != "ArrowUp" && event.Key != "Enter") {
 			return false

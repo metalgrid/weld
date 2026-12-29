@@ -9,6 +9,7 @@ import (
 	"github.com/metalgrid/weld/internal/tabcell"
 	"github.com/metalgrid/weld/internal/textcell"
 	"github.com/metalgrid/weld/internal/textfit"
+	"github.com/metalgrid/weld/internal/viewport"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -47,6 +48,7 @@ func (s *TabState) Select(id ui.ID) {
 // Tabs is an element that routes input between a tab bar and the selected
 // content panel.
 type Tabs struct {
+	localViewport
 	styleMetadata
 	id           ui.ID
 	items        []TabItem
@@ -61,11 +63,14 @@ type Tabs struct {
 	fittedTabs   []tabcell.Cell
 	tabBarHeight float32
 	contentRect  ui.Rect
+	contentSize  ui.Size
 }
 
 // NewTabs creates a tabbed element with persistent selection state.
 func NewTabs(id ui.ID, items []TabItem, state *TabState, style Style, onSelect func(ui.ID)) *Tabs {
-	return &Tabs{id: id, items: slices.Clone(items), state: state, style: style, onSelect: onSelect, typeName: "tabs", defaultStyle: style}
+	t := &Tabs{id: id, items: slices.Clone(items), state: state, style: style, onSelect: onSelect, typeName: "tabs", defaultStyle: style}
+	viewport.Bind(&t.localViewport, t.revealChild, nil)
+	return t
 }
 
 // ID provides the stable routing key used for event targets and focus.
@@ -103,7 +108,9 @@ func (t *Tabs) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if parent == nil {
 		parent = &ui.LayoutContext{}
 	}
-	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape}
+	child := *parent
+	child.Children = nil
+	return &child
 }
 
 // Layout requires tab state and lays out only the selected panel, returning
@@ -199,6 +206,7 @@ func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 		Width:  max(0, t.width),
 		Height: max(0, t.height-tabBarHeight),
 	}
+	t.contentSize = contentSize
 	t.style, t.tabColors = style, tabColors
 	t.tabRects, t.tabTextSizes, t.tabBarHeight, t.fittedTabs = tabRects, tabTextSizes, tabBarHeight, fitted
 	return size, nil

@@ -472,6 +472,10 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 		if context.routingDown {
 			var request editor.CaptureRequest
 			handled := context.deliverEvent(element, event, &request)
+			if handled && request.DescendantCurrent != nil && r.press != nil && r.press == context.press && r.press != press && r.localPointerCapture.Cursor != 0 {
+				guard, previous := request.DescendantCurrent, r.localPointerCapture.Current
+				r.localPointerCapture.Current = func() bool { return guard() && (previous == nil || previous()) }
+			}
 			if handled && request.Requested && r.press == press {
 				shape := request.Cursor
 				if shape == 0 {

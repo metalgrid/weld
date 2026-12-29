@@ -63,9 +63,11 @@ func ExpireClipboard(t target) {
 
 // CaptureRequest holds the options of one routed pointer-down handler.
 type CaptureRequest struct {
-	Requested bool
-	Cursor    CaptureCursor // Zero resolves the cursor after the down handler.
-	Current   func() bool   // If supplied, a read-only test of gesture lifetime.
+	// DescendantCurrent checks the enclosing viewport transform for a child drag.
+	DescendantCurrent func() bool
+	Requested         bool
+	Cursor            CaptureCursor // Zero resolves the cursor after the down handler.
+	Current           func() bool   // If supplied, a read-only test of gesture lifetime.
 }
 
 // Capture requests continued pointer delivery to the current down handler.
@@ -78,6 +80,15 @@ func Capture(t target) *CaptureRequest {
 		}
 	}
 	return nil
+}
+
+// GuardChildren invalidates capture if an enclosing document moves.
+func GuardChildren(t target, current func() bool) {
+	if !isNil(t) {
+		if req := t.editorInput().capture; req != nil {
+			req.DescendantCurrent = current
+		}
+	}
 }
 
 // SwapCapture scopes capture requests to a single element's handler. A nil

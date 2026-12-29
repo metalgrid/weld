@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/metalgrid/weld/internal/paintclip"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -222,6 +223,78 @@ var _ = Describe("PaintContext", func() {
 			Rect: Rect{X: 1, Y: -2, Width: 3.75, Height: 2.5},
 			Clip: new(Rect{X: 0.25, Y: -2.25, Width: 9.5, Height: 7.5}),
 		}}))
+	})
+})
+
+var _ = Describe("Hard paint clips", func() {
+	It("keeps viewport shadows clipped without clipping ordinary or earlier shadows", func() {
+		root := NewPaintContext(Point{})
+		root.SetClip(Rect{Width: 100, Height: 100})
+		viewport := root.Child(Point{X: 10, Y: 15})
+		viewport.SetClip(Rect{Width: 20, Height: 20})
+		shadow := PaintCommand{Type: PaintShadow, Rect: Rect{Width: 5, Height: 5}, Shadow: Shadow{Blur: 2}}
+		viewport.Add(shadow)
+		paintclip.Seal(viewport)
+		child := viewport.Child(Point{X: 18, Y: 4})
+		child.SetClip(Rect{Width: 5, Height: 5})
+		child.AddPixelAligned(shadow)
+
+		want := Rect{X: 26, Y: 17, Width: 4, Height: 9}
+		inChild := child.Commands()[0]
+		Expect(inChild.Clip).To(HaveValue(Equal(want)))
+		Expect(inChild.RenderClip()).To(HaveValue(Equal(want)))
+		viewport.Append(child.Commands())
+		root.Append(viewport.Commands())
+		commands := root.Commands()
+		Expect(commands[0].RenderClip()).To(HaveValue(Equal(Rect{X: 8, Y: 13, Width: 22, Height: 22})))
+		Expect(commands[1].Clip).To(HaveValue(Equal(want)))
+		Expect(commands[1].RenderClip()).To(HaveValue(Equal(want)))
+	})
+
+	It("keeps nested boundaries when appending into wider contexts or another sealed viewport", func() {
+		outer := NewPaintContext(Point{})
+		outer.SetClip(Rect{X: 10, Y: 10, Width: 20, Height: 20})
+		paintclip.Seal(outer)
+		inner := outer.Child(Point{X: 22, Y: 4})
+		inner.SetClip(Rect{Width: 20, Height: 20})
+		paintclip.Seal(inner)
+		leaf := inner.Child(Point{X: -22, Y: -4})
+		shadow := PaintCommand{Type: PaintShadow, Rect: Rect{X: 8, Y: 8, Width: 25, Height: 25}, Shadow: Shadow{Blur: 2}}
+		leaf.Add(shadow)
+
+		outer.Append(leaf.Commands())
+		outer.Add(shadow)
+		root := NewPaintContext(Point{})
+		root.Append(outer.Commands())
+		commands := root.Commands()
+		Expect(commands[0].RenderClip()).To(HaveValue(Equal(Rect{X: 22, Y: 10, Width: 8, Height: 14})))
+		Expect(commands[1].RenderClip()).To(HaveValue(Equal(Rect{X: 10, Y: 10, Width: 20, Height: 20})))
+
+		other := NewPaintContext(Point{})
+		other.SetClip(Rect{X: 15, Y: 14, Width: 10, Height: 18})
+		paintclip.Seal(other)
+		other.Append(commands[:1])
+		Expect(other.Commands()[0].RenderClip()).To(HaveValue(Equal(Rect{X: 22, Y: 14, Width: 3, Height: 10})))
+		Expect(commands[0].RenderClip()).To(HaveValue(Equal(Rect{X: 22, Y: 10, Width: 8, Height: 14})))
+	})
+
+	It("applies a destination boundary to raw commands and keeps a disjoint sealed child empty", func() {
+		viewport := NewPaintContext(Point{})
+		viewport.SetClip(Rect{Width: 10, Height: 10})
+		paintclip.Seal(viewport)
+		outside := PaintCommand{Type: PaintShadow, Rect: Rect{X: 30, Width: 10, Height: 10}, Shadow: Shadow{Blur: 3}}
+		viewport.Append([]PaintCommand{outside, {Type: PaintRect, Rect: outside.Rect}})
+		for _, command := range viewport.Commands() {
+			Expect(command.RenderClip()).To(HaveValue(Equal(Rect{Width: 10, Height: 10})))
+		}
+
+		inner := viewport.Child(Point{X: 20})
+		inner.SetClip(Rect{Width: 10, Height: 10})
+		paintclip.Seal(inner)
+		inner.Add(outside)
+		viewport.Append(inner.Commands())
+		Expect(viewport.Commands()[2].RenderClip()).NotTo(BeNil())
+		Expect(viewport.Commands()[2].RenderClip().Width).To(BeZero())
 	})
 })
 

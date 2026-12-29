@@ -1,6 +1,10 @@
 package ui
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/metalgrid/weld/internal/viewport"
+)
 
 // LayoutDirection identifies a container layout strategy.
 type LayoutDirection uint8
@@ -16,6 +20,7 @@ const (
 
 // Container lays out and paints a group of child elements.
 type Container struct {
+	localViewport
 	id         ID
 	direction  LayoutDirection
 	children   []Element
@@ -41,12 +46,14 @@ func NewStack(id ID, children ...Element) *Container {
 }
 
 func newContainer(id ID, direction LayoutDirection, children ...Element) *Container {
-	return &Container{
+	c := &Container{
 		id:         id,
 		direction:  direction,
 		children:   children,
 		childRects: make([]Rect, len(children)),
 	}
+	viewport.Bind(&c.localViewport, c.revealChild, nil)
+	return c
 }
 
 // ID returns the stable container identifier.
@@ -100,7 +107,9 @@ func (c *Container) childContext(parent *LayoutContext) *LayoutContext {
 	if parent == nil {
 		parent = &LayoutContext{}
 	}
-	return &LayoutContext{Children: c.children, Measure: parent.Measure, Shape: parent.Shape}
+	child := *parent
+	child.Children = c.children
+	return &child
 }
 
 func (c *Container) layoutLinear(context *LayoutContext, constraints Constraints, horizontal bool) (Size, error) {

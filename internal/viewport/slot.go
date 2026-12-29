@@ -1,0 +1,41 @@
+// Package viewport carries private focus-reveal and keyboard hooks without
+// depending on the UI package or its geometry types.
+package viewport
+
+// Slot seals the viewport hooks. Embed it through an unexported alias to
+// keep the field and the hooks out of the embedding type's public API.
+type Slot[R any] struct {
+	reveal func(childID string, childLocal R) R
+	key    func(key string) bool
+}
+
+func (s *Slot[R]) viewportSlot() *Slot[R] { return s }
+
+// Bind sets the hooks on an embedded slot. Either hook may be nil.
+func Bind[R any](s *Slot[R], reveal func(childID string, childLocal R) R, key func(key string) bool) {
+	s.reveal, s.key = reveal, key
+}
+
+// Reveal asks a parent to reveal a target in a direct child's coordinates.
+// A zero local rectangle means the entire child. The result is the target in
+// the receiving parent's coordinates after any scroll, or zero if unmapped.
+func Reveal[R any](element any, childID string, local R) R {
+	if owner, ok := element.(interface{ viewportSlot() *Slot[R] }); ok {
+		if s := owner.viewportSlot(); s != nil && s.reveal != nil {
+			return s.reveal(childID, local)
+		}
+	}
+	var zero R
+	return zero
+}
+
+// Key offers an unhandled navigation key to an ancestor. It reports whether
+// the ancestor consumed the key; at a scroll limit it can return false.
+func Key[R any](element any, key string) bool {
+	if owner, ok := element.(interface{ viewportSlot() *Slot[R] }); ok {
+		if s := owner.viewportSlot(); s != nil && s.key != nil {
+			return s.key(key)
+		}
+	}
+	return false
+}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+
+	"github.com/metalgrid/weld/internal/viewport"
 )
 
 // Edges describes space on four sides of an element.
@@ -64,6 +66,7 @@ func (e Edges) Validate() error {
 
 // Spaced wraps an element with padding and margin.
 type Spaced struct {
+	localViewport
 	element   Element
 	padding   Edges
 	margin    Edges
@@ -79,7 +82,9 @@ func NewSpaced(element Element, padding, margin Edges) *Spaced {
 			element = nil
 		}
 	}
-	return &Spaced{element: element, padding: padding, margin: margin}
+	s := &Spaced{element: element, padding: padding, margin: margin}
+	viewport.Bind(&s.localViewport, s.revealChild, s.viewportKey)
+	return s
 }
 
 // ID returns the wrapped element identifier.

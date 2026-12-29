@@ -6,15 +6,19 @@ import (
 
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
+	"github.com/metalgrid/weld/internal/viewport"
 )
 
 // TextMeasurer returns the size required to draw text in the requested font and size.
 type TextMeasurer func(text, fontPath string, fontSize float32) (Size, error)
 
-// LayoutContext carries child elements and text services
-// needed during layout. A nil context uses deterministic metrics so widgets can
-// still be layout-tested without a platform text service.
+type localSizing = viewport.Sizing
+
+// LayoutContext carries child elements and text services. Use keyed literals
+// or copy the parent context before replacing Children. A nil context uses
+// deterministic metrics for tests without a platform text service.
 type LayoutContext struct {
+	localSizing
 	Children []Element
 	Measure  TextMeasurer
 	Shape    TextShaper
