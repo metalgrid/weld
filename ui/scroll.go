@@ -1,8 +1,13 @@
 package ui
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
-// ScrollState stores a vertical scroll offset and its bounds.
+// ScrollState stores a vertical scroll offset and its bounds. It ignores
+// non-finite sizes and NaN offsets or deltas. Infinite offsets and deltas
+// scroll to the corresponding end of the range.
 type ScrollState struct {
 	offset       float32
 	contentSize  float32
@@ -24,7 +29,7 @@ func (s *ScrollState) Offset() float32 {
 
 // SetOffset changes the scroll offset and clamps it to the valid range.
 func (s *ScrollState) SetOffset(offset float32) {
-	if s == nil {
+	if s == nil || math.IsNaN(float64(offset)) {
 		return
 	}
 	s.offset = offset
@@ -41,7 +46,7 @@ func (s *ScrollState) ScrollBy(delta float32) {
 
 // SetContentSize changes the scrollable content size.
 func (s *ScrollState) SetContentSize(size float32) {
-	if s == nil {
+	if s == nil || !(size >= -math.MaxFloat32 && size <= math.MaxFloat32) {
 		return
 	}
 	s.contentSize = max(0, size)
@@ -50,7 +55,7 @@ func (s *ScrollState) SetContentSize(size float32) {
 
 // SetViewportSize changes the visible viewport size.
 func (s *ScrollState) SetViewportSize(size float32) {
-	if s == nil {
+	if s == nil || !(size >= -math.MaxFloat32 && size <= math.MaxFloat32) {
 		return
 	}
 	s.viewportSize = max(0, size)

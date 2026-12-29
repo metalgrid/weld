@@ -190,12 +190,7 @@ func (g *RadioGroup) HandleEvent(context *ui.EventContext, event ui.Event) bool 
 				current = i
 			}
 		}
-		if event.Key == "ArrowDown" {
-			current = (current + 1) % len(g.radios)
-		} else {
-			current = (current - 1 + len(g.radios)) % len(g.radios)
-		}
-		g.selectRadio(current)
+		g.selectRadio(arrowIndex(current, len(g.radios), event.Key))
 		return true
 	}
 	return false
