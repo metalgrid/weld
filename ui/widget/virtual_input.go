@@ -7,6 +7,12 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
+type virtualDrag struct {
+	bar    scrollBar
+	start  float32
+	offset float64
+}
+
 func (f *virtualFrame) hit(p ui.Point) ui.ID {
 	if f.body.Contains(p) {
 		for _, band := range f.bands {
@@ -147,7 +153,7 @@ func (v *VirtualView) HandleEvent(ctx *ui.EventContext, e ui.Event) bool {
 		}
 		bar := f.bar
 		if bar.thumb.Contains(p) {
-			d := &scrollDrag{bar: bar, start: p.Y, offset: float32(v.offset())}
+			d := &virtualDrag{bar: bar, start: p.Y, offset: v.offset()}
 			v.drag = d
 			if req := editor.Capture(ctx); req != nil {
 				req.Cursor = editor.CaptureCursor(v.resolveCursor(ui.CursorGrabbing, false, "thumb", "track"))
@@ -165,9 +171,7 @@ func (v *VirtualView) HandleEvent(ctx *ui.EventContext, e ui.Event) bool {
 		return true
 	case ui.EventPointerMove, ui.EventPointerUp:
 		if d := v.drag; d != nil {
-			if p.Y != d.start || v.offset() != float64(d.offset) {
-				v.scroll(float64(d.bar.dragOffset(d.offset, p.Y-d.start)))
-			}
+			v.scroll(d.bar.dragPosition(d.offset, p.Y-d.start, f.maximum))
 			if e.Type == ui.EventPointerUp {
 				v.drag = nil
 			}

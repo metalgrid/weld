@@ -105,6 +105,22 @@ var _ = ginkgo.Describe("Virtual input", func() {
 		Expect(v.Layout(bad, bounds)).Error().To(MatchError(ContainSubstring("fit virtual caption: fit")))
 		Expect(v.frame).To(Equal(before))
 	})
+	ginkgo.It("preserves the exact anchor when a thumb press has no displacement", func() {
+		const count = 1_000_000_000
+		model := &virtualModelFixture{count: count, rowID: func(i int) ui.ID { return ui.ID(strconv.Itoa(i)) }, indexOf: func(id ui.ID) (int, bool) { i, err := strconv.Atoi(string(id)); return i, err == nil }}
+		v = NewVirtualList("big", model, DefaultStyle(), nil)
+		router = &ui.Router{}
+		Expect(router.Register(v)).To(Succeed())
+		Expect(v.ScrollTo("900000035")).To(Succeed())
+		// This model never provides text. A narrow gutter covers the entire width.
+		narrow := ui.Constraints{Max: ui.Size{Width: 12, Height: 160}}
+		Expect(v.Layout(nil, narrow)).Error().NotTo(HaveOccurred())
+		y := v.frame.bar.thumb.Y + 1
+		pointer(ui.EventPointerDown, 5, y)
+		pointer(ui.EventPointerUp, 5, y)
+		Expect(v.rows.anchor).To(Equal(ui.ID("900000035")))
+		Expect(v.inset).To(BeZero())
+	})
 	ginkgo.It("passes a wheel event at the limit to its parent", func() {
 		wheel := ui.Event{Target: v.ID(), Type: ui.EventMouseWheel, Pointer: ui.Point{X: 10, Y: 48}, Wheel: ui.Point{Y: 1}}
 		Expect(router.Route(wheel)).To(BeFalse())

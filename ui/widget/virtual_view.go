@@ -20,7 +20,7 @@ type VirtualView struct {
 	inset    float64 // Pixels above the viewport in the first row.
 	frame    virtualFrame
 	pressed  ui.ID
-	drag     *scrollDrag
+	drag     *virtualDrag
 }
 
 // NewVirtualList displays column zero. Only user actions call onSelect.
