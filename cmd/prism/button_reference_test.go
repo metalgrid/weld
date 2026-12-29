@@ -7,7 +7,7 @@ import "github.com/metalgrid/weld/ui"
 func (v *galleryView) referenceButton(r ui.Rect, id ui.ID, class, label string, glyph rune, base visualState, action func()) {
 	s := v.state(id, base)
 	if base&disabled == 0 {
-		v.add(id, r, v.binding(class, s), action)
+		v.add(id, r, class, s&checked, action)
 	}
 	v.surface(r, class, s)
 	inner := inset(r, 5, 0)

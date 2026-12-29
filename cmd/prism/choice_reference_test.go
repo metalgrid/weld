@@ -15,7 +15,7 @@ func (v *galleryView) referenceChoice(r ui.Rect, target ui.Element, class, label
 	}
 	s := v.state(target.ID(), base)
 	if base&disabled == 0 {
-		v.addElement(r, target, activationKey, v.binding(class, s))
+		v.addElement(r, target, activationKey, class, s&checked)
 	}
 	style := v.style(class, s)
 	h := min(r.Height, style.Pixels("height", 18))

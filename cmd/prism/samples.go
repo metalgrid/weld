@@ -62,7 +62,7 @@ func (v *galleryView) slider(r ui.Rect) {
 		v.err = err
 		return
 	}
-	v.addElement(r, slider, "", binding)
+	v.addElement(r, slider, "", "slider", 0)
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	slider.Paint(ctx)
 	v.ctx.Append(ctx.Commands())
@@ -165,7 +165,7 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 		b := rect(x, inner.Y, c.width, headH)
 		id := ui.ID(fmt.Sprintf("column-%d", c.key))
 		binding := v.binding("column", v.state(id, 0))
-		v.add(id, b, binding, func() {
+		v.add(id, b, "column", 0, func() {
 			if g.sortBy == c.key {
 				g.descending = !g.descending
 			} else {
@@ -205,7 +205,7 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 		b := rect(inner.X, y, inner.Width, rowH)
 		id := ui.ID(fmt.Sprintf("file-%d", i))
 		binding := v.binding("row", v.state(id, on(i == g.selected)))
-		v.add(id, b, binding, func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
+		v.add(id, b, "row", on(i == g.selected), func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
 		v.surfacePainter().Surface(b, binding.Surface())
 		v.separator(rect(inner.X, y, inner.Width, 1))
 		slots := binding.Slots(presentation.Host)

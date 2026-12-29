@@ -150,33 +150,34 @@ func (v *galleryView) height(class string, fallback float32) float32 {
 	return min(150, max(1, v.style(class, 0).Pixels("height", fallback)))
 }
 
-func (v *galleryView) add(id ui.ID, r ui.Rect, binding presentation.Binding, action func()) {
+func (v *galleryView) add(id ui.ID, r ui.Rect, class string, base visualState, action func()) {
 	if valid(r) {
 		v.g.hits = append(v.g.hits, hit{
-			id: id, rect: r, content: v.content, activate: action, cursor: boundCursor(binding),
+			id: id, rect: r, content: v.content, activate: action, cursors: v.hitCursors(id, class, base),
 		})
 	}
 }
 
-func (v *galleryView) addElement(r ui.Rect, target ui.Element, activationKey ui.Key, binding presentation.Binding) {
+func (v *galleryView) addElement(r ui.Rect, target ui.Element, activationKey ui.Key, class string, base visualState) {
 	if valid(r) {
 		v.g.hits = append(v.g.hits, hit{
 			id: target.ID(), rect: r, content: v.content, target: target, activationKey: activationKey,
-			cursor: boundCursor(binding),
+			cursors: v.hitCursors(target.ID(), class, base),
 		})
 	}
 }
 
 func (v *galleryView) state(id ui.ID, base visualState) visualState {
+	g := v.g
 	if base&disabled != 0 {
 		return base
 	}
-	if id == v.g.focus && (v.g.keyboard || v.g.editors[id] != nil) {
+	if id == g.focus && (g.keyboard || g.editors[id] != nil) {
 		base |= focused
 	}
-	if id == v.g.hover {
+	if id == g.hover {
 		base |= hovered
-		if id == v.g.press {
+		if id == g.press {
 			base |= pressed
 		}
 	}
@@ -249,7 +250,7 @@ func (v *galleryView) tabs(r ui.Rect) {
 		id := "tab-" + t.id
 		s := v.state(id, on(t.id == g.tabs.Selected()))
 		binding := v.binding("tab", s)
-		v.add(id, b, binding, func() { g.selectTab(t.id) })
+		v.add(id, b, "tab", on(t.id == g.tabs.Selected()), func() { g.selectTab(t.id) })
 		v.surfacePainter().Surface(b, binding.Surface())
 		slots := binding.Slots(presentation.Host)
 		color, ok := slots.Color("color")
@@ -381,7 +382,7 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 		}
 		return
 	}
-	v.add(id, r, binding, nil)
+	v.add(id, r, "input", 0, nil)
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	ed.box.Paint(ctx)
 	v.ctx.Append(ctx.Commands())

@@ -101,7 +101,7 @@ func (v *galleryView) actionButton(r ui.Rect, b actionButton, isChecked bool) {
 		return
 	}
 	if base&disabled == 0 {
-		v.addElement(r, b.Button, "Enter", binding)
+		v.addElement(r, b.Button, "Enter", b.class, base)
 	}
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	b.Paint(ctx)

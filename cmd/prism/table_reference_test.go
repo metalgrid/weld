@@ -106,7 +106,7 @@ func (v *galleryView) frozenFileTable(r ui.Rect) float32 {
 		b := rect(x, inner.Y, c.width, headH)
 		id := ui.ID(fmt.Sprintf("column-%d", c.key))
 		s := v.state(id, 0)
-		v.add(id, b, v.binding("column", s), func() {
+		v.add(id, b, "column", 0, func() {
 			if g.sortBy == c.key {
 				g.descending = !g.descending
 			} else {
@@ -134,7 +134,7 @@ func (v *galleryView) frozenFileTable(r ui.Rect) float32 {
 		b := rect(inner.X, y, inner.Width, rowH)
 		id := ui.ID(fmt.Sprintf("file-%d", i))
 		s := v.state(id, on(i == g.selected))
-		v.add(id, b, v.binding("row", s), func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
+		v.add(id, b, "row", s&checked, func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
 		v.surface(b, "row", s)
 		v.separator(rect(inner.X, y, inner.Width, 1))
 		x := inner.X

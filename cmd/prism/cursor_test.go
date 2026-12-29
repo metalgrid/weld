@@ -60,7 +60,10 @@ var _ = Describe("Prism cursor routing", func() {
 		Expect(g.hover).To(BeEmpty())
 		Expect(fake.draws).To(Equal(1))
 
+		Expect(p.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown, Pointer: point("sample")}})).To(Succeed())
 		move(point("reload"))
+		Expect(fake.cursor).To(Equal(ui.CursorText))
+		Expect(p.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerUp, Pointer: point("reload")}})).To(Succeed())
 		Expect(fake.cursor).To(Equal(ui.CursorPointer))
 		move(ui.Point{X: 1, Y: 1})
 		Expect(fake.cursor).To(Equal(ui.CursorDefault))
@@ -70,13 +73,25 @@ var _ = Describe("Prism cursor routing", func() {
 		light := filepath.Join(dir, "light.css")
 		data, err := os.ReadFile(light)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(os.WriteFile(light, append(data, []byte("\n.tab:hover { cursor: progress; }\n")...), 0o600)).To(Succeed())
+		Expect(os.WriteFile(light, append(data, []byte("\n.tab:hover { cursor: progress; } .slider:hover:active { cursor: grabbing; }\n")...), 0o600)).To(Succeed())
 		Expect(p.routeNative(sdl3.EventResult{
 			Event: ui.Event{Type: ui.EventKeyDown, Key: "F5"},
 		})).To(Succeed())
 		_, err = p.drawFrame(false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fake.cursor).To(Equal(ui.CursorProgress))
+		g.hover = ""
+		_, err = p.drawFrame(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.cursor).To(Equal(ui.CursorProgress))
+		at := point(level)
+		Expect(p.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown, Pointer: at}})).To(Succeed())
+		move(point("reload"))
+		_, err = p.drawFrame(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fake.cursor).To(Equal(ui.CursorGrabbing))
+		Expect(p.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerUp, Pointer: fake.mouse}})).To(Succeed())
+		Expect(fake.cursor).To(Equal(ui.CursorPointer))
 	})
 
 	It("ignores clipped content and leaves disabled controls and passive chrome on the arrow", func() {

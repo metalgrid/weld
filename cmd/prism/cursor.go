@@ -9,13 +9,25 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-func boundCursor(binding presentation.Binding) ui.Cursor {
-	keyword, _ := binding.Slots(presentation.Host).Alignment("cursor")
-	return pointer.Keyword(keyword)
+type hitCursors struct{ hover, active ui.Cursor }
+
+// Resolve both states from the painted frame. A stationary mouse can hit
+// a different control after scrolling, without changing paint hover first.
+func (v *galleryView) hitCursors(id ui.ID, class string, base visualState) hitCursors {
+	state := v.state(id, base)&^pressed | hovered
+	keyword, _ := v.binding(class, state).Slots(presentation.Host).Alignment("cursor")
+	active, _ := v.binding(class, state|pressed).Slots(presentation.Host).Alignment("cursor")
+	return hitCursors{pointer.Keyword(keyword), pointer.Keyword(active)}
 }
 
 func (g *gallery) CursorAt(point ui.Point) ui.Cursor {
-	h := g.hitAt(point)
+	if g.press != "" && (g.press == level || g.editors[g.press] != nil) {
+		return g.pressCursor
+	}
+	return g.hitCursor(g.hitAt(point), point)
+}
+
+func (g *gallery) hitCursor(h hit, point ui.Point) ui.Cursor {
 	local := ui.Point{X: point.X - h.rect.X, Y: point.Y - h.rect.Y}
 	target := h.target
 	fallback := ui.CursorPointer
@@ -25,8 +37,12 @@ func (g *gallery) CursorAt(point ui.Point) ui.Cursor {
 	if target != nil && (*ui.EventContext)(nil).IsDisabled(target) {
 		return ui.CursorDefault
 	}
-	if h.cursor != ui.CursorAuto {
-		return h.cursor
+	cursor := h.cursors.hover
+	if h.id == g.press {
+		cursor = h.cursors.active
+	}
+	if cursor != ui.CursorAuto {
+		return cursor
 	}
 	if provider, ok := target.(ui.CursorProvider); ok {
 		return cmp.Or(provider.CursorAt(local), ui.CursorDefault)

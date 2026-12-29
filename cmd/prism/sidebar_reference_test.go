@@ -85,7 +85,7 @@ func (v *galleryView) referenceSidebar(r ui.Rect, compact bool) {
 		}
 		b := rect(x, y, r.X+r.Width-x-pad, h)
 		s := v.state(id, on(selected))
-		v.add(id, b, v.binding("nav", s), nil)
+		v.add(id, b, "nav", s&checked, nil)
 		v.surface(b, "nav", s)
 		if compact {
 			v.referenceGlyph(b, glyph, "nav", s)
