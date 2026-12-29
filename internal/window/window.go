@@ -67,6 +67,8 @@ type window struct {
 	input    inputTree
 	filter   func(ui.ID) bool
 
+	revealedFocus editor.FocusRevision
+
 	deadlines      runloop.Deadlines
 	blink          runloop.Blink
 	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
@@ -112,6 +114,7 @@ func newWindowWithMailbox(p platform, queue windowMailbox) *window {
 
 func (w *window) attachRoot(root ui.Element, descendants ...ui.Element) error {
 	w.root = root
+	w.revealedFocus = 0
 	w.input = inputTree{ids: make(map[ui.ID]int, 1+len(descendants))}
 	if len(descendants) == 0 {
 		if err := w.input.discover(&w.router, root, 0); err != nil {
@@ -444,6 +447,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		}
 		return nil
 	}
+	if event.Type == ui.EventMouseWheel {
+		// If focus and wheel arrive in the same event batch, let the wheel
+		// move from the revealed position rather than undoing it at paint.
+		w.revealFocus()
+	}
 	focusRevision := editor.Revision(&w.router)
 	focused := w.router.Focused()
 	toFocus := event.Target == "" || event.Target == focused
@@ -456,6 +464,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		return nil
 	}
 	fallback := w.shortcutFallback(keyboard)
+	hadPreedit := w.preeditOwner != ""
 	var preeditOwner ui.ID
 	if event.Type == ui.EventTextEditing && event.Text != "" {
 		// Capture ownership before the editing handler can move focus.
@@ -498,7 +507,13 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	// A focus transfer ends this press. Neither the old control nor its
 	// replacement should activate a command for the same event.
 	if !handled && editor.Revision(&w.router) == focusRevision {
-		return w.executeShortcut(fallback, shortcutFocus, event.Target)
+		if !hadPreedit && w.preeditOwner == "" && !result.SuppressKeyboard &&
+			w.viewportKey(event, shortcutFocus, keys) {
+			return w.reconcileInput()
+		}
+		if editor.Revision(&w.router) == focusRevision {
+			return w.executeShortcut(fallback, shortcutFocus, event.Target)
+		}
 	}
 	return nil
 }
@@ -579,6 +594,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		if err := w.layout(size); err != nil {
 			return false, err
 		}
+		w.revealFocus()
 		ctx := ui.NewPaintContext(ui.Point{})
 		ctx.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
 		if collectBounds {

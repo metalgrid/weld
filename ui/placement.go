@@ -5,6 +5,8 @@ import (
 	"math"
 	"reflect"
 	"slices"
+
+	"github.com/metalgrid/weld/internal/viewport"
 )
 
 // intrinsicMeasurer is optional for Elements in the private styled path.
@@ -33,9 +35,11 @@ type placedChild struct {
 // newStyledContainer opts in with sizing records from sizingFromStyle. Public
 // constructors continue to use legacy placement.
 func newStyledContainer(id ID, direction LayoutDirection, style sizingStyle, children ...styledChild) *Container {
-	return &Container{id: id, direction: direction, styled: &styledPlacement{
+	c := &Container{id: id, direction: direction, styled: &styledPlacement{
 		style: style, children: slices.Clone(children),
 	}}
+	viewport.Bind(&c.localViewport, c.revealChild, nil)
+	return c
 }
 
 // placementPass holds measurements and staged rectangles for one layout call.

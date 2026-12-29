@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/metalgrid/weld/internal/viewport"
 )
 
 // GridCell places an element in a grid cell.
@@ -17,6 +19,7 @@ type GridCell struct {
 
 // Grid lays out cells in equal or content-sized tracks.
 type Grid struct {
+	localViewport
 	id         ID
 	rows       int
 	columns    int
@@ -40,7 +43,7 @@ func NewGrid(id ID, rows, columns int, cells ...GridCell) *Grid {
 		}
 		children[i] = cells[i].Element
 	}
-	return &Grid{
+	g := &Grid{
 		id:         id,
 		rows:       rows,
 		columns:    columns,
@@ -49,6 +52,8 @@ func NewGrid(id ID, rows, columns int, cells ...GridCell) *Grid {
 		childRects: make([]Rect, len(cells)),
 		fill:       true,
 	}
+	viewport.Bind(&g.localViewport, g.revealChild, nil)
+	return g
 }
 
 // ID returns the stable grid identifier.

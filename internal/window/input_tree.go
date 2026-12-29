@@ -21,6 +21,7 @@ type inputTree struct {
 
 type inputNode struct {
 	id                ui.ID
+	element           ui.Element
 	children          ui.InputChildrenProvider
 	tabStop           ui.TabStop
 	accessibility     ui.AccessibilityProvider
@@ -44,7 +45,7 @@ func (t *inputTree) add(router *ui.Router, element ui.Element, root bool) error 
 	accessibility, _ := element.(ui.AccessibilityProvider)
 	t.ids[id] = len(t.nodes)
 	t.nodes = append(t.nodes, inputNode{
-		id: id, tabStop: stop, accessibility: accessibility, root: root, end: len(t.nodes) + 1,
+		id: id, element: element, tabStop: stop, accessibility: accessibility, root: root, end: len(t.nodes) + 1,
 	})
 	return nil
 }
