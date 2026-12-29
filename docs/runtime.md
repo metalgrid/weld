@@ -300,8 +300,10 @@ It preserves ordinary spaces and removes tabs, other ASCII controls and DEL.
 CR, LF, NEL and Unicode line and paragraph separators end the first line.
 
 The 1 MiB limit applies to the whole UTF-8 transfer, before line splitting.
+A NUL byte anywhere in the transfer, even after the first line, rejects
+the entire paste. The text and selection stay unchanged.
 An empty first line, invalid UTF-8, an oversized transfer or a clipboard
-error leaves the editor unchanged. Clipboard shortcuts do not repeat or
+error also leaves the editor unchanged. Clipboard shortcuts do not repeat or
 interrupt IME composition. If focus or the selection changes during a
 transfer, Weld does not apply the edit to the new target. A successful
 write can still change the clipboard. Only a text change invokes the
