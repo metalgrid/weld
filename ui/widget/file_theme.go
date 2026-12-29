@@ -52,7 +52,7 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // loading fails, all previous attachments are left intact.
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
-// Switch, Slider, ProgressBar, List, Tree, DataTable, VirtualView, Tabs, ScrollView, Dropdown, FontPicker,
+// Switch, Slider, ProgressBar, List, Tree, DataTable, Table, VirtualView, Tabs, ScrollView, Dropdown, FontPicker,
 // FontSizePicker, and RadioGroup. A custom element that embeds CursorStyle
 // and provides style metadata can attach for host cursor styling only.
 // Use ordinary Layout with attached widgets.
@@ -162,6 +162,8 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 			optionalParts, decorations = tabParts, true
 		case *DataTable:
 			optionalParts = tableParts
+		case *Table:
+			optionalParts = []string{"header", "cell", "selection", "disabled", "track", "thumb", "editor", "error"}
 		case *VirtualView:
 			optionalParts = []string{"row", "selection", "track", "thumb"}
 			if widget.typeName == "data-table" {
@@ -261,7 +263,7 @@ func validateFileThemeElement(element ui.Element) error {
 func fileThemeMetadata(element ui.Element) *styleMetadata {
 	switch element.(type) {
 	case *Button, *Label, *InputBox, *PasswordBox, *Checkbox, *Radio, *Switch, *Slider, *ProgressBar, *List, *Tree,
-		*DataTable, *VirtualView, *Tabs, *ScrollView, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
+		*DataTable, *Table, *VirtualView, *Tabs, *ScrollView, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
 		// The supported concrete types all embed styleMetadata.
 		return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata()
 	default:

@@ -60,8 +60,8 @@ truncating the tree.
 ## Available controls
 
 The bridge exposes queryable windows with visible, painted buttons, checkboxes,
-switches, text fields, password fields, and explicitly named labels. Bounds are
-clipped, window-relative logical pixels from presented frames only. Hidden,
+switches, text fields, password fields, and explicitly named labels and tables.
+Bounds are clipped, window-relative logical pixels from presented frames only. Hidden,
 minimized, or otherwise zero-sized windows have no presented bounds. Geometry
 changes discard the old frame until a new frame is presented.
 
@@ -89,6 +89,14 @@ to omit the label again. Clients can query the updated name after publication.
 Labels cannot receive accessibility focus or actions and do not have a checked
 state. Updates are published after processing or presentation; Weld does not
 send change notifications or announce updates as a live region.
+
+A table with an explicit, nonempty accessible name appears as a single object.
+Its name stays the same as selection changes. The description reports
+`No selection`, `Selected row 3`, or `Selected row 3, column 2` using one-based
+positions. Weld does not expose row or cell contents, headers, or editor text,
+nor does it expose row or cell objects. Clients can focus an enabled table,
+but cannot activate it, change selection, sort, resize columns, or edit cells
+through AT-SPI. Weld does not send selection change notifications.
 
 ## Custom controls
 

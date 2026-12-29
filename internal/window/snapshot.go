@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/metalgrid/weld/internal/semantics"
+	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -29,7 +30,7 @@ func (t *inputTree) captureAccessibilityFrame(ctx *ui.PaintContext, size ui.Size
 	}
 	frame := accessibilityFrame{viewport: ui.Rect{Width: size.Width, Height: size.Height}}
 	for _, node := range t.nodes {
-		if node.accessibility == nil {
+		if node.accessibility == nil && node.tableAccess == nil {
 			continue
 		}
 		if bounds, ok := ctx.AccessibilityBounds(node.id); ok {
@@ -54,7 +55,7 @@ func (t *inputTree) accessibilitySnapshot(router *ui.Router, title string, frame
 		t.refreshNodes(router, true)
 		focused := router.Focused()
 		for _, input := range t.nodes {
-			if !input.visible || input.accessibility == nil {
+			if !input.visible || (input.accessibility == nil && input.tableAccess == nil) {
 				continue
 			}
 			bounds, ok := frame.bounds[input.id]
@@ -91,6 +92,21 @@ func (t *inputTree) accessibilityRootID() ui.ID {
 }
 
 func (n inputNode) accessibilityLeaf(parent, focused ui.ID, bounds ui.Rect) (semantics.Node, error) {
+	if n.tableAccess != nil {
+		name, row, column := tablesem.Selection(n.tableAccess)
+		if name == "" {
+			return semantics.Node{}, nil
+		}
+		node := semantics.Node{
+			ID: n.id, Parent: parent, Role: semantics.RoleTable, Label: name, Bounds: bounds,
+			Disabled: n.disabled, SelectedRow: row, SelectedColumn: column,
+		}
+		if !n.disabled {
+			node.Actions = semantics.ActionFocus
+			node.Focused = n.id == focused
+		}
+		return node, nil
+	}
 	metadata := n.accessibility.Accessibility()
 	// Use only the provider's name, including for unnamed editors. Never
 	// derive a label from the ID, widget contents, or paint commands.

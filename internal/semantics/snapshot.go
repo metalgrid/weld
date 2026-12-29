@@ -36,6 +36,8 @@ const (
 	RoleLabel
 	// RoleWindow identifies a local root in an application snapshot.
 	RoleWindow
+	// RoleTable identifies an explicitly named table with no accessible children.
+	RoleTable
 )
 
 // Action is a bit set of operations the producer permits on a node. It does
@@ -60,6 +62,10 @@ type Node struct {
 	Disabled bool // Effective state, including any inherited disablement.
 	Checked  bool // Only meaningful for checkboxes and switches.
 	Actions  Action
+
+	// Only meaningful for tables. Positions are one-based; zero means absent.
+	SelectedRow    int
+	SelectedColumn int
 }
 
 // Allows reports whether the producer permits the given single action.
@@ -94,8 +100,19 @@ func (n Node) validate() error {
 		permitted = ActionFocus | ActionActivate
 	case RoleTextField, RolePasswordField:
 		permitted = ActionFocus
+	case RoleTable:
+		if n.Label == "" {
+			return errors.New("table requires a name")
+		}
+		permitted = ActionFocus
 	default:
 		return fmt.Errorf("unknown role %d", n.Role)
+	}
+	if n.Role != RoleTable && (n.SelectedRow != 0 || n.SelectedColumn != 0) {
+		return errors.New("selection requires a table")
+	}
+	if n.SelectedRow < 0 || n.SelectedColumn < 0 || (n.SelectedRow == 0 && n.SelectedColumn != 0) {
+		return errors.New("invalid table selection")
 	}
 	if n.Checked && n.Role != RoleCheckbox && n.Role != RoleSwitch {
 		return errors.New("checked state requires a checkbox or switch")

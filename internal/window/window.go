@@ -16,6 +16,7 @@ import (
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/internal/shortcut"
+	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -74,6 +75,7 @@ type window struct {
 
 	deadlines      runloop.Deadlines
 	blink          runloop.Blink
+	tableDraft     uint64
 	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
 	ran            bool
 	dirty          bool
@@ -342,6 +344,19 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 
 	event := result.Event
+	// A resize can hide an inline editor before the next dirty draw.
+	// Do not let a queued text or commit event use its old bounds.
+	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
+		if i, ok := w.input.ids[w.router.Focused()]; ok && w.input.nodes[i].tableAccess != nil {
+			before := w.router.TextInput()
+			if visible, err := w.layoutForInput(); !visible || err != nil {
+				return err
+			}
+			if before.Mode != ui.TextInputNone && w.router.TextInput().Mode == ui.TextInputNone {
+				return w.syncTextInput()
+			}
+		}
+	}
 	if event.Type == ui.EventKeyDown && (event.Key == "Tab" || event.Key == "LeftTab") {
 		if err := w.reconcileInput(); err != nil {
 			return err
@@ -700,7 +715,20 @@ func (w *window) syncTextInput() error {
 		}
 		return w.setTextInput(ui.TextInputIntent{})
 	}
-	return w.setTextInput(w.router.TextInput())
+	intent := w.router.TextInput()
+	var draft uint64
+	if i, ok := w.input.ids[intent.Owner]; ok {
+		draft = tablesem.Draft(w.input.nodes[i].tableAccess)
+	}
+	// Consecutive drafts share one focus ID. Stop the old session so
+	// SDL discards its pending edit and commit events.
+	if draft != 0 && w.tableDraft != 0 && draft != w.tableDraft {
+		if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+			return err
+		}
+	}
+	w.tableDraft = draft
+	return w.setTextInput(intent)
 }
 
 func (w *window) keyboardFocused() bool {

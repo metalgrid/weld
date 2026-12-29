@@ -444,6 +444,12 @@ allocated row. Host padding determines the row height. Both views support
 for the vertical scrollbar. Track width reserves the gutter on overflow.
 Thumb height specifies a minimum.
 
+The interactive `Table` uses the same `data-table` host. Its additional
+parts are `disabled` for disabled rows, `editor` for the inline field and
+`error` for the validation message. Use `color` and `background-color`
+for each part. The horizontal scrollbar uses the track height and minimum
+thumb width. Column widths come from the application.
+
 DataTable opts into fitted, single-line captions independently for each part
 that explicitly declares `justify-content`:
 
