@@ -353,6 +353,56 @@ transfer, Weld does not apply the edit to the new target. A successful
 write can still change the clipboard. Only a text change invokes the
 editor's change callback.
 
+## Multiline documents
+
+Use one document per editor. Give the editor a bounded viewport.
+
+```go
+var note widget.DocumentState
+note.SetText("Tide report\nLow water at dawn.")
+area := widget.NewTextArea("note", &note, widget.DefaultStyle(), func(text string) {
+    // Update the application's copy on the UI thread.
+    draft = text
+})
+area.SetWrap(false) // Keep each hard line on one row.
+```
+
+The zero value is empty. SetText replaces the document, moves the caret to
+the end and clears history without calling the change handler. Use Window.Post
+for changes from other goroutines. Keep the state on the UI thread. Do not
+copy it after first use or attach the same state to several editors.
+
+Document offsets count UTF-8 bytes **after** normalization. CRLF, CR, NEL,
+U+2028 and U+2029 become LF. Invalid UTF-8 and NUL become replacement
+characters. Selection returns the anchor and active caret in that order.
+SetSelection rejects either endpoint inside a grapheme or outside the
+document without changing the previous selection. Drag or use Shift with
+navigation to extend a selection across lines.
+
+Soft wrapping is on by default. It does not insert characters. Home and End
+use visual lines. Ctrl+Home and Ctrl+End use the document boundaries.
+Up and Down preserve the preferred horizontal position. Page Up and Page
+Down move by the viewport height. Enter inserts LF. Tab moves focus.
+Ctrl+A selects all. Ctrl+C, Ctrl+X and Ctrl+V use the same private clipboard
+and 1 MiB payload limit as single-line editing. Paste retains all lines.
+Use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo.
+
+Undo and Redo return false when there is no corresponding edit. History
+holds at most 100 edits and 8 MiB of inserted and removed text combined.
+An edit larger than that budget still applies but clears history.
+Each user text change, undo or redo calls the handler once after updating
+the selection. Movement, selection, scrolling and composition previews
+do not call it. A new edit discards redo history.
+
+The wheel scrolls the viewport. An edit or navigation reveals the caret.
+The active line supplies the clipped native candidate rectangle.
+The editor shares the [paragraph shaping limits](layout.md#wrapped-display-text)
+and the existing single-line editor's left-to-right caret model. It uses
+the tallest measured run as the uniform line height. Each renderer run
+stays within 256 bytes. Layout computes line ranges for the whole document.
+It prepares detailed cursor positions for visible lines and navigation
+targets, not a syntax tree or a persistent document index.
+
 ## Keyboard shortcuts
 
 Choose a `weld.ShortcutSet` for the action:
