@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
@@ -334,6 +335,10 @@ func (s *Slider) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventPointerDown:
 		if context.Focus(s.id) != nil {
 			return false
+		}
+		if capture := editor.Capture(context); capture != nil {
+			// The down can move the thumb away from the original hit.
+			capture.Cursor = editor.CaptureCursor(s.CursorAt(event.Pointer))
 		}
 		s.dragging = true
 		s.updateFromPointer(event.Pointer)

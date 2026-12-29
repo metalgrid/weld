@@ -3,6 +3,7 @@ package widget
 import (
 	"os"
 
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -163,6 +164,53 @@ var _ = ginkgo.Describe("Widget cursors", func() {
 		Expect(cursorAt(toggle, center(toggle.style, offThumb))).To(Equal(ui.CursorPointer))
 		Expect(cursorAt(toggle, center(toggle.style, onThumb))).To(Equal(ui.CursorGrab))
 	})
+
+	ginkgo.DescribeTable("keeps the original thumb cursor while dragging over another control", func(end ui.EventType, finalValue float32) {
+		state := NewSliderState()
+		state.SetValue(50)
+		resetOnDown := true
+		slider := NewSlider("slider", state, 0, 100, 1, DefaultStyle(), func(float32) {
+			if resetOnDown {
+				resetOnDown = false
+				state.SetValue(0)
+			}
+		})
+		clicked := false
+		button := NewButton("button", "Run", DefaultStyle(), func() { clicked = true })
+		paths := newFileThemePaths(`slider::part(thumb) { cursor: ew-resize; }`, "", "")
+		Expect(paths.load(slider)).Error().NotTo(HaveOccurred())
+		Expect(slider.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
+		var router ui.Router
+		Expect(router.Register(slider)).To(Succeed())
+		Expect(router.Register(button)).To(Succeed())
+		press := center(slider.style, slider.thumbAt(slider.track.Width/2))
+		press.X += slider.thumbAt(0).Width / 4
+		Expect(cursorAt(slider, press)).To(Equal(ui.CursorEWResize))
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: slider.ID(), Pointer: press})).To(BeTrue())
+		Expect(state.Value()).To(BeZero())
+		Expect(cursorAt(slider, press)).NotTo(Equal(ui.CursorEWResize))
+		Expect(ui.Cursor(editor.CapturedCursor(&router))).To(Equal(ui.CursorEWResize))
+
+		overButton := ui.Point{X: slider.style.contentOrigin().X + slider.track.X + .75*slider.track.Width, Y: 100}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerMove, Target: button.ID(), Pointer: overButton})).To(BeTrue())
+		Expect(state.Value()).To(Equal(float32(75)))
+		Expect(ui.Cursor(editor.CapturedCursor(&router))).To(Equal(ui.CursorEWResize))
+		Expect(button.StateMetadata().Hover).To(BeFalse())
+		overButton.X += slider.track.Width
+		Expect(router.Route(ui.Event{Type: end, Target: button.ID(), Pointer: overButton})).To(BeTrue())
+		Expect(state.Value()).To(Equal(finalValue))
+		Expect(editor.CapturedCursor(&router)).To(BeZero())
+		Expect(slider.dragging).To(BeFalse())
+		if end == ui.EventPointerCancel {
+			Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: button.ID(), Pointer: overButton})).To(BeFalse())
+		}
+		Expect(clicked).To(BeFalse())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerMove, Target: button.ID(), Pointer: overButton})).Error().NotTo(HaveOccurred())
+		Expect(button.StateMetadata().Hover).To(BeTrue())
+	},
+		ginkgo.Entry("until release", ui.EventPointerUp, float32(100)),
+		ginkgo.Entry("until cancellation", ui.EventPointerCancel, float32(75)),
+	)
 
 	ginkgo.It("keeps display-only regions inert by default and allows explicit named part cursors", func() {
 		style := DefaultStyle()
