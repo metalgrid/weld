@@ -342,6 +342,9 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if !w.mailbox.Claim() {
 		return nil
 	}
+	if result.MouseEntered || result.MouseLeft || result.CancelPointer || result.FocusLost || event.Type == ui.EventPointerCancel || event.Type == ui.EventPointerDown || event.Type == ui.EventPointerMove || event.Type == ui.EventPointerUp || event.Type == ui.EventMouseWheel {
+		w.syncCursor(result)
+	}
 	// SDL can change native focus without a logical input event. In case of
 	// focus loss, route its preedit cancellation before stopping the session.
 	if err := w.syncTextInput(); err != nil {
@@ -588,6 +591,9 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		}
 		if result.Presented {
 			frame = ctx
+			if w.mailbox.Claim() {
+				w.syncCursor(sdl3.EventResult{})
+			}
 		}
 	}
 	if err := w.syncTextInput(); err != nil {

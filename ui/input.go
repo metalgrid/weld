@@ -79,12 +79,14 @@ type Event struct {
 }
 
 type localFocusRevision = editor.FocusRevision
+type localCaptureCursor = editor.CaptureCursor
 
 // Router registers elements and routes events by stable ID.
 type Router struct {
 	localCancellation
 	localEditorInput
 	localFocusRevision
+	localCaptureCursor
 	elements        map[ID]Element
 	focused         ID
 	hovered         Element
@@ -99,10 +101,9 @@ type Router struct {
 // pointerPress tracks the press owner and the elements that forwarded the down.
 // Disabling any of them invalidates the gesture.
 type pointerPress struct {
-	owner    Element
-	via      *pointerPress
-	captured bool
-	offset   Point // The press position in owner space minus its position in Route space.
+	owner  Element
+	via    *pointerPress
+	offset Point // The press position in owner space minus its position in Route space.
 }
 
 func (p *pointerPress) includes(id ID) bool {
@@ -322,7 +323,7 @@ func (r *Router) Route(event Event) (bool, error) {
 	}
 	if event.Type == EventPointerMove || event.Type == EventPointerUp {
 		press := r.press
-		if press != nil && press.captured {
+		if press != nil && r.localCaptureCursor != 0 {
 			handled := r.routeCaptured(context, press, event)
 			r.localCancellation = context.localCancellation
 			return handled, nil
@@ -412,6 +413,7 @@ func (r *Router) routeCaptured(context *EventContext, press *pointerPress, event
 			return false
 		}
 		r.press = nil
+		r.localCaptureCursor = 0
 	}
 	context.press = press
 	event.Target = press.owner.ID()
@@ -460,7 +462,11 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 			var requested bool
 			handled := context.deliverEvent(element, event, &requested)
 			if handled && requested && r.press == press {
-				press.captured = true
+				shape := cursorFor(element, event.Pointer)
+				if r.press != press {
+					return handled
+				}
+				r.localCaptureCursor = editor.CaptureCursor(shape)
 				press.offset = Point{
 					X: event.Pointer.X - context.downOrigin.X,
 					Y: event.Pointer.Y - context.downOrigin.Y,
@@ -502,6 +508,7 @@ func (r *Router) cancelPress(press *pointerPress) {
 		return
 	}
 	r.press = nil
+	r.localCaptureCursor = 0
 	r.setActive(press.owner, false)
 	id := press.owner.ID()
 	if r.press.includes(id) {

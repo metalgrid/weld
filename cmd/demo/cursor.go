@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 )
@@ -18,6 +19,10 @@ func (d *demo) syncCursor(result sdl3.EventResult) {
 		return
 	}
 
+	if shape := editor.CapturedCursor(&d.router); shape != 0 {
+		platform.SetCursor(ui.Cursor(shape))
+		return
+	}
 	point := result.Event.Pointer
 	switch result.Event.Type {
 	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp:
