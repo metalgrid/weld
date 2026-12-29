@@ -767,8 +767,12 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 				d.clearInactivePreedit()
 				input.pressTarget, input.pressRevision = event.Target, d.state.menuRevision
 				input.beginPointerSelection(pointer.X, extend)
-				if context != nil {
-					editor.Capture(context)
+				if capture := editor.Capture(context); capture != nil {
+					menu, revision := d.state, input.pressRevision
+					capture.Current = func() bool {
+						return d.state == menu && menu.menuRevision == revision && d.input == input &&
+							input.pressTarget != "" && d.searchFocused()
+					}
 				}
 				return true
 			}

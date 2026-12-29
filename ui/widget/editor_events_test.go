@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -112,6 +113,95 @@ var _ = ginkgo.Describe("Editor event selection", func() {
 			box.HandleEvent(nil, ui.Event{Type: ui.EventPointerCancel, Target: box.ID()})
 		}),
 	)
+
+	ginkgo.It("drops text selection capture when IME composition interrupts the drag", func() {
+		state := NewTextState()
+		state.SetText("abcd")
+		box := NewInputBox("field", state, DefaultStyle(), nil)
+		button := NewButton("button", "Run", DefaultStyle(), nil)
+		layoutEditor(box)
+		var router ui.Router
+		Expect(router.Register(box)).To(Succeed())
+		Expect(router.Register(button)).To(Succeed())
+		origin := box.style.contentOrigin()
+		point := ui.Point{X: origin.X + box.viewport.X + 10, Y: origin.Y + box.viewport.Y + 1}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: box.ID(), Pointer: point})).To(BeTrue())
+		point.X += 20
+		Expect(router.Route(ui.Event{Type: ui.EventPointerMove, Target: button.ID(), Pointer: point})).To(BeTrue())
+		Expect(ui.Cursor(editor.CapturedCursor(&router))).To(Equal(ui.CursorText))
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "候"})).To(BeTrue())
+		Expect(editor.CapturedCursor(&router)).To(BeZero())
+		Expect(box.StateMetadata().Active).To(BeFalse())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: button.ID()})).To(BeFalse())
+		Expect(box.preedit.text).To(Equal("候"))
+		Expect(router.Focused()).To(Equal(box.ID()))
+		anchor, active := state.Selection()
+		Expect([]int{anchor, active}).To(Equal([]int{1, 3}))
+	})
+
+	ginkgo.DescribeTable("drops search capture on Escape without activating a stale release", func(nested bool) {
+		state := NewDropdownState()
+		dropdown := NewDropdown("menu", []string{"abcd", "abacus"}, state, DefaultStyle(), nil, true)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		Expect(router.Focus(dropdown.ID())).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		layoutEditor(dropdown)
+		target := dropdown.ID()
+		origin := dropdown.style.contentOrigin()
+		point := ui.Point{X: origin.X + dropdown.inputRect.X + 10, Y: origin.Y + dropdown.inputRect.Y + 1}
+		if nested {
+			Expect(router.Register(dropdown.input)).To(Succeed())
+			target = dropdown.input.ID()
+			point = ui.Point{X: 10, Y: 1}
+		}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: target, Pointer: point})).To(BeTrue())
+		Expect(router.Focused()).To(Equal(target))
+		Expect(ui.Cursor(editor.CapturedCursor(&router))).To(Equal(ui.CursorText))
+		Expect(router.Route(ui.Event{Type: ui.EventTextEditing, Text: "候"})).To(BeTrue())
+		Expect(dropdown.input.currentPreedit().text).To(Equal("候"))
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Escape"})).To(BeTrue())
+		Expect(state.Open()).To(BeFalse())
+		Expect(dropdown.input.currentPreedit()).To(BeZero())
+		Expect(router.Focused()).To(Equal(dropdown.ID()))
+		Expect(router.TextInput()).To(BeZero())
+		Expect(editor.CapturedCursor(&router)).To(BeZero())
+		Expect(dropdown.input.pressTarget).To(BeEmpty())
+
+		header := ui.Point{
+			X: origin.X + dropdown.headerRect.X + dropdown.headerRect.Width/2,
+			Y: origin.Y + dropdown.headerRect.Y + dropdown.headerRect.Height/2,
+		}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: dropdown.ID(), Pointer: header})).To(BeFalse())
+		Expect(state.Open()).To(BeFalse())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: dropdown.ID(), Pointer: header})).To(BeTrue())
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: dropdown.ID(), Pointer: header})).To(BeTrue())
+		Expect(state.Open()).To(BeTrue())
+	},
+		ginkgo.Entry("through the parent", false),
+		ginkgo.Entry("through the nested input", true),
+	)
+
+	ginkgo.It("does not revive a captured search press when external state closes and reopens the menu", func() {
+		state := NewDropdownState()
+		state.SetOpen(true)
+		dropdown := NewDropdown("menu", []string{"abcd"}, state, DefaultStyle(), nil, true)
+		layoutEditor(dropdown)
+		var router ui.Router
+		Expect(router.Register(dropdown)).To(Succeed())
+		origin := dropdown.style.contentOrigin()
+		point := ui.Point{X: origin.X + dropdown.inputRect.X + 10, Y: origin.Y + dropdown.inputRect.Y + 1}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerDown, Target: dropdown.ID(), Pointer: point})).To(BeTrue())
+		Expect(ui.Cursor(editor.CapturedCursor(&router))).To(Equal(ui.CursorText))
+		state.SetOpen(false)
+		state.SetOpen(true)
+		Expect(editor.CapturedCursor(&router)).To(BeZero())
+		row := dropdown.rowRects[0]
+		point = ui.Point{X: origin.X + row.X + 1, Y: origin.Y + row.Y + 1}
+		Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: dropdown.ID(), Pointer: point})).To(BeFalse())
+		Expect(state.Open()).To(BeTrue())
+		Expect(state.Selected()).To(Equal(-1))
+	})
 
 	ginkgo.DescribeTable("uses search-local coordinates and never selects a row on search release", func(nested bool) {
 		state := NewDropdownState()
