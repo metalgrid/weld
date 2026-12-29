@@ -26,7 +26,7 @@ func Of(element any) *Slot {
 }
 
 // Selection reads the current metadata. An unbound slot is not opted in.
-func (s *Slot) Selection() (name string, row, column int) {
+func Selection(s *Slot) (name string, row, column int) {
 	if s == nil || s.selection == nil {
 		return "", 0, 0
 	}

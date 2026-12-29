@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/metalgrid/weld/internal/semantics"
+	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -92,7 +93,7 @@ func (t *inputTree) accessibilityRootID() ui.ID {
 
 func (n inputNode) accessibilityLeaf(parent, focused ui.ID, bounds ui.Rect) (semantics.Node, error) {
 	if n.tableAccess != nil {
-		name, row, column := n.tableAccess.Selection()
+		name, row, column := tablesem.Selection(n.tableAccess)
 		if name == "" {
 			return semantics.Node{}, nil
 		}
