@@ -1,6 +1,8 @@
 package widget
 
 import (
+	"cmp"
+
 	"github.com/metalgrid/weld/internal/pointer"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
@@ -10,47 +12,21 @@ import (
 // the widget last laid out. Parts are ordered from most to least specific.
 func (m *styleMetadata) resolveCursor(fallback ui.Cursor, checked bool, parts ...string) ui.Cursor {
 	if m.state.Disabled {
-		fallback = ui.CursorDefault
+		return ui.CursorDefault
 	}
 	if b := m.hostBinding; b != nil {
 		binding, _ := b.frame().Lookup(b.key, m.interactionState()|checkedState(checked))
 		for _, part := range parts {
 			slots, _ := binding.PartSlots(part)
 			if keyword, ok := slots.Alignment("cursor"); ok {
-				return cursorKeyword(keyword, fallback)
+				return cmp.Or(pointer.Keyword(keyword), fallback)
 			}
 		}
 		if keyword, ok := binding.Slots(presentation.Host).Alignment("cursor"); ok {
-			return cursorKeyword(keyword, fallback)
+			return cmp.Or(pointer.Keyword(keyword), fallback)
 		}
 	}
 	return fallback
-}
-
-// cursorKeyword maps canonical keywords already validated by the CSS compiler.
-func cursorKeyword(keyword string, fallback ui.Cursor) ui.Cursor {
-	switch keyword {
-	case "default":
-		return ui.CursorDefault
-	case "pointer":
-		return ui.CursorPointer
-	case "text":
-		return ui.CursorText
-	case "ew-resize":
-		return ui.CursorEWResize
-	case "ns-resize":
-		return ui.CursorNSResize
-	case "grab":
-		return ui.CursorGrab
-	case "grabbing":
-		return ui.CursorGrabbing
-	case "not-allowed":
-		return ui.CursorNotAllowed
-	case "progress":
-		return ui.CursorProgress
-	default: // auto
-		return fallback
-	}
 }
 
 // CursorAt returns the cursor over the button and its caption or icon.
