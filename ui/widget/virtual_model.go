@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/metalgrid/weld/ui"
 )
@@ -98,7 +99,7 @@ func (r *virtualRows) id(index int) (ui.ID, error) {
 	if resolved, found := r.model.IndexOf(id); !found || resolved != index {
 		return "", fmt.Errorf("virtual rows: ID %q does not round trip to row index %d", id, index)
 	}
-	return id, nil
+	return ownRowID(id), nil
 }
 
 func (r *virtualRows) index(id ui.ID) (int, error) {
@@ -111,6 +112,9 @@ func (r *virtualRows) index(id ui.ID) (int, error) {
 	}
 	return index, nil
 }
+
+// A small key can be a substring of the entire data source.
+func ownRowID(id ui.ID) ui.ID { return ui.ID(strings.Clone(string(id))) }
 
 // find distinguishes a disappeared row from a broken model lookup.
 func (r *virtualRows) find(id ui.ID) (int, bool, error) {

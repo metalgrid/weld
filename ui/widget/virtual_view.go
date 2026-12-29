@@ -62,7 +62,10 @@ func (v *VirtualView) Refresh() error {
 		v.inset = 0
 	}
 	v.ready = true
-	v.frame = virtualFrame{}
+	// Discard old hit targets, but keep the last page size. Keyboard
+	// input can arrive before the next layout.
+	h, page := v.frame.height, v.frame.body.Height
+	v.frame = virtualFrame{height: h, body: ui.Rect{Height: page}, maximum: max(0, float64(v.rows.count)*float64(h)-float64(page))}
 	return nil
 }
 
@@ -84,7 +87,7 @@ func (v *VirtualView) Select(id ui.ID) error {
 			return err
 		}
 	}
-	v.rows.selected = id
+	v.rows.selected = ownRowID(id)
 	return nil
 }
 
@@ -98,7 +101,7 @@ func (v *VirtualView) ScrollTo(id ui.ID) error {
 	if err != nil {
 		return err
 	}
-	v.rows.first, v.rows.anchor, v.inset = i, id, 0
+	v.rows.first, v.rows.anchor, v.inset = i, ownRowID(id), 0
 	v.pressed, v.drag = "", nil
 	return nil
 }
@@ -110,7 +113,14 @@ func (r *virtualRows) position(offset float64, height float32) (float64, error) 
 	if math.IsNaN(offset) || math.IsInf(offset, 0) {
 		return 0, errors.New("widget: invalid virtual scroll position")
 	}
-	first := int(math.Floor(offset / float64(height)))
+	h := float64(height)
+	first := int(math.Floor(offset / h))
+	// Division can round to either side of an exact row boundary.
+	if float64(first)*h > offset {
+		first--
+	} else if float64(first+1)*h <= offset {
+		first++
+	}
 	if first < 0 || first >= r.count {
 		return 0, errors.New("widget: virtual row outside model")
 	}

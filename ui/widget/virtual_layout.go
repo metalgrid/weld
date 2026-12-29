@@ -99,9 +99,14 @@ func (v *VirtualView) layout(ctx *ui.LayoutContext, c ui.Constraints, s Style, b
 	f.maximum = max(0, content-float64(f.body.Height))
 	// Keep document coordinates in float64. Convert only viewport-local
 	// positions and scrollbar geometry to float32.
-	offset := min(f.maximum, float64(r.first)*float64(height)+min(v.inset, math.Nextafter(float64(height), 0)))
 	inset := v.inset
-	if f.body.Height > 0 {
+	if previous := v.frame.height; previous > 0 && previous != height {
+		inset *= float64(height) / float64(previous)
+	}
+	offset := float64(r.first)*float64(height) + inset
+	// Preserve the exact model index on jumps and style changes.
+	if f.body.Height > 0 && offset > f.maximum {
+		offset = f.maximum
 		inset, err = r.position(offset, height)
 		if err != nil {
 			return ui.Size{}, err

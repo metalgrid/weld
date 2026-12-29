@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
+	"unsafe"
 
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
@@ -69,8 +71,9 @@ var _ = ginkgo.Describe("Virtual input", func() {
 		Expect(v.frame.bands[len(v.frame.bands)-1].id).To(Equal(ui.ID("99")))
 		rows[99], rows[0] = rows[0], rows[99]
 		Expect(v.Refresh()).To(Succeed())
-		layout()
+		// A key can arrive before the next dirty draw.
 		Expect(key("Enter")).To(BeTrue())
+		layout()
 		Expect(calls).To(Equal([]ui.ID{"99", "99"}))
 		rows[0] = "other"
 		Expect(v.Refresh()).To(Succeed())
@@ -106,7 +109,7 @@ var _ = ginkgo.Describe("Virtual input", func() {
 		Expect(v.frame).To(Equal(before))
 	})
 	ginkgo.It("preserves the exact anchor when a thumb press has no displacement", func() {
-		const count = 1_000_000_000
+		const count = 1_100_000_000
 		model := &virtualModelFixture{count: count, rowID: func(i int) ui.ID { return ui.ID(strconv.Itoa(i)) }, indexOf: func(id ui.ID) (int, bool) { i, err := strconv.Atoi(string(id)); return i, err == nil }}
 		v = NewVirtualList("big", model, DefaultStyle(), nil)
 		router = &ui.Router{}
@@ -120,6 +123,50 @@ var _ = ginkgo.Describe("Virtual input", func() {
 		pointer(ui.EventPointerUp, 5, y)
 		Expect(v.rows.anchor).To(Equal(ui.ID("900000035")))
 		Expect(v.inset).To(BeZero())
+		Expect(v.ScrollTo("1000000001")).To(Succeed())
+		Expect(v.Layout(nil, narrow)).Error().NotTo(HaveOccurred())
+		Expect(v.rows.anchor).To(Equal(ui.ID("1000000001")))
+		Expect(v.inset).To(BeZero())
+	})
+	ginkgo.It("keeps the first ID when shorter rows would round its inset into the next row", func() {
+		style := DefaultStyle()
+		ctx := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) { return ui.Size{Width: 10, Height: 16}, nil }}
+		Expect(v.LayoutResolved(ctx, bounds, style)).Error().NotTo(HaveOccurred())
+		Expect(v.scroll(184)).To(BeTrue())
+		Expect(v.rows.anchor).To(Equal(ui.ID("5")))
+		style.Padding = 2
+		Expect(v.LayoutResolved(ctx, bounds, style)).Error().NotTo(HaveOccurred())
+		Expect(v.rows.anchor).To(Equal(ui.ID("5")))
+		Expect(v.inset).To(BeNumerically("<", 20))
+	})
+	ginkgo.It("does not commit an End action when the new anchor has an invalid ID", func() {
+		// 160 pixels fit a 32-pixel header and four rows.
+		rows[96] = ""
+		ctx := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) { return ui.Size{Width: 10, Height: 16}, nil }}
+		Expect(v.Refresh()).To(Succeed())
+		Expect(v.Layout(ctx, bounds)).Error().NotTo(HaveOccurred())
+		Expect(router.Focus(v.ID())).To(Succeed())
+		key("End")
+		Expect(calls).To(BeEmpty())
+		Expect(v.Selected()).To(BeEmpty())
+		Expect(v.rows.first).To(BeZero())
+	})
+	ginkgo.It("does not pin model or caller buffers through retained row IDs", func() {
+		blob := strings.Repeat("0", 1<<20)
+		rows[0] = ui.ID(blob[:1])
+		Expect(v.Refresh()).To(Succeed())
+		Expect(v.Select(rows[0])).To(Succeed())
+		Expect(v.ScrollTo(rows[0])).To(Succeed())
+		layout()
+		for _, id := range []ui.ID{v.Selected(), v.rows.anchor, v.frame.bands[1].id} {
+			Expect(unsafe.StringData(string(id)) == unsafe.StringData(blob)).To(BeFalse())
+		}
+	})
+	ginkgo.It("keeps the header cursor out of the gutter", func() {
+		Expect(newFileThemePaths("data-table::part(header) { cursor:pointer; }", "", "").load(v)).Error().NotTo(HaveOccurred())
+		layout()
+		Expect(v.CursorAt(ui.Point{X: 10, Y: 8})).To(Equal(ui.CursorPointer))
+		Expect(v.CursorAt(ui.Point{X: 232, Y: 8})).To(Equal(ui.CursorDefault))
 	})
 	ginkgo.It("passes a wheel event at the limit to its parent", func() {
 		wheel := ui.Event{Target: v.ID(), Type: ui.EventMouseWheel, Pointer: ui.Point{X: 10, Y: 48}, Wheel: ui.Point{Y: 1}}

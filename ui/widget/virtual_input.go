@@ -37,7 +37,7 @@ func (v *VirtualView) CursorAt(local ui.Point) ui.Cursor {
 		}
 		return v.resolveCursor(ui.CursorPointer, false, "track")
 	}
-	if p.Y < f.body.Y {
+	if p.Y < f.body.Y && p.X < f.body.Width {
 		return v.resolveCursor(ui.CursorDefault, false, "header")
 	}
 	if id := f.hit(p); id != "" {
@@ -58,17 +58,22 @@ func (v *VirtualView) offset() float64 {
 }
 
 func (v *VirtualView) scroll(to float64) bool {
+	before := v.offset()
+	return v.move(to) == nil && v.offset() != before
+}
+
+func (v *VirtualView) move(to float64) error {
 	offset := min(v.frame.maximum, max(0, to))
 	if offset == v.offset() || math.IsNaN(offset) || v.frame.body.Height <= 0 {
-		return false
+		return nil
 	}
 	inset, err := v.rows.position(offset, v.frame.height)
 	if err != nil {
-		return false
+		return err
 	}
 	v.inset = inset
 	v.pressed = ""
-	return true
+	return nil
 }
 
 func (v *VirtualView) choose(id ui.ID) bool {
@@ -80,9 +85,12 @@ func (v *VirtualView) choose(id ui.ID) bool {
 	top := float64(index) * h
 	page := float64(v.frame.body.Height)
 	if top < v.offset() || page < h {
-		v.scroll(top)
+		err = v.move(top)
 	} else if top+h > v.offset()+page {
-		v.scroll(top + h - page)
+		err = v.move(top + h - page)
+	}
+	if err != nil {
+		return false
 	}
 	v.rows.selected = id
 	if v.onSelect != nil {
