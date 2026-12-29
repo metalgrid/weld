@@ -265,7 +265,9 @@ func (d *Dropdown) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if d.input != nil {
 		children = append(children, d.input)
 	}
-	return &ui.LayoutContext{Children: children, Measure: parent.Measure, Shape: parent.Shape}
+	child := *parent
+	child.Children = children
+	return &child
 }
 
 // filterOptions updates the matching option indexes and keeps a valid highlight.

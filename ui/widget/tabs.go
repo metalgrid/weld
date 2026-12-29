@@ -108,7 +108,9 @@ func (t *Tabs) childContext(parent *ui.LayoutContext) *ui.LayoutContext {
 	if parent == nil {
 		parent = &ui.LayoutContext{}
 	}
-	return &ui.LayoutContext{Measure: parent.Measure, Shape: parent.Shape}
+	child := *parent
+	child.Children = nil
+	return &child
 }
 
 // Layout requires tab state and lays out only the selected panel, returning

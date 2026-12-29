@@ -117,7 +117,9 @@ func (g *Grid) layoutContent(context *LayoutContext, constraints Constraints) (S
 	columnWidths := make([]float32, g.columns)
 	rowHeights := make([]float32, g.rows)
 	for i, cell := range g.cells {
-		size, err := cell.Element.Layout(g.childContext(context), Constraints{Max: constraints.Max})
+		probe := g.childContext(context)
+		viewport.Probe(probe)
+		size, err := cell.Element.Layout(probe, Constraints{Max: constraints.Max})
 		if err != nil {
 			return Size{}, fmt.Errorf("ui: layout grid cell %d: %w", i, err)
 		}
@@ -134,6 +136,10 @@ func (g *Grid) layoutContent(context *LayoutContext, constraints Constraints) (S
 	}
 	for i := 1; i <= g.rows; i++ {
 		rowOffsets[i] = rowOffsets[i-1] + rowHeights[i-1]
+	}
+	size := Size{Width: columnOffsets[g.columns], Height: rowOffsets[g.rows]}
+	if context != nil && viewport.Probing(context) {
+		return size.Constrain(constraints), nil
 	}
 	for i, cell := range g.cells {
 		cellConstraints := Constraints{Max: Size{
@@ -152,7 +158,6 @@ func (g *Grid) layoutContent(context *LayoutContext, constraints Constraints) (S
 			Height: size.Height,
 		}
 	}
-	size := Size{Width: columnOffsets[g.columns], Height: rowOffsets[g.rows]}
 	return size.Constrain(constraints), nil
 }
 
@@ -217,7 +222,9 @@ func (g *Grid) childContext(parent *LayoutContext) *LayoutContext {
 	if parent == nil {
 		parent = &LayoutContext{}
 	}
-	return &LayoutContext{Children: g.children, Measure: parent.Measure, Shape: parent.Shape}
+	child := *parent
+	child.Children = g.children
+	return &child
 }
 
 // Paint paints cells in their recorded order.
