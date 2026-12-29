@@ -175,7 +175,7 @@ last painted child first for both cursor selection and pointer events.
 ## Supported properties
 
 All supported widgets use `margin` and `padding` (including side longhands).
-Button, InputBox, PasswordBox, and Label with explicit `justify-content`
+Button, InputBox, PasswordBox, Paragraph, and Label with explicit `justify-content`
 accept unequal padding sides. The other controls require uniform padding after
 filling in absent sides from the constructor. The table lists the other CSS
 fields each control uses; lengths
@@ -185,7 +185,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | --- | --- |
 | Button (`button`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
-| Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
+| Paragraph (`paragraph`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width` and `height`. See [wrapped display text](layout.md#wrapped-display-text). |\n| Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default selection fill) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |

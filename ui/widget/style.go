@@ -220,7 +220,7 @@ func (s Style) withHostSlotsForBox(slots presentation.Slots, typeName string, fi
 		s.Padding = padding.Top
 	} else {
 		switch typeName {
-		case "button", "input", "password":
+		case "button", "input", "password", "paragraph":
 			// These controls consume the four resolved edges during CSS layout.
 		case "label":
 			// Only fitted labels consume the four edges rather than scalar padding.
