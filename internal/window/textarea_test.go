@@ -17,6 +17,24 @@ func (p *documentPlatform) MeasureText(text, _ string, _ float32) (ui.Size, erro
 }
 
 var _ = Describe("Document navigation", func() {
+	It("retires the composing session when an application replaces the document", func() {
+		p := &replaceRootPlatform{size: testViewport, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
+		state := new(widget.DocumentState)
+		state.SetText("first")
+		area := widget.NewTextArea("note", state, widget.DefaultStyle(), nil)
+		w, err := newWindow(p, ui.NewSpaced(area, ui.Edges{}, ui.Edges{}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.router.Focus(area.ID())).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextEditing, Text: "pending"}})).To(Succeed())
+		Expect(w.preeditOwner).To(Equal(area.ID()))
+		state.SetText("next")
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.preeditOwner).To(BeEmpty())
+		intent := ui.TextInputIntent{Owner: area.ID(), Mode: ui.TextInputText}
+		Expect(p.intentChanges).To(Equal([]ui.TextInputIntent{intent, {}, intent}))
+		Expect(state.Text()).To(Equal("next"))
+	})
 	It("reflows a wrapped editor before navigation in the same event batch", func() {
 		p := &documentPlatform{fakePlatform{size: ui.Size{Width: 200, Height: 80}, focus: true, shapeErr: ui.ErrTextShapeUnsupported}}
 		state := new(widget.DocumentState)

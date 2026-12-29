@@ -84,6 +84,13 @@ var _ = ginkgo.Describe("Multiline geometry", func() {
 		Expect(ok).To(BeTrue())
 		Expect(candidate.Cursor).To(BeNumerically("~", 62, 0.1))
 	})
+	ginkgo.It("does not commit a stale preedit after the application changes selection", func() {
+		state.SetText("original")
+		area.HandleEvent(nil, ui.Event{Target: area.ID(), Type: ui.EventTextEditing, Text: "pending"})
+		Expect(state.SetSelection(0, 0)).To(Succeed())
+		area.HandleEvent(nil, ui.Event{Target: area.ID(), Type: ui.EventTextInput, Text: "stale"})
+		Expect(state.Text()).To(Equal("original"))
+	})
 	ginkgo.It("keeps the previous geometry when shaping fails", func() {
 		state.SetText("old")
 		before := layout().Commands()

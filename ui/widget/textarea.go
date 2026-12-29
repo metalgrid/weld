@@ -14,6 +14,7 @@ type localMultiline = editor.Multiline
 
 // TextArea edits one document on the UI thread. The viewport wraps by default.
 type TextArea struct {
+	compositionRevision, compositionSelection, compositionReset uint64
 	styleMetadata
 	localMultiline
 	id                               ui.ID
@@ -49,7 +50,9 @@ func NewTextArea(id ui.ID, state *DocumentState, style Style, onChange func(stri
 		state = &DocumentState{}
 	}
 	state.onChange = onChange
-	return &TextArea{id: id, state: state, wrap: true, reveal: true, styleMetadata: styleMetadata{typeName: "text-area", defaultStyle: style}}
+	a := &TextArea{id: id, state: state, wrap: true, reveal: true, styleMetadata: styleMetadata{typeName: "text-area", defaultStyle: style}}
+	editor.BindComposition(&a.localMultiline, a.cancelStaleComposition)
+	return a
 }
 
 // ID returns the routing identifier.
@@ -148,7 +151,11 @@ func (a *TextArea) layout(ctx *ui.LayoutContext, c ui.Constraints, style Style, 
 	padding, _ := paddingFromSlots(host, uniformPadding(style.Padding))
 	f := areaFrame{style: style, box: ui.Rect{Width: size.Width, Height: size.Height}, revision: value.revision, valueRevision: value.valueRevision, selectionRevision: value.selectionRevision}
 	f.view = ui.Rect{X: padding.Left, Y: padding.Top, Width: max(0, size.Width-padding.Horizontal()), Height: max(0, size.Height-padding.Vertical())}
-	text := f.preview(value, a.preedit)
+	edit := a.preedit
+	if a.staleComposition() {
+		edit = preedit{}
+	}
+	text := f.preview(value, edit)
 	metrics, err := ctx.MeasureText("Mg", style.FontPath, style.FontSize)
 	if err != nil {
 		return ui.Size{}, err
@@ -208,7 +215,7 @@ func (a *TextArea) layout(ctx *ui.LayoutContext, c ui.Constraints, style Style, 
 			return ui.Size{}, err
 		}
 	}
-	if value != a.state.value || a.preedit != f.edit {
+	if value != a.state.value || a.preedit != f.edit && !a.staleComposition() {
 		return ui.Size{}, errors.New("widget: document changed during layout")
 	}
 	a.frame, a.offset, a.reveal = f, offset, false

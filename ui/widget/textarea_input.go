@@ -13,6 +13,9 @@ func (a *TextArea) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != a.id {
 		return false
 	}
+	if a.cancelStaleComposition() && (event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
+		return true
+	}
 	if event.Type == ui.EventKeyDown {
 		keys := editor.Keys(context)
 		if keys.ClipboardShortcut(string(event.Key)) {
@@ -86,7 +89,21 @@ func (a *TextArea) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	return false
 }
 
+func (a *TextArea) staleComposition() bool {
+	return a.preedit.text != "" && (a.compositionReset != a.state.reset || a.compositionRevision != a.state.value.valueRevision || a.compositionSelection != a.state.value.selectionRevision)
+}
+func (a *TextArea) cancelStaleComposition() bool {
+	if !a.staleComposition() {
+		return false
+	}
+	a.setAreaPreedit(preedit{})
+	return true
+}
+
 func (a *TextArea) setAreaPreedit(edit preedit) {
+	a.compositionReset = a.state.reset
+	a.compositionRevision = a.state.value.valueRevision
+	a.compositionSelection = a.state.value.selectionRevision
 	if a.preedit != edit {
 		a.preedit = edit
 		a.vertical = false
@@ -209,10 +226,10 @@ func (a *TextArea) areaClipboard(context *ui.EventContext, key ui.Key, keys edit
 	if state == nil || keys.Repeat || keys.Clipboard == nil || keys.Current == nil || !ready() {
 		return
 	}
-	snapshot, caretRevision := state.value, a.caretRevision
+	snapshot, caretRevision, reset := state.value, a.caretRevision, state.reset
 	current := func() bool {
 		// Both the owner check and the transfer can dispatch more events.
-		return keys.Current(string(a.id)) && a.state == state && state.value == snapshot &&
+		return keys.Current(string(a.id)) && a.state == state && state.value == snapshot && state.reset == reset &&
 			a.caretRevision == caretRevision && ready()
 	}
 	if key == "v" || key == "V" {

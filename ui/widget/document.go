@@ -15,6 +15,7 @@ const (
 // A state must not be shared by multiple editors.
 type DocumentState struct {
 	value    TextState
+	reset    uint64
 	onChange func(string)
 
 	history      []documentEdit
@@ -43,6 +44,7 @@ func (s *DocumentState) SetText(text string) {
 		s.value.moveEnd(false)
 	}
 	s.clearHistory()
+	s.reset++
 }
 
 // Selection returns the anchor and active end as UTF-8 byte offsets.

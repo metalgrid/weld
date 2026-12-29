@@ -14,7 +14,7 @@ func (a *TextArea) Paint(context *ui.PaintContext) {
 	box := context.Child(f.style.contentOrigin())
 	f.style.paintBackground(box, f.box)
 	context.Append(box.Commands())
-	if f.view.Width <= 0 || f.view.Height <= 0 || f.edit != a.preedit {
+	if f.view.Width <= 0 || f.view.Height <= 0 || f.edit != a.preedit && !(f.edit.text == "" && a.staleComposition()) {
 		return
 	}
 	view := box.Child(ui.Point{X: f.view.X, Y: f.view.Y})

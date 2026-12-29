@@ -348,7 +348,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	// Do not let a queued text or commit event use its old bounds.
 	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
 		// A document edit can also precede line navigation in the same batch.
-		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline && event.Type == ui.EventKeyDown) {
+		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline != nil && event.Type == ui.EventKeyDown) {
 			before := w.router.TextInput()
 			if visible, err := w.layoutForInput(); !visible || err != nil {
 				return err
@@ -719,7 +719,14 @@ func (w *window) syncTextInput() error {
 	intent := w.router.TextInput()
 	var draft uint64
 	if i, ok := w.input.ids[intent.Owner]; ok {
-		draft = tablesem.Draft(w.input.nodes[i].tableAccess)
+		node := w.input.nodes[i]
+		draft = tablesem.Draft(node.tableAccess)
+		if editor.CancelStale(node.multiline) {
+			if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+				return err
+			}
+			w.invalidate()
+		}
 	}
 	// Consecutive drafts share one focus ID. Stop the old session so
 	// SDL discards its pending edit and commit events.
