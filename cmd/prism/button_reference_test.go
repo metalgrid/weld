@@ -5,10 +5,10 @@ import "github.com/metalgrid/weld/ui"
 // referenceButton freezes the f5f527c gallery button painter. Keep it independent
 // of widget.Button and the retained gallery button path.
 func (v *galleryView) referenceButton(r ui.Rect, id ui.ID, class, label string, glyph rune, base visualState, action func()) {
-	if base&disabled == 0 {
-		v.add(id, r, action)
-	}
 	s := v.state(id, base)
+	if base&disabled == 0 {
+		v.add(id, r, class, s&checked, action)
+	}
 	v.surface(r, class, s)
 	inner := inset(r, 5, 0)
 	if glyph != 0 && label == "" {

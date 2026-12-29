@@ -9,11 +9,12 @@ import (
 	"strings"
 
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/cursorstyle"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/ui"
 )
 
-// FileTheme holds two compiled palettes for a fixed set of widgets. Use it
+// FileTheme holds two compiled palettes for a fixed set of elements. Use it
 // on the UI thread between frames, and lay out again after a successful change.
 // Create a FileTheme with LoadFileTheme or LoadThemeFS.
 type FileTheme struct {
@@ -21,10 +22,14 @@ type FileTheme struct {
 	files    *css.ThemeFiles // Keep FileTheme comparable for map-backed sources.
 }
 
-const fileThemeInteractionCount = 16
+const (
+	fileThemeCursorStateCount = 8
+	fileThemeInteractionCount = 16
+)
 
 var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State {
 	var states [2*fileThemeInteractionCount - 1]presentation.State
+	// Keep the cursor flags first, then add disabled and checked for widgets.
 	flags := [...]presentation.State{presentation.Hovered, presentation.Focused, presentation.Pressed, presentation.Disabled, presentation.Checked}
 	for i := 1; i <= len(states); i++ {
 		for bit, flag := range flags {
@@ -37,8 +42,8 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 }()
 
 // LoadFileTheme reads three trusted local CSS files, validates both palettes,
-// and attaches the light palette to elements. It snapshots IDs, classes, and
-// style defaults. Only the listed elements are attached; tab panels keep
+// and attaches the light palette to elements. It snapshots selector identities
+// and widget style defaults. Only the listed elements are attached; tab panels keep
 // their own styles unless explicitly attached. Up to 4,096 elements can be
 // registered, subject to the stylesheet compiler's resource limits. A Slider
 // reserves 11 optional part names in the 32,768-part aggregate budget. Rules
@@ -48,7 +53,9 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 //
 // Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
 // Switch, Slider, ProgressBar, List, Tree, DataTable, Tabs, Dropdown, FontPicker,
-// FontSizePicker, and RadioGroup. Use ordinary Layout with attached elements.
+// FontSizePicker, and RadioGroup. A custom element that embeds CursorStyle
+// and provides style metadata can attach for host cursor styling only.
+// Use ordinary Layout with attached widgets.
 // A Dropdown's owned search field and a RadioGroup's owned radio options use
 // their host's resolved style without its margin. They are not separate
 // selector targets.
@@ -75,10 +82,13 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 	}
 
 	type attachment struct {
-		metadata *styleMetadata
-		binding  *hostCSSBinding
+		metadata  *styleMetadata
+		binding   *hostCSSBinding
+		hostIndex int
+		cursor    *cursorSlot
 	}
 	attachments := make([]attachment, len(elements))
+	var builtinCount int
 	subjects := make([]presentation.SubjectSpec, len(elements))
 	ids := make(map[ui.ID]int, len(elements))
 	switchParts := []string{"track", "thumb"}
@@ -90,9 +100,29 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 	progressParts := []string{"track", "range"}
 	buttonParts := []string{"label", "icon"}
 	for i, element := range elements {
-		meta, err := fileThemeMetadata(element)
-		if err != nil {
+		if err := validateFileThemeElement(element); err != nil {
 			return nil, fmt.Errorf("widget: file theme element %d: %w", i+1, err)
+		}
+		meta := fileThemeMetadata(element)
+		var identity ui.StyleMetadata
+		if meta != nil {
+			builtinCount++
+			identity = ui.StyleMetadata{Type: meta.typeName, Classes: meta.classes}
+			attachments[i].metadata = meta
+		} else {
+			slot := cursorstyle.SlotFor[ui.Cursor](element)
+			if slot == nil {
+				return nil, fmt.Errorf("widget: file theme element %d: unsupported element type %T", i+1, element)
+			}
+			provider, ok := element.(ui.StyleMetadataProvider)
+			if !ok {
+				return nil, fmt.Errorf("widget: file theme element %d: %T is missing style metadata", i+1, element)
+			}
+			identity = provider.StyleMetadata()
+			if strings.TrimSpace(identity.Type) == "" || strings.ContainsRune(identity.Type, 0) {
+				return nil, fmt.Errorf("widget: file theme element %d: %T has an invalid style metadata type", i+1, element)
+			}
+			attachments[i].cursor = slot
 		}
 		id := element.ID()
 		if id == "" {
@@ -107,10 +137,14 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 			return nil, fmt.Errorf("widget: file theme elements %d and %d: duplicate element ID %.32q", previous+1, i+1, id)
 		}
 		ids[id] = i
-		attachments[i].metadata = meta
-		states := fileThemeStates[:fileThemeInteractionCount-1]
-		if _, ok := element.(fileThemeChoice); ok {
-			states = fileThemeStates[:]
+		// Custom cursor hosts query hover, focus and active only. Disabled
+		// controls use the default arrow without consulting the palette.
+		states := fileThemeStates[:fileThemeCursorStateCount-1]
+		if meta != nil {
+			states = fileThemeStates[:fileThemeInteractionCount-1]
+			if _, ok := element.(fileThemeChoice); ok {
+				states = fileThemeStates[:]
+			}
 		}
 		var parts, optionalParts []string
 		var decorations bool
@@ -141,44 +175,58 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 			optionalParts, decorations = progressParts, true
 		}
 		subjects[i] = presentation.SubjectSpec{
-			Key: strconv.Itoa(i), Type: meta.typeName, ID: string(id), Classes: meta.classes,
+			Key: strconv.Itoa(i), Type: identity.Type, ID: string(id), Classes: identity.Classes,
 			States: states, Parts: parts, OptionalParts: optionalParts, OmitDecorations: true, OptionalDecorations: decorations,
 		}
 	}
 
-	hosts := make(compiledHosts, len(elements))
-	bindings, err := presentation.NewSparseSubjectsWithValidator(subjects, css.ThemeLight, hosts.validateRepresentatives)
-	if err != nil {
-		return nil, fmt.Errorf("widget: file theme registration: %w", err)
-	}
+	hosts := make(compiledHosts, 0, builtinCount)
 	for i, subject := range subjects {
-		defaults := attachments[i].metadata.defaultStyle.clone()
+		attachment := &attachments[i]
+		if attachment.metadata == nil {
+			continue
+		}
+		defaults := attachment.metadata.defaultStyle.clone()
 		// A short path may retain a much larger caller string.
 		defaults.FontPath = strings.Clone(defaults.FontPath)
 		if defaults.Background != nil {
 			defaults.Background.Path = strings.Clone(defaults.Background.Path)
 		}
 		// The validator needs only the key, type, and an owned style, not the identity or states.
-		hosts[i] = compiledHostSpec{
+		attachment.hostIndex = len(hosts)
+		hosts = append(hosts, compiledHostSpec{
 			subject:  presentation.SubjectSpec{Key: subject.Key, Type: subject.Type},
 			defaults: defaults,
-		}
+		})
+	}
+	bindings, err := presentation.NewSparseSubjectsWithValidator(subjects, css.ThemeLight, hosts.validateRepresentatives)
+	if err != nil {
+		return nil, fmt.Errorf("widget: file theme registration: %w", err)
 	}
 	theme := &FileTheme{bindings: bindings, files: &files}
 	if err := theme.reload(); err != nil {
 		return nil, fmt.Errorf("widget: load file theme: %w", err)
 	}
-	for i := range hosts {
-		host := &hosts[i]
+	for i := range attachments {
+		attachment := &attachments[i]
+		if attachment.metadata == nil {
+			continue
+		}
+		host := &hosts[attachment.hostIndex]
 		binding, err := newHostCSSBinding(bindings, host.subject.Key, host.subject.Type)
 		if err != nil {
 			return nil, fmt.Errorf("widget: file theme attach element %d: %w", i+1, err)
 		}
 		binding.defaults = &host.defaults
-		attachments[i].binding = binding
+		attachment.binding = binding
 	}
-	for _, attachment := range attachments {
-		attachment.metadata.hostBinding = attachment.binding
+	for i, attachment := range attachments {
+		if attachment.cursor != nil {
+			binding := cursorStyleBinding{bindings: bindings, key: subjects[i].Key}
+			cursorstyle.Bind(attachment.cursor, binding.lookup)
+		} else {
+			attachment.metadata.hostBinding = attachment.binding
+		}
 	}
 	theme.files.Base = strings.Clone(files.Base)
 	theme.files.Light = strings.Clone(files.Light)
@@ -190,31 +238,35 @@ type fileThemeChoice interface {
 	checkedForStyle() (bool, error)
 }
 
-func fileThemeMetadata(element ui.Element) (*styleMetadata, error) {
+func validateFileThemeElement(element ui.Element) error {
 	value := reflect.ValueOf(element)
 	switch value.Kind() {
 	case reflect.Invalid:
-		return nil, errors.New("nil element")
+		return errors.New("nil element")
 	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
 		if value.IsNil() {
-			return nil, fmt.Errorf("nil element (%T)", element)
+			return fmt.Errorf("nil element (%T)", element)
 		}
 	}
+	return nil
+}
+
+func fileThemeMetadata(element ui.Element) *styleMetadata {
 	switch element.(type) {
 	case *Button, *Label, *InputBox, *PasswordBox, *Checkbox, *Radio, *Switch, *Slider, *ProgressBar, *List, *Tree,
 		*DataTable, *Tabs, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
+		// The supported concrete types all embed styleMetadata.
+		return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata()
 	default:
-		return nil, fmt.Errorf("unsupported element type %T", element)
+		return nil
 	}
-	// The supported concrete types all embed styleMetadata.
-	return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata(), nil
 }
 
 func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
 
 // HostStyle returns an owned snapshot of the element's compiled host style for
 // the active palette and current selector state. It uses the ID, classes, and
-// defaults frozen by LoadFileTheme.
+// defaults frozen by LoadFileTheme. Custom CursorStyle hosts are not supported.
 // The snapshot excludes named parts and host properties not represented by
 // Style, such as width, height, alignment, and border width/color. For Button,
 // InputBox, PasswordBox, and Label with explicit justify-content, unequal
@@ -232,9 +284,12 @@ func (t *FileTheme) HostStyle(element ui.Element) (Style, error) {
 	if t == nil || t.bindings == nil {
 		return Style{}, errors.New("widget: file theme is not loaded")
 	}
-	meta, err := fileThemeMetadata(element)
-	if err != nil {
+	if err := validateFileThemeElement(element); err != nil {
 		return Style{}, fmt.Errorf("widget: file theme host style: %w", err)
+	}
+	meta := fileThemeMetadata(element)
+	if meta == nil {
+		return Style{}, fmt.Errorf("widget: file theme host style: unsupported element type %T", element)
 	}
 	if meta.hostBinding == nil {
 		return Style{}, fmt.Errorf("widget: file theme host %.32q is not attached", element.ID())
@@ -244,6 +299,7 @@ func (t *FileTheme) HostStyle(element ui.Element) (Style, error) {
 	}
 	var checked bool
 	if choice, ok := element.(fileThemeChoice); ok {
+		var err error
 		checked, err = choice.checkedForStyle()
 		if err != nil {
 			return Style{}, err

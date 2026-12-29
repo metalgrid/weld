@@ -11,11 +11,13 @@ import (
 // the stylesheet used. The cascade ranks assignments to the same slot together.
 type propertySlot string
 
-// affectsGeometry distinguishes layout invalidation from paint-only changes.
+const cursorSlot propertySlot = "cursor"
+
+// affectsGeometry reports whether a change to the slot affects layout.
 // A geometry change may also require repainting.
 func (s propertySlot) affectsGeometry() bool {
 	switch s {
-	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color":
+	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color", cursorSlot:
 		return false
 	default:
 		return true
@@ -37,12 +39,12 @@ type lengthValue struct {
 	auto bool // Only the sizing slots accept auto; zero pixels is a separate value.
 }
 type factorValue float32
-type alignmentValue string
+type keywordValue string
 
-func (rgbaValue) isPropertyValue()      {}
-func (lengthValue) isPropertyValue()    {}
-func (factorValue) isPropertyValue()    {}
-func (alignmentValue) isPropertyValue() {}
+func (rgbaValue) isPropertyValue()    {}
+func (lengthValue) isPropertyValue()  {}
+func (factorValue) isPropertyValue()  {}
+func (keywordValue) isPropertyValue() {}
 
 type propertySyntax uint8
 
@@ -55,6 +57,7 @@ const (
 	justifyContentSyntax
 	gradientSyntax
 	shadowSyntax
+	cursorSyntax
 )
 
 // lookupProperty checks names without requiring a value or variable scope.
@@ -93,6 +96,8 @@ func lookupProperty(name string) (propertySlot, propertySyntax, [4]propertySlot)
 		syntax = alignItemsSyntax
 	case "justify-content":
 		syntax = justifyContentSyntax
+	case cursorSlot:
+		syntax = cursorSyntax
 	default:
 		return "", 0, sides
 	}
@@ -190,27 +195,36 @@ func (syntax propertySyntax) parse(kind Kind, raw string) propertyValue {
 		}
 		switch propertyLowerASCII(raw) {
 		case "start", "flex-start":
-			return alignmentValue("start")
+			return keywordValue("start")
 		case "end", "flex-end":
-			return alignmentValue("end")
+			return keywordValue("end")
 		case "center":
-			return alignmentValue("center")
+			return keywordValue("center")
 		case "stretch":
 			if syntax == alignItemsSyntax {
-				return alignmentValue("stretch")
+				return keywordValue("stretch")
 			}
 		case "space-between":
 			if syntax == justifyContentSyntax {
-				return alignmentValue("space-between")
+				return keywordValue("space-between")
 			}
 		case "space-around":
 			if syntax == justifyContentSyntax {
-				return alignmentValue("space-around")
+				return keywordValue("space-around")
 			}
 		case "space-evenly":
 			if syntax == justifyContentSyntax {
-				return alignmentValue("space-evenly")
+				return keywordValue("space-evenly")
 			}
+		}
+	case cursorSyntax:
+		if kind != Ident {
+			return nil
+		}
+		switch keyword := propertyLowerASCII(raw); keyword {
+		case "auto", "default", "pointer", "text", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "progress":
+			// A lowercase token may still point into the source or expansion buffer.
+			return keywordValue(strings.Clone(keyword))
 		}
 	}
 	return nil

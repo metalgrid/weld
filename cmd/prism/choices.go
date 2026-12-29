@@ -110,7 +110,7 @@ func (v *galleryView) choice(r ui.Rect, target choiceTarget, class, label string
 		return
 	}
 	if base&disabled == 0 {
-		v.addElement(r, target, activationKey)
+		v.addElement(r, target, activationKey, class, on(selected))
 	}
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	target.Paint(ctx)

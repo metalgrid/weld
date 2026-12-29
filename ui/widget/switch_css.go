@@ -207,9 +207,9 @@ func (s *Switch) paintCSS(context *ui.PaintContext, row ui.Rect) {
 	thumbSlots, _ := binding.PartSlots("thumb")
 
 	trackColor := style.BackgroundColor
-	thumb := paint.thumb[0]
+	_, thumb := s.trackAndThumb(checked)
 	if checked {
-		trackColor, thumb = style.SelectionColor, paint.thumb[1]
+		trackColor = style.SelectionColor
 		if color, ok := host.Color("selection-color"); ok {
 			trackColor = color
 		}

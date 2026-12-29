@@ -332,7 +332,8 @@ var _ = ginkgo.Describe("Slider", func() {
 			Expect(changes).To(Equal([]float32{2}))
 
 			Expect(route(&router, ui.Event{Type: ui.EventPointerDown, Target: panel.ID(), Pointer: pointAt(0.4)})).To(BeTrue())
-			Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: slider.ID(), Pointer: pointAt(1.5)})).To(BeTrue())
+			// The next capture receives its release even outside the panel.
+			Expect(route(&router, ui.Event{Type: ui.EventPointerUp, Target: panel.ID(), Pointer: ui.Point{X: 1000}})).To(BeTrue())
 			Expect(changes).To(Equal([]float32{2, 4, 10}))
 		},
 		ginkgo.Entry("explicit cancellation", func(router *ui.Router, _ *ui.Container, _ *Slider) {
@@ -345,9 +346,6 @@ var _ = ginkgo.Describe("Slider", func() {
 		ginkgo.Entry("ancestor disabled and enabled again", func(router *ui.Router, panel *ui.Container, _ *Slider) {
 			Expect(router.SetDisabled(panel.ID(), true)).To(Succeed())
 			Expect(router.SetDisabled(panel.ID(), false)).To(Succeed())
-		}),
-		ginkgo.Entry("release misses the hit-tested slider", func(router *ui.Router, panel *ui.Container, _ *Slider) {
-			Expect(router.Route(ui.Event{Type: ui.EventPointerUp, Target: panel.ID(), Pointer: ui.Point{X: 1000}})).To(BeFalse())
 		}),
 	)
 

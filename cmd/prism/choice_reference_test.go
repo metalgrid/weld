@@ -12,10 +12,11 @@ func (v *galleryView) referenceChoice(r ui.Rect, target ui.Element, class, label
 	base := on(selected)
 	if (*ui.EventContext)(nil).IsDisabled(target) {
 		base |= disabled
-	} else {
-		v.addElement(r, target, activationKey)
 	}
 	s := v.state(target.ID(), base)
+	if base&disabled == 0 {
+		v.addElement(r, target, activationKey, class, s&checked)
+	}
 	style := v.style(class, s)
 	h := min(r.Height, style.Pixels("height", 18))
 	w := min(r.Width, style.Pixels("width", 18))

@@ -111,6 +111,11 @@ func (s Style) outerSize(size ui.Size) ui.Size {
 	}
 }
 
+func (s Style) contentPoint(local ui.Point) ui.Point {
+	origin := s.contentOrigin()
+	return ui.Point{X: local.X - origin.X, Y: local.Y - origin.Y}
+}
+
 func (s Style) contentOrigin() ui.Point {
 	insets := s.layoutInsets()
 	return ui.Point{X: insets.Left, Y: insets.Top}

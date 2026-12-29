@@ -677,8 +677,10 @@ func (b *textBox) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 			extend = editor.Keys(context).Shift
 		}
 		b.beginPointerSelection(event.Pointer.X, extend)
-		if context != nil && b.selecting {
-			editor.Capture(context)
+		if b.selecting {
+			if capture := editor.Capture(context); capture != nil {
+				capture.Current = func() bool { return b.selecting }
+			}
 		}
 		return true
 	case ui.EventPointerMove, ui.EventPointerUp:

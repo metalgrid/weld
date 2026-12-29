@@ -228,16 +228,9 @@ func (g *Grid) Paint(context *PaintContext) {
 // HandleEvent forwards an event to the matching cell.
 func (g *Grid) HandleEvent(context *EventContext, event Event) bool {
 	if event.Target == g.id && (event.Type == EventPointerMove || event.Type == EventPointerDown || event.Type == EventPointerUp || event.Type == EventMouseWheel) {
-		for i, cell := range g.cells {
-			rect := g.childRects[i]
-			pointer := event.Pointer
-			pointer.X -= rect.X
-			pointer.Y -= rect.Y
-			if (Rect{Width: rect.Width, Height: rect.Height}).Contains(pointer) {
-				event.Pointer = pointer
-				event.Target = cell.Element.ID()
-				return context.handleEvent(cell.Element, event)
-			}
+		if child, local := g.childAt(event.Pointer); child != nil {
+			event.Pointer, event.Target = local, child.ID()
+			return context.handleEvent(child, event)
 		}
 		return false
 	}

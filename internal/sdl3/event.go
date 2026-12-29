@@ -30,16 +30,17 @@ func (p *Platform) normalizeKey(name string) ui.Key {
 // EventResult describes one dequeued event without exposing native event types.
 // A zero result means the event had no effect, not that the queue was empty.
 type EventResult struct {
-	Event            ui.Event
-	Redraw           bool
-	GeometryChanged  bool // Recheck the logical viewport and drawable dimensions.
-	FocusLost        bool // Native keyboard focus was lost, even if no IME session was active.
-	CancelPointer    bool // The window became hidden or minimized, even if already restored.
-	Wake             bool
-	Shift            bool       // A Tab or Left Tab keydown with either Shift modifier.
-	SuppressKeyboard bool       // A native key event from another window or while unfocused.
-	Modifiers        sdl.Keymod // Key-event modifiers or current modifiers on pointer down.
-	Repeat           bool       // A repeated keydown; always false for keyup and non-key events.
+	MouseEntered, MouseLeft bool // Mouse focus changes do not imply a redraw.
+	Event                   ui.Event
+	Redraw                  bool
+	GeometryChanged         bool // Recheck the logical viewport and drawable dimensions.
+	FocusLost               bool // Native keyboard focus was lost, even if no IME session was active.
+	CancelPointer           bool // The window became hidden or minimized, even if already restored.
+	Wake                    bool
+	Shift                   bool       // A Tab or Left Tab keydown with either Shift modifier.
+	SuppressKeyboard        bool       // A native key event from another window or while unfocused.
+	Modifiers               sdl.Keymod // Key-event modifiers or current modifiers on pointer down.
+	Repeat                  bool       // A repeated keydown; always false for keyup and non-key events.
 }
 
 // EditorModifiers preserves extension and command modifiers without treating
@@ -210,6 +211,10 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	}
 	intent := p.textInput.current
 	switch typ {
+	case sdl.EventWindowMouseEnter:
+		return EventResult{MouseEntered: true}
+	case sdl.EventWindowMouseLeave:
+		return EventResult{MouseLeft: true}
 	case sdl.EventWindowExposed:
 		return EventResult{Redraw: true}
 	case sdl.EventWindowResized, sdl.EventWindowPixelSizeChanged, sdl.EventWindowDisplayScaleChanged,

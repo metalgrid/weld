@@ -22,7 +22,7 @@ type clipboardAccess struct {
 type Input struct {
 	shift, ctrl, other, repeat bool
 	access                     *clipboardAccess
-	capture                    *bool
+	capture                    *CaptureRequest
 }
 
 func (i *Input) editorInput() *Input { return i }
@@ -61,19 +61,28 @@ func ExpireClipboard(t target) {
 	}
 }
 
+// CaptureRequest holds the options of one routed pointer-down handler.
+type CaptureRequest struct {
+	Requested bool
+	Cursor    CaptureCursor // Zero resolves the cursor after the down handler.
+	Current   func() bool   // If supplied, a read-only test of gesture lifetime.
+}
+
 // Capture requests continued pointer delivery to the current down handler.
-// It does nothing outside a routed pointer down.
-func Capture(t target) {
+// It returns nil outside a routed pointer down.
+func Capture(t target) *CaptureRequest {
 	if !isNil(t) {
 		if request := t.editorInput().capture; request != nil {
-			*request = true
+			request.Requested = true
+			return request
 		}
 	}
+	return nil
 }
 
 // SwapCapture scopes capture requests to a single element's handler. A nil
 // request disables capture, including during nested non-down dispatch.
-func SwapCapture(t target, request *bool) *bool {
+func SwapCapture(t target, request *CaptureRequest) *CaptureRequest {
 	i := t.editorInput()
 	previous := i.capture
 	i.capture = request

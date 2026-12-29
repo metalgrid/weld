@@ -652,7 +652,7 @@ func (s Slots) Color(slot string) (ui.Color, bool) {
 
 func (s Slots) Length(slot string) (css.Length, bool) { return s.style.Length(slot) }
 
-// Alignment returns the canonical keyword only when the alignment slot is set.
+// Alignment returns the canonical keyword only when the alignment or cursor slot is set.
 func (s Slots) Alignment(slot string) (string, bool) { return s.style.Alignment(slot) }
 
 // Gradient returns a fresh paint payload, or nil for explicit none. The

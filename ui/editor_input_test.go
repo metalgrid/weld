@@ -230,6 +230,32 @@ var _ = Describe("Private editor routing", func() {
 		}),
 	)
 
+	It("does not deliver an expired capture's release to its reentrant replacement", func() {
+		for _, element := range []Element{field, sibling} {
+			Expect(router.Register(element)).To(Succeed())
+		}
+		current := true
+		field.onDispatch = func(context *EventContext, event Event) bool {
+			switch event.Type {
+			case EventPointerDown:
+				editor.Capture(context).Current = func() bool { return current }
+			case EventPointerCancel:
+				Expect(router.Route(Event{Type: EventPointerDown, Target: sibling.id})).To(BeTrue())
+			}
+			return true
+		}
+		Expect(router.Route(Event{Type: EventPointerDown, Target: field.id})).To(BeTrue())
+		current = false
+		Expect(editor.CapturedCursor(&router)).To(BeZero())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: sibling.id})).To(BeFalse())
+		Expect(sibling.events).To(Equal([]Event{{Type: EventPointerDown, Target: sibling.id}}))
+		Expect(sibling.metadata.Active).To(BeTrue())
+		Expect(editor.CapturedCursor(&router)).NotTo(BeZero())
+		Expect(router.Route(Event{Type: EventPointerUp, Target: field.id})).To(BeTrue())
+		Expect(sibling.events).To(HaveLen(2))
+		Expect(sibling.events[1].Type).To(Equal(EventPointerUp))
+	})
+
 	It("does not capture for controls or from a non-down callback", func() {
 		control := &routingStateElement{id: "control"}
 		for _, element := range []Element{field, sibling, control} {

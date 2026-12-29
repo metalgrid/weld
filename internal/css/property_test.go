@@ -64,8 +64,8 @@ var _ = Describe("Compile property", func() {
 			input := propertyTestTokens(keyword + " /*" + strings.Repeat("x", 4096) + "*/")
 			got, err := compileProperty("justify-content", input)
 			Expect(err).NotTo(HaveOccurred(), keyword)
-			Expect(got).To(Equal([]assignment{{"justify-content", alignmentValue(keyword)}}))
-			value := got[0].value.(alignmentValue)
+			Expect(got).To(Equal([]assignment{{"justify-content", keywordValue(keyword)}}))
+			value := got[0].value.(keywordValue)
 			Expect(unsafe.StringData(string(value)) == unsafe.StringData(input.source)).To(BeFalse(), keyword)
 		}
 	})
@@ -132,15 +132,39 @@ var _ = Describe("Compile property", func() {
 		},
 		Entry("zero grow", "flex-grow", "0", factorValue(0)),
 		Entry("fractional shrink", "flex-shrink", "1.25", factorValue(1.25)),
-		Entry("cross-axis stretch", "align-items", "stretch", alignmentValue("stretch")),
-		Entry("cross-axis start", "align-items", "FLEX-START", alignmentValue("start")),
-		Entry("cross-axis end", "align-items", "end", alignmentValue("end")),
-		Entry("main-axis start", "justify-content", "start", alignmentValue("start")),
-		Entry("main-axis end", "justify-content", "flex-end", alignmentValue("end")),
-		Entry("main-axis center", "justify-content", "CENTER", alignmentValue("center")),
-		Entry("space between", "justify-content", "space-between", alignmentValue("space-between")),
-		Entry("space around", "justify-content", "space-around", alignmentValue("space-around")),
-		Entry("space evenly", "justify-content", "space-evenly", alignmentValue("space-evenly")),
+		Entry("cross-axis stretch", "align-items", "stretch", keywordValue("stretch")),
+		Entry("cross-axis start", "align-items", "FLEX-START", keywordValue("start")),
+		Entry("cross-axis end", "align-items", "end", keywordValue("end")),
+		Entry("main-axis start", "justify-content", "start", keywordValue("start")),
+		Entry("main-axis end", "justify-content", "flex-end", keywordValue("end")),
+		Entry("main-axis center", "justify-content", "CENTER", keywordValue("center")),
+		Entry("space between", "justify-content", "space-between", keywordValue("space-between")),
+		Entry("space around", "justify-content", "space-around", keywordValue("space-around")),
+		Entry("space evenly", "justify-content", "space-evenly", keywordValue("space-evenly")),
+	)
+
+	DescribeTable("compiles one canonical cursor keyword",
+		func(raw, want string) {
+			input := propertyTestTokens(raw + " /*" + strings.Repeat("x", 4096) + "*/")
+			got, err := compileProperty("CuRsOr", input)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(HaveLen(1))
+			style := Style{values: map[propertySlot]propertyValue{got[0].slot: got[0].value}}
+			keyword, ok := style.Alignment("cursor")
+			Expect(ok).To(BeTrue())
+			Expect(keyword).To(Equal(want))
+			Expect(unsafe.StringData(keyword) == unsafe.StringData(input.source)).To(BeFalse())
+		},
+		Entry("auto", "auto", "auto"),
+		Entry("default arrow", "DEFAULT", "default"),
+		Entry("pointer", "pointer", "pointer"),
+		Entry("text", "text", "text"),
+		Entry("horizontal resize", "EW-Resize", "ew-resize"),
+		Entry("vertical resize", "ns-resize", "ns-resize"),
+		Entry("grab", "grab", "grab"),
+		Entry("grabbing", "grabbing", "grabbing"),
+		Entry("not allowed", "not-allowed", "not-allowed"),
+		Entry("progress", "progress", "progress"),
 	)
 
 	DescribeTable("rejects unsupported or malformed declarations without partial assignments",
@@ -193,6 +217,9 @@ var _ = Describe("Compile property", func() {
 		Entry("main-axis keyword for align-items", "align-items", "space-around", "space-around", "invalid value"),
 		Entry("cross-axis keyword for justify-content", "justify-content", "stretch", "stretch", "invalid value"),
 		Entry("unsupported alignment", "align-items", "baseline", "baseline", "invalid value"),
+		Entry("unsupported cursor keyword", "cursor", "wait", "wait", "invalid value"),
+		Entry("quoted cursor keyword", "cursor", `"pointer"`, `"pointer"`, "invalid value"),
+		Entry("multiple cursor keywords", "cursor", "grab grabbing", "grabbing", "too many values"),
 	)
 
 	It("reports the original byte offsets for a token in a parsed declaration", func() {

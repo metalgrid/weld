@@ -213,6 +213,15 @@ func (l *List) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
+func (l *List) rowAt(point ui.Point) int {
+	for _, i := range l.visible {
+		if l.rowRects[i].Contains(point) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (l *List) ensureVisible(index int) {
 	if index < 0 || index >= len(l.rowOffsets)-1 || l.viewportHeight <= 0 {
 		return
@@ -265,19 +274,9 @@ func (l *List) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventPointerDown:
 		return context.Focus(l.id) == nil
 	case ui.EventPointerUp:
-		pointer := event.Pointer
-		origin := l.style.contentOrigin()
-		pointer.X -= origin.X
-		pointer.Y -= origin.Y
-		for _, i := range l.visible {
-			rect := l.rowRects[i]
-			local := pointer
-			local.X -= rect.X
-			local.Y -= rect.Y
-			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
-				l.selectItem(i)
-				return true
-			}
+		if i := l.rowAt(l.style.contentPoint(event.Pointer)); i >= 0 {
+			l.selectItem(i)
+			return true
 		}
 	case ui.EventMouseWheel:
 		step := max(20, l.style.FontSize*2)

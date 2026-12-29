@@ -209,12 +209,9 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		return
 	}
 	contentContext.SetClip(borderBox)
-	track := s.track
-	trackContext := contentContext.Child(ui.Point{
-		X: s.style.Padding,
-		Y: (s.height - track.Height) / 2,
-	})
 	checked := s.state.Checked()
+	track, thumb := s.trackAndThumb(checked)
+	trackContext := contentContext.Child(ui.Point{X: track.X, Y: track.Y})
 	trackColor := s.style.BackgroundColor
 	if checked {
 		trackColor = s.style.SelectionColor
@@ -247,17 +244,8 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 	partStyle.paintRect(trackContext, ui.Rect{Width: track.Width, Height: track.Height}, trackColor)
 	contentContext.Append(trackContext.Commands())
 
-	thumbContext := contentContext.Child(ui.Point{
-		X: s.style.Padding,
-		Y: (s.height - track.Height) / 2,
-	})
-	if checked {
-		thumbContext = contentContext.Child(ui.Point{
-			X: s.style.Padding + track.Width - track.Height,
-			Y: (s.height - track.Height) / 2,
-		})
-	}
-	partStyle.paintRect(thumbContext, ui.Rect{Width: track.Height, Height: track.Height}, thumbColor)
+	thumbContext := contentContext.Child(ui.Point{X: thumb.X, Y: thumb.Y})
+	partStyle.paintRect(thumbContext, ui.Rect{Width: thumb.Width, Height: thumb.Height}, thumbColor)
 	contentContext.Append(thumbContext.Commands())
 
 	labelContext := contentContext.Child(ui.Point{
@@ -274,6 +262,21 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 	})
 	contentContext.Append(labelContext.Commands())
 	context.Append(contentContext.Commands())
+}
+
+func (s *Switch) trackAndThumb(checked bool) (ui.Rect, ui.Rect) {
+	if p := s.cssPaint; p != nil {
+		if checked {
+			return p.track, p.thumb[1]
+		}
+		return p.track, p.thumb[0]
+	}
+	track := ui.Rect{X: s.style.Padding, Y: (s.height - s.track.Height) / 2, Width: s.track.Width, Height: s.track.Height}
+	thumb := ui.Rect{X: track.X, Y: track.Y, Width: track.Height, Height: track.Height}
+	if checked {
+		thumb.X += track.Width - thumb.Width
+	}
+	return track, thumb
 }
 
 // HandleEvent toggles on pointer up, Space, or Enter and reports focus

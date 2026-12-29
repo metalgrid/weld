@@ -298,6 +298,15 @@ func (t *Tree) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
+func (t *Tree) rowAt(point ui.Point) int {
+	for _, i := range t.visible {
+		if t.rowRects[i].Contains(point) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (t *Tree) ensureVisible(index int) {
 	if index < 0 || index >= len(t.rowOffsets)-1 || t.viewportHeight <= 0 {
 		return
@@ -343,23 +352,14 @@ func (t *Tree) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	case ui.EventPointerDown:
 		return context.Focus(t.id) == nil
 	case ui.EventPointerUp:
-		pointer := event.Pointer
-		origin := t.style.contentOrigin()
-		pointer.X -= origin.X
-		pointer.Y -= origin.Y
-		for _, i := range t.visible {
-			rect := t.rowRects[i]
-			local := pointer
-			local.X -= rect.X
-			local.Y -= rect.Y
-			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
-				if len(t.rows[i].node.Children) > 0 && local.X < 16 {
-					t.toggleNode(i)
-				} else {
-					t.selectNode(i)
-				}
-				return true
+		pointer := t.style.contentPoint(event.Pointer)
+		if i := t.rowAt(pointer); i >= 0 {
+			if len(t.rows[i].node.Children) > 0 && pointer.X-t.rowRects[i].X < 16 {
+				t.toggleNode(i)
+			} else {
+				t.selectNode(i)
 			}
+			return true
 		}
 	case ui.EventMouseWheel:
 		step := max(20, t.style.FontSize*2)

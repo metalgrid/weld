@@ -26,6 +26,7 @@ type hit struct {
 	content       bool
 	activate      func()
 	target        ui.Element
+	cursors       hitCursors
 	activationKey ui.Key // Adapts Enter and Space for targets that handle only one.
 }
 
@@ -89,6 +90,7 @@ type gallery struct {
 	focus        ui.ID
 	hover        ui.ID
 	press        ui.ID
+	pressCursor  ui.Cursor
 	keyboard     bool
 	editors      map[ui.ID]*editor
 	buttons      [4]actionButton
@@ -350,6 +352,9 @@ func (g *gallery) eventWithModifiers(e ui.Event, mods editorinput.Modifiers) boo
 		g.hover = h.id
 		g.setFocus(h.id, false)
 		g.press = h.id
+		if h.id == level || g.editors[h.id] != nil {
+			g.pressCursor = g.hitCursor(h, e.Pointer)
+		}
 		switch {
 		case h.id == level:
 			if !g.routeSlider(e, h) {

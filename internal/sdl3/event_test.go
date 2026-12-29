@@ -125,6 +125,8 @@ var _ = Describe("SDL window events", func() {
 		e.WindowID = p.windowID
 		Expect(p.processEvent(&raw)).To(Equal(want))
 	},
+		Entry("mouse enter", sdl.EventWindowMouseEnter, EventResult{MouseEntered: true}),
+		Entry("mouse leave", sdl.EventWindowMouseLeave, EventResult{MouseLeft: true}),
 		Entry("expose", sdl.EventWindowExposed, EventResult{Redraw: true}),
 		Entry("resize", sdl.EventWindowResized, EventResult{Redraw: true, GeometryChanged: true}),
 		Entry("pixel size", sdl.EventWindowPixelSizeChanged, EventResult{Redraw: true, GeometryChanged: true}),

@@ -318,22 +318,35 @@ func (s *demoShell) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Type != ui.EventPointerMove && event.Type != ui.EventPointerDown && event.Type != ui.EventPointerUp && event.Type != ui.EventMouseWheel {
 		return false
 	}
+	element, local := s.hitAt(event.Pointer)
+	if element == nil {
+		return false
+	}
+	event.Pointer = local
+	event.Target = element.ID()
+	return context.HandleEvent(element, event)
+}
+
+func (s *demoShell) hitAt(point ui.Point) (ui.Element, ui.Point) {
 	for _, element := range s.elements() {
 		if element == nil {
 			continue
 		}
 		rect := s.rects[element.ID()]
-		pointer := event.Pointer
-		pointer.X -= rect.X
-		pointer.Y -= rect.Y
-		if !(ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(pointer) {
-			continue
+		local := ui.Point{X: point.X - rect.X, Y: point.Y - rect.Y}
+		if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
+			return element, local
 		}
-		event.Pointer = pointer
-		event.Target = element.ID()
-		return context.HandleEvent(element, event)
 	}
-	return false
+	return nil, ui.Point{}
+}
+
+func (s *demoShell) CursorAt(point ui.Point) ui.Cursor {
+	element, local := s.hitAt(point)
+	if provider, ok := element.(ui.CursorProvider); ok {
+		return provider.CursorAt(local)
+	}
+	return ui.CursorAuto
 }
 
 func (s *demoShell) elements() []ui.Element {
