@@ -112,16 +112,16 @@ func (a *applicationAccessibility) request(ctx context.Context, id ui.ID, action
 	if current == nil {
 		return false
 	}
-	scope, local, ok := semantics.SplitScopedID(id)
+	scope, published, ok := semantics.SplitScopedID(id)
 	if !ok {
 		return false
 	}
 	if node, ok := current.tree.Node(id); !ok || node.Disabled || !node.Allows(action) {
 		return false
 	}
-	// The handoff can outlive lookup but not the window. Closing the window
-	// stops it before detaching, even for requests holding an old publication.
-	return current.handoffs[scope].Request(ctx, local, action)
+	// Keep the tree generation attached through handoff admission. A producer
+	// may still hold this publication when the root or window is retired.
+	return current.handoffs[scope].Request(ctx, published, action)
 }
 
 func (a *applicationAccessibility) close() {
@@ -238,7 +238,7 @@ func (entry *applicationWindow) initialAccessibility(title string) (semantics.Sn
 		// for later frames rather than retaining the caller's backing string.
 		root, _ := snapshot.Node(snapshot.Root())
 		a.options.title = root.Label
-		return snapshot, nil
+		return snapshot.WithTreeGeneration(a.generation), nil
 	}
 	return semantics.Snapshot{}, nil
 }

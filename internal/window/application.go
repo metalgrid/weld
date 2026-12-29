@@ -57,6 +57,7 @@ type application struct {
 	// any thread and must not wait for, or call back into, the application.
 	inTurn      bool
 	building    bool
+	dispatching *window
 	reaping     bool
 	onThread    func() bool
 	wake        func() error
@@ -192,6 +193,12 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	}
 	a.building = true
 	defer func() { a.building = false }()
+	// A Post can open another window. Suspend replacement on the outer
+	// window until the nested build and discovery have both finished.
+	if w := a.dispatching; w != nil && w.postAllowsSetRoot {
+		w.postAllowsSetRoot = false
+		defer func() { w.postAllowsSetRoot = true }()
+	}
 
 	p, err := a.open(options)
 	if err != nil {
@@ -343,6 +350,8 @@ func (a *application) dispatchWindow(handle *Handle, dispatch func(*window) erro
 		if !live {
 			return nil
 		}
+		a.dispatching = entry.core
+		defer func() { a.dispatching = nil }()
 		err := dispatch(entry.core)
 		// Only the internal close signal is graceful; a callback may return
 		// an error that matches it through wrapping or a custom Is method.

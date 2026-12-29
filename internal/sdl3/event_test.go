@@ -344,6 +344,18 @@ var _ = Describe("SDL event window targeting", func() {
 	})
 })
 
+var _ = Describe("Native pointer identity", func() {
+	It("retains the device and button for both transitions", func() {
+		p := &Platform{windowID: 1}
+		for _, kind := range []sdl.EventType{sdl.EventMouseButtonDown, sdl.EventMouseButtonUp} {
+			raw := syntheticTargetedEvent(kind, 1)
+			button := (*sdl.MouseButtonEvent)(unsafe.Pointer(raw))
+			button.Which, button.Button = 8, 3
+			Expect(p.processEvent(raw).PointerButton).To(Equal(PointerButton{Device: 8, Button: 3}))
+		}
+	})
+})
+
 var _ = Describe("Mouse wheel events", func() {
 	It("translates wheel deltas and pointer coordinates", func() {
 		platform, err := NewPlatform("wheel test", 320, 240)

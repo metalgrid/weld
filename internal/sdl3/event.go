@@ -27,9 +27,16 @@ func (p *Platform) normalizeKey(name string) ui.Key {
 	}
 }
 
+// PointerButton identifies one button on an SDL mouse or touch source.
+type PointerButton struct {
+	Device sdl.MouseID
+	Button uint8
+}
+
 // EventResult describes one dequeued event without exposing native event types.
 // A zero result means the event had no effect, not that the queue was empty.
 type EventResult struct {
+	PointerButton           PointerButton
 	MouseEntered, MouseLeft bool // Mouse focus changes do not imply a redraw.
 	Event                   ui.Event
 	Redraw                  bool
@@ -248,6 +255,10 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
 	result := EventResult{Event: p.translateEvent(raw)}
+	if typ == sdl.EventMouseButtonDown || typ == sdl.EventMouseButtonUp {
+		button := raw.Button()
+		result.PointerButton = PointerButton{Device: button.Which, Button: button.Button}
+	}
 	if typ == sdl.EventMouseButtonDown && p.window != nil {
 		// SDL mouse button events have no modifier field.
 		result.Modifiers = sdl.GetModState()

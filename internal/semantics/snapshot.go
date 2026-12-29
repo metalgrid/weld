@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -120,6 +121,7 @@ type Snapshot struct {
 	children map[ui.ID][]ui.ID
 	focused  ui.ID
 	app      *applicationTrees
+	prefix   ui.ID // Set only on a published view of a local tree.
 }
 
 // NewSnapshot accepts a single nonempty tree in parent-before-child order.
@@ -185,19 +187,67 @@ func NewSnapshot(nodes []Node) (Snapshot, error) {
 	return snapshot, nil
 }
 
+const treeGenerationBytes = 1 + 16
+
+// WithTreeGeneration scopes a local snapshot's published IDs without copying
+// its immutable storage. Generation zero preserves the original local IDs.
+func (s Snapshot) WithTreeGeneration(generation uint64) Snapshot {
+	if len(s.nodes) != 0 {
+		s.prefix = ""
+		if generation != 0 {
+			// Valid local IDs cannot contain NUL, so no generated ID can
+			// alias an arbitrary ID published by the original tree.
+			s.prefix = ui.ID(fmt.Sprintf("\x00%016x", generation))
+		}
+	}
+	return s
+}
+
+func splitTreeID(id ui.ID) (generation uint64, local ui.ID, ok bool) {
+	if len(id) == 0 || len(id) > MaxIDBytes+treeGenerationBytes {
+		return 0, "", false
+	}
+	if id[0] == 0 {
+		if len(id) <= treeGenerationBytes {
+			return 0, "", false
+		}
+		prefix := string(id[1:treeGenerationBytes])
+		var err error
+		generation, err = strconv.ParseUint(prefix, 16, 64)
+		if err != nil || generation == 0 || strings.ContainsAny(prefix, "ABCDEF") {
+			return 0, "", false
+		}
+		id = id[treeGenerationBytes:]
+	}
+	return generation, id, len(id) <= MaxIDBytes && !strings.ContainsRune(string(id), 0)
+}
+
+func (s Snapshot) publishedID(id ui.ID) ui.ID {
+	if id == "" {
+		return ""
+	}
+	return s.prefix + id
+}
+
+func (s Snapshot) publishedNode(node Node) Node {
+	node.ID = s.publishedID(node.ID)
+	node.Parent = s.publishedID(node.Parent)
+	return node
+}
+
 // Root returns the root of a local tree, or an empty ID for a zero or
 // application snapshot. Use Roots for an application snapshot.
 func (s Snapshot) Root() ui.ID {
 	if len(s.nodes) == 0 {
 		return ""
 	}
-	return s.nodes[0].ID
+	return s.publishedID(s.nodes[0].ID)
 }
 
 // Focused returns the focused node ID of a local tree, or an empty ID when
 // no node has focus or the snapshot describes multiple independent trees.
 func (s Snapshot) Focused() ui.ID {
-	return s.focused
+	return s.publishedID(s.focused)
 }
 
 // Node looks up the description of a node by ID.
@@ -209,8 +259,10 @@ func (s Snapshot) Node(id ui.ID) (Node, bool) {
 		}
 		return Node{}, false
 	}
-	if i, ok := s.byID[id]; ok {
-		return s.nodes[i], true
+	if local, ok := strings.CutPrefix(string(id), string(s.prefix)); ok {
+		if i, ok := s.byID[ui.ID(local)]; ok {
+			return s.publishedNode(s.nodes[i]), true
+		}
 	}
 	return Node{}, false
 }
@@ -220,7 +272,13 @@ func (s Snapshot) Nodes() []Node {
 	if s.app != nil {
 		return s.app.nodes()
 	}
-	return slices.Clone(s.nodes)
+	nodes := slices.Clone(s.nodes)
+	if s.prefix != "" {
+		for i, n := range nodes {
+			nodes[i] = s.publishedNode(n)
+		}
+	}
+	return nodes
 }
 
 // Children returns the immediate child IDs in sibling order. The caller owns
@@ -234,5 +292,15 @@ func (s Snapshot) Children(parent ui.ID) []ui.ID {
 		}
 		return children
 	}
-	return slices.Clone(s.children[parent])
+	local, ok := strings.CutPrefix(string(parent), string(s.prefix))
+	if !ok {
+		return nil
+	}
+	children := slices.Clone(s.children[ui.ID(local)])
+	if s.prefix != "" {
+		for i, id := range children {
+			children[i] = s.publishedID(id)
+		}
+	}
+	return children
 }

@@ -62,6 +62,9 @@ type window struct {
 	// An application installs its close policy before sharing the handle.
 	closeRequest func() error
 
+	// Only the window thread may read or change the Post callback scope.
+	postAllowsSetRoot bool
+
 	// The optional predicate supports callers of the explicit registration path.
 	eligible func(ui.ID) bool
 	input    inputTree
@@ -79,6 +82,7 @@ type window struct {
 	heldActivation activationKeys
 	viewport       ui.Size
 	pointerDown    bool // An accepted native down still awaiting an up.
+	pointerButton  sdl3.PointerButton
 
 	preeditOwner   ui.ID // The native session with preedit delivered to logical focus.
 	preeditHandled bool  // Only editors that accepted preedit need cancellation on hide.
@@ -86,8 +90,8 @@ type window struct {
 
 // newWindow retains the caller's tree and discovers input IDs from root.
 // A nonempty explicit list keeps the private manual registration path available
-// for callers that manage eligibility themselves. The tree and its IDs stay
-// fixed for the run, and the root still owns layout, paint, and hit testing.
+// for callers that manage eligibility themselves. The installed root owns
+// layout, paint and hit testing.
 func newWindow(p platform, root ui.Element, descendants ...ui.Element) (*window, error) {
 	if isNil(p) {
 		return nil, errors.New("window: missing platform")
@@ -154,7 +158,7 @@ func (w *window) Post(fn func() error) error {
 		return w.mailbox.Post(nil)
 	}
 	return w.mailbox.Post(func() error {
-		if err := fn(); err != nil {
+		if err := w.runPostCallback(fn); err != nil {
 			return err
 		}
 		w.invalidate()
@@ -162,6 +166,14 @@ func (w *window) Post(fn func() error) error {
 		// any stale native session before the mailbox runs that callback.
 		return w.syncTextInput()
 	})
+}
+
+// The Post epilogue may call element code, but only the submitted function
+// may replace the root.
+func (w *window) runPostCallback(fn func() error) error {
+	w.postAllowsSetRoot = true
+	defer func() { w.postAllowsSetRoot = false }()
+	return fn()
 }
 
 // applyFocusRequest uses the current tree, after preceding work has finished.
@@ -414,6 +426,10 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	if err := w.reconcileInput(); err != nil {
 		return err
 	}
+	// A late release from another device or button cannot consume a new press.
+	if event.Type == ui.EventPointerUp && result.PointerButton != w.pointerButton {
+		return nil
+	}
 	positional := false
 	switch event.Type {
 	case ui.EventPointerCancel:
@@ -502,6 +518,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	}
 	if event.Type == ui.EventPointerDown {
 		w.pointerDown = handled
+		w.pointerButton = result.PointerButton
 		// Pointer focus targets an already visible hit. Revealing it again can
 		// move the track after a down/up pair in one event batch.
 		if revision := editor.Revision(&w.router); handled && revision != focusRevision {

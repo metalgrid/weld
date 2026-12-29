@@ -17,11 +17,12 @@ type accessibilityOptions struct {
 // Only the handoff and stopped flag are shared with concurrent producers.
 // The window thread owns the transport and the last presented geometry.
 type windowAccessibility struct {
-	options   accessibilityOptions
-	handoff   *semantics.ActionHandoff
-	stopped   atomic.Bool
-	transport accessibilityTransport
-	frame     accessibilityFrame
+	options    accessibilityOptions
+	handoff    *semantics.ActionHandoff
+	stopped    atomic.Bool
+	transport  accessibilityTransport
+	frame      accessibilityFrame
+	generation uint64
 
 	// Hit testing can relayout before repainting. Keep invalidation separate
 	// from layoutDirty so that only presentation can refresh action geometry.
@@ -62,8 +63,35 @@ func (w *window) publishAccessibility() (semantics.Snapshot, error) {
 	snapshot, err := w.input.accessibilitySnapshot(&w.router, a.options.title, a.frame)
 	// An invalid snapshot clears the old publication rather than leaving
 	// outdated permissions visible to the transport until teardown.
-	a.transport.Publish(snapshot)
+	a.transport.Publish(snapshot.WithTreeGeneration(a.generation))
 	return snapshot, err
+}
+
+// retireTreeAccessibility runs on the window thread immediately after a new
+// root is committed. It keeps the transport, invalidates the old tree's
+// identities, and withholds action geometry until the new tree is presented.
+func (w *window) retireTreeAccessibility() error {
+	a := w.a11y
+	if a == nil {
+		return nil
+	}
+	a.frame = accessibilityFrame{}
+	a.frameDirty = true
+	a.actionRetry = semantics.PendingAction{}
+	generation, err := a.handoff.RetireTree()
+	if err != nil {
+		a.stopActions()
+		if a.transport != nil {
+			a.transport.Publish(semantics.Snapshot{})
+		}
+		return fmt.Errorf("window: retire accessibility tree: %w", err)
+	}
+	a.generation = generation
+	if a.transport == nil {
+		return nil
+	}
+	_, err = w.publishAccessibility()
+	return err
 }
 
 func (w *window) dropAccessibilityFrame() error {
