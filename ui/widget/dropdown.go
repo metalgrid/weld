@@ -113,6 +113,7 @@ type Dropdown struct {
 	rowMenuRevision   uint64
 	rowSearchRevision uint64
 	hoverPoint        ui.Point
+	beforeHover       int
 	recheckHover      bool
 }
 
@@ -522,8 +523,8 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		d.visible = append(d.visible, index)
 		rowY += rowHeight
 	}
-	if recheck {
-		d.highlightAt(d.hoverPoint)
+	if recheck && !d.highlightAt(d.hoverPoint) {
+		d.state.setActive(d.beforeHover)
 	}
 	d.optionColors, d.selectedColors, d.searchColors = optionColors, selectedColors, searchColors
 	return size, nil
@@ -803,6 +804,7 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerMove:
 		if !fromInput && d.state.Open() {
+			d.beforeHover = d.state.activeIndex()
 			d.hoverPoint = event.Pointer
 			d.recheckHover = d.StateMetadata().Hover
 			return d.highlightAt(event.Pointer)
