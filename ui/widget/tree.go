@@ -384,10 +384,8 @@ func (t *Tree) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 			}
 		}
 		switch event.Key {
-		case "ArrowDown":
-			current = (current + 1) % len(t.rows)
-		case "ArrowUp":
-			current = (current - 1 + len(t.rows)) % len(t.rows)
+		case "ArrowDown", "ArrowUp":
+			current = arrowIndex(current, len(t.rows), event.Key)
 		case "Enter":
 			if current >= 0 && len(t.rows[current].node.Children) > 0 {
 				t.toggleNode(current)

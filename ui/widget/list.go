@@ -240,6 +240,21 @@ func (l *List) selectItem(index int) {
 	}
 }
 
+// arrowIndex wraps a nonempty collection. Missing selections start at
+// the last item for ArrowUp and the first item for ArrowDown.
+func arrowIndex(current, count int, key ui.Key) int {
+	if key == "ArrowUp" {
+		if current <= 0 || current >= count {
+			return count - 1
+		}
+		return current - 1
+	}
+	if current < 0 || current >= count-1 {
+		return 0
+	}
+	return current + 1
+}
+
 // HandleEvent updates selection and scrolling for supported events; unsupported
 // keys and events for other targets return false.
 func (l *List) HandleEvent(context *ui.EventContext, event ui.Event) bool {
@@ -281,11 +296,8 @@ func (l *List) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 			return false
 		}
 		current := l.state.Selected()
-		switch event.Key {
-		case "ArrowDown":
-			current = (current + 1) % len(l.items)
-		case "ArrowUp":
-			current = (current - 1 + len(l.items)) % len(l.items)
+		if event.Key != "Enter" {
+			current = arrowIndex(current, len(l.items), event.Key)
 		}
 		if current >= 0 {
 			l.selectItem(current)
