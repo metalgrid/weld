@@ -26,6 +26,10 @@ func (w *window) revealFocus() {
 	// A later layout (including one caused by wheel scrolling) must not
 	// scroll back to the same continuously focused element.
 	w.revealedFocus = revision
+	// Pointer focus during a captured gesture must not move its ancestors.
+	if editor.CapturedCursor(&w.router) != 0 {
+		return
+	}
 	focused := w.router.Focused()
 	child, found := w.input.ids[focused]
 	if !found || !w.targetEligible(focused) {
@@ -37,7 +41,7 @@ func (w *window) revealFocus() {
 		if !w.targetEligible(node.id) {
 			return
 		}
-		target = viewport.Reveal(node.element, string(w.input.nodes[child].id), target)
+		target = viewport.Reveal(node.children, string(w.input.nodes[child].id), target)
 		child = parent
 	}
 }
@@ -72,7 +76,7 @@ func (w *window) viewportKey(event ui.Event, focused ui.ID, keys editor.Modifier
 		if !w.targetEligible(node.id) || !w.mailbox.Claim() {
 			break
 		}
-		if viewport.Key[ui.Rect](node.element, string(event.Key)) {
+		if viewport.Key[ui.Rect](node.children, string(event.Key)) {
 			return true
 		}
 		if editor.Revision(&w.router) != revision {
