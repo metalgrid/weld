@@ -22,8 +22,7 @@ type clipboardAccess struct {
 type Input struct {
 	shift, ctrl, other, repeat bool
 	access                     *clipboardAccess
-	capture                    *bool
-	captureRequest             *CaptureRequest
+	capture                    *CaptureRequest
 }
 
 func (i *Input) editorInput() *Input { return i }
@@ -73,8 +72,7 @@ type CaptureRequest struct {
 // It returns nil outside a routed pointer down.
 func Capture(t target) *CaptureRequest {
 	if !isNil(t) {
-		i := t.editorInput()
-		if request := i.captureRequest; request != nil && i.capture == &request.Requested {
+		if request := t.editorInput().capture; request != nil {
 			request.Requested = true
 			return request
 		}
@@ -82,21 +80,9 @@ func Capture(t target) *CaptureRequest {
 	return nil
 }
 
-// WithCaptureRequest associates options with the marker used by SwapCapture.
-// Only the handler with this marker can request the capture.
-func WithCaptureRequest(t target, dispatch func(*bool) bool) (bool, CaptureRequest) {
-	i := t.editorInput()
-	previous := i.captureRequest
-	var request CaptureRequest
-	i.captureRequest = &request
-	defer func() { i.captureRequest = previous }()
-	handled := dispatch(&request.Requested)
-	return handled, request
-}
-
 // SwapCapture scopes capture requests to a single element's handler. A nil
 // request disables capture, including during nested non-down dispatch.
-func SwapCapture(t target, request *bool) *bool {
+func SwapCapture(t target, request *CaptureRequest) *CaptureRequest {
 	i := t.editorInput()
 	previous := i.capture
 	i.capture = request

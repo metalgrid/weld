@@ -111,7 +111,7 @@ func (c *EventContext) handleEvent(element Element, event Event) bool {
 	return c.deliverEvent(element, event, nil)
 }
 
-func (c *EventContext) deliverEvent(element Element, event Event, capture *bool) bool {
+func (c *EventContext) deliverEvent(element Element, event Event, capture *editor.CaptureRequest) bool {
 	if c != nil {
 		previous := editor.SwapCapture(c, capture)
 		defer editor.SwapCapture(c, previous)

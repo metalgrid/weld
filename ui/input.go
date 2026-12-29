@@ -323,7 +323,7 @@ func (r *Router) Route(event Event) (bool, error) {
 	}
 	press := r.press
 	if event.Type == EventPointerMove || event.Type == EventPointerUp {
-		if press != nil && r.localPointerCapture != nil && !r.captureExpired() {
+		if press != nil && r.localPointerCapture.Cursor != 0 && !r.captureExpired() {
 			handled := r.routeCaptured(context, press, event)
 			r.cancelExpiredCapture(press)
 			r.localCancellation = context.localCancellation
@@ -424,7 +424,7 @@ func (r *Router) routeCaptured(context *EventContext, press *pointerPress, event
 			return false
 		}
 		r.press = nil
-		r.localPointerCapture = nil
+		r.localPointerCapture = editor.PointerCapture{}
 	}
 	context.press = press
 	event.Target = press.owner.ID()
@@ -470,9 +470,8 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 			return false
 		}
 		if context.routingDown {
-			handled, request := editor.WithCaptureRequest(context, func(marker *bool) bool {
-				return context.deliverEvent(element, event, marker)
-			})
+			var request editor.CaptureRequest
+			handled := context.deliverEvent(element, event, &request)
 			if handled && request.Requested && r.press == press {
 				shape := request.Cursor
 				if shape == 0 {
@@ -481,12 +480,7 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 				if r.press != press {
 					return handled
 				}
-				r.localPointerCapture = func() editor.CaptureCursor {
-					if request.Current != nil && !request.Current() {
-						return 0
-					}
-					return shape
-				}
+				r.localPointerCapture = editor.PointerCapture{Cursor: shape, Current: request.Current}
 				press.offset = Point{
 					X: event.Pointer.X - context.downOrigin.X,
 					Y: event.Pointer.Y - context.downOrigin.Y,
@@ -524,7 +518,7 @@ func (r *Router) hasDisabledPress() bool {
 }
 
 func (r *Router) captureExpired() bool {
-	return r.localPointerCapture != nil && editor.CapturedCursor(r) == 0
+	return r.localPointerCapture.Cursor != 0 && editor.CapturedCursor(r) == 0
 }
 
 func (r *Router) cancelExpiredCapture(press *pointerPress) {
@@ -541,7 +535,7 @@ func (r *Router) cancelPress(press *pointerPress) {
 		return
 	}
 	r.press = nil
-	r.localPointerCapture = nil
+	r.localPointerCapture = editor.PointerCapture{}
 	r.setActive(press.owner, false)
 	id := press.owner.ID()
 	if r.press.includes(id) {
