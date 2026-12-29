@@ -12,16 +12,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Model the committed root replacement at the accessibility hook boundary.
-func (w *window) replaceAccessibilityTestRoot(root ui.Element) error {
-	w.router.Stop()
-	w.router = ui.Router{}
-	if err := w.attachRoot(root); err != nil {
-		return err
-	}
-	return w.retireTreeAccessibility()
-}
-
 var _ = Describe("Accessibility after a root replacement", func() {
 	local := ui.ID(strings.Repeat("é", semantics.MaxIDBytes/2-1) + "/a")
 	button := func(count *int) ui.Element {
@@ -43,14 +33,14 @@ var _ = Describe("Accessibility after a root replacement", func() {
 			stale = p.request(probe.dispatch, local, semantics.ActionActivate)
 			Expect(handle.Post(func() error {
 				w := handle.core.Load()
-				Expect(w.replaceAccessibilityTestRoot(&testElement{id: "empty"})).To(Succeed())
+				Expect(w.replaceRoot(&testElement{id: "empty"})).To(Succeed())
 				intermediateRoot = probe.snapshot.Root()
 				Expect(intermediateRoot).NotTo(Equal(oldRoot))
 				Expect(probe.snapshot.Children(intermediateRoot)).To(BeEmpty())
 				return nil
 			})).To(Succeed())
 			Expect(handle.Post(func() error {
-				Expect(handle.core.Load().replaceAccessibilityTestRoot(button(&newCalls))).To(Succeed())
+				Expect(handle.core.Load().replaceRoot(button(&newCalls))).To(Succeed())
 				root := probe.snapshot.Root()
 				Expect(root).NotTo(Equal(intermediateRoot))
 				Expect(probe.node(root).Bounds).To(BeZero())
@@ -113,7 +103,7 @@ var _ = Describe("Accessibility after a root replacement", func() {
 				scope, published, ok := semantics.SplitScopedID(oldID)
 				Expect(ok).To(BeTrue())
 				Expect(first.Post(func() error {
-					Expect(entry.core.replaceAccessibilityTestRoot(button(&newCalls))).To(Succeed())
+					Expect(entry.core.replaceRoot(button(&newCalls))).To(Succeed())
 					roots := probe.snapshot.Roots()
 					Expect(roots).To(HaveLen(2))
 					Expect(roots[0]).NotTo(Equal(oldRoot))

@@ -31,5 +31,8 @@ func (w *window) replaceRoot(root ui.Element) error {
 	}
 	w.scopeMu.Unlock()
 	w.invalidate()
+	if err := w.retireTreeAccessibility(); err != nil {
+		return err
+	}
 	return w.syncTextInput()
 }

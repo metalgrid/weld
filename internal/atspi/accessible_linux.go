@@ -179,11 +179,13 @@ func (v objectView) properties(iface string) (map[string]dbus.Variant, *dbus.Err
 		if v.application {
 			name = v.bridge.name
 		}
+		// The generation separator is private. D-Bus strings cannot contain NUL.
+		id := strings.Replace(string(v.node.ID), "\x00", "tree:", 1)
 		// The label and ID are explicit metadata. Editor contents, preedit,
 		// placeholder and rendered text are not part of this wire surface.
 		return map[string]dbus.Variant{
 			"version": prop(uint32(1)), "Name": prop(name), "Parent": prop(v.parent()),
-			"ChildCount": prop(int32(len(v.children()))), "AccessibleId": prop(string(v.node.ID)),
+			"ChildCount": prop(int32(len(v.children()))), "AccessibleId": prop(id),
 			"Description": prop(""), "Locale": prop(""), "HelpText": prop(""),
 		}, nil
 	case applicationInterface:

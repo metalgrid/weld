@@ -105,6 +105,15 @@ func TestRootReplacementReferences(t *testing.T) {
 			}
 			if v, ok := b.view(fresh); !ok || !b.forward(fresh, semantics.ActionActivate) || len(calls) != 1 || calls[0] != v.node.ID {
 				t.Fatal("replacement path did not resolve and forward the new published ID")
+			} else {
+				props, err := v.properties(accessibleInterface)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := props["AccessibleId"].Value().(string)
+				if strings.ContainsRune(id, 0) || !strings.HasSuffix(id, string(local)) {
+					t.Fatalf("invalid accessible ID on D-Bus: %q", id)
+				}
 			}
 		})
 	}
