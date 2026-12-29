@@ -37,6 +37,24 @@ var _ = ginkgo.Describe("Multiline geometry", func() {
 		area.Paint(paint)
 		return paint
 	}
+	ginkgo.It("keeps a stationary routed press collapsed across fractional translations", func() {
+		area.SetWrap(false)
+		state.SetText(strings.Repeat("x", 100))
+		Expect(state.SetSelection(0, 0)).To(Succeed())
+		area.defaultStyle.Padding = 20
+		root := ui.NewSpaced(ui.NewSpaced(area, ui.Edges{Left: .1}, ui.Edges{}), ui.Edges{Left: 1000}, ui.Edges{})
+		size := ui.Size{Width: 1100.1, Height: 70}
+		var router ui.Router
+		Expect(router.Register(root)).To(Succeed())
+		for _, kind := range []ui.EventType{ui.EventPointerDown, ui.EventPointerUp} {
+			_, err := root.Layout(ctx, ui.Constraints{Min: size, Max: size})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(router.Route(ui.Event{Target: area.ID(), Type: kind, Pointer: ui.Point{X: 1098, Y: 26}})).To(BeTrue())
+		}
+		anchor, active := state.Selection()
+		Expect(anchor).To(Equal(10))
+		Expect(active).To(Equal(anchor))
+	})
 	ginkgo.It("does not extend a stationary press when caret reveal scrolls the viewport", func() {
 		area.SetWrap(false)
 		state.SetText(strings.Repeat("x", 100))
