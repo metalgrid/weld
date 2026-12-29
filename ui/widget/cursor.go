@@ -15,7 +15,9 @@ func (m *styleMetadata) resolveCursor(fallback ui.Cursor, checked bool, parts ..
 		return ui.CursorDefault
 	}
 	if b := m.hostBinding; b != nil {
-		binding, _ := b.frame().Lookup(b.key, m.interactionState()|checkedState(checked))
+		// A fresh hit implies hover, even if layout moved the control
+		// under a stationary pointer. Do not synthesize a motion event.
+		binding, _ := b.frame().Lookup(b.key, m.interactionState()|checkedState(checked)|presentation.Hovered)
 		for _, part := range parts {
 			slots, _ := binding.PartSlots(part)
 			if keyword, ok := slots.Alignment("cursor"); ok {

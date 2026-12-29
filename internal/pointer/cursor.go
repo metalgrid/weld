@@ -3,12 +3,20 @@ package pointer
 
 import (
 	"cmp"
+
+	"github.com/metalgrid/weld/internal/cursorstyle"
 	"github.com/metalgrid/weld/ui"
 )
 
 // CursorAt applies the default arrow to inactive or unrecognized elements.
 func CursorAt(element ui.Element, local ui.Point) ui.Cursor {
-	if p, ok := element.(ui.CursorProvider); ok && !(*ui.EventContext)(nil).IsDisabled(element) {
+	if (*ui.EventContext)(nil).IsDisabled(element) {
+		return ui.CursorDefault
+	}
+	if shape := cursorstyle.Lookup[ui.Cursor](element, false, false); shape != ui.CursorAuto {
+		return shape
+	}
+	if p, ok := element.(ui.CursorProvider); ok {
 		return cmp.Or(p.CursorAt(local), ui.CursorDefault)
 	}
 	return ui.CursorDefault

@@ -83,7 +83,11 @@ var _ = ginkgo.Describe("Widget cursors", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(check.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
 		point := ui.Point{X: 10, Y: 10}
-		Expect(cursorAt(check, point)).To(Equal(ui.CursorProgress))
+		// A stationary hit after layout is already over the control, even
+		// when the router has received no motion event.
+		Expect(cursorAt(check, point)).To(Equal(ui.CursorGrab))
+		check.SetStateMetadata(ui.StateMetadata{Disabled: true})
+		Expect(cursorAt(check, point)).To(Equal(ui.CursorDefault))
 		check.SetStateMetadata(ui.StateMetadata{Hover: true})
 		Expect(cursorAt(check, point)).To(Equal(ui.CursorGrab))
 		check.SetStateMetadata(ui.StateMetadata{Hover: true, Active: true})
@@ -103,7 +107,7 @@ var _ = ginkgo.Describe("Widget cursors", func() {
 		paths := newFileThemePaths(`dropdown { cursor: grab; }
 			dropdown::part(option) { cursor: ew-resize; }
 			dropdown::part(selection) { cursor: ns-resize; }
-			dropdown:hover::part(search) { cursor: auto; }`, "", "")
+			dropdown:hover:focus::part(search) { cursor: auto; }`, "", "")
 		Expect(paths.load(dropdown)).Error().NotTo(HaveOccurred())
 		Expect(dropdown.Layout(layout, constraints)).Error().NotTo(HaveOccurred())
 		search := center(dropdown.style, dropdown.inputRect)
@@ -113,7 +117,7 @@ var _ = ginkgo.Describe("Widget cursors", func() {
 		Expect(cursorAt(dropdown, first)).To(Equal(ui.CursorNSResize))
 		Expect(cursorAt(dropdown, second)).To(Equal(ui.CursorEWResize))
 		state.setActive(1)
-		dropdown.SetStateMetadata(ui.StateMetadata{Hover: true})
+		dropdown.SetStateMetadata(ui.StateMetadata{Hover: true, Focus: true})
 		Expect(cursorAt(dropdown, search)).To(Equal(ui.CursorText))
 		Expect(cursorAt(dropdown, first)).To(Equal(ui.CursorEWResize))
 		Expect(cursorAt(dropdown, second)).To(Equal(ui.CursorNSResize))

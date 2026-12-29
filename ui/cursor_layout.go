@@ -1,7 +1,15 @@
 package ui
 
+import "github.com/metalgrid/weld/internal/cursorstyle"
+
 func cursorFor(child Element, local Point) Cursor {
-	if provider, ok := child.(CursorProvider); ok && !isElementDisabled(child) {
+	if isElementDisabled(child) {
+		return CursorDefault
+	}
+	if shape := cursorstyle.Lookup[Cursor](child, false, false); shape != CursorAuto {
+		return shape
+	}
+	if provider, ok := child.(CursorProvider); ok {
 		if shape := provider.CursorAt(local); shape != CursorAuto {
 			return shape
 		}

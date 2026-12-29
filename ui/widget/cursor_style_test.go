@@ -77,7 +77,22 @@ func loadCursorTheme(files fstest.MapFS, elements ...ui.Element) (*widget.FileTh
 	return widget.LoadThemeFS(files, "base.css", "light.css", "dark.css", elements...)
 }
 
+type customProvider struct{ *customCursorHost }
+
+func (*customProvider) CursorAt(ui.Point) ui.Cursor { return ui.CursorText }
+
 var _ = ginkgo.Describe("File themes on custom cursor hosts", func() {
+	ginkgo.It("overrides CursorAt at a stationary hit and restores it on auto", func() {
+		target := &customProvider{newCustomCursorHost("tool", "tool")}
+		theme, err := loadCursorTheme(newCursorThemeFS("tool:hover { cursor: progress; }", "", "tool:hover { cursor: auto; }"), target)
+		Expect(err).NotTo(HaveOccurred())
+		row := ui.NewRow("row", target)
+		_, err = row.Layout(nil, ui.Constraints{Max: ui.Size{Width: 100, Height: 100}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(row.CursorAt(ui.Point{X: 1, Y: 1})).To(Equal(ui.CursorProgress))
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(row.CursorAt(ui.Point{X: 1, Y: 1})).To(Equal(ui.CursorText))
+	})
 	ginkgo.It("cascades host cursor selectors with a frozen identity and no public methods", func() {
 		target := newCustomCursorHost("drag", "card", "interactive")
 		other := newCustomCursorHost("other", "card", "interactive")
