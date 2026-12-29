@@ -10,13 +10,27 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-type documentPlatform struct{ fakePlatform }
+type documentPlatform struct{ replaceRootPlatform }
 
 func (p *documentPlatform) MeasureText(text, _ string, _ float32) (ui.Size, error) {
 	return ui.Size{Width: float32(utf8.RuneCountInString(text)) * 10, Height: 16}, nil
 }
 
 var _ = Describe("Document navigation", func() {
+	It("discards queued document input on explicit IME cancellation", func() {
+		p := &documentPlatform{replaceRootPlatform{size: testViewport, focus: true, shapeErr: ui.ErrTextShapeUnsupported}}
+		state := new(widget.DocumentState)
+		area := widget.NewTextArea("note", state, widget.DefaultStyle(), nil)
+		w, err := newWindow(p, area)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.router.Focus(area.ID())).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextEditing, Text: "pending"}})).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Escape"}})).To(Succeed())
+		intent := ui.TextInputIntent{Owner: area.ID(), Mode: ui.TextInputText}
+		Expect(p.intentChanges).To(Equal([]ui.TextInputIntent{intent, {}, intent}))
+		Expect(state.CanUndo()).To(BeFalse())
+	})
 	It("retires the composing session when an application replaces the document", func() {
 		p := &replaceRootPlatform{size: testViewport, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
 		state := new(widget.DocumentState)
@@ -36,7 +50,7 @@ var _ = Describe("Document navigation", func() {
 		Expect(state.Text()).To(Equal("next"))
 	})
 	It("reflows a wrapped editor before navigation in the same event batch", func() {
-		p := &documentPlatform{fakePlatform{size: ui.Size{Width: 200, Height: 80}, focus: true, shapeErr: ui.ErrTextShapeUnsupported}}
+		p := &documentPlatform{replaceRootPlatform{size: ui.Size{Width: 200, Height: 80}, focus: true, shapeErr: ui.ErrTextShapeUnsupported}}
 		state := new(widget.DocumentState)
 		style := widget.DefaultStyle()
 		style.Padding = 0

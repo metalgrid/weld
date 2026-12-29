@@ -117,7 +117,11 @@ func (a *TextArea) hit(p ui.Point) int {
 	if len(f.stops[row].stops) == 0 {
 		return -1
 	}
-	offset := f.stops[row].nearestOffset(p.X - f.view.X + a.offset.X)
+	x := p.X - f.view.X
+	if !a.selecting {
+		x = max(0, min(x, f.view.Width))
+	}
+	offset := f.stops[row].nearestOffset(x + a.offset.X)
 	a.setAffinity(row, offset)
 	return offset
 }

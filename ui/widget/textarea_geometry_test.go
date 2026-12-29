@@ -37,6 +37,21 @@ var _ = ginkgo.Describe("Multiline geometry", func() {
 		area.Paint(paint)
 		return paint
 	}
+	ginkgo.It("does not extend a stationary press when caret reveal scrolls the viewport", func() {
+		area.SetWrap(false)
+		state.SetText(strings.Repeat("x", 100))
+		Expect(state.SetSelection(0, 0)).To(Succeed())
+		area.defaultStyle.Padding = 20
+		limits.Max = ui.Size{Width: 100, Height: 70}
+		layout()
+		p := ui.Point{X: 98, Y: 26}
+		Expect(area.HandleEvent(nil, ui.Event{Target: area.ID(), Type: ui.EventPointerDown, Pointer: p})).To(BeTrue())
+		layout()
+		Expect(area.HandleEvent(nil, ui.Event{Target: area.ID(), Type: ui.EventPointerUp, Pointer: p})).To(BeTrue())
+		anchor, active := state.Selection()
+		Expect(active).To(Equal(anchor))
+		Expect(active).To(BeNumerically("<=", 10))
+	})
 	ginkgo.It("preserves a distant unwrapped column across a short line", func() {
 		area.SetWrap(false)
 		long := strings.Repeat("x", 600)

@@ -348,7 +348,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	// Do not let a queued text or commit event use its old bounds.
 	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
 		// A document edit can also precede line navigation in the same batch.
-		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline != nil && event.Type == ui.EventKeyDown) {
+		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline != nil && documentNavigation(event)) {
 			before := w.router.TextInput()
 			if visible, err := w.layoutForInput(); !visible || err != nil {
 				return err
@@ -389,6 +389,17 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		return w.drainAccessibility(pending)
 	}
 	return nil
+}
+
+func documentNavigation(event ui.Event) bool {
+	if event.Type != ui.EventKeyDown {
+		return false
+	}
+	switch event.Key {
+	case "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+		return true
+	}
+	return false
 }
 
 func (w *window) layoutForInput() (bool, error) {
@@ -530,6 +541,13 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		w.preeditHandled = preeditOwner != "" && (handled || (w.preeditHandled && w.preeditOwner == preeditOwner))
 		w.preeditOwner = preeditOwner
 	} else if event.Type == ui.EventKeyDown && ime.Canceled(&w.router, string(w.preeditOwner)) {
+		// Escape leaves the same document focused. Stop the old session so
+		// SDL discards commits queued for the canceled composition.
+		if i, ok := w.input.ids[w.preeditOwner]; ok && w.input.nodes[i].multiline != nil {
+			if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+				return err
+			}
+		}
 		w.preeditOwner, w.preeditHandled = "", false
 	}
 	if event.Type == ui.EventPointerDown {

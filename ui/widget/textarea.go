@@ -21,6 +21,7 @@ type TextArea struct {
 	state                            *DocumentState
 	preedit                          preedit
 	focused, selecting, wrap, reveal bool
+	lastPointer                      ui.Point
 	preferredX                       float32
 	verticalRevision                 uint64
 	vertical                         bool

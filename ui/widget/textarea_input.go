@@ -43,6 +43,7 @@ func (a *TextArea) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		}
 		if a.preedit.text == "" && a.areaSelectAt(event.Pointer, editor.Keys(context).Shift) {
 			a.selecting = true
+			a.lastPointer = event.Pointer
 			if capture := editor.Capture(context); capture != nil {
 				capture.Current = func() bool { return a.selecting }
 			}
@@ -52,7 +53,11 @@ func (a *TextArea) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		if !a.focused || !a.selecting {
 			return false
 		}
-		a.areaSelectAt(event.Pointer, true)
+		// Revealing the caret can move the text under a stationary mouse.
+		if event.Pointer != a.lastPointer {
+			a.areaSelectAt(event.Pointer, true)
+			a.lastPointer = event.Pointer
+		}
 		if event.Type == ui.EventPointerUp {
 			a.selecting = false
 		}
