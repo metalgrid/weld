@@ -1,0 +1,62 @@
+/* Shared geometry; light.css and dark.css supply the palettes. */
+label {
+  color: var(--ink);
+  font-size: 15px;
+  padding: 0;
+  justify-content: start;
+}
+#section { color: var(--accent); font-size: 13px; margin-bottom: 4px; }
+#title { font-size: 34px; }
+#intro { color: var(--muted); margin: 3px 0 12px; }
+#navigate, #operate { color: var(--muted); font-size: 14px; }
+#navigate { margin-top: 12px; }
+#operate { margin: 3px 0 10px; }
+#last-action { color: var(--accent); font-size: 14px; margin-top: 11px; }
+
+button {
+  width: 144px;
+  height: 34px;
+  margin-right: 8px;
+  padding: 0 6px;
+  font-size: 14px;
+  color: var(--button-ink);
+  background-color: var(--button);
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: var(--button-edge);
+}
+#find { width: 174px; }
+#reload { margin-right: 0; }
+button:hover { background-color: var(--button-hover); }
+button:focus { border-width: 2px; border-color: var(--accent); }
+button:active { background-color: var(--button-pressed); }
+
+data-table {
+  width: 944px;
+  height: 407px;
+  font-size: 15px;
+  padding: 6px;
+  color: var(--table-ink);
+  background-color: var(--table);
+  border-width: 1px;
+  border-color: var(--table-edge);
+}
+data-table:focus { border-color: var(--accent); }
+data-table::part(header) {
+  color: var(--header-ink);
+  background-color: var(--header);
+  padding: 0 11px;
+  justify-content: start;
+}
+data-table::part(cell) {
+  color: var(--table-ink);
+  background-color: var(--table);
+  padding: 0 11px;
+  justify-content: start;
+}
+data-table::part(selection) { color: var(--selected-ink); background-color: var(--selected); }
+data-table::part(disabled) { color: var(--locked-ink); background-color: var(--locked); }
+data-table::part(track) { width: 12px; background-color: var(--track); }
+data-table::part(thumb) { height: 28px; border-radius: 4px; background-color: var(--thumb); }
+data-table::part(editor) { color: var(--editor-ink); background-color: var(--editor); }
+data-table::part(error) { color: var(--error-ink); background-color: var(--error); }
