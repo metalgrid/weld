@@ -125,14 +125,14 @@ func (s *Slider) CursorAt(local ui.Point) ui.Cursor {
 	return s.resolveCursor(ui.CursorPointer, false, parts[:n]...)
 }
 
-// CursorAt returns an I-beam over the editable viewport unless CSS overrides it.
+// CursorAt includes clickable input padding but excludes external margins.
 func (b *textBox) CursorAt(local ui.Point) ui.Cursor {
 	point := b.style.contentPoint(local)
 	if !(ui.Rect{Width: b.width, Height: b.height}).Contains(point) {
 		return ui.CursorDefault
 	}
 	fallback := ui.CursorDefault
-	if b.state != nil && b.viewport.Contains(point) {
+	if b.state != nil {
 		fallback = ui.CursorText
 	}
 	return b.resolveCursor(fallback, false)

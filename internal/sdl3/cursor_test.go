@@ -115,6 +115,8 @@ var _ = Describe("native cursor selection", func() {
 			Expect(api.active).NotTo(BeIdenticalTo(api.arrow))
 		},
 		Entry("pointer", ui.CursorPointer, sdl.SystemCursorPointer),
+		Entry("grab", ui.CursorGrab, sdl.SystemCursorPointer),
+		Entry("grabbing", ui.CursorGrabbing, sdl.SystemCursorMove),
 		Entry("text", ui.CursorText, sdl.SystemCursorText),
 		Entry("horizontal resize", ui.CursorEWResize, sdl.SystemCursorEWResize),
 		Entry("vertical resize", ui.CursorNSResize, sdl.SystemCursorNSResize),
@@ -143,7 +145,7 @@ var _ = Describe("native cursor selection", func() {
 		api.missing = sdl.SystemCursorNSResize
 		first.SetCursor(ui.CursorText)
 		text := api.active
-		for _, cursor := range []ui.Cursor{ui.CursorNSResize, ui.CursorNSResize, ui.CursorGrab, ui.CursorGrabbing, ui.Cursor(255), ui.CursorAuto, ui.CursorDefault} {
+		for _, cursor := range []ui.Cursor{ui.CursorNSResize, ui.CursorNSResize, ui.Cursor(255), ui.CursorAuto, ui.CursorDefault} {
 			first.SetCursor(cursor)
 			Expect(api.active).To(BeIdenticalTo(api.arrow))
 		}

@@ -115,6 +115,63 @@ enforces parsing and cascade work limits. When only a sparse planning limit
 is exceeded, a dense retry is possible if all host/state/part entries fit the
 same registry budget.
 
+## Native cursors
+
+Weld uses the desktop pointer theme. Editable fields and dropdown search use
+an I-beam before focus. Actionable buttons and options use a hand. Empty
+space and disabled controls use the default arrow.
+
+```css
+button.busy { cursor: progress; }
+slider::part(thumb) { cursor: ew-resize; }
+dropdown::part(search) { cursor: auto; }
+```
+
+A hit on a named part checks the most specific supported region first, then
+the host. An explicit `auto` restores the automatic choice. An explicit
+`default` forces the arrow. A hit counts as `:hover` for cursor selection
+even when layout moves a control under a stationary mouse. This check
+does not dispatch a pointer event or change keyboard focus. Selection and
+slider drags retain their press cursor until release or cancellation.
+
+Supported values are `auto`, `default`, `pointer`, `text`, `ew-resize`,
+`ns-resize`, `grab`, `grabbing`, `not-allowed` and `progress`. SDL 3.4
+has no separate open and closed hands. Weld uses the pointing hand for
+`grab` and the move cursor for `grabbing`. Missing system shapes fall
+back to the default arrow. Cursor URLs are not supported.
+
+### Custom controls
+
+Implement `ui.CursorProvider` to choose a shape by local position. The
+following methods extend an existing `ui.Element` named `splitter`.
+Embed `widget.CursorStyle` by value in its struct to opt into CSS overrides.
+
+```go
+func (s *splitter) StyleMetadata() ui.StyleMetadata {
+    return ui.StyleMetadata{Type: "splitter"}
+}
+
+func (s *splitter) CursorAt(local ui.Point) ui.Cursor {
+    if s.handle.Contains(local) {
+        return ui.CursorEWResize
+    }
+    return ui.CursorDefault
+}
+```
+
+Pass a pointer to the control to `widget.LoadFileTheme` or `widget.LoadThemeFS`.
+The loader snapshots the selector identity. An explicit host cursor takes
+precedence over `CursorAt`. An absent value or `auto` uses the method, or
+the arrow if there is no method. Implement the standard state metadata
+interfaces for focus, active and disabled states. Custom cursor hosts
+do not receive widget layout, decoration, named parts or `HostStyle`.
+Do not copy the control after attachment.
+
+Use the same clipping and child coordinates for cursor lookup and event
+routing in custom containers. Keep `CursorAt` free of side effects.
+Weld can call it after layout without a mouse event. A stack tests the
+last painted child first for both cursor selection and pointer events.
+
 ## Supported properties
 
 All supported widgets use `margin` and `padding` (including side longhands).

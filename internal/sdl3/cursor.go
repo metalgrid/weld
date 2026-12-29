@@ -44,8 +44,11 @@ func (p *Platform) hasMouseFocus() bool {
 
 func systemCursor(cursor ui.Cursor) sdl.SystemCursor {
 	switch cursor {
-	case ui.CursorPointer:
+	// SDL 3.4 has no open or closed hand. Use the nearest system shapes.
+	case ui.CursorPointer, ui.CursorGrab:
 		return sdl.SystemCursorPointer
+	case ui.CursorGrabbing:
+		return sdl.SystemCursorMove
 	case ui.CursorText:
 		return sdl.SystemCursorText
 	case ui.CursorEWResize:
@@ -57,7 +60,6 @@ func systemCursor(cursor ui.Cursor) sdl.SystemCursor {
 	case ui.CursorProgress:
 		return sdl.SystemCursorProgress
 	default:
-		// The pinned binding does not have Grab and Grabbing system cursors.
 		return sdl.SystemCursorDefault
 	}
 }

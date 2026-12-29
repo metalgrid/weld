@@ -50,6 +50,7 @@ var _ = ginkgo.Describe("Widget cursors", func() {
 		}
 		Expect(cursorAt(input, center(input.style, input.viewport))).To(Equal(ui.CursorText))
 		Expect(cursorAt(password, center(password.style, password.viewport))).To(Equal(ui.CursorText))
+		Expect(cursorAt(password, ui.Point{X: 6, Y: 6})).To(Equal(ui.CursorText))
 		Expect(cursorAt(password, ui.Point{})).To(Equal(ui.CursorDefault))
 	})
 
