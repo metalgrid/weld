@@ -90,6 +90,65 @@ var _ = Describe("Sparse presentation bindings", func() {
 		}
 	})
 
+	It("resolves cursor keywords on sparse hosts and parts without applying defaults", func() {
+		bindings, err := NewSparseSubjectsWithValidator([]SubjectSpec{{
+			Key: "handle", Type: "slider", OmitDecorations: true, States: []State{Hovered},
+			Parts: []string{"track"}, OptionalParts: []string{"thumb"},
+		}}, css.ThemeLight, nil)
+		Expect(err).NotTo(HaveOccurred())
+		base := sparseSource(`
+			:root { --resize: EW-Resize; }
+			slider { cursor: default; }
+			slider:hover { cursor: auto; }
+			slider:hover::part(thumb) { cursor: var(--resize); }
+		`)
+		dark := sparseSource(`slider:hover { --resize: ns-resize; }`)
+		Expect(bindings.Reload(base, nil, dark)).To(Succeed())
+		light, _ := bindings.Snapshot()
+		expectCursor := func(slots Slots, want string) {
+			keyword, explicit := slots.Alignment("cursor")
+			ExpectWithOffset(1, keyword).To(Equal(want))
+			ExpectWithOffset(1, explicit).To(Equal(want != ""))
+		}
+
+		normal, ok := light.Lookup("handle", 0)
+		Expect(ok).To(BeTrue())
+		expectCursor(normal.Slots(Host), "default")
+		thumb, ok := normal.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		expectCursor(thumb, "")
+
+		hover, ok := light.Lookup("handle", Hovered)
+		Expect(ok).To(BeTrue())
+		expectCursor(hover.Slots(Host), "auto")
+		track, ok := hover.PartSlots("track")
+		Expect(ok).To(BeTrue())
+		expectCursor(track, "")
+		thumb, ok = hover.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		expectCursor(thumb, "ew-resize")
+
+		for _, bad := range []struct{ css, message string }{
+			{`slider:hover { --resize: wait; }`, "invalid value for property \"cursor\""},
+			{`unregistered { cursor: wait; }`, "invalid value for property \"cursor\""},
+			{`slider { cursor: url(arrow.cur), pointer; }`, "URL tokens are not supported"},
+		} {
+			err := bindings.Reload(base, nil, sparseSource(bad.css))
+			Expect(err).To(MatchError(ContainSubstring("reload dark")))
+			Expect(err).To(MatchError(ContainSubstring(bad.message)))
+			current, _ := bindings.Snapshot()
+			Expect(current).To(Equal(light))
+		}
+
+		Expect(bindings.SwitchTheme(css.ThemeDark)).To(Succeed())
+		darkFrame, _ := bindings.Snapshot()
+		hover, ok = darkFrame.Lookup("handle", Hovered)
+		Expect(ok).To(BeTrue())
+		thumb, ok = hover.PartSlots("thumb")
+		Expect(ok).To(BeTrue())
+		expectCursor(thumb, "ns-resize")
+	})
+
 	It("keeps exact sparse capabilities and exposes all registered states for legacy dense bindings", func() {
 		specs := []SubjectSpec{{Key: "key", Type: "switch", OmitDecorations: true, States: []State{Disabled}}}
 		bindings, err := NewSparseSubjectsWithValidator(specs, css.ThemeDark, nil)
