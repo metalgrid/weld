@@ -98,6 +98,18 @@ func (c *Caption) Fit(measure textfit.Measurer, full *ui.Size) error {
 	return err
 }
 
+// FitLabel fits a text label even when it uses a registered body font.
+func (c *Caption) FitLabel(measure textfit.Measurer) error {
+	if c.box.Height <= 0 || c.run.Color.A == 0 {
+		c.run.Text = ""
+		return nil
+	}
+	run := &c.run
+	var err error
+	run.Text, run.Size, err = measure.FitLabel(run.Text, run.Font, run.FontSize, c.box.Width)
+	return err
+}
+
 // Paint draws the fitted caption.
 func (c Caption) Paint(context *ui.PaintContext, snap Snap) {
 	c.run.Paint(context, c.box, c.align, snap)

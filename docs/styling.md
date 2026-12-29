@@ -191,6 +191,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
+| VirtualView (`list` or `data-table`) | `width`, `height`, `color`, `font-size`, `background-color`, `selection-color`, `border-radius`, `indicator-size` (scrollbar) |
 | ScrollView (`scroll-view`) | `width`, `height`, `indicator-size`, `font-size` (scroll step), `background-color`, `selection-color`, `border-radius` |
 | Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height` |
 | ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
@@ -434,6 +435,14 @@ or Tree and one searchable Dropdown. Each variable-dependent rule needs a
 matching host or part even if its `var()` has a fallback.
 
 ### Table captions
+
+[Virtual views](layout.md#virtual-lists-and-tables) use `list::part(row)`
+or `data-table::part(header)` and `data-table::part(cell)`. They always fit
+captions. Part padding and `justify-content` affect the caption inside its
+allocated row. Host padding determines the row height. Both views support
+`::part(selection)` for selected colors and `::part(track)` and `::part(thumb)`
+for the vertical scrollbar. Track width reserves the gutter on overflow.
+Thumb height specifies a minimum.
 
 DataTable opts into fitted, single-line captions independently for each part
 that explicitly declares `justify-content`:

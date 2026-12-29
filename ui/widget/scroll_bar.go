@@ -39,14 +39,18 @@ func newScrollBar(track ui.Rect, horizontal bool, viewport, content, offset, min
 // dragOffset applies total pointer displacement to the press-time offset.
 // A thumb with no travel leaves the logical offset unchanged within its range.
 func (b scrollBar) dragOffset(start, delta float32) float32 {
+	return float32(b.dragPosition(float64(start), delta, float64(b.maximum)))
+}
+
+// Keep the document range precise even when one pixel spans many rows.
+func (b scrollBar) dragPosition(offset float64, delta float32, maximum float64) float64 {
 	extent, length := b.track.Height, b.thumb.Height
 	if b.horizontal {
 		extent, length = b.track.Width, b.thumb.Width
 	}
 	travel := float64(extent) - float64(length)
-	offset := float64(start)
 	if travel > 0 {
-		offset += float64(delta) * float64(b.maximum) / travel
+		offset += float64(delta) * maximum / travel
 	}
-	return float32(min(max(0, offset), float64(b.maximum)))
+	return min(max(0, offset), maximum)
 }
