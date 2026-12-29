@@ -319,6 +319,8 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if result.FocusLost || result.CancelPointer {
 		w.heldActivation = activationKeys{}
 		w.cancelPointer()
+	} else if result.MouseLeft && editor.ClearHover(&w.router) {
+		w.invalidate()
 	}
 	if result.GeometryChanged {
 		// A key can follow hide or restore before the next draw probes the size.

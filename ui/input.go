@@ -82,6 +82,7 @@ type Event struct {
 type localTransfer = mount.Transfer[Router, ID]
 type localFocusRevision = editor.FocusRevision
 type localPointerCapture = editor.PointerCapture
+type localHoverClear = editor.HoverClear[Router]
 
 // Router registers elements and routes events by stable ID.
 type Router struct {
@@ -90,6 +91,7 @@ type Router struct {
 	localEditorInput
 	localFocusRevision
 	localPointerCapture
+	localHoverClear
 	elements        map[ID]Element
 	focused         ID
 	hovered         Element
@@ -129,6 +131,7 @@ func (r *Router) Register(element Element) error {
 	}
 	if r.elements == nil {
 		r.localTransfer = (*Router).replace
+		r.localHoverClear = (*Router).clearHover
 		r.elements = make(map[ID]Element)
 	}
 	if _, exists := r.elements[id]; exists {
@@ -586,6 +589,14 @@ func (r *Router) cancelPress(press *pointerPress) {
 	// Cleanup must reach the press owner even when it is now disabled or
 	// no longer hit by the pointer.
 	press.owner.HandleEvent(&EventContext{router: r}, Event{Type: EventPointerCancel, Target: id})
+}
+
+func (r *Router) clearHover() bool {
+	if r.hovered == nil {
+		return false
+	}
+	r.setHovered(nil)
+	return true
 }
 
 func (r *Router) setHovered(element Element) {
