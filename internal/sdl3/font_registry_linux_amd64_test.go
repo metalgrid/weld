@@ -44,13 +44,16 @@ var _ = Describe("Window font registry", func() {
 		snapshot, err := snapshotFonts(fonts, budget)
 		Expect(err).NotTo(HaveOccurred())
 		clear(fonts)
-		key := func(name string) gpuFontKey {
-			k, err := snapshot.gpuKey(name, 18)
-			Expect(err).NotTo(HaveOccurred())
-			return k
+		for _, size := range []float32{18, 512} {
+			key := func(name string) gpuFontKey {
+				k, err := snapshot.gpuKey(name, size)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k.size64).To(Equal(uint16(size * 64)))
+				return k
+			}
+			Expect(key("mono")).To(Equal(key("alias")))
+			Expect(key("bold")).NotTo(Equal(key("mono")))
+			Expect(key("bold")).NotTo(Equal(key("")))
 		}
-		Expect(key("mono")).To(Equal(key("alias")))
-		Expect(key("bold")).NotTo(Equal(key("mono")))
-		Expect(key("bold")).NotTo(Equal(key("")))
 	})
 })

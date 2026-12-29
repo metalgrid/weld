@@ -74,6 +74,36 @@ var _ = Describe("GPU paint scaling", func() {
 		Entry("1.25× X and 1.5× Y", image.Pt(125, 120), [2]uint16{1692, 2052}, float32(75), ui.Size{Width: 24, Height: 10}),
 	)
 
+	DescribeTable("prepares large logical text at its physical font size",
+		func(logicalSize float32, extent image.Point, wantPixels uint16) {
+			scale, err := newGPUPaintScale(ui.Size{Width: 100, Height: 80}, extent)
+			Expect(err).NotTo(HaveOccurred())
+			commands := []ui.PaintCommand{{
+				Type: ui.PaintText, Text: "12:34", FontPath: GoMonoFontIdentifier,
+				FontSize: logicalSize, Color: ui.Color{A: 255},
+			}}
+			draws, err := prepareGPUPaint(commands, uint32(extent.X), uint32(extent.Y), &scale)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(draws).To(HaveLen(1))
+			Expect(draws[0].font).To(Equal(gpuFontKey{face: GoMonoFontIdentifier, size64: wantPixels * 64}))
+			Expect(commands[0].FontSize).To(Equal(logicalSize))
+		},
+		Entry("100 at 1.5×", float32(100), image.Pt(150, 120), uint16(150)),
+		Entry("100 at 2×", float32(100), image.Pt(200, 160), uint16(200)),
+		Entry("100 at 4×", float32(100), image.Pt(400, 320), uint16(400)),
+		Entry("128 at 4× reaches 512 physical pixels", float32(128), image.Pt(400, 320), uint16(512)),
+	)
+
+	It("rejects a valid logical size whose scaled size exceeds the physical limit", func() {
+		scale, err := newGPUPaintScale(ui.Size{Width: 100, Height: 80}, image.Pt(400, 320))
+		Expect(err).NotTo(HaveOccurred())
+		draws, err := prepareGPUPaint([]ui.PaintCommand{{
+			Type: ui.PaintText, Text: "12:34", FontSize: math.Nextafter32(128, 129), Color: ui.Color{A: 255},
+		}}, 400, 320, &scale)
+		Expect(draws).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("want 6–512 px")))
+	})
+
 	It("scales shadow geometry by axis but preserves the logical layer count and circular radius", func() {
 		scale, err := newGPUPaintScale(ui.Size{Width: 200, Height: 200}, image.Pt(400, 250))
 		Expect(err).NotTo(HaveOccurred())

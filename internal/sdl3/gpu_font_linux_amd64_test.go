@@ -37,7 +37,7 @@ var _ = Describe("GPU paint fonts", func() {
 	},
 		Entry("minimum", float32(6)),
 		Entry("fractional", float32(18.5)),
-		Entry("maximum", float32(128)),
+		Entry("maximum", float32(512)),
 	)
 
 	It("rounds sizes to the native 1/64-pixel size", func() {
@@ -58,13 +58,15 @@ var _ = Describe("GPU paint fonts", func() {
 			{Type: ui.PaintText, Text: "A", FontSize: 6, Color: ink},
 			{Type: ui.PaintText, Text: string(icons.IconSearch), FontPath: icons.FontIdentifier, FontSize: 20, Color: ink},
 			{Type: ui.PaintText, Text: "A", FontSize: 18, Color: ink},
-			{Type: ui.PaintText, Text: "A", FontSize: 128, Color: ink},
+			{Type: ui.PaintText, Text: "A", FontSize: 512, Color: ink},
 			{Type: ui.PaintText, Text: "A", FontSize: 23.75, Color: ink},
 			{Type: ui.PaintText, Text: " \t\u00a0", FontPath: icons.FontIdentifier, FontSize: 128, Color: ink},
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(draws).To(HaveLen(5))
+		Expect(draws[0].font.size64).To(Equal(uint16(6 * 64)))
 		Expect(draws[1].font.face).To(Equal(gpuAtlasIcons))
+		Expect(draws[3].font.size64).To(Equal(uint16(512 * 64)))
 		Expect(draws[4].font.size64).To(Equal(uint16(23.75 * 64)))
 	})
 })
@@ -169,6 +171,30 @@ func (r *gpuPaintTestResult) checkFontSizes(renderer *gpuPaintRenderer) error {
 	if pixels != nil || err == nil || !strings.Contains(err.Error(), "wait for offscreen readback fence") || !drained || failure.atlas != nil || len(cache.entries) != 0 {
 		return fmt.Errorf("failed fence wait did not drain and close paint: drained=%t, err=%v", drained, err)
 	}
+	return nil
+}
+
+func (r *gpuPaintTestResult) checkLargeClock(abi *gpuABI, device *sdl.GPUDevice) error {
+	frame := gpuPaintTestResult{width: 1600, height: 640}
+	renderer, err := newGPUPaintRenderer(abi, device, frame.width, frame.height)
+	if err != nil {
+		return err
+	}
+	defer renderer.close()
+
+	clock := ui.PaintCommand{
+		Type: ui.PaintText, Text: "12:34", FontPath: GoMonoFontIdentifier, FontSize: 512,
+		Rect: ui.Rect{X: 16, Y: 16}, Color: ui.Color{R: 255, G: 255, B: 255, A: 255},
+	}
+	if err := frame.checkSizedFontFrame(renderer, []ui.PaintCommand{clock}); err != nil {
+		return err
+	}
+	font := renderer.atlas.fontFor(gpuFontKey{face: GoMonoFontIdentifier, size64: 512 * 64})
+	if font == nil || ttf.GetFontSize(font) != 512 {
+		return errors.New("paint did not cache a native 512 px Go Mono face")
+	}
+	r.fontFrames += frame.fontFrames
+	r.fontMeasurements += frame.fontMeasurements
 	return nil
 }
 

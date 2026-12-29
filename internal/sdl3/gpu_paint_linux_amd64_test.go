@@ -75,7 +75,8 @@ var _ = Describe("mixed offscreen paint", func() {
 		Entry("invalid rounded radius", func(c *ui.PaintCommand) { c.Type, c.RoundedRect.Radius = ui.PaintRoundedRect, -1 }, "rounded rectangle radius"),
 		Entry("external font", func(c *ui.PaintCommand) { c.FontPath = "external.ttf" }, "unsupported font"),
 		Entry("size below minimum", func(c *ui.PaintCommand) { c.FontSize = math.Nextafter32(6, 0) }, "unsupported font size"),
-		Entry("size above maximum", func(c *ui.PaintCommand) { c.FontSize = math.Nextafter32(128, 129) }, "unsupported font size"),
+		Entry("size above maximum", func(c *ui.PaintCommand) { c.FontSize = math.Nextafter32(512, 513) }, "unsupported font size"),
+		Entry("negative size", func(c *ui.PaintCommand) { c.FontSize = -1 }, "unsupported font size"),
 		Entry("zero size", func(c *ui.PaintCommand) { c.FontSize = 0 }, "unsupported font size"),
 		Entry("NaN size", func(c *ui.PaintCommand) { c.FontSize = float32(math.NaN()) }, "unsupported font size"),
 		Entry("infinite size", func(c *ui.PaintCommand) { c.FontSize = float32(math.Inf(1)) }, "unsupported font size"),
@@ -169,7 +170,7 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	}
 	t.Logf("%d %dx%d frames, %d pixels matched (max delta %d); %d overlap pixels prove rect–text–rect order",
 		r.frames, r.width, r.height, r.frames*r.width*r.height, r.maxDelta, r.orderPixels)
-	t.Logf("%d additional size/cache frames and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
+	t.Logf("%d additional size/cache frames (including a 512 px clock) and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
 	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1×, unequal axes and 2×",
 		r.effectFrames, r.effectFrames*r.width*r.height, r.effectMaxDelta)
 	t.Log("3 image frames: 24576 pixels matched; one 80-byte texture upload across crops, scaling and replay")
@@ -311,6 +312,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	}
 	renderer.close()
 	renderer.close()
+	if err := r.checkLargeClock(abi, device); err != nil {
+		return fmt.Errorf("512 px clock: %w", err)
+	}
 	if ttf.WasInit() != initialTTF {
 		return fmt.Errorf("sdl3 gpu: paint teardown left SDL_ttf initialization count at %d, want %d", ttf.WasInit(), initialTTF)
 	}
