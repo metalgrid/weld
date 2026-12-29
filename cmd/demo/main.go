@@ -303,6 +303,13 @@ func (p *dropdownsLayout) Layout(context *ui.LayoutContext, constraints ui.Const
 	return p.Element.Layout(context, constraints)
 }
 
+func (p *dropdownsLayout) CursorAt(point ui.Point) ui.Cursor {
+	if provider, ok := p.Element.(ui.CursorProvider); ok {
+		return provider.CursorAt(point)
+	}
+	return ui.CursorAuto
+}
+
 func (d *demo) galleryPanel(style widget.Style) ui.Element {
 	d.gallerySliderState = widget.NewSliderState()
 	d.gallerySliderState.SetValue(25)
@@ -433,7 +440,15 @@ func (d *demo) routeNative(result sdl3.EventResult) error {
 	event := result.Event
 	cancelPointer := result.FocusLost || result.CancelPointer
 	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !cancelPointer && !result.Wake {
+		if result.MouseEntered || result.MouseLeft {
+			d.syncCursor(result)
+		}
 		return nil
+	}
+	switch {
+	case cancelPointer, result.MouseEntered, result.MouseLeft,
+		event.Type == ui.EventPointerMove, event.Type == ui.EventPointerDown, event.Type == ui.EventPointerUp:
+		defer d.syncCursor(result)
 	}
 	if cancelPointer {
 		d.stopBlink()
@@ -589,6 +604,7 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 		}
 	}()
 	if size == (ui.Size{}) {
+		d.syncCursor(sdl3.EventResult{})
 		return sdl3.FrameResult{}, nil
 	}
 	if err := d.layout(size); err != nil {
@@ -606,6 +622,7 @@ func (d *demo) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fram
 		d.content.Paint(paintContext)
 	}
 	d.paintCommands = paintContext.Commands()
+	d.syncCursor(sdl3.EventResult{})
 	result, err := d.platform.DrawFrame(clearColor, d.paintCommands, capture)
 	if err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("demo: draw frame: %w", err)
