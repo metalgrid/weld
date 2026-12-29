@@ -39,7 +39,10 @@ the application or cause a later window to reconnect.
 Weld publishes one application containing the current window subtrees. Each opted-in window has a lifetime-scoped identity, so identical
 local control IDs in different windows do not collide. Closing or replacing a
 window retires its subtree and rejects queued or stale actions without closing
-siblings. Application shutdown publishes an empty tree and closes the transport
+siblings. A successful `Window.SetRoot` retires the previous tree, including
+its pending actions and object paths. Query the new tree for fresh references,
+even for controls that kept their local ID. Other windows keep their paths.
+Application shutdown publishes an empty tree and closes the transport
 asynchronously; transport close errors are reported on stderr rather than
 returned by `RunApp`. Bus loss after registration is not retried. In standalone
 `Run`, accessibility errors during the run and transport teardown are returned

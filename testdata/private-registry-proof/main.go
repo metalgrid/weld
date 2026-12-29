@@ -303,9 +303,13 @@ func (w proofWindow) open(app *weld.Application, name string, activate func()) (
 		Title: w.title, Width: w.width, Height: w.height,
 		Backend: weld.BackendRenderer, AccessibilityName: name,
 	}, func(*weld.Window) (ui.Element, error) {
-		button := widget.NewButton("shared-action", w.title+" action", widget.DefaultStyle(), activate)
-		return ui.NewGrid("shared-grid", 2, 1, ui.GridCell{Row: 1, Element: button}), nil
+		return w.root(activate), nil
 	})
+}
+
+func (w proofWindow) root(activate func()) ui.Element {
+	button := widget.NewButton("shared-action", w.title+" action", widget.DefaultStyle(), activate)
+	return ui.NewGrid("shared-grid", 2, 1, ui.GridCell{Row: 1, Element: button})
 }
 
 func (p *proof) runMultiwindow() error {
@@ -333,7 +337,21 @@ func (p *proof) runMultiwindow() error {
 
 		go func() {
 			c := registryClient{ctx: ctx, address: p.address}
-			verifyErr := c.verifyMultiwindow(first, sibling, replacement, a.Close, func() error {
+			verifyErr := c.verifyMultiwindow(first, sibling, replacement, func() error {
+				swapped := make(chan error, 1)
+				if err := a.Post(func() error {
+					swapped <- a.SetRoot(first.root(func() { activations = append(activations, "new tree") }))
+					return nil
+				}); err != nil {
+					return err
+				}
+				select {
+				case err := <-swapped:
+					return err
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}, a.Close, func() error {
 				// Creating the replacement must happen on the UI thread, not the client goroutine.
 				created := make(chan error, 1)
 				if err := b.Post(func() error {
@@ -365,7 +383,7 @@ func (p *proof) runMultiwindow() error {
 	case <-ctx.Done():
 		return fmt.Errorf("waiting for multi-window client: %w", ctx.Err())
 	}
-	want := []string{first.title, sibling.title, sibling.title, replacement.title, sibling.title}
+	want := []string{first.title, sibling.title, "new tree", sibling.title, replacement.title, sibling.title}
 	if !slices.Equal(activations, want) {
 		return fmt.Errorf("action callbacks: got %q, want %q", activations, want)
 	}
@@ -374,7 +392,7 @@ func (p *proof) runMultiwindow() error {
 	return c.err
 }
 
-func (c *registryClient) verifyMultiwindow(first, sibling, replacement proofWindow, closeFirst, replaceFirst func() error) error {
+func (c *registryClient) verifyMultiwindow(first, sibling, replacement proofWindow, swapRoot, closeFirst, replaceFirst func() error) error {
 	app := c.parseRef(c.waitChildren(registry, true), "([", "],)")
 	if c.err == nil && app.path != rootPath {
 		return fmt.Errorf("unexpected application root %q", app.path)
@@ -393,6 +411,21 @@ func (c *registryClient) verifyMultiwindow(first, sibling, replacement proofWind
 	}
 	c.expect(aButton, action+".DoAction", "(true,)", "0")
 	c.expect(bButton, action+".DoAction", "(true,)", "0")
+	if c.err != nil {
+		return c.err
+	}
+	if err := swapRoot(); err != nil {
+		return fmt.Errorf("replace first tree: %w", err)
+	}
+	c.expectRetired(a, aButton)
+	a = c.child(app, 0)
+	c.expectChildren(app, a, b)
+	aButton = c.verifyFrame(app, a, first, 0)
+	if id := c.call(aButton, properties+".Get", accessible, "AccessibleId"); !strings.Contains(id, "shared-action") {
+		return fmt.Errorf("missing replacement AccessibleId: %q", id)
+	}
+	c.expect(aButton, action+".DoAction", "(true,)", "0")
+	c.expectChildren(b, bButton)
 	if c.err != nil {
 		return c.err
 	}

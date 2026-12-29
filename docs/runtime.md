@@ -131,12 +131,12 @@ and `Window.FallbackReason()` report the cached startup result after shutdown.
 
 Each build callback runs once on the window thread after backend selection and
 returns the root. The runtime discovers input targets automatically. The tree
-and its IDs stay fixed. IDs must be nonempty and unique within each window.
+and its IDs stay fixed between successful calls to `SetRoot`. IDs must be
+nonempty and unique within each window.
 Custom composites can implement `ui.InputChildrenProvider` to visit direct input
 children in a fixed order (including hidden children with `visible=false`) and
 stop when the visitor returns false. Composites still own hit testing and pointer
 forwarding. File theme registration is separate: list the widgets to style.
-Dynamic tree rebuilds and a public semantics API are not part of this runtime.
 
 No window is primary by default. Without a primary, `RunApp` exits when no
 windows remain after setup or a callback. A callback can close the last
@@ -173,6 +173,48 @@ public dialog API behavior.
 
 Modal input blocking, including **#148**, is not implemented. Independent windows
 continue to receive input according to their own state and visibility.
+
+## Replace a widget tree
+
+Use `Window.SetRoot` inside a callback posted to that same window. It runs
+synchronously. To insert, remove or reorder children, build new containers
+and reuse the controls that should keep their state.
+
+```go
+err := w.Post(func() error {
+    next := ui.NewColumn("form", name, email, save)
+    if err := w.SetRoot(next); err != nil {
+        log.Printf("Cannot replace the form: %v", err)
+        return nil // Keep running with the previous form after validation fails.
+    }
+    return nil
+})
+```
+
+Check the error from `Post` separately. It reports whether the window accepted
+the callback. Returning an error from the callback stops the application.
+Do not call `SetRoot` directly during build, input dispatch, layout, paint or
+another root replacement. Post the change instead.
+
+Weld checks the entire input tree, including hidden branches. It rejects nil
+elements, empty or duplicate IDs, cycles and paths longer than 256 elements.
+A rejected candidate does not change focus, pointer capture or the live tree.
+Do not edit the installed child list in place. Validation cannot undo changes
+that your code already made to shared objects. Layout and rendering still run
+after the update and can fail independently.
+
+- Reuse the same widget pointer and ID to preserve eligible keyboard focus
+  and composition. A different pointer with the same ID is a replacement.
+  Weld treats non-pointer elements as replacements.
+- Each successful replacement cancels pointer presses and hover. A release
+  from an old gesture cannot activate the new control.
+- Removing or replacing a mounted control removes its focused shortcuts.
+  Bindings for IDs not yet mounted, window commands and application commands
+  stay registered.
+- CSS follows widget instances, not IDs. Reused widgets keep their theme.
+  Attach a theme explicitly to new controls or use their typed defaults.
+  A window does not automatically add new widgets to a file theme.
+- Replacing the root does not recreate the native window or its siblings.
 
 ## Update widgets
 
