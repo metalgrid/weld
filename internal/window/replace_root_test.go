@@ -214,6 +214,50 @@ var _ = Describe("Window root replacement", func() {
 		Expect(w.router.Focused()).To(Equal(editor.ID()))
 	}, Entry("hidden by its parent", true), Entry("disabled by its parent", false))
 
+	It("keeps focus and shortcuts through a new spacing wrapper around the same control", func() {
+		box := widget.NewInputBox("editor", widget.NewTextState(), style, nil)
+		w, p := open(ui.NewSpaced(box, ui.Edges{}, ui.Edges{}))
+		compose(w, p, box.ID())
+		scope := w.testFocusScope(box.ID())
+		Expect(w.replaceRoot(ui.NewSpaced(box, ui.Edges{Left: 4}, ui.Edges{}))).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(box.ID()))
+		Expect(w.focusedCommands(box.ID())).To(BeIdenticalTo(scope))
+		Expect(p.intentChanges).To(HaveLen(1))
+	})
+	It("ends composition when a retained proxy loses its native owner", func() {
+		proxy := &testElement{id: "proxy", intent: ui.TextInputIntent{Owner: "owner", Mode: ui.TextInputText}}
+		canceled := false
+		proxy.event = func(_ *ui.EventContext, e ui.Event) bool {
+			if e.Type != ui.EventTextEditing {
+				return false
+			}
+			canceled = e.Text == ""
+			return true
+		}
+		w, p := open(ui.NewColumn("root", proxy, &testElement{id: "owner"}))
+		Expect(w.router.Focus(proxy.ID())).To(Succeed())
+		route(w, ui.Event{Type: ui.EventTextEditing, Text: composing})
+		Expect(w.replaceRoot(ui.NewColumn("root", proxy, &testElement{id: "owner"}))).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(proxy.ID()))
+		Expect(p.intentChanges).To(Equal([]ui.TextInputIntent{proxy.intent, {}, proxy.intent}))
+		Expect(canceled).To(BeTrue())
+		Expect(w.preeditOwner).To(BeEmpty())
+	})
+	DescribeTable("ignores an old mouse release during a new press", func(next sdl3.PointerButton) {
+		clicks := 0
+		w, _ := open(widget.NewButton("button", "Old", style, nil))
+		send := func(kind ui.EventType, source sdl3.PointerButton) {
+			Expect(w.routeNative(sdl3.EventResult{PointerButton: source, Event: ui.Event{Type: kind, Pointer: point}})).To(Succeed())
+		}
+		old := sdl3.PointerButton{Device: 1, Button: 1}
+		send(ui.EventPointerDown, old)
+		Expect(w.replaceRoot(widget.NewButton("button", "New", style, func() { clicks++ }))).To(Succeed())
+		send(ui.EventPointerDown, next)
+		send(ui.EventPointerUp, old)
+		Expect(clicks).To(BeZero())
+		send(ui.EventPointerUp, next)
+		Expect(clicks).To(Equal(1))
+	}, Entry("other device", sdl3.PointerButton{Device: 2, Button: 1}), Entry("other button", sdl3.PointerButton{Device: 1, Button: 3}))
 	It("keeps explicit themes on instances rather than routing IDs", func() {
 		kept := widget.NewLabel("kept", "Kept", style)
 		old := widget.NewLabel("title", "Old", style)

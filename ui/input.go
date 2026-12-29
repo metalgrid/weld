@@ -145,7 +145,8 @@ func (r *Router) replace(next *Router) []ID {
 	r.CancelPointer()
 	var retired []ID
 	for id, old := range r.elements {
-		if reflect.ValueOf(old).Kind() != reflect.Pointer || old != next.elements[id] {
+		old = routingTarget(old)
+		if reflect.ValueOf(old).Kind() != reflect.Pointer || old != routingTarget(next.elements[id]) {
 			retired = append(retired, id)
 			if id == r.focused {
 				r.Blur()
@@ -159,6 +160,17 @@ func (r *Router) replace(next *Router) []ID {
 	next.pointerCanceled = true
 	*r = *next
 	return retired
+}
+
+// Spacing changes layout without introducing a new routing identity.
+func routingTarget(element Element) Element {
+	for {
+		wrapper, ok := element.(*Spaced)
+		if !ok {
+			return element
+		}
+		element = wrapper.element
+	}
 }
 
 // Focus moves keyboard focus to a registered element.

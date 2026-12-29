@@ -2,6 +2,8 @@ package window
 
 import (
 	"fmt"
+	"slices"
+
 	"github.com/metalgrid/weld/internal/mailbox"
 	"github.com/metalgrid/weld/internal/mount"
 	"github.com/metalgrid/weld/ui"
@@ -33,6 +35,18 @@ func (w *window) replaceRoot(root ui.Element) error {
 	w.invalidate()
 	if err := w.retireTreeAccessibility(); err != nil {
 		return err
+	}
+	// A custom editor can keep logical focus while another element owns
+	// the SDL session. Do not let a reused ID keep that session alive.
+	if slices.Contains(retired, w.caretOwner) || slices.Contains(retired, w.preeditOwner) {
+		if w.preeditHandled && w.router.Focused() != "" {
+			if err := w.route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}); err != nil {
+				return err
+			}
+		}
+		if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+			return err
+		}
 	}
 	return w.syncTextInput()
 }
