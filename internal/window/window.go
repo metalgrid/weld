@@ -344,6 +344,19 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 
 	event := result.Event
+	// A resize can hide an inline editor before the next dirty draw.
+	// Do not let a queued text or commit event use its old bounds.
+	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
+		if i, ok := w.input.ids[w.router.Focused()]; ok && w.input.nodes[i].tableAccess != nil {
+			before := w.router.TextInput()
+			if visible, err := w.layoutForInput(); !visible || err != nil {
+				return err
+			}
+			if before.Mode != ui.TextInputNone && w.router.TextInput().Mode == ui.TextInputNone {
+				return w.syncTextInput()
+			}
+		}
+	}
 	if event.Type == ui.EventKeyDown && (event.Key == "Tab" || event.Key == "LeftTab") {
 		if err := w.reconcileInput(); err != nil {
 			return err

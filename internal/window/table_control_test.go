@@ -2,6 +2,7 @@ package window
 
 import (
 	"fmt"
+	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -33,6 +34,21 @@ var _ = Describe("Table selection snapshot", func() {
 		intent := ui.TextInputIntent{Owner: table.ID(), Mode: ui.TextInputText}
 		Expect(p.intentChanges).To(Equal([]ui.TextInputIntent{intent, {}, intent}))
 		Expect(w.preeditOwner).To(BeEmpty())
+	})
+	It("does not commit when a resize hides the draft before drawing", func() {
+		p := &fakePlatform{size: ui.Size{Width: 260, Height: 220}, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
+		committed := false
+		table := widget.NewTable("table", []widget.TableColumn{{ID: "name", Title: "Name", Editable: true}}, tableSource{"a"}, widget.DefaultStyle(), widget.TableOptions{Commit: func(widget.TableCell, string) error { committed = true; return nil }})
+		w, err := newWindow(p, table)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.router.Focus(table.ID())).To(Succeed())
+		Expect(table.BeginEdit(widget.TableCell{Row: "a", Column: "name"})).To(Succeed())
+		Expect(w.draw(p.size)).To(BeTrue())
+		p.size.Height = 5
+		Expect(w.routeNative(sdl3.EventResult{GeometryChanged: true})).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Enter"}})).To(Succeed())
+		Expect(committed).To(BeFalse())
+		Expect(w.router.TextInput()).To(BeZero())
 	})
 	It("retains a single named object without publishing the draft or stable keys", func() {
 		p := &fakePlatform{size: ui.Size{Width: 260, Height: 220}, focus: true, shapeErr: ui.ErrTextShapeUnsupported}

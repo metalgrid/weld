@@ -93,9 +93,12 @@ func (b *stockBrowser) build(themeDir string) (ui.Element, error) {
 	return ui.NewSpaced(root, ui.Edges{Top: 22, Right: 28, Bottom: 20, Left: 28}, ui.Edges{}), nil
 }
 
-func (b *stockBrowser) setStatus(message string) {
+func (b *stockBrowser) setStatus(message string) { b.report(message, message) }
+
+// Only the visual status includes record keys, values and detailed errors.
+func (b *stockBrowser) report(summary, message string) {
 	b.status.SetText("Last action  /  " + message)
-	b.status.SetAccessibleName("Last action: " + message)
+	b.status.SetAccessibleName("Last action: " + summary)
 }
 
 func (b *stockBrowser) columnTitle(id ui.ID) string {
@@ -112,66 +115,66 @@ func (b *stockBrowser) selectCell(cell widget.TableCell) {
 	case cell.Row == "":
 		b.setStatus("Selection cleared.")
 	case cell.Column == "":
-		b.setStatus(fmt.Sprintf("Selected row %s.", cell.Row))
+		b.report("Row selected.", fmt.Sprintf("Selected row %s.", cell.Row))
 	default:
-		b.setStatus(fmt.Sprintf("Selected %s / %s.", cell.Row, b.columnTitle(cell.Column)))
+		b.report("Cell selected.", fmt.Sprintf("Selected %s / %s.", cell.Row, b.columnTitle(cell.Column)))
 	}
 }
 
 func (b *stockBrowser) sortRows(column ui.ID, descending bool) {
 	if err := b.model.sortBy(column, descending); err != nil {
-		b.setStatus("Sort failed. " + err.Error())
+		b.report("Sort failed.", "Sort failed. "+err.Error())
 		return
 	}
 	if err := b.table.Refresh(); err != nil {
-		b.setStatus("Refresh failed. " + err.Error())
+		b.report("Refresh failed.", "Refresh failed. "+err.Error())
 		return
 	}
 	direction := "ascending"
 	if descending {
 		direction = "descending"
 	}
-	b.setStatus(fmt.Sprintf("Sorted by %s (%s).", b.columnTitle(column), direction))
+	b.report("Sort applied.", fmt.Sprintf("Sorted by %s (%s).", b.columnTitle(column), direction))
 }
 
 func (b *stockBrowser) resizeColumn(column ui.ID, width float32) {
-	b.setStatus(fmt.Sprintf("Resized %s to %.0f px.", b.columnTitle(column), width))
+	b.report("Column resized.", fmt.Sprintf("Resized %s to %.0f px.", b.columnTitle(column), width))
 }
 
 func (b *stockBrowser) commit(cell widget.TableCell, text string) error {
 	if cell.Column != targetColumn {
 		err := fmt.Errorf("databrowser: column %q is read-only", cell.Column)
-		b.setStatus("Edit rejected. " + err.Error())
+		b.report("Edit rejected.", "Edit rejected. "+err.Error())
 		return err
 	}
 	target, err := b.model.commitTarget(cell.Row, text)
 	if err != nil {
-		b.setStatus("Edit rejected. " + err.Error())
+		b.report("Edit rejected.", "Edit rejected. "+err.Error())
 		return err
 	}
-	b.setStatus(fmt.Sprintf("Saved %s / Target: %d units.", cell.Row, target))
+	b.report("Edit saved.", fmt.Sprintf("Saved %s / Target: %d units.", cell.Row, target))
 	return nil
 }
 
 func (b *stockBrowser) jump() {
 	if err := b.table.ScrollTo(findAsset); err != nil {
-		b.setStatus("Could not find asset. " + err.Error())
+		b.report("Could not find asset.", "Could not find asset. "+err.Error())
 		return
 	}
 	if err := b.table.Select(widget.TableCell{Row: findAsset}); err != nil {
-		b.setStatus("Could not select asset. " + err.Error())
+		b.report("Could not select asset.", "Could not select asset. "+err.Error())
 		return
 	}
 	if err := b.focus(tableID); err != nil {
-		b.setStatus("Could not focus table. " + err.Error())
+		b.report("Could not focus table.", "Could not focus table. "+err.Error())
 		return
 	}
-	b.setStatus(fmt.Sprintf("Found %s by ID in the current sort order.", findAsset))
+	b.report("Asset found.", fmt.Sprintf("Found %s by ID in the current sort order.", findAsset))
 }
 
 func (b *stockBrowser) switchTheme() {
 	if err := b.theme.SetDark(!b.dark); err != nil {
-		b.setStatus("Palette switch failed. " + err.Error())
+		b.report("Palette switch failed.", "Palette switch failed. "+err.Error())
 		return
 	}
 	b.dark = !b.dark

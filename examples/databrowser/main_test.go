@@ -28,7 +28,7 @@ var _ = Describe("The stock browser", func() {
 		Expect(focused).To(Equal(tableID))
 		Expect(b.table.Selected().Row).To(Equal(findAsset))
 		Expect(b.table.Selected().Column).To(BeEmpty())
-		Expect(b.status.Accessibility().Name).To(Equal("Last action: Found WS-100000 by ID in the current sort order."))
+		Expect(b.status.Accessibility().Name).To(Equal("Last action: Asset found."))
 
 		_, err = root.Layout(nil, constraints)
 		Expect(err).NotTo(HaveOccurred())
@@ -36,5 +36,11 @@ var _ = Describe("The stock browser", func() {
 		root.Paint(paint)
 		Expect(paint.Commands()).To(ContainElement(HaveField("Text", string(findAsset))))
 		Expect(paint.Commands()).To(ContainElement(HaveField("Text", HavePrefix("Last action  /  Found WS-100000"))))
+		b.selectCell(b.table.Selected())
+		Expect(b.status.Accessibility().Name).To(Equal("Last action: Row selected."))
+		cell := b.table.Selected()
+		cell.Column = targetColumn
+		Expect(b.commit(cell, "4025")).To(Succeed())
+		Expect(b.status.Accessibility().Name).To(Equal("Last action: Edit saved."))
 	})
 })
