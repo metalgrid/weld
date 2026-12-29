@@ -12,7 +12,7 @@ import (
 
 const (
 	gpuFontMinPixels = 6
-	gpuFontMaxPixels = 128
+	gpuFontMaxPixels = 512
 	gpuFontCapacity  = 16 // Maximum resident face/size pairs.
 )
 

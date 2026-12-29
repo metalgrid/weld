@@ -291,9 +291,11 @@ preparing SDL_ttf texts or acquiring a paint command buffer. Supported operation
   Those sizes are requested payloads, not driver residency. The previous submission fence protects reuse.
 - `PaintText` with `FontPath == ""` or `"go-regular"` (embedded Go Regular),
   `"go-mono"` (embedded Go Mono), or `"prism-icons"` (embedded Font Awesome
-  Free Solid), or a registered window font name. Icons use `PaintText` with an icon glyph, not a separate paint
-  type. All faces accept physical sizes from 6 to 128 px inclusive; no
-  face or size is substituted.
+  Free Solid), or a registered window font name. Icons use `PaintText` with an
+  icon glyph, not a separate paint type. The allowed size is 6–512 physical
+  pixels inclusive, checked after vertical drawable scaling and before
+  rounding. For example, 100 logical units at 4× uses a 400 px native font.
+  No face or size is substituted.
   `Rect.X/Y` are integer pixel origins; `Rect.Width/Height` do not clip glyphs.
 
 Fonts are keyed by face and effective size, rounded to the nearest 1/64 px
@@ -365,11 +367,11 @@ and Mesa 26.3.3 driver listed above: 32,768 pixels across four 128×64 frames
 passed (`WELD_GPU_PAINT_VALIDATED`), with maximum channel delta 1 and 344
 order-sensitive triple-overlap pixels. All three standalone hardware proofs
 also passed. The current mixed proof additionally checks sized text and icons
-against CPU rasters and native metrics, exercises cache pressure and eviction,
-and checks repeated-font commands and the vertex budget. This offscreen test
-exercises shared production paint code without driving the demo or a window.
-It does not guarantee multipage coverage or establish performance or broader
-driver compatibility.
+against CPU rasters and native metrics, including a 512 px Go Mono clock. It
+exercises cache pressure and eviction and checks repeated-font commands and
+the vertex budget. This offscreen test exercises shared production paint code
+without driving the demo or a window. It does not guarantee multipage coverage
+or establish performance or broader driver compatibility.
 
 ## T07f: Wayland/Vulkan presentation
 

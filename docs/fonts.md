@@ -49,6 +49,6 @@ Check the license before you distribute a font.
 - `opts.FontBytes = 128 << 20` raises the default 64 MiB per-window limit to 128 MiB.
 - Zero selects the default. Negative limits and zero-value `ui.Font` entries are invalid.
 - The window counts identical registered data once, even under several names. Different files at the same path do not share an identity.
-- These limits exclude parsing, native glyph caches and GPU atlas memory. The GPU still permits 16 visible face and size combinations at 6–128 physical pixels.
+- These limits exclude parsing, native glyph caches and GPU atlas memory. The GPU permits up to 16 visible face and size combinations per frame, at 6–512 physical pixels inclusive. The range is checked after vertical drawable scaling, before rounding to the nearest 1/64 pixel. For example, 100 logical units at 4× requests a 400 px font.
 
 The window retains the registered font data and closes its native fonts on teardown. Application handles remain valid for other windows.

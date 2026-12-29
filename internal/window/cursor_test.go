@@ -4,6 +4,7 @@ import (
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -59,6 +60,38 @@ var _ = Describe("Retained cursor", func() {
 		Expect(w.routeNative(sdl3.EventResult{MouseLeft: true})).To(Succeed())
 		Expect(p.shape).To(Equal(ui.CursorDefault))
 	})
+	It("clears hover on mouse leave without interrupting a press or changing focus", func() {
+		p := &fakePlatform{size: testViewport}
+		var clicks int
+		button := widget.NewButton("button", "Button", widget.DefaultStyle(), func() { clicks++ })
+		w, err := newWindow(p, button)
+		Expect(err).NotTo(HaveOccurred())
+		send := func(kind ui.EventType) {
+			Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: kind, Pointer: ui.Point{X: 4, Y: 4}}})).To(Succeed())
+		}
+		leave := sdl3.EventResult{MouseLeft: true}
+
+		send(ui.EventPointerMove)
+		Expect(button.StateMetadata().Hover).To(BeTrue())
+		send(ui.EventPointerDown)
+		Expect(button.StateMetadata().Active).To(BeTrue())
+		Expect(w.router.Focused()).To(Equal(button.ID()))
+		w.dirty = false
+
+		Expect(w.routeNative(leave)).To(Succeed())
+		Expect(button.StateMetadata().Hover).To(BeFalse())
+		Expect(w.dirty).To(BeTrue())
+		Expect(button.StateMetadata().Active).To(BeTrue())
+		Expect(w.router.Focused()).To(Equal(button.ID()))
+
+		w.dirty = false
+		Expect(w.routeNative(leave)).To(Succeed())
+		Expect(w.dirty).To(BeFalse())
+		Expect(clicks).To(BeZero())
+		send(ui.EventPointerUp)
+		Expect(clicks).To(Equal(1))
+	})
+
 	It("keeps the selection cursor until release or cancellation", func() {
 		p := &cursorPlatform{fakePlatform: fakePlatform{size: testViewport}, mouse: ui.Point{X: 4, Y: 4}, inside: true}
 		e := &cursorElement{testElement: testElement{id: "edit"}, shape: ui.CursorText}
@@ -77,6 +110,8 @@ var _ = Describe("Retained cursor", func() {
 			e.shape = ui.CursorText
 			send(ui.EventPointerDown)
 			Expect(p.shape).To(Equal(ui.CursorText))
+			Expect(w.routeNative(sdl3.EventResult{MouseLeft: true})).To(Succeed())
+			Expect(editor.CapturedCursor(&w.router)).To(Equal(editor.CaptureCursor(ui.CursorText)))
 			e.shape = ui.CursorPointer
 			send(ui.EventPointerMove)
 			Expect(p.shape).To(Equal(ui.CursorText))

@@ -405,6 +405,14 @@ text of every visible row when the List has focus. Put interaction states on
 the host, before `::part(...)`. Parts share the host's hover, focus, active,
 and disabled states; there is no per-item state or `:selected` selector.
 
+A closed Dropdown with a plain constructor style uses a light overlay of
+`SelectionColor` on hover. File themes and `LayoutResolved` do not add this
+overlay. Use `dropdown:hover { background-color: #3a4765; }` in a file theme.
+Moving the pointer over an open menu highlights the visible option without
+moving keyboard focus or committing a value. Arrow keys continue from that
+option. Click or press Enter to select it. Escape keeps the previous value.
+Use `dropdown::part(selection)` to style this highlight.
+
 These parts use `color` for text and `background-color` for fill. An omitted
 property leaves existing paint unchanged, including selection fills. For
 `row`, `tab`, and `option`, a declared fill applies to selected and unselected

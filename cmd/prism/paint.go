@@ -94,7 +94,7 @@ func (p *painter) measureWidgetText(text, font string, size float32) (ui.Size, e
 	return measured, nil
 }
 
-// fontSize keeps physical text in the GPU's 6–128px range at 1–2x.
+// fontSize limits gallery text to 6–64 logical pixels.
 // A mixed frame can contain at most 16 face/size pairs. Keep exact sizes
 // until that budget fills, then reuse the nearest size of the same face.
 func (p *painter) fontSize(font string, size float32) float32 {

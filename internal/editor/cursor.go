@@ -1,5 +1,19 @@
 package editor
 
+// HoverClear is a method expression for clearing a router's hover state.
+type HoverClear[R any] func(*R) bool
+
+func (clear HoverClear[R]) hoverClear() HoverClear[R] { return clear }
+
+// ClearHover reports whether the router had hover state to clear.
+func ClearHover[R any, P interface {
+	*R
+	hoverClear() HoverClear[R]
+}](r P) bool {
+	clear := r.hoverClear()
+	return clear != nil && clear(r)
+}
+
 // CaptureCursor is the press-time cursor. Zero means no active capture.
 type CaptureCursor uint8
 
