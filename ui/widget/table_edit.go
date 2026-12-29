@@ -10,6 +10,7 @@ import (
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/internal/textcell"
 	"github.com/metalgrid/weld/ui"
 )
@@ -18,7 +19,6 @@ type tableEdit struct {
 	cell        TableCell
 	original    string
 	input       *InputBox
-	committing  bool
 	message     string
 	caption     textcell.Caption
 	errorFill   ui.Color
@@ -28,6 +28,9 @@ type tableEdit struct {
 // BeginEdit opens an inline editor for an enabled, editable body cell and
 // reveals that cell without notifying the selection callback.
 func (t *Table) BeginEdit(cell TableCell) error {
+	if t.committing {
+		return errors.New("widget: cannot replace a draft during commit")
+	}
 	value, err := t.editableText(cell)
 	if err != nil {
 		return err
@@ -49,6 +52,7 @@ func (t *Table) BeginEdit(cell TableCell) error {
 	})
 	edit.input.SetStateMetadata(t.StateMetadata())
 	t.edit = edit
+	tablesem.BeginDraft(&t.localTableAccess)
 	return nil
 }
 
@@ -83,14 +87,14 @@ func (t *Table) CommitEdit() error {
 	if edit == nil {
 		return errors.New("widget: table has no active edit")
 	}
-	if edit.committing {
+	if t.committing {
 		return errors.New("widget: table edit commit is already in progress")
 	}
 	if edit.input.preedit.text != "" {
 		return errors.New("widget: table edit is composing text")
 	}
-	edit.committing = true
-	defer func() { edit.committing = false }()
+	t.committing = true
+	defer func() { t.committing = false }()
 	value, err := t.editableText(edit.cell)
 	if err != nil {
 		return edit.fail(err)

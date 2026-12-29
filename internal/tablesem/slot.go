@@ -5,10 +5,22 @@ package tablesem
 // Slot seals access to the table's current name and selection. Embed it through
 // an unexported alias to keep the hook out of the embedding type's public API.
 type Slot struct {
+	draft     uint64
 	selection func() (name string, row, column int)
 }
 
 func (s *Slot) tableSlot() *Slot { return s }
+
+// BeginDraft marks a new editor lifetime under the same routing ID.
+func BeginDraft(s *Slot) { s.draft++ }
+
+// Draft returns zero for controls without an inline table editor.
+func Draft(s *Slot) uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.draft
+}
 
 // Bind sets the selection hook. It runs on the UI thread and must not query
 // the table model. Positions are one-based; zero denotes no row or column.

@@ -16,6 +16,7 @@ import (
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/internal/shortcut"
+	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -74,6 +75,7 @@ type window struct {
 
 	deadlines      runloop.Deadlines
 	blink          runloop.Blink
+	tableDraft     uint64
 	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
 	ran            bool
 	dirty          bool
@@ -700,7 +702,20 @@ func (w *window) syncTextInput() error {
 		}
 		return w.setTextInput(ui.TextInputIntent{})
 	}
-	return w.setTextInput(w.router.TextInput())
+	intent := w.router.TextInput()
+	var draft uint64
+	if i, ok := w.input.ids[intent.Owner]; ok {
+		draft = tablesem.Draft(w.input.nodes[i].tableAccess)
+	}
+	// Consecutive drafts share one focus ID. Stop the old session so
+	// SDL discards its pending edit and commit events.
+	if draft != 0 && w.tableDraft != 0 && draft != w.tableDraft {
+		if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+			return err
+		}
+	}
+	w.tableDraft = draft
+	return w.setTextInput(intent)
 }
 
 func (w *window) keyboardFocused() bool {

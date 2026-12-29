@@ -109,6 +109,33 @@ func (t *Table) layout(ctx *ui.LayoutContext, c ui.Constraints, s Style, b prese
 	if err != nil {
 		return ui.Size{}, err
 	}
+	if t.edit != nil && f.body.Height > 0 && f.body.Width > 0 {
+		row, err := rows.index(t.edit.cell.Row)
+		if err != nil {
+			return ui.Size{}, err
+		}
+		col := t.column(t.edit.cell.Column)
+		if col < 0 {
+			return ui.Size{}, errors.New("widget: table editor column not found")
+		}
+		left := f.starts[col]
+		f.offsetX = min(left, max(f.offsetX, left+f.widths[col]-f.body.Width))
+		thumb, _ := b.PartSlots("thumb")
+		f.horizontal = newScrollBar(f.horizontal.track, true, f.body.Width, f.contentWidth, f.offsetX, thumb.Pixels("width", s.IndicatorSize))
+		y := float64(row-rows.first)*float64(height) - inset
+		if y < 0 || y+float64(height) > float64(f.body.Height) {
+			delta := 0.0
+			if y >= 0 {
+				delta = min(0, float64(height)-float64(f.body.Height))
+			}
+			inset, err = rows.position(row, delta, height, f.body.Height)
+			if err != nil {
+				return ui.Size{}, err
+			}
+		}
+		f.editorRect = f.columnRect(col, f.body.Y+float32(float64(row-rows.first)*float64(height)-inset))
+		f.editorRect.Width = min(f.editorRect.Width, f.body.Width)
+	}
 	if f.bar.track.Width > 0 {
 		thumb, _ := b.PartSlots("thumb")
 		offset := float64(rows.first)*float64(height) + inset
@@ -121,19 +148,12 @@ func (t *Table) layout(ctx *ui.LayoutContext, c ui.Constraints, s Style, b prese
 		return ui.Size{}, err
 	}
 	if t.edit != nil {
-		row, err := rows.index(t.edit.cell.Row)
-		if err != nil {
-			return ui.Size{}, err
-		}
-		col := t.column(t.edit.cell.Column)
-		if col < 0 {
-			return ui.Size{}, errors.New("widget: table editor column not found")
-		}
-		y := float64(f.body.Y) + float64(row-rows.first)*float64(height) - inset
-		f.editorRect = f.columnRect(col, float32(min(max(-math.MaxFloat32, y), math.MaxFloat32)))
 		if err := t.layoutEditor(ctx, f.editorRect, s, b); err != nil {
 			return ui.Size{}, err
 		}
+	}
+	if f.body.Width <= 0 || f.body.Height <= 0 {
+		t.CancelEdit()
 	}
 	t.rows, t.inset, t.x, t.frame = rows, inset, f.offsetX, f
 	return outer, nil

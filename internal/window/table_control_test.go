@@ -18,6 +18,22 @@ func (m tableSource) IndexOf(id ui.ID) (int, bool) { i := slices.Index(m, id); r
 func (m tableSource) CellText(i, col int) string   { return "private value" }
 
 var _ = Describe("Table selection snapshot", func() {
+	It("resets the native session when a table replaces a composing draft", func() {
+		p := &replaceRootPlatform{size: testViewport, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
+		rows := tableSource{"a", "b"}
+		table := widget.NewTable("table", []widget.TableColumn{{ID: "name", Title: "Name", Editable: true}}, rows, widget.DefaultStyle(), widget.TableOptions{Commit: func(widget.TableCell, string) error { return nil }})
+		w, err := newWindow(p, ui.NewSpaced(table, ui.Edges{}, ui.Edges{}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.router.Focus(table.ID())).To(Succeed())
+		Expect(table.BeginEdit(widget.TableCell{Row: "a", Column: "name"})).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.route(ui.Event{Type: ui.EventTextEditing, Text: "候"})).To(Succeed())
+		Expect(table.BeginEdit(widget.TableCell{Row: "b", Column: "name"})).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		intent := ui.TextInputIntent{Owner: table.ID(), Mode: ui.TextInputText}
+		Expect(p.intentChanges).To(Equal([]ui.TextInputIntent{intent, {}, intent}))
+		Expect(w.preeditOwner).To(BeEmpty())
+	})
 	It("retains a single named object without publishing the draft or stable keys", func() {
 		p := &fakePlatform{size: ui.Size{Width: 260, Height: 220}, focus: true, shapeErr: ui.ErrTextShapeUnsupported}
 		rows := tableSource{"private a", "private b"}

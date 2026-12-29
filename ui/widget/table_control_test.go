@@ -95,6 +95,15 @@ var _ = ginkgo.Describe("Interactive table routing", func() {
 		Expect(model.reads).To(BeNumerically("<", 60))
 		Expect(selections).To(HaveLen(6))
 	})
+	ginkgo.It("pages to the furthest enabled row before a locked boundary", func() {
+		table.options.RowEnabled = func(id ui.ID) bool { return id != "99999" && id != "0" }
+		Expect(table.Select(TableCell{"99996", "name"})).To(Succeed())
+		key("PageDown")
+		Expect(table.Selected().Row).To(Equal(ui.ID("99998")))
+		Expect(table.Select(TableCell{"3", "name"})).To(Succeed())
+		key("PageUp")
+		Expect(table.Selected().Row).To(Equal(ui.ID("1")))
+	})
 	ginkgo.It("keeps selection across sort and clears a filtered selection", func() {
 		click(10, 48)
 		Expect(table.Selected()).To(Equal(TableCell{"0", "name"}))

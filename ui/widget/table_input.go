@@ -151,6 +151,7 @@ func (t *Table) key(ctx *ui.EventContext, key ui.Key) bool {
 			return false
 		}
 	}
+	origin := row
 	step := 1
 	switch key {
 	case "ArrowLeft", "ArrowRight":
@@ -193,6 +194,7 @@ func (t *Table) key(ctx *ui.EventContext, key ui.Key) bool {
 	if cell.Row == "" {
 		cell.Column = t.columns[0].ID
 	}
+	target := row
 	for ; row >= 0 && row < count; row += step {
 		id, err := t.rows.id(row)
 		if err != nil {
@@ -201,6 +203,19 @@ func (t *Table) key(ctx *ui.EventContext, key ui.Key) bool {
 		if t.enabled(id) {
 			cell.Row = id
 			return t.activate(cell)
+		}
+	}
+	// A locked page boundary must not strand enabled rows on this page.
+	if key == "PageUp" || key == "PageDown" {
+		for row = target - step; row >= 0 && row < count && (row-origin)*step > 0; row -= step {
+			id, err := t.rows.id(row)
+			if err != nil {
+				return false
+			}
+			if t.enabled(id) {
+				cell.Row = id
+				return t.activate(cell)
+			}
 		}
 	}
 	return false

@@ -40,6 +40,7 @@ type Table struct {
 	styleMetadata
 	localTableAccess
 	selectedRow int
+	committing  bool
 	id          ui.ID
 	columns     []TableColumn
 	options     TableOptions

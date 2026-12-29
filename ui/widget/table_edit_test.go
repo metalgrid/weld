@@ -132,6 +132,34 @@ var _ = ginkgo.Describe("Interactive table editing", func() {
 		Expect(commitCalls).To(BeZero())
 		Expect(router.TextInput().Owner).To(Equal(tableID))
 	})
+	ginkgo.It("rejects draft replacement during a commit", func() {
+		table.options.RowEnabled = nil
+		table.options.Commit = func(TableCell, string) error {
+			Expect(table.BeginEdit(TableCell{"b", "value"})).To(HaveOccurred())
+			Expect(table.CommitEdit()).To(HaveOccurred())
+			return nil
+		}
+		Expect(table.BeginEdit(cell)).To(Succeed())
+		Expect(table.CommitEdit()).To(Succeed())
+	})
+	ginkgo.It("keeps the active editor visible through a narrow resize", func() {
+		table.columns[1].Editable = true
+		layout(400, 200)
+		Expect(table.BeginEdit(TableCell{"a", "label"})).To(Succeed())
+		layout(140, 110)
+		paint := ui.NewPaintContext(ui.Point{})
+		table.Paint(paint)
+		_, ok := paint.TextInputArea(tableID)
+		Expect(ok).To(BeTrue())
+	})
+	ginkgo.It("cancels the draft when the resized body disappears", func() {
+		layout(400, 200)
+		Expect(table.BeginEdit(cell)).To(Succeed())
+		layout(140, 12)
+		Expect(router.TextInput()).To(BeZero())
+		Expect(table.CommitEdit()).To(HaveOccurred())
+		Expect(commitCalls).To(BeZero())
+	})
 	ginkgo.It("uses the table's clipboard ownership for single-line editing", func() {
 		Expect(table.BeginEdit(cell)).To(Succeed())
 		clipboard := &clipboardFake{text: "pasted\nnot pasted"}
@@ -204,7 +232,7 @@ var _ = ginkgo.Describe("Interactive table editing", func() {
 		origin := table.frame.style.contentOrigin()
 		Expect(area.Bounds.Y).To(BeNumerically(">=", origin.Y+table.frame.body.Y))
 		Expect(area.Bounds.X + area.Bounds.Width).To(BeNumerically("<=", origin.X+table.frame.body.X+table.frame.body.Width))
-		Expect(area.Bounds.Width).To(BeNumerically("<", table.frame.editorRect.Width))
+		Expect(area.Bounds.Width).To(BeNumerically("<", table.ColumnWidth(cell.Column)))
 		commitError = nil
 		Expect(table.CommitEdit()).To(Succeed())
 		Expect(model.values[0][0]).To(Equal("before!"))
