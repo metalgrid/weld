@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/paintclip"
 )
 
 // Color is an RGBA color.
@@ -145,6 +146,8 @@ type PaintCommand struct {
 	Shadow      Shadow
 	Image       *ImageDraw
 	Path        *PathDraw
+
+	hardClip *Rect // Outermost allowed paint area for an expanding shadow clip.
 }
 
 // Bounds returns the layout bounds occupied by the command.
@@ -155,13 +158,22 @@ func (c PaintCommand) Bounds() Rect {
 	return c.Shadow.Bounds(c.Rect)
 }
 
-// RenderClip returns the clip used for drawing. Shadow clips are expanded to
-// include the complete outward shadow instead of cutting it off at the element.
+// RenderClip returns the clip used for drawing. A shadow clip expands to
+// include the outward shadow, but cannot expand beyond a sealed viewport.
 func (c PaintCommand) RenderClip() *Rect {
-	if c.Type != PaintShadow || c.Clip == nil {
+	if c.Type != PaintShadow {
 		return c.Clip
 	}
+	if c.Clip == nil {
+		if c.hardClip == nil {
+			return nil
+		}
+		return new(*c.hardClip)
+	}
 	expanded := c.Clip.union(c.Bounds())
+	if c.hardClip != nil {
+		expanded = expanded.intersection(*c.hardClip)
+	}
 	return &expanded
 }
 
@@ -187,10 +199,12 @@ type textInputAreaCollector struct {
 }
 
 type caretSlot = caret.Slot
+type paintClipSlot = paintclip.Slot[Rect]
 
 // PaintContext collects paint operations for one frame.
 type PaintContext struct {
 	caretSlot
+	paintClipSlot
 	origin              Point
 	commands            []PaintCommand
 	clip                *Rect
@@ -212,6 +226,7 @@ func (c *PaintContext) Child(origin Point) *PaintContext {
 			Y: c.origin.Y + origin.Y,
 		},
 		caretSlot:           c.caretSlot,
+		paintClipSlot:       c.paintClipSlot,
 		clip:                c.clip,
 		boundsClipInvalid:   c.boundsClipInvalid,
 		textInput:           c.textInputCollector(),
@@ -329,6 +344,7 @@ func (c *PaintContext) SetClip(rect Rect) {
 		rect = c.intersect(*c.clip, rect)
 	}
 	c.clip = &rect
+	paintclip.Track(c, c.clip)
 }
 
 // LocalClip returns a copy of the effective clip relative to this context's
@@ -344,6 +360,10 @@ func (c *PaintContext) LocalClip() (Rect, bool) {
 }
 
 func (c *PaintContext) intersect(a, b Rect) Rect {
+	return a.intersection(b)
+}
+
+func (a Rect) intersection(b Rect) Rect {
 	left := max(a.X, b.X)
 	top := max(a.Y, b.Y)
 	right := min(a.X+a.Width, b.X+b.Width)
@@ -384,9 +404,28 @@ func (c *PaintContext) AddPixelAligned(command PaintCommand) {
 }
 
 func (c *PaintContext) addAbsolute(command PaintCommand) {
-	command.Clip = c.constrainClip(command.Clip)
-	command.Clip = command.RenderClip()
+	c.clipCommand(&command)
 	c.commands = append(c.commands, command)
+}
+
+func (c *PaintContext) clipCommand(command *PaintCommand) {
+	command.Clip = c.constrainClip(command.Clip)
+	// Other commands never widen Clip, so only shadows need to retain the
+	// boundary separately when they leave this context.
+	if command.Type != PaintShadow {
+		return
+	}
+	if limit := paintclip.Limit(c); limit != nil {
+		if command.hardClip == nil {
+			command.hardClip = limit
+		} else if command.hardClip != limit {
+			intersection := command.hardClip.intersection(*limit)
+			if intersection != *command.hardClip {
+				command.hardClip = &intersection
+			}
+		}
+	}
+	command.Clip = command.RenderClip()
 }
 
 // A retained clip pins at most this many rectangles, even for a large append.
@@ -429,8 +468,7 @@ func (c *PaintContext) clipAppended(commands []PaintCommand) {
 			clips = clips[1:]
 			continue
 		}
-		command.Clip = c.constrainClip(command.Clip)
-		command.Clip = command.RenderClip()
+		c.clipCommand(command)
 	}
 }
 

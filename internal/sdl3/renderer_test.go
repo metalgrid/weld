@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"unsafe"
 
-	"github.com/metalgrid/weld/ui"
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/paintclip"
+	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -73,6 +74,33 @@ var _ = Describe("SDL paint rendering", func() {
 		Expect(int(gradient[2])).To(BeNumerically(">", 0))
 		outward := readRenderedPixel(platform, 35, 75)
 		Expect(int(outward[0]) + int(outward[1]) + int(outward[2])).To(BeNumerically(">", 0))
+	})
+
+	It("clips sealed descendant shadows to the viewport in rendered pixels", func() {
+		platform, err := NewPlatform("sealed shadow paint test", 64, 64)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(platform.Close)
+		Expect(platform.Clear(0, 0, 0, 255)).To(Succeed())
+
+		root := ui.NewPaintContext(ui.Point{})
+		viewport := root.Child(ui.Point{X: 10, Y: 10})
+		viewport.SetClip(ui.Rect{Width: 20, Height: 20})
+		paintclip.Seal(viewport)
+		child := viewport.Child(ui.Point{})
+		shadow := ui.PaintCommand{
+			Type: ui.PaintShadow, Rect: ui.Rect{X: 20, Y: 4, Width: 10, Height: 10},
+			Shadow: ui.Shadow{Blur: 2}, Color: ui.Color{R: 255, A: 255},
+		}
+		child.Add(shadow)
+		shadow.Rect.X = 30
+		child.Add(shadow)
+		viewport.Append(child.Commands())
+		root.Append(viewport.Commands())
+		Expect(platform.Render(root.Commands())).To(Succeed())
+
+		Expect(readRenderedPixel(platform, 29, 19)[0]).To(BeNumerically(">", 0))
+		Expect(readRenderedPixel(platform, 30, 19)).To(BeZero())
+		Expect(readRenderedPixel(platform, 45, 19)).To(BeZero())
 	})
 
 	It("fades shadow alpha toward the edges", func() {
