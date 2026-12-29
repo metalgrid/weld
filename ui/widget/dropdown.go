@@ -109,8 +109,11 @@ type Dropdown struct {
 	textSizes      []ui.Size
 	headerTextSize ui.Size
 
-	plainHeader                        bool
-	rowMenuRevision, rowSearchRevision uint64
+	plainHeader       bool
+	rowMenuRevision   uint64
+	rowSearchRevision uint64
+	hoverPoint        ui.Point
+	recheckHover      bool
 }
 
 // NewDropdown creates a dropdown with persistent external state.
@@ -232,6 +235,9 @@ func (d *Dropdown) canSearch(context *ui.EventContext) bool {
 // or its search field still owns focus and both accept text input.
 func (d *Dropdown) SetStateMetadata(state ui.StateMetadata) {
 	d.styleMetadata.SetStateMetadata(state)
+	if !state.Hover || state.Disabled {
+		d.recheckHover = false
+	}
 	d.syncSearchFocus()
 }
 
@@ -492,6 +498,9 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		}
 	}
 
+	// A hover rule can move rows during the layout after a motion event.
+	recheck := d.recheckHover && d.rowsCurrent()
+	d.recheckHover = false
 	d.rowMenuRevision = d.state.menuRevision
 	d.rowSearchRevision = d.state.search.valueRevision
 	menuBottom := d.height - padding
@@ -512,6 +521,9 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		})
 		d.visible = append(d.visible, index)
 		rowY += rowHeight
+	}
+	if recheck {
+		d.highlightAt(d.hoverPoint)
 	}
 	d.optionColors, d.selectedColors, d.searchColors = optionColors, selectedColors, searchColors
 	return size, nil
@@ -621,9 +633,21 @@ func (d *Dropdown) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
+// The application can replace a filter or reopen the menu before layout.
+func (d *Dropdown) rowsCurrent() bool {
+	return d.rowMenuRevision == d.state.menuRevision && d.rowSearchRevision == d.state.search.valueRevision
+}
+
+func (d *Dropdown) highlightAt(point ui.Point) bool {
+	if option := d.optionAt(d.style.contentPoint(point)); option >= 0 {
+		d.state.setActive(option)
+		return true
+	}
+	return false
+}
+
 func (d *Dropdown) optionAt(point ui.Point) int {
-	// The application can replace a filter or reopen the menu before layout.
-	if d.rowMenuRevision != d.state.menuRevision || d.rowSearchRevision != d.state.search.valueRevision {
+	if !d.rowsCurrent() {
 		return -1
 	}
 	for i, rect := range d.rowRects {
@@ -690,6 +714,9 @@ func (d *Dropdown) handleKey(context *ui.EventContext, event ui.Event) bool {
 		// select an option while the search owns text input.
 		return true
 	}
+	if !d.rowsCurrent() {
+		d.filterOptions(false)
+	}
 	switch event.Key {
 	case "ArrowDown":
 		d.moveActive(1)
@@ -732,6 +759,7 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	if event.Target != d.id && !fromInput {
 		return false
 	}
+	d.recheckHover = false
 	if event.Type == ui.EventKeyDown {
 		keys := editor.Keys(context)
 		if keys.ClipboardShortcut(string(event.Key)) && d.canSearch(context) {
@@ -775,10 +803,9 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerMove:
 		if !fromInput && d.state.Open() {
-			if option := d.optionAt(d.style.contentPoint(event.Pointer)); option >= 0 {
-				d.state.setActive(option)
-				return true
-			}
+			d.hoverPoint = event.Pointer
+			d.recheckHover = d.StateMetadata().Hover
+			return d.highlightAt(event.Pointer)
 		}
 	case ui.EventPointerDown:
 		if search {
