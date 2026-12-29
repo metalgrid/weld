@@ -52,7 +52,7 @@ var _ = ginkgo.Describe("Paragraph", func() {
 	ginkgo.It("wraps at word boundaries to the allocated width and uses the tallest run on each line", func() {
 		paragraph.SetText("ab cd e")
 		paragraph.SetLineGap(2)
-		constraints.Max.Width = 22
+		constraints.Max.Width = 19
 		measure := context.Measure
 		context.Measure = func(text, font string, size float32) (ui.Size, error) {
 			metrics, err := measure(text, font, size)
@@ -61,7 +61,7 @@ var _ = ginkgo.Describe("Paragraph", func() {
 			}
 			return metrics, err
 		}
-		Expect(paragraph.Layout(context, constraints)).To(Equal(ui.Size{Width: 22, Height: 38}))
+		Expect(paragraph.Layout(context, constraints)).To(Equal(ui.Size{Width: 19, Height: 38}))
 		commands := textCommands(ui.NewPaintContext(ui.Point{}))
 		Expect(commands).To(HaveLen(3))
 		Expect(commands[0]).To(And(HaveField("Text", "ab"), HaveField("Rect.Y", float32(0))))

@@ -309,6 +309,23 @@ func (l *layout) ellipsize(line *Line) error {
 		}
 		break
 	}
+	// Prefer one shaped run. At the byte limit or with wider kerning,
+	// the separately measured marker remains a valid fallback.
+	if n := len(line.Runs); n > 0 {
+		last := &line.Runs[n-1]
+		if len(last.Text)+len(mark) <= runLimit {
+			joined := last.Text + mark
+			metrics, err := l.metrics(joined)
+			if err != nil {
+				return err
+			}
+			if last.X+metrics.Width <= l.Width {
+				last.Text, last.Size = joined, metrics
+				line.Width = last.X + metrics.Width
+				return nil
+			}
+		}
+	}
 	line.Runs = append(line.Runs, Run{Text: mark, Start: line.End, End: line.End, X: line.Width, Size: size})
 	line.Width += size.Width
 	return nil

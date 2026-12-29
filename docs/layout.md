@@ -10,6 +10,41 @@ The measured baseline below records executable observations of the original
 public placement behavior. The proposed sizing contract and private placement
 prototype are not a public CSS sizing API.
 
+## Wrapped display text
+
+Use a paragraph when the parent can supply a width. Keep a Label for single-line captions.
+
+```go
+summary := widget.NewParagraph("summary", "Tide report\nLow water at dawn.", style)
+summary.SetLineGap(3)
+summary.SetMaxLines(4)
+```
+
+Layout takes the available width and reports the wrapped height within the
+parent constraints. Each line uses the greater of the measured “Mg” height
+and its tallest run. The gap adds logical pixels between lines only.
+An explicit CSS height or parent limit clips the last visible line.
+A positive line cap adds an ellipsis only when another line exists.
+If the ellipsis cannot fit, that last line stays blank. Zero removes the cap.
+Negative limits and negative or nonfinite gaps fail layout.
+
+CRLF counts as one break. CR, LF, NEL, U+2028 and U+2029 also break lines.
+Blank lines and trailing breaks count. Soft wrapping prefers whitespace
+except nonbreaking spaces. It omits breakable spaces at the wrap.
+Long words split at extended grapheme boundaries. A single overwide cluster
+stays intact under the clip. Invalid bytes, NUL and clusters over 256 bytes
+use a replacement glyph for display. This is not a full Unicode line-break
+algorithm. Use left-to-right text and a face with the necessary glyphs.
+There is no bidirectional reordering or font fallback. The renderer shapes
+each run separately, so ligatures and kerning can change at run boundaries.
+
+Each measurement and paint run fits the 256-byte GPU limit. The usual
+frame limits still apply across all visible text. Use a bounded height for
+long descriptions. Paint reuses the last successful layout, including
+after a failed update. A new layout measures again because font metrics
+and drawable scale can change. Call SetText on the UI thread, for example
+inside Window.Post. The next layout uses the new content.
+
 ## Coordinates and measurement
 
 `ui.Point`, `ui.Size`, and `ui.Rect` use logical UI units. `Layout` measures and
@@ -323,7 +358,7 @@ attach a file theme. `NewRow`, `NewColumn`, `NewStack`, `Grid`, `Element`, and
   instead of routing through the tree bypasses ancestor hit testing.
 - As a prototype limit, an outward shadow that would expand past the hard
   clip is omitted because shadow commands expand their clip at render time.
-  Placement does not paint box decorations itself. There is no wrapping,
+  Placement does not paint box decorations itself. There is no flex line wrapping,
   width-dependent intrinsic measurement, CSS baseline alignment, or styled
   Grid. Use distinct element instances in the tree and perform layout, paint,
   and input on the usual UI thread.
