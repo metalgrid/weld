@@ -191,6 +191,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
+| ScrollView (`scroll-view`) | `width`, `height`, `indicator-size`, `font-size` (scroll step), `background-color`, `selection-color`, `border-radius` |
 | Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height` |
 | ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | List (`list`), Tree (`tree`), Tabs (`tabs`) | `color`, `font-size`, `background-color`, `selection-color`, `border-radius`; Tabs styles its chrome, not the panel. |
@@ -470,6 +471,21 @@ Without part `justify-content`, neither fitted captions nor the underline are
 used. Tab sizes, wrapping, selection, and the selected panel's own layout and
 input routing do not change. The selected underline is drawn by Tabs; it does
 not require an item-level CSS selector.
+
+### Scroll views
+
+```css
+scroll-view { height: 240px; padding: 4px; }
+scroll-view::part(track) { width: 12px; height: 10px; background-color: #303943; }
+scroll-view::part(thumb) { width: 24px; height: 24px; background-color: #aabbcc; border-radius: 4px; }
+scroll-view:focus::part(thumb) { background-color: #89b4fa; }
+```
+
+The host size includes uniform padding and [scrollbars](layout.md#scrollable-viewports).
+The track width sets the vertical gutter. The track height sets the
+horizontal gutter. Thumb width and height set the minimum lengths along
+their respective axes. Missing dimensions use `indicator-size`. The
+track and thumb use the host background and selection colors by default.
 
 ### Sliders
 

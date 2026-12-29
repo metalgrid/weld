@@ -23,6 +23,58 @@ for rendering. Convert physical pointer positions back with `ToLogical` before
 hit testing. Pixel coverage after rounding does not enlarge the logical hit
 region.
 
+## Scrollable viewports
+
+Use a `widget.ScrollView` for one document. The view owns the offsets.
+The default direction is vertical.
+
+```go
+document := ui.NewColumn("document", heading, form, notes)
+view := widget.NewScrollView("viewport", document, widget.DefaultStyle())
+view.SetAxes(widget.ScrollBoth)
+```
+
+Use `widget.ScrollHorizontal`, `widget.ScrollVertical`, or `widget.ScrollBoth`.
+Zero disables scrolling. Disabling an axis clears its offset.
+Read `view.Offset()` in logical units. Use `view.SetOffset(ui.Point{Y: 120})`
+after layout. Weld clamps each coordinate to the last measured range.
+Use `view.ScrollIntoView(rect)` with document coordinates. An oversized
+target aligns with the start of the viewport. Invalid or empty targets
+have no effect. Use `Window.Post` for changes from another goroutine.
+
+The viewport fills the available space unless CSS limits its size.
+Tight parent constraints take priority. On an unbounded axis, set a CSS
+size to constrain a nested view. Otherwise it fits the document.
+`IntrinsicSize` returns zero without measuring the document. Give the
+viewport an allocation in a styled parent. Scrollable children should return
+their natural size on an unbounded axis, not the maximum constraint.
+
+A [scrollbar](styling.md#scroll-views) takes space only on overflow.
+A gutter can cause overflow on the other axis. Weld can call a custom
+child's `Layout` more than once. Do not send notifications from layout.
+Copy the parent layout context before replacing `Children` in custom
+containers. This preserves the sizing pass across nested viewports.
+Use keyed literals for `ui.LayoutContext` and `ui.PaintCommand`. Both
+now contain private fields. A viewport clips its document, including
+outward shadows. Its own shadow can extend beyond its border.
+
+Tab visits an overflowing viewport before its children. The window reveals
+a newly focused descendant from the inside out. It does not undo later
+manual scrolling. Offscreen children stay eligible for focus. Inactive
+panels do not. Custom parents need their own positioning logic to reveal
+a specific descendant. Weld can reveal the whole custom parent instead.
+
+- Wheel input goes to the child first. A view at its limit lets the parent
+  try the event. A horizontal-only view also accepts vertical wheel input.
+- Drag a thumb or click the track to move one page. A changed track or
+  ancestor scroll position cancels the drag.
+- Use unmodified arrows for steps. Page Up, Page Down, Home and End use the
+  vertical axis, or the horizontal axis in a horizontal-only view.
+  Focused controls and their shortcuts take priority over ancestor scrolling.
+  The nearest view that can move handles the key before window shortcuts.
+
+The view clips paint but does not virtualize document layout or drawing.
+
 ## Measured baseline (historical evidence)
 
 The focused specs in `ui/sizing_baseline_test.go` establish these observations:
