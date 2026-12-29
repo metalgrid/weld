@@ -108,6 +108,9 @@ type Dropdown struct {
 	filtered       []int
 	textSizes      []ui.Size
 	headerTextSize ui.Size
+
+	plainHeader                        bool
+	rowMenuRevision, rowSearchRevision uint64
 }
 
 // NewDropdown creates a dropdown with persistent external state.
@@ -456,6 +459,7 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 	d.menuRect = ui.Rect{}
 	d.rowRects = d.rowRects[:0]
 	d.visible = d.visible[:0]
+	d.plainHeader = resolved == nil && d.hostBinding == nil && !d.state.Open()
 	if !d.state.Open() {
 		d.optionColors, d.selectedColors, d.searchColors = optionColors, selectedColors, searchColors
 		return size, nil
@@ -488,6 +492,8 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 		}
 	}
 
+	d.rowMenuRevision = d.state.menuRevision
+	d.rowSearchRevision = d.state.search.valueRevision
 	menuBottom := d.height - padding
 	for _, index := range d.filtered {
 		if rowY >= menuBottom {
@@ -596,8 +602,18 @@ func (d *Dropdown) paintMenu(contentContext *ui.PaintContext) {
 // rows within the content clip.
 func (d *Dropdown) Paint(context *ui.PaintContext) {
 	contentContext := context.Child(d.style.contentOrigin())
-	contentContext.SetClip(ui.Rect{Width: d.width, Height: d.height})
-	d.style.paintBackground(contentContext, ui.Rect{Width: d.width, Height: d.height})
+	box := ui.Rect{Width: d.width, Height: d.height}
+	contentContext.SetClip(box)
+	d.style.paintBackground(contentContext, box)
+	state := d.StateMetadata()
+	if d.plainHeader && !d.state.Open() && state.Hover && !state.Disabled {
+		// Tint the existing fill without repeating its shadow or gradient.
+		tint := d.style.SelectionColor
+		tint.A /= 3
+		if tint.A > 0 {
+			Style{BorderRadius: d.style.BorderRadius}.paintRect(contentContext, box, tint)
+		}
+	}
 	d.paintHeader(contentContext)
 	if d.state.Open() {
 		d.paintMenu(contentContext)
@@ -606,6 +622,10 @@ func (d *Dropdown) Paint(context *ui.PaintContext) {
 }
 
 func (d *Dropdown) optionAt(point ui.Point) int {
+	// The application can replace a filter or reopen the menu before layout.
+	if d.rowMenuRevision != d.state.menuRevision || d.rowSearchRevision != d.state.search.valueRevision {
+		return -1
+	}
 	for i, rect := range d.rowRects {
 		if rect.Contains(point) {
 			return d.visible[i]
@@ -753,6 +773,13 @@ func (d *Dropdown) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		return false
 	}
 	switch event.Type {
+	case ui.EventPointerMove:
+		if !fromInput && d.state.Open() {
+			if option := d.optionAt(d.style.contentPoint(event.Pointer)); option >= 0 {
+				d.state.setActive(option)
+				return true
+			}
+		}
 	case ui.EventPointerDown:
 		if search {
 			pointer := d.searchPointer(event, fromInput)
