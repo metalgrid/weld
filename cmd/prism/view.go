@@ -150,16 +150,19 @@ func (v *galleryView) height(class string, fallback float32) float32 {
 	return min(150, max(1, v.style(class, 0).Pixels("height", fallback)))
 }
 
-func (v *galleryView) add(id ui.ID, r ui.Rect, action func()) {
+func (v *galleryView) add(id ui.ID, r ui.Rect, binding presentation.Binding, action func()) {
 	if valid(r) {
-		v.g.hits = append(v.g.hits, hit{id: id, rect: r, content: v.content, activate: action})
+		v.g.hits = append(v.g.hits, hit{
+			id: id, rect: r, content: v.content, activate: action, cursor: boundCursor(binding),
+		})
 	}
 }
 
-func (v *galleryView) addElement(r ui.Rect, target ui.Element, activationKey ui.Key) {
+func (v *galleryView) addElement(r ui.Rect, target ui.Element, activationKey ui.Key, binding presentation.Binding) {
 	if valid(r) {
 		v.g.hits = append(v.g.hits, hit{
 			id: target.ID(), rect: r, content: v.content, target: target, activationKey: activationKey,
+			cursor: boundCursor(binding),
 		})
 	}
 }
@@ -245,8 +248,8 @@ func (v *galleryView) tabs(r ui.Rect) {
 		b := rect(x, r.Y+2, w-2, r.Height-2)
 		id := "tab-" + t.id
 		s := v.state(id, on(t.id == g.tabs.Selected()))
-		v.add(id, b, func() { g.selectTab(t.id) })
 		binding := v.binding("tab", s)
+		v.add(id, b, binding, func() { g.selectTab(t.id) })
 		v.surfacePainter().Surface(b, binding.Surface())
 		slots := binding.Slots(presentation.Host)
 		color, ok := slots.Color("color")
@@ -378,7 +381,7 @@ func (v *galleryView) editor(id ui.ID, r ui.Rect) {
 		}
 		return
 	}
-	v.add(id, r, nil)
+	v.add(id, r, binding, nil)
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	ed.box.Paint(ctx)
 	v.ctx.Append(ctx.Commands())

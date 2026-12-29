@@ -62,7 +62,7 @@ func (v *galleryView) slider(r ui.Rect) {
 		v.err = err
 		return
 	}
-	v.addElement(r, slider, "")
+	v.addElement(r, slider, "", binding)
 	ctx := v.ctx.Child(ui.Point{X: r.X, Y: r.Y})
 	slider.Paint(ctx)
 	v.ctx.Append(ctx.Commands())
@@ -164,15 +164,14 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 	for _, c := range columns {
 		b := rect(x, inner.Y, c.width, headH)
 		id := ui.ID(fmt.Sprintf("column-%d", c.key))
-		v.add(id, b, func() {
+		binding := v.binding("column", v.state(id, 0))
+		v.add(id, b, binding, func() {
 			if g.sortBy == c.key {
 				g.descending = !g.descending
 			} else {
 				g.sortBy, g.descending = c.key, false
 			}
 		})
-		s := v.state(id, 0)
-		binding := v.binding("column", s)
 		v.surfacePainter().Surface(b, binding.Surface())
 		sorted := g.sortBy == c.key && c.key != 0
 		sortBox := rect(b.X+b.Width-sortGlyphInset, b.Y, glyphWidth, b.Height)
@@ -205,9 +204,8 @@ func (v *galleryView) fileTable(r ui.Rect) float32 {
 		y := inner.Y + headH + float32(row)*rowH
 		b := rect(inner.X, y, inner.Width, rowH)
 		id := ui.ID(fmt.Sprintf("file-%d", i))
-		v.add(id, b, func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
-		s := v.state(id, on(i == g.selected))
-		binding := v.binding("row", s)
+		binding := v.binding("row", v.state(id, on(i == g.selected)))
+		v.add(id, b, binding, func() { g.selected = i; g.note(samples[i].name + " selected · " + samples[i].status) })
 		v.surfacePainter().Surface(b, binding.Surface())
 		v.separator(rect(inner.X, y, inner.Width, 1))
 		slots := binding.Slots(presentation.Host)

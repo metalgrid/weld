@@ -26,6 +26,7 @@ type hit struct {
 	content       bool
 	activate      func()
 	target        ui.Element
+	cursor        ui.Cursor
 	activationKey ui.Key // Adapts Enter and Space for targets that handle only one.
 }
 

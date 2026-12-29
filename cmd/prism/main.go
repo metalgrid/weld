@@ -170,9 +170,18 @@ func (p *prism) routeNative(result sdl3.EventResult) error {
 	}
 	cancelPointer := result.FocusLost || result.CancelPointer
 	if event.Type == ui.EventNone && !result.Redraw && !result.GeometryChanged && !cancelPointer && !result.Wake {
+		if result.MouseEntered || result.MouseLeft {
+			p.syncCursor(result)
+		}
 		return nil
 	}
-	// Every non-zero result flag is an invalidation, including Wake.
+	switch {
+	case cancelPointer, result.MouseEntered, result.MouseLeft,
+		event.Type == ui.EventPointerMove, event.Type == ui.EventPointerDown,
+		event.Type == ui.EventPointerUp, event.Type == ui.EventMouseWheel:
+		defer p.syncCursor(result)
+	}
+	// Mouse enter and leave can change the cursor without invalidating the frame.
 	if result.Redraw || result.GeometryChanged || result.FocusLost || result.CancelPointer || result.Wake {
 		p.dirty = true
 	}
@@ -357,6 +366,7 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 		}
 	}()
 	if size == (ui.Size{}) {
+		p.syncCursor(sdl3.EventResult{})
 		return sdl3.FrameResult{}, nil
 	}
 	draw := (*galleryView).draw
@@ -386,6 +396,7 @@ func (p *prism) drawFrameAt(size ui.Size, capture bool) (_ sdl3.FrameResult, fra
 		owner = ""
 	}
 
+	p.syncCursor(sdl3.EventResult{})
 	result, err := p.platform.DrawFrame(p.clearColor(), paintContext.Commands(), capture)
 	if err != nil {
 		return sdl3.FrameResult{}, fmt.Errorf("prism: draw frame: %w", err)

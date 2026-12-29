@@ -78,7 +78,7 @@ func (v *galleryView) frozenTabs(r ui.Rect) {
 		b := rect(r.X+8+float32(i)*w, r.Y+2, w-2, r.Height-2)
 		id := "tab-" + tab.id
 		s := v.state(id, on(tab.id == v.g.tabs.Selected()))
-		v.add(id, b, func() { v.g.selectTab(tab.id) })
+		v.add(id, b, v.binding("tab", s), func() { v.g.selectTab(tab.id) })
 		v.surface(b, "tab", s)
 		v.referenceText(inset(b, 3, 0), tab.text, "tab", s, center)
 		if s&checked != 0 {
