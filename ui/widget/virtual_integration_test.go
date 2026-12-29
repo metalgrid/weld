@@ -18,6 +18,7 @@ type virtualRows struct {
 	first, count int
 	reversed     bool
 	calls        int
+	cells        int
 }
 
 func (m *virtualRows) RowCount() int {
@@ -45,6 +46,7 @@ func (m *virtualRows) IndexOf(id ui.ID) (int, bool) {
 
 func (m *virtualRows) CellText(row, column int) string {
 	m.calls++
+	m.cells++
 	return virtualCellText(m.number(row), column)
 }
 
@@ -226,6 +228,22 @@ var _ = ginkgo.Describe("Virtual collections", func() {
 		checkRefresh()
 	}, ginkgo.Entry("list", false), ginkgo.Entry("table", true))
 
+	ginkgo.It("requests exactly the cells that intersect a changing viewport", func() {
+		frame := newVirtualFrame(1_000_000, true)
+		ctx := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) { return ui.Size{Width: 24, Height: 16}, nil }}
+		for _, test := range []struct {
+			height float32
+			cells  int
+		}{
+			{0, 0}, {32, 0}, {33, 2}, {96, 4}, {96.5, 6}, {320, 18}, {64, 2},
+		} {
+			frame.cells = 0
+			size := ui.Size{Width: 480, Height: test.height}
+			Expect(frame.view.Layout(ctx, ui.Constraints{Max: size})).Error().NotTo(HaveOccurred())
+			Expect(frame.cells).To(Equal(test.cells), "height %v", test.height)
+			frame.paint()
+		}
+	})
 	ginkgo.It("paints list row and selection colors from CSS", func() {
 		frame := newVirtualFrame(2, false)
 		frame.bindCSS(`
