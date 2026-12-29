@@ -59,6 +59,25 @@ var _ = ginkgo.Describe("Line flow", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(labels(lines)).To(Equal([]string{"abc", "d"}))
 	})
+	ginkgo.It("refits a word when removing its following context makes it wider", func() {
+		lines, err := Layout("ab cd", Options{Width: 9, Size: 10, Wrap: true}, func(text, _ string, _ float32) (ui.Size, error) {
+			width := float32(len(text) * 4)
+			switch text {
+			case "ab cd":
+				width = 16
+			case "ab c":
+				width = 8
+			case "ab":
+				width = 12
+			}
+			return ui.Size{Width: width, Height: 10}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		for _, line := range lines {
+			Expect(line.Width).To(BeNumerically("<=", 9))
+		}
+		Expect(strings.ReplaceAll(strings.Join(labels(lines), ""), " ", "")).To(Equal("abcd"))
+	})
 	ginkgo.It("does not measure the hidden document or insert a marker for clipping", func() {
 		calls := 0
 		lines, err := Layout(strings.Repeat("0123456789\n", 100000), Options{Width: 10, Size: 12, Wrap: true, Continue: func(line Line, more bool) bool { return calls < 3 }}, func(text, font string, size float32) (ui.Size, error) { calls++; return cells(text, font, size) })

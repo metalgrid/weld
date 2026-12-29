@@ -226,8 +226,12 @@ func (l *layout) line(start int) (Line, int, error) {
 				end = start + visibleEnd(l.text[start:end])
 			}
 			if end < line.End {
-				if err := l.trim(&line, end); err != nil {
+				ok, err := l.trim(&line, end, l.Width)
+				if err != nil {
 					return Line{}, 0, err
+				}
+				if !ok {
+					return line, line.End, nil
 				}
 			}
 			return line, next, nil
@@ -253,27 +257,34 @@ func visibleEnd(text string) int {
 	return end
 }
 
-func (l *layout) trim(line *Line, end int) error {
-	for len(line.Runs) > 0 {
-		last := &line.Runs[len(line.Runs)-1]
-		if last.Start < end {
-			if end < last.End {
-				last.Text = last.Text[:end-last.Start]
-				last.End = end
-				size, err := l.metrics(last.Text)
-				if err != nil {
-					return err
-				}
-				last.Size = size
-			}
-			line.Width = last.X + last.Size.Width
-			break
+// Removing context can widen a shaped word. Keep the original measured
+// prefix when the proposed word break would overflow.
+func (l *layout) trim(line *Line, end int, width float32) (bool, error) {
+	for i := len(line.Runs) - 1; i >= 0; i-- {
+		last := line.Runs[i]
+		if last.Start >= end {
+			continue
 		}
-		line.Width = last.X
-		line.Runs = line.Runs[:len(line.Runs)-1]
+		if end < last.End {
+			last.Text = last.Text[:end-last.Start]
+			last.End = end
+			size, err := l.metrics(last.Text)
+			if err != nil {
+				return false, err
+			}
+			last.Size = size
+		}
+		if last.X+last.Size.Width > width {
+			return false, nil
+		}
+		line.Width = last.X + last.Size.Width
+		line.End = end
+		line.Runs[i] = last
+		line.Runs = line.Runs[:i+1]
+		return true, nil
 	}
-	line.End = end
-	return nil
+	*line = Line{Start: line.Start, End: line.Start}
+	return true, nil
 }
 
 func (l *layout) ellipsize(line *Line) error {
@@ -289,9 +300,9 @@ func (l *layout) ellipsize(line *Line) error {
 	for len(line.Runs) > 0 {
 		last := line.Runs[len(line.Runs)-1]
 		if last.X+size.Width > l.Width {
-			if err = l.trim(line, last.Start); err != nil {
-				return err
-			}
+			line.Width = last.X
+			line.End = last.Start
+			line.Runs = line.Runs[:len(line.Runs)-1]
 			continue
 		}
 		prefix, err := l.fit(last, l.Width-size.Width-last.X)
@@ -302,8 +313,15 @@ func (l *layout) ellipsize(line *Line) error {
 		if prefix.End-prefix.Start == len(prefix.Text) {
 			end = prefix.Start + visibleEnd(prefix.Text)
 		}
-		if err = l.trim(line, end); err != nil {
+		ok, err := l.trim(line, end, l.Width-size.Width)
+		if err != nil {
 			return err
+		}
+		if !ok {
+			line.Width = last.X
+			line.End = last.Start
+			line.Runs = line.Runs[:len(line.Runs)-1]
+			continue
 		}
 		break
 	}
