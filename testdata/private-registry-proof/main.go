@@ -81,7 +81,7 @@ func (p *proof) run() error {
 	defer cancel()
 	done := make(chan error, 1)
 	err := weld.Run(weld.Options{
-		Title: "Public proof window", Width: 240, Height: 200,
+		Title: "Public proof window", Width: 240, Height: 240,
 		Backend: weld.BackendRenderer, AccessibilityName: appName,
 	}, func(w *weld.Window) (ui.Element, error) {
 		root := p.build()
@@ -109,6 +109,13 @@ func (p *proof) run() error {
 	return c.err
 }
 
+type proofRows []ui.ID
+
+func (m proofRows) RowCount() int                { return len(m) }
+func (m proofRows) RowID(i int) ui.ID            { return m[i] }
+func (m proofRows) IndexOf(id ui.ID) (int, bool) { i := slices.Index(m, id); return i, i >= 0 }
+func (proofRows) CellText(int, int) string       { return secret }
+
 func (p *proof) build() ui.Element {
 	style := widget.DefaultStyle()
 	apply := widget.NewButton("apply", "Apply changes", style, func() { p.applies++ })
@@ -123,12 +130,17 @@ func (p *proof) build() ui.Element {
 	password := widget.NewPasswordBox("password", p.password, style, nil)
 	password.SetAccessibleName("Account password")
 
-	return &clippedGrid{Grid: ui.NewGrid("proof", 5, 1,
+	table := widget.NewTable("table", []widget.TableColumn{{ID: "column", Title: secret}}, proofRows{"one", "two"}, style, widget.TableOptions{AccessibilityName: "Stock"})
+	if err := table.Select(widget.TableCell{Row: "two", Column: "column"}); err != nil {
+		panic(err)
+	}
+	return &clippedGrid{Grid: ui.NewGrid("proof", 6, 1,
 		ui.GridCell{Row: 0, Element: apply},
 		ui.GridCell{Row: 1, Element: check},
 		ui.GridCell{Row: 2, Element: disabled},
 		ui.GridCell{Row: 3, Element: entry},
 		ui.GridCell{Row: 4, Element: password},
+		ui.GridCell{Row: 5, Element: table},
 	)}
 }
 
@@ -138,7 +150,7 @@ type clippedGrid struct{ *ui.Grid }
 
 func (g *clippedGrid) Paint(frame *ui.PaintContext) {
 	view := frame.Child(ui.Point{})
-	view.SetClip(ui.Rect{X: 12, Y: 6, Width: 180, Height: 190})
+	view.SetClip(ui.Rect{X: 12, Y: 6, Width: 180, Height: 230})
 	g.Grid.Paint(view)
 	frame.Append(view.Commands())
 }
@@ -170,9 +182,9 @@ func (c *registryClient) verify() error {
 	}
 	// The group can appear before the first presented frame exposes its controls.
 	c.waitChildren(group, true)
-	c.expect(group, properties+".Get", "(<5>,)", accessible, "ChildCount")
-	var nodes [5]objectRef
-	for i, name := range []string{"Apply changes", "Remember account", "Unavailable", "Email address", "Account password"} {
+	c.expect(group, properties+".Get", "(<6>,)", accessible, "ChildCount")
+	var nodes [6]objectRef
+	for i, name := range []string{"Apply changes", "Remember account", "Unavailable", "Email address", "Account password", "Stock"} {
 		node := c.parseRef(c.call(group, accessible+".GetChildAtIndex", fmt.Sprint(i)), "(", ",)")
 		if c.err == nil && node.bus != app.bus {
 			return fmt.Errorf("control %d has a different bus name", i)
@@ -181,6 +193,12 @@ func (c *registryClient) verify() error {
 		nodes[i] = node
 	}
 	apply, check, disabled, entry, password := nodes[0], nodes[1], nodes[2], nodes[3], nodes[4]
+	table := nodes[5]
+	c.expect(table, accessible+".GetRole", "(uint32 55,)")
+	c.expect(table, properties+".Get", "(<'Selected row 2, column 1'>,)", accessible, "Description")
+	c.expect(table, component+".GrabFocus", "(true,)")
+	c.expect(table, accessible+".GetInterfaces", "(['"+accessible+"', '"+component+"'],)")
+	c.call(table, properties+".GetAll", accessible)
 	c.expect(entry, accessible+".GetRole", "(uint32 79,)")
 	c.expect(password, accessible+".GetRole", "(uint32 40,)")
 	c.expect(check, accessible+".GetRole", "(uint32 7,)")
