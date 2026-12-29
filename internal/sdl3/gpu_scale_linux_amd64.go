@@ -99,6 +99,10 @@ func (s gpuPaintScale) fontPixels(logicalSize float32) (float32, error) {
 	if !(size > 0 && size <= math.MaxFloat32 && float32(size) > 0) {
 		return 0, errors.New("font size cannot be scaled to a positive finite pixel size")
 	}
+	// A value just above the ceiling can round down to it in float32.
+	if size > gpuFontMaxPixels {
+		return 0, fmt.Errorf("unsupported font size %g px (want %d–%d px)", size, gpuFontMinPixels, gpuFontMaxPixels)
+	}
 	return float32(size), nil
 }
 

@@ -94,6 +94,13 @@ var _ = Describe("GPU paint scaling", func() {
 		Entry("128 at 4× reaches 512 physical pixels", float32(128), image.Pt(400, 320), uint16(512)),
 	)
 
+	It("rejects scaled sizes above the ceiling before float32 rounding", func() {
+		scale, err := newGPUPaintScale(ui.Size{Width: 100, Height: 80}, image.Pt(300, 240))
+		Expect(err).NotTo(HaveOccurred())
+		size := float32(512.0 / 3)
+		Expect(float64(size) * 3).To(BeNumerically(">", 512))
+		Expect(scale.fontPixels(size)).Error().To(MatchError(ContainSubstring("want 6–512 px")))
+	})
 	It("rejects a valid logical size whose scaled size exceeds the physical limit", func() {
 		scale, err := newGPUPaintScale(ui.Size{Width: 100, Height: 80}, image.Pt(400, 320))
 		Expect(err).NotTo(HaveOccurred())
