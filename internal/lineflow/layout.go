@@ -15,14 +15,15 @@ import (
 const runLimit = 256
 
 // Options describes the available line width and the selected face.
-// VisibleLines stops work at the clip without indicating truncation.
+// Continue can stop work after a complete line, without adding an ellipsis.
 // MaxLines requests an ellipsis if there is another line.
 type Options struct {
-	Width, Size            float32
-	Font                   string
-	MaxLines, VisibleLines int
-	Wrap                   bool
-	PreserveSpaces         bool
+	Width, Size    float32
+	Font           string
+	MaxLines       int
+	Continue       func(Line, bool) bool
+	Wrap           bool
+	PreserveSpaces bool
 }
 
 // Run keeps source offsets in bytes, even for a replacement glyph.
@@ -50,7 +51,7 @@ type layout struct {
 // text. Every measurement and paint payload fits the renderer's run budget.
 func Layout(text string, options Options, measure ui.TextMeasurer) ([]Line, error) {
 	l := layout{options, text, measure}
-	if measure == nil || l.Width < 0 || l.Size <= 0 || !finite(l.Width) || !finite(l.Size) || l.MaxLines < 0 || l.VisibleLines < 0 {
+	if measure == nil || l.Width < 0 || l.Size <= 0 || !finite(l.Width) || !finite(l.Size) || l.MaxLines < 0 {
 		return nil, errors.New("lineflow: invalid layout parameters")
 	}
 	var lines []Line
@@ -65,7 +66,8 @@ func Layout(text string, options Options, measure ui.TextMeasurer) ([]Line, erro
 			}
 		}
 		lines = append(lines, line)
-		if next > len(text) || len(lines) == l.VisibleLines || len(lines) == l.MaxLines {
+		more := next <= len(text) && len(lines) != l.MaxLines
+		if (l.Continue != nil && !l.Continue(line, more)) || !more {
 			return lines, nil
 		}
 		start = next
@@ -98,7 +100,7 @@ func hard(s string) bool {
 
 func space(s string) bool {
 	r, _ := utf8.DecodeRuneInString(s)
-	return r != '\u00a0' && r != '\u202f' && unicode.IsSpace(r) && !hard(s)
+	return r != '\u00a0' && r != '\u202f' && r != '\u2007' && unicode.IsSpace(r) && !hard(s)
 }
 
 // Gather one renderer-sized run. A single oversized cluster gets a display
@@ -145,23 +147,19 @@ func (l *layout) fit(r Run, width float32) (Run, error) {
 		ends[count] = it.End()
 		count++
 	}
-	best := Run{Start: r.Start, End: r.Start}
-	lo, hi := 0, count-1
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		n := ends[mid-1]
+	// A ligature can make a longer prefix narrower. Check candidates
+	// from longest to shortest within the bounded run.
+	for i := count - 2; i >= 0; i-- {
+		n := ends[i]
 		size, err := l.metrics(r.Text[:n])
 		if err != nil {
 			return Run{}, err
 		}
 		if size.Width <= width {
-			best.Text, best.End, best.Size = r.Text[:n], r.Start+n, size
-			lo = mid
-		} else {
-			hi = mid - 1
+			return Run{Start: r.Start, End: r.Start + n, Text: r.Text[:n], Size: size}, nil
 		}
 	}
-	return best, nil
+	return Run{Start: r.Start, End: r.Start}, nil
 }
 
 func (l *layout) line(start int) (Line, int, error) {

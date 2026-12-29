@@ -42,6 +42,7 @@ var _ = ginkgo.Describe("Line flow", func() {
 		Expect(labels(lines)).To(Equal(want))
 	},
 		ginkgo.Entry("explicit breaks", "\r\na\r\n\r\u0085\u2028\u2029", float32(20), 0, []string{"", "a", "", "", "", "", ""}),
+		ginkgo.Entry("figure space", "x a\u2007b", float32(4), 0, []string{"x", "a\u2007b"}),
 		ginkgo.Entry("overflowing space", "one two", float32(3), 0, []string{"one", "two"}),
 		ginkgo.Entry("word boundary", "one two", float32(5), 0, []string{"one", "two"}),
 		ginkgo.Entry("multi-codepoint graphemes", "é🇧🇬👩‍🚀", float32(1), 0, []string{"é", "🇧🇬", "👩‍🚀"}),
@@ -51,9 +52,16 @@ var _ = ginkgo.Describe("Line flow", func() {
 		ginkgo.Entry("run seam", strings.Repeat("x", 255)+"🇧🇬👩‍🚀", float32(257), 0, []string{strings.Repeat("x", 255) + "🇧🇬👩‍🚀"}),
 		ginkgo.Entry("word crosses run seam", strings.Repeat("x", 250)+" abcdefghijkl", float32(258), 0, []string{strings.Repeat("x", 250), "abcdefghijkl"}),
 	)
+	ginkgo.It("fits a longer prefix when contextual shaping reduces its width", func() {
+		lines, err := Layout("abcd", Options{Width: 9, Size: 10, Wrap: true}, func(text, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: []float32{0, 6, 12, 8, 16}[len(text)], Height: 10}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(labels(lines)).To(Equal([]string{"abc", "d"}))
+	})
 	ginkgo.It("does not measure the hidden document or insert a marker for clipping", func() {
 		calls := 0
-		lines, err := Layout(strings.Repeat("0123456789\n", 100000), Options{Width: 10, Size: 12, Wrap: true, VisibleLines: 3}, func(text, font string, size float32) (ui.Size, error) { calls++; return cells(text, font, size) })
+		lines, err := Layout(strings.Repeat("0123456789\n", 100000), Options{Width: 10, Size: 12, Wrap: true, Continue: func(line Line, more bool) bool { return calls < 3 }}, func(text, font string, size float32) (ui.Size, error) { calls++; return cells(text, font, size) })
 		Expect(err).NotTo(HaveOccurred())
 		Expect(calls).To(Equal(3))
 		Expect(labels(lines)).To(Equal([]string{"0123456789", "0123456789", "0123456789"}))

@@ -115,29 +115,7 @@ func (p *Paragraph) layout(context *ui.LayoutContext, constraints ui.Constraints
 			return ui.Size{}, fmt.Errorf("widget: measure paragraph %q: invalid line height %g", p.id, metrics.Height)
 		}
 		options := lineflow.Options{Width: width, Font: style.FontPath, Size: style.FontSize, MaxLines: maxLines, Wrap: true}
-		if advance := float64(metrics.Height) + float64(gap); advance > 0 {
-			// The shortest possible advance bounds the number of lines whose
-			// tops can intersect the clip, including a partial final line.
-			visible := math.Ceil(float64(height) / advance)
-			if gap > 0 && preferredHeight < 0 {
-				// One later line distinguishes a clipped gap from the natural end.
-				visible++
-			}
-			if visible < float64(math.MaxInt) {
-				options.VisibleLines = int(visible)
-			}
-		}
-		lines, err := lineflow.Layout(text, options, context.MeasureText)
-		if err != nil {
-			return ui.Size{}, fmt.Errorf("widget: lay out paragraph %q: %w", p.id, err)
-		}
-		for i, line := range lines {
-			if i > 0 {
-				contentHeight += float64(gap)
-			}
-			if contentHeight >= float64(height) {
-				break
-			}
+		options.Continue = func(line lineflow.Line, more bool) bool {
 			contentWidth = max(contentWidth, line.Width)
 			lineHeight := metrics.Height
 			for _, run := range line.Runs {
@@ -147,6 +125,13 @@ func (p *Paragraph) layout(context *ui.LayoutContext, constraints ui.Constraints
 				paint.lines = append(paint.lines, paragraphLine{y: float32(contentHeight), runs: line.Runs})
 			}
 			contentHeight += float64(lineHeight)
+			if more {
+				contentHeight += float64(gap)
+			}
+			return contentHeight < float64(height)
+		}
+		if _, err := lineflow.Layout(text, options, context.MeasureText); err != nil {
+			return ui.Size{}, fmt.Errorf("widget: lay out paragraph %q: %w", p.id, err)
 		}
 	}
 
@@ -182,11 +167,18 @@ func (p *Paragraph) Paint(context *ui.PaintContext) {
 	}
 	box = box.Child(ui.Point{X: paint.cell.X, Y: paint.cell.Y})
 	box.SetClip(ui.Rect{Width: paint.cell.Width, Height: paint.cell.Height})
+	clip, _ := box.LocalClip()
+	if clip.Height <= 0 || clip.Width <= 0 {
+		return
+	}
 	for _, line := range paint.lines {
-		if line.y >= paint.cell.Height {
+		if line.y >= clip.Y+clip.Height {
 			break
 		}
 		for _, run := range line.runs {
+			if line.y+run.Size.Height <= clip.Y || run.X+run.Size.Width <= clip.X || run.X >= clip.X+clip.Width {
+				continue
+			}
 			box.Add(ui.PaintCommand{
 				Type: ui.PaintText, Text: run.Text,
 				Rect:  ui.Rect{X: run.X, Y: line.y, Width: run.Size.Width, Height: run.Size.Height},

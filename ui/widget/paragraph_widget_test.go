@@ -49,6 +49,32 @@ var _ = ginkgo.Describe("Paragraph", func() {
 		}}
 	})
 
+	ginkgo.It("culls clipped runs before submitting to the GPU", func() {
+		paragraph.SetText(strings.Repeat("x\n", 1100))
+		constraints.Max.Height = 12000
+		_, err := paragraph.Layout(context, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{})
+		paint.SetClip(ui.Rect{Y: 7995, Width: 100, Height: 10})
+		commands := textCommands(paint)
+		Expect(commands).To(HaveLen(2))
+		Expect(commands[0].Rect.Y).To(Equal(float32(7990)))
+	})
+	ginkgo.It("stops measuring after a tall line covers the full height", func() {
+		paragraph.SetText("tall\nhidden")
+		constraints.Max.Height = 20
+		context.Measure = func(text, _ string, _ float32) (ui.Size, error) {
+			if text == "hidden" {
+				return ui.Size{}, errors.New("measured hidden line")
+			}
+			if text == "tall" {
+				return ui.Size{Width: 20, Height: 22}, nil
+			}
+			return ui.Size{Width: 5, Height: 10}, nil
+		}
+		Expect(paragraph.Layout(context, constraints)).To(Equal(ui.Size{Width: 100, Height: 20}))
+		Expect(paintedText()).To(Equal("tall"))
+	})
 	ginkgo.It("wraps at word boundaries to the allocated width and uses the tallest run on each line", func() {
 		paragraph.SetText("ab cd e")
 		paragraph.SetLineGap(2)
