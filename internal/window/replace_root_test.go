@@ -3,6 +3,7 @@ package window
 import (
 	"runtime"
 	"strconv"
+	"testing/fstest"
 	"weak"
 
 	"github.com/metalgrid/weld/internal/sdl3"
@@ -213,10 +214,30 @@ var _ = Describe("Window root replacement", func() {
 		Expect(w.router.Focused()).To(Equal(editor.ID()))
 	}, Entry("hidden by its parent", true), Entry("disabled by its parent", false))
 
+	It("keeps explicit themes on instances rather than routing IDs", func() {
+		kept := widget.NewLabel("kept", "Kept", style)
+		old := widget.NewLabel("title", "Old", style)
+		fresh := widget.NewLabel("title", "New", style)
+		fs := fstest.MapFS{"base": {Data: []byte("label { color: #123456; }")}, "light": {}, "dark": {Data: []byte("label { color: #abcdef; }")}}
+		theme, err := widget.LoadThemeFS(fs, "base", "light", "dark", kept, old)
+		Expect(err).NotTo(HaveOccurred())
+		w, p := open(ui.NewRow("row", old, kept))
+		Expect(w.replaceRoot(ui.NewColumn("col", kept, fresh))).To(Succeed())
+		Expect(theme.SetDark(true)).To(Succeed())
+		Expect(w.draw(p.size)).To(BeTrue())
+		Expect(theme.HostStyle(fresh)).Error().To(HaveOccurred())
+		Expect(p.commands).To(ContainElement(And(HaveField("Text", "Kept"), HaveField("Color", ui.Color{R: 0xab, G: 0xcd, B: 0xef, A: 255}))))
+		Expect(p.commands).To(ContainElement(And(HaveField("Text", "New"), HaveField("Color", style.TextColor))))
+		Expect(w.replaceRoot(ui.NewColumn("col", old, kept))).To(Succeed())
+		Expect(w.draw(p.size)).To(BeTrue())
+		Expect(p.commands).To(ContainElement(And(HaveField("Text", "Old"), HaveField("Color", ui.Color{R: 0xab, G: 0xcd, B: 0xef, A: 255}))))
+	})
+
 	It("does not keep a removed interacting control alive", func() {
 		w, removed := func() (*window, weak.Pointer[widget.InputBox]) {
 			control := widget.NewInputBox("editor", widget.NewTextState(), style, nil)
 			w, p := open(ui.NewColumn("root", control))
+			Expect(w.testFocusScope(control.ID()).Bind("F2", func() { runtime.KeepAlive(control) }, false)).To(Succeed())
 			route(w, ui.Event{Type: ui.EventPointerDown, Pointer: point})
 			Expect(control.StateMetadata().Active).To(BeTrue())
 			compose(w, p, control.ID())
