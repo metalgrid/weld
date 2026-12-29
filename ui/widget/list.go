@@ -280,16 +280,18 @@ func (l *List) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		}
 	case ui.EventMouseWheel:
 		step := max(20, l.style.FontSize*2)
+		before := l.state.Offset()
 		l.state.ScrollBy(-event.Wheel.Y * step)
-		return true
+		return before != l.state.Offset()
 	case ui.EventKeyDown:
 		if event.Key == "PageUp" || event.Key == "PageDown" {
+			before := l.state.Offset()
 			if event.Key == "PageUp" {
 				l.state.ScrollBy(-l.viewportHeight)
 			} else {
 				l.state.ScrollBy(l.viewportHeight)
 			}
-			return true
+			return l.state.Offset() != before
 		}
 		if len(l.items) == 0 || (event.Key != "ArrowDown" && event.Key != "ArrowUp" && event.Key != "Enter") {
 			return false
