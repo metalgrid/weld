@@ -57,8 +57,8 @@ type Options struct {
 }
 
 // Window is a handle to one window created by Run or Application.NewWindow.
-// Its methods may be called from any goroutine, including during build and
-// from a UI callback. The zero value is a closed window.
+// Except for SetRoot, its methods may be called from any goroutine, including
+// during build and from a UI callback. The zero value is a closed window.
 type Window struct {
 	handle   *window.Handle
 	backend  Backend
@@ -66,7 +66,7 @@ type Window struct {
 }
 
 var (
-	// ErrWindowClosed reports that the window no longer accepts queued work.
+	// ErrWindowClosed reports that the window no longer accepts work.
 	ErrWindowClosed = mailbox.ErrClosed
 	// ErrQueueFull reports that all 256 pending work slots are occupied.
 	ErrQueueFull = mailbox.ErrFull
@@ -83,8 +83,9 @@ var running atomic.Bool
 // Build runs once on the window thread after backend selection. It must return
 // a non-nil root with stable, unique, nonempty IDs on the discovered input tree.
 // Mutate UI state only on the window thread, in build, widget callbacks, or
-// callbacks submitted through Post. Tree membership and IDs are fixed for the
-// run. Panics from application code unwind through teardown and propagate.
+// callbacks submitted through Post. Tree membership and IDs are fixed between
+// calls to SetRoot. Panics from application code unwind through teardown and
+// propagate.
 func Run(options Options, build func(*Window) (ui.Element, error)) error {
 	if err := options.validate(build == nil); err != nil {
 		return err
@@ -174,6 +175,17 @@ func (w *Window) Post(fn func() error) error {
 		return ErrWindowClosed
 	}
 	return w.handle.Post(fn)
+}
+
+// SetRoot synchronously replaces the window's retained tree. Call it only on
+// the window thread from this window's Post callback, not during build or
+// reentrantly during another SetRoot. The new tree must follow the same root
+// and ID rules as build. A closed window returns ErrWindowClosed.
+func (w *Window) SetRoot(root ui.Element) error {
+	if w.handle == nil {
+		return ErrWindowClosed
+	}
+	return w.handle.SetRoot(root)
 }
 
 // RequestFocus queues a logical keyboard focus change on the window thread.

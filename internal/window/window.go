@@ -62,6 +62,9 @@ type window struct {
 	// An application installs its close policy before sharing the handle.
 	closeRequest func() error
 
+	// Only the window thread may read or change the Post callback scope.
+	postAllowsSetRoot bool
+
 	// The optional predicate supports callers of the explicit registration path.
 	eligible func(ui.ID) bool
 	input    inputTree
@@ -154,7 +157,7 @@ func (w *window) Post(fn func() error) error {
 		return w.mailbox.Post(nil)
 	}
 	return w.mailbox.Post(func() error {
-		if err := fn(); err != nil {
+		if err := w.runPostCallback(fn); err != nil {
 			return err
 		}
 		w.invalidate()
@@ -162,6 +165,14 @@ func (w *window) Post(fn func() error) error {
 		// any stale native session before the mailbox runs that callback.
 		return w.syncTextInput()
 	})
+}
+
+// The Post epilogue may call element code, but only the submitted function
+// may replace the root.
+func (w *window) runPostCallback(fn func() error) error {
+	w.postAllowsSetRoot = true
+	defer func() { w.postAllowsSetRoot = false }()
+	return fn()
 }
 
 // applyFocusRequest uses the current tree, after preceding work has finished.

@@ -27,6 +27,23 @@ func (h *Handle) Post(fn func() error) error {
 	return mailbox.ErrClosed
 }
 
+// SetRoot admits a synchronous root replacement from the window's Post callback.
+func (h *Handle) SetRoot(root ui.Element) error {
+	core := h.core.Load()
+	if core == nil || !core.mailbox.Claim() {
+		return mailbox.ErrClosed
+	}
+	// Only the SDL main thread may read or change the callback scope.
+	if !sdl.IsMainThread() || !core.postAllowsSetRoot {
+		return errors.New("window: SetRoot requires its window's Post callback on the UI thread")
+	}
+	// Discovery and retirement call element code synchronously. Do not let
+	// those callbacks start a second replacement in the same window.
+	core.postAllowsSetRoot = false
+	defer func() { core.postAllowsSetRoot = true }()
+	return core.replaceRoot(root)
+}
+
 func (h *Handle) RequestFocus(id ui.ID) error {
 	if core := h.core.Load(); core != nil {
 		return core.mailbox.Post(func() error { return core.applyFocusRequest(id, false) })
