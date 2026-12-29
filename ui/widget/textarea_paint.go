@@ -58,7 +58,7 @@ func (f *areaFrame) paintRange(ctx *ui.PaintContext, i, start, end int, underlin
 	if start > line.End || end <= line.Start {
 		return
 	}
-	left, right := f.x(i, start), f.x(i, end)
+	left, right := f.x(i, f.stops[i].floor(start)), f.x(i, end)
 	// Give a selected hard break visible width, including on an empty line.
 	if end > line.End && i+1 < len(f.lines) && f.lines[i+1].Start > line.End {
 		right += max(1, f.height/4)

@@ -359,6 +359,7 @@ Use one document per editor. Give the editor a bounded viewport.
 
 ```go
 var note widget.DocumentState
+var draft string
 note.SetText("Tide report\nLow water at dawn.")
 area := widget.NewTextArea("note", &note, widget.DefaultStyle(), func(text string) {
     // Update the application's copy on the UI thread.
@@ -395,7 +396,7 @@ the selection. Movement, selection, scrolling and composition previews
 do not call it. A new edit discards redo history.
 
 The wheel scrolls the viewport. An edit or navigation reveals the caret.
-The active line supplies the clipped native candidate rectangle.
+The visible caret line supplies the clipped native candidate rectangle.\nReplacing a document or moving the selection cancels a pending composition.
 The editor shares the [paragraph shaping limits](layout.md#wrapped-display-text)
 and the existing single-line editor's left-to-right caret model. It uses
 the tallest measured run as the uniform line height. Each renderer run

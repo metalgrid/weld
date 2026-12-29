@@ -22,6 +22,7 @@ type TextArea struct {
 	preedit                          preedit
 	focused, selecting, wrap, reveal bool
 	preferredX                       float32
+	verticalRevision                 uint64
 	vertical                         bool
 	frame                            areaFrame
 	offset                           ui.Point
@@ -31,16 +32,16 @@ type TextArea struct {
 }
 
 type areaFrame struct {
-	style                                      Style
-	box, view                                  ui.Rect
-	lines                                      []lineflow.Line
-	stops                                      []inputSelectionLayout
-	height, width                              float32
-	cursor                                     ui.Rect
-	active, anchor                             int
-	compositionStart, compositionEnd           int
-	edit                                       preedit
-	revision, selectionRevision, valueRevision uint64
+	style                            Style
+	box, view                        ui.Rect
+	lines                            []lineflow.Line
+	stops                            []inputSelectionLayout
+	height, width, preferred         float32
+	cursor                           ui.Rect
+	active, anchor                   int
+	compositionStart, compositionEnd int
+	edit                             preedit
+	revision, valueRevision          uint64
 }
 
 // NewTextArea attaches state to one editor. Use a separate DocumentState for
@@ -146,10 +147,13 @@ func (f *areaFrame) preview(s TextState, edit preedit) string {
 
 func (a *TextArea) layout(ctx *ui.LayoutContext, c ui.Constraints, style Style, host presentation.Slots) (ui.Size, error) {
 	value := a.state.value
+	if value.revision != a.verticalRevision {
+		a.vertical = false
+	}
 	bounds := style.contentConstraints(c)
 	size := ui.Size{Width: host.Pixels("width", bounds.Max.Width), Height: host.Pixels("height", bounds.Max.Height)}.Constrain(bounds)
 	padding, _ := paddingFromSlots(host, uniformPadding(style.Padding))
-	f := areaFrame{style: style, box: ui.Rect{Width: size.Width, Height: size.Height}, revision: value.revision, valueRevision: value.valueRevision, selectionRevision: value.selectionRevision}
+	f := areaFrame{style: style, box: ui.Rect{Width: size.Width, Height: size.Height}, revision: value.revision, valueRevision: value.valueRevision}
 	f.view = ui.Rect{X: padding.Left, Y: padding.Top, Width: max(0, size.Width-padding.Horizontal()), Height: max(0, size.Height-padding.Vertical())}
 	edit := a.preedit
 	if a.staleComposition() {
@@ -192,9 +196,22 @@ func (a *TextArea) layout(ctx *ui.LayoutContext, c ui.Constraints, style Style, 
 		return ui.Size{}, errors.New("widget: document height overflow")
 	}
 	f.stops = make([]inputSelectionLayout, len(f.lines))
+	f.preferred = -1
+	if a.vertical {
+		f.preferred = a.preferredX
+	}
 	row := f.row(f.active, a.upstream && a.affinityRevision == value.revision && f.edit.text == "")
 	if err := f.prepare(ctx, row, -1); err != nil {
 		return ui.Size{}, err
+	}
+	if f.edit.text != "" {
+		// Composition may combine with adjacent committed text. Select
+		// whole graphemes, and keep the caret at the leading boundary.
+		v := f.stops[row]
+		f.active = v.floor(f.active)
+		if edit.length <= 0 {
+			f.anchor = f.active
+		}
 	}
 	f.cursor = ui.Rect{X: f.x(row, f.active), Y: float32(row) * f.height, Width: min(1, f.view.Width), Height: f.height}
 	offset := a.offset

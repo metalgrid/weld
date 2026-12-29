@@ -37,6 +37,35 @@ var _ = ginkgo.Describe("Multiline geometry", func() {
 		area.Paint(paint)
 		return paint
 	}
+	ginkgo.It("preserves a distant unwrapped column across a short line", func() {
+		area.SetWrap(false)
+		long := strings.Repeat("x", 600)
+		state.SetText(long + "\nx\n" + long)
+		Expect(state.SetSelection(360, 360)).To(Succeed())
+		layout()
+		area.moveVertical(1, false, false)
+		layout()
+		area.moveVertical(1, false, false)
+		_, active := state.Selection()
+		Expect(active).To(Equal(603 + 360))
+	})
+	ginkgo.It("starts a new preferred column after programmatic movement", func() {
+		state.SetText("abcdef\nabcdef\nabcdef")
+		Expect(state.SetSelection(5, 5)).To(Succeed())
+		layout()
+		area.moveVertical(1, false, false)
+		Expect(state.SetSelection(8, 8)).To(Succeed())
+		layout()
+		area.moveVertical(1, false, false)
+		_, active := state.Selection()
+		Expect(active).To(Equal(15))
+	})
+	ginkgo.It("underlines the entire grapheme when composition joins the committed prefix", func() {
+		state.SetText("e")
+		area.setAreaPreedit(preedit{text: "\u0301"})
+		paint := layout()
+		Expect(paint.Commands()).To(ContainElement(And(HaveField("Type", ui.PaintRect), HaveField("Rect", ui.Rect{X: 3, Y: 18, Width: 12, Height: 1}))))
+	})
 	ginkgo.It("uses the nearest page destination when a full page does not remain", func() {
 		selection := func() [2]int { anchor, active := state.Selection(); return [2]int{anchor, active} }
 		state.SetText("abc\na\nabc\ndef\nabc")

@@ -41,7 +41,8 @@ func (f *areaFrame) prepare(ctx *ui.LayoutContext, i int, left float32) error {
 		// Keep endpoints but skip detailed shaping for distant runs of a long line.
 		active := f.active >= run.Start && f.active <= run.End
 		visible := left >= 0 && run.X <= left+f.view.Width && run.X+run.Size.Width >= left
-		if len(line.Runs) > 1 && !active && !visible {
+		preferred := f.preferred >= run.X && f.preferred <= run.X+run.Size.Width
+		if len(line.Runs) > 1 && !active && !visible && !preferred {
 			stops = append(stops, inputStop{source: run.End, caret: ui.Rect{X: run.X + run.Size.Width}})
 			continue
 		}
@@ -71,6 +72,14 @@ func (f *areaFrame) prepare(ctx *ui.LayoutContext, i int, left float32) error {
 	}
 	f.stops[i].stops = stops
 	return nil
+}
+
+func (v inputSelectionLayout) floor(offset int) int {
+	i := v.index(offset)
+	if i > 0 && v.stops[i].source > offset {
+		i--
+	}
+	return v.stops[i].source
 }
 
 func (f *areaFrame) x(row, offset int) float32 {
@@ -147,7 +156,7 @@ func (a *TextArea) moveVertical(direction int, page, extend bool) {
 	if len(f.stops[row].stops) == 0 {
 		return
 	}
-	if !a.vertical {
+	if !a.vertical || a.verticalRevision != s.revision {
 		a.preferredX = f.x(row, s.active)
 		a.vertical = true
 	}
@@ -168,5 +177,6 @@ func (a *TextArea) moveVertical(direction int, page, extend bool) {
 	}
 	a.setAffinity(target, offset)
 	s.moveCaret(offset, extend)
+	a.verticalRevision = s.revision
 	a.resetCaret()
 }
