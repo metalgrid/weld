@@ -175,6 +175,27 @@ var _ = ginkgo.Describe("Action handoff", func() {
 		Eventually(next).Should(Receive(BeTrue()))
 	}, ginkgo.SpecTimeout(3*time.Second))
 
+	ginkgo.It("refuses a request retired while reading permissions for the same local ID", func(ctx ginkgo.SpecContext) {
+		result := request(ctx)
+		var published ui.ID
+		Expect(handoff.Drain(func() (semantics.Snapshot, error) {
+			generation, err := handoff.RetireTree()
+			Expect(err).NotTo(HaveOccurred())
+			snapshot, err := current()
+			published = snapshot.WithTreeGeneration(generation).Root()
+			return snapshot, err
+		}, dispatch)).To(Succeed())
+		Eventually(result).Should(Receive(BeFalse()))
+		Expect(dispatched).To(BeZero())
+
+		next := make(chan bool, 1)
+		go func() { next <- handoff.Request(ctx, published, action) }()
+		Eventually(wakes).Should(Receive())
+		Expect(handoff.Drain(current, dispatch)).To(Succeed())
+		Eventually(next).Should(Receive(BeTrue()))
+		Expect(dispatched).To(Equal(1))
+	})
+
 	ginkgo.It("refuses an action disabled in the snapshot read at drain time", func(ctx ginkgo.SpecContext) {
 		result := request(ctx)
 		Expect(handoff.Drain(func() (semantics.Snapshot, error) {

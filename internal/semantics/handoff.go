@@ -2,6 +2,8 @@ package semantics
 
 import (
 	"context"
+	"errors"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -12,18 +14,20 @@ import (
 // ActionHandoff hands at most one action to a UI event loop. It does not own
 // a goroutine, a snapshot, or any live UI state.
 type ActionHandoff struct {
-	mu      sync.Mutex
-	wake    func() error
-	pending *actionRequest
-	closed  bool
+	mu         sync.Mutex
+	wake       func() error
+	pending    *actionRequest
+	closed     bool
+	generation uint64
 }
 
 type actionRequest struct {
-	ctx     context.Context
-	id      ui.ID
-	action  Action
-	started bool // Protected by ActionHandoff.mu.
-	result  chan bool
+	ctx        context.Context
+	id         ui.ID
+	action     Action
+	generation uint64
+	started    bool // Protected by ActionHandoff.mu.
+	result     chan bool
 }
 
 // NewActionHandoff takes a thread-safe wake function such as Platform.Wake.
@@ -32,20 +36,24 @@ func NewActionHandoff(wake func() error) *ActionHandoff {
 	return &ActionHandoff{wake: wake}
 }
 
-// Request is the callback for callers outside the UI thread. It returns false
+// Request takes a published ID from callers outside the UI thread. It returns false
 // if the request cannot be queued, is canceled before dispatch, or is refused
 // by the UI. Once dispatch starts, it returns the actual result even if the
 // caller cancels: a synchronous widget callback cannot be rolled back.
 func (h *ActionHandoff) Request(ctx context.Context, id ui.ID, action Action) bool {
-	if len(id) == 0 || len(id) > MaxIDBytes || (action != ActionFocus && action != ActionActivate) {
+	generation, local, ok := splitTreeID(id)
+	if !ok || (action != ActionFocus && action != ActionActivate) {
 		return false
 	}
 	h.mu.Lock()
-	if h.closed || h.pending != nil || h.wake == nil || !actionContextActive(ctx) {
+	if h.closed || h.generation != generation || h.pending != nil || h.wake == nil || !actionContextActive(ctx) {
 		h.mu.Unlock()
 		return false
 	}
-	r := &actionRequest{ctx: ctx, id: ui.ID(strings.Clone(string(id))), action: action, result: make(chan bool, 1)}
+	r := &actionRequest{
+		ctx: ctx, id: ui.ID(strings.Clone(string(local))), action: action,
+		generation: generation, result: make(chan bool, 1),
+	}
 	h.pending = r
 	// Do not let an earlier or coalesced wake dispatch this request until
 	// we know that its own wake succeeded.
@@ -146,7 +154,7 @@ func (h *ActionHandoff) DrainPending(pending PendingAction, current func() (Snap
 		h.mu.Unlock()
 		return nil // Cancellation or shutdown retired this request.
 	}
-	if !actionContextActive(r.ctx) || err != nil || !found || node.Disabled || !node.Allows(r.action) {
+	if h.generation != r.generation || !actionContextActive(r.ctx) || err != nil || !found || node.Disabled || !node.Allows(r.action) {
 		h.mu.Unlock()
 		return err
 	}
@@ -159,12 +167,31 @@ func (h *ActionHandoff) DrainPending(pending PendingAction, current func() (Snap
 	return nil
 }
 
+// RetireTree invalidates actions for the former tree, including any
+// captured request not yet dispatched. It returns the new generation to
+// publish. The UI thread calls it when committing a root replacement.
+func (h *ActionHandoff) RetireTree() (uint64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.refusePending()
+	if h.generation == math.MaxUint64 {
+		h.closed = true
+		return 0, errors.New("semantics: accessibility tree generation exhausted")
+	}
+	h.generation++
+	return h.generation, nil
+}
+
 // Close refuses new work and releases a caller waiting on an undispatched
 // request. It does not interrupt an action that has started dispatching.
 func (h *ActionHandoff) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
+	h.refusePending()
+}
+
+func (h *ActionHandoff) refusePending() {
 	if r := h.pending; r != nil && !r.started {
 		h.pending = nil
 		r.result <- false

@@ -15,7 +15,9 @@ const (
 	MaxWindows = MaxNodes
 	// MaxScopedIDBytes allows a lifetime prefix without reducing MaxIDBytes.
 	MaxScopedIDBytes = scopeBytes + 1 + MaxIDBytes
-	scopeBytes       = 16
+	// MaxPublishedIDBytes also allows a tree generation on a replaced root.
+	MaxPublishedIDBytes = MaxScopedIDBytes + treeGenerationBytes
+	scopeBytes          = 16
 )
 
 // WindowSnapshot describes one live window. Scope must be nonzero and must
@@ -56,10 +58,10 @@ func NewApplicationSnapshot(windows []WindowSnapshot) (Snapshot, error) {
 	return Snapshot{app: app}, nil
 }
 
-// SplitScopedID recovers a window lifetime and the exact local ID. It
-// accepts only the canonical application encoding and bounds input first.
+// SplitScopedID recovers a window lifetime and the ID as published by that
+// window, including any tree generation. It bounds input before parsing.
 func SplitScopedID(id ui.ID) (scope uint64, local ui.ID, ok bool) {
-	if len(id) <= scopeBytes+1 || len(id) > MaxScopedIDBytes || id[scopeBytes] != '/' {
+	if len(id) <= scopeBytes+1 || len(id) > MaxPublishedIDBytes || id[scopeBytes] != '/' {
 		return 0, "", false
 	}
 	prefix := string(id[:scopeBytes])
@@ -70,7 +72,11 @@ func SplitScopedID(id ui.ID) (scope uint64, local ui.ID, ok bool) {
 	if err != nil || scope == 0 {
 		return 0, "", false
 	}
-	return scope, id[scopeBytes+1:], true
+	local = id[scopeBytes+1:]
+	if _, _, ok := splitTreeID(local); !ok {
+		return 0, "", false
+	}
+	return scope, local, true
 }
 
 // Roots returns the top-level nodes in window order. The caller owns the
@@ -105,7 +111,7 @@ func (a *applicationTrees) nodes() []Node {
 	for _, root := range a.roots {
 		t, _ := a.lookup(root)
 		for _, n := range t.tree.nodes {
-			nodes = append(nodes, t.scopeNode(n))
+			nodes = append(nodes, t.scopeNode(t.tree.publishedNode(n)))
 		}
 	}
 	return nodes

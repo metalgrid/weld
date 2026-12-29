@@ -40,7 +40,7 @@ func (b *Bridge) view(path dbus.ObjectPath) (objectView, bool) {
 		return v, true
 	}
 	encoded, ok := strings.CutPrefix(string(path), string(nodeBase)+"/")
-	if !ok || encoded == "" || len(encoded) > 2*semantics.MaxScopedIDBytes {
+	if !ok || encoded == "" || len(encoded) > 2*semantics.MaxPublishedIDBytes {
 		return v, false
 	}
 	bytes, err := hex.DecodeString(encoded)

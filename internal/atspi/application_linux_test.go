@@ -1,6 +1,7 @@
 package atspi
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -62,5 +63,49 @@ func TestApplicationWindowReferences(t *testing.T) {
 	}
 	if index, err := a.GetIndexInParent(msg(roots[1].Path)); err != nil || index != 0 {
 		t.Fatalf("survivor did not keep its path and move to index zero: %d, %v", index, err)
+	}
+}
+
+func TestRootReplacementReferences(t *testing.T) {
+	for _, name := range []string{"standalone", "application"} {
+		t.Run(name, func(t *testing.T) {
+			local := ui.ID(strings.Repeat("a", semantics.MaxIDBytes-1) + "/")
+			tree, err := semantics.NewSnapshot([]semantics.Node{
+				{ID: "root", Role: semantics.RoleGroup},
+				{ID: local, Parent: "root", Role: semantics.RoleButton, Actions: semantics.ActionActivate},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			publish := func(b *Bridge, generation uint64) dbus.ObjectPath {
+				snapshot := tree.WithTreeGeneration(generation)
+				if name == "application" {
+					var err error
+					snapshot, err = semantics.NewApplicationSnapshot([]semantics.WindowSnapshot{{Scope: 1, Tree: snapshot}})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				b.Publish(snapshot)
+				return b.ref(snapshot.Children(snapshot.Roots()[0])[0]).Path
+			}
+			var calls []ui.ID
+			b := &Bridge{ctx: t.Context(), cooperative: true, dispatch: func(_ context.Context, id ui.ID, _ semantics.Action) bool {
+				calls = append(calls, id)
+				return true
+			}}
+			b.ready.Store(true)
+			old := publish(b, 0)
+			fresh := publish(b, 1)
+			if old == fresh || !fresh.IsValid() {
+				t.Fatalf("replacement path was not distinct and valid: %q, %q", old, fresh)
+			}
+			if _, ok := b.view(old); ok || b.forward(old, semantics.ActionActivate) || len(calls) != 0 {
+				t.Fatal("old object path still resolves or admits actions")
+			}
+			if v, ok := b.view(fresh); !ok || !b.forward(fresh, semantics.ActionActivate) || len(calls) != 1 || calls[0] != v.node.ID {
+				t.Fatal("replacement path did not resolve and forward the new published ID")
+			}
+		})
 	}
 }

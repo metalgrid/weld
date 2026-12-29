@@ -5,8 +5,8 @@
 //
 // A synthetic Application root contains the window trees. Node paths are stable
 // for the same semantic IDs on a connection. Application snapshots scope IDs to
-// the window lifetime; producers must not recycle IDs for unrelated controls or
-// derive IDs or labels from private editor contents.
+// the window lifetime, and a root replacement scopes IDs to the new tree.
+// Producers must not derive IDs or labels from private editor contents.
 //
 // This is a query-based bridge. It does not publish cache
 // or accessibility events, infer screen or parent coordinates, expose editor
