@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/textcell"
@@ -40,10 +41,7 @@ func (t *Table) BeginEdit(cell TableCell) error {
 	if err := t.Select(cell); err != nil {
 		return fmt.Errorf("widget: select table cell for editing: %w", err)
 	}
-	// Select may leave the editor intact when the selected cell did not change.
-	t.CancelEdit()
-	t.cancelGestures()
-	edit := &tableEdit{cell: cell, original: strings.Clone(value)}
+	edit := &tableEdit{cell: t.selected, original: strings.Clone(value)}
 	state := NewTextState()
 	state.SetText(edit.original)
 	edit.input = NewInputBox(t.id, state, t.defaultStyle, func(string) {
@@ -74,9 +72,6 @@ func (t *Table) editableText(cell TableCell) (string, error) {
 	value, err := t.cellText(cell)
 	if err != nil {
 		return "", fmt.Errorf("widget: read editable table cell: %w", err)
-	}
-	if !t.enabled(cell.Row) {
-		return "", fmt.Errorf("widget: table row %q is disabled", cell.Row)
 	}
 	return value, nil
 }
@@ -271,7 +266,7 @@ func (t *Table) editEvent(ctx *ui.EventContext, event ui.Event) bool {
 			t.CancelEdit()
 			return true
 		case "Enter":
-			if edit.input.preedit.text == "" {
+			if !editor.Keys(ctx).Repeat && edit.input.preedit.text == "" {
 				// The draft and error message remain visible on failure.
 				_ = t.CommitEdit()
 			}

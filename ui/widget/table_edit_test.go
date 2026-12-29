@@ -123,6 +123,15 @@ var _ = ginkgo.Describe("Interactive table editing", func() {
 		Expect(router.Focused()).To(Equal(tableID))
 	})
 
+	ginkgo.It("does not commit the edit on a repeated Enter press", func() {
+		layout(400, 140)
+		Expect(table.Select(cell)).To(Succeed())
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		editor.SetKeys(&router, editor.Modifiers{Repeat: true})
+		Expect(router.Route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(commitCalls).To(BeZero())
+		Expect(router.TextInput().Owner).To(Equal(tableID))
+	})
 	ginkgo.It("uses the table's clipboard ownership for single-line editing", func() {
 		Expect(table.BeginEdit(cell)).To(Succeed())
 		clipboard := &clipboardFake{text: "pasted\nnot pasted"}
