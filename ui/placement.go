@@ -242,17 +242,9 @@ func (c *Container) handleStyledEvent(context *EventContext, event Event) bool {
 	s := c.styled
 	switch event.Type {
 	case EventPointerMove, EventPointerDown, EventPointerUp, EventMouseWheel:
-		for i := range s.placed {
-			if c.direction == LayoutStack {
-				i = len(s.placed) - 1 - i
-			}
-			child, slot := s.children[i].element, s.placed[i]
-			if (event.Target == c.id || event.Target == child.ID()) && slot.visible.Contains(event.Pointer) {
-				event.Target = child.ID()
-				event.Pointer.X -= slot.content.X
-				event.Pointer.Y -= slot.content.Y
-				return context.handleEvent(child, event)
-			}
+		if child, local := c.styledChildAt(event.Target, event.Pointer); child != nil {
+			event.Pointer, event.Target = local, child.ID()
+			return context.handleEvent(child, event)
 		}
 	default:
 		for i := range s.placed {

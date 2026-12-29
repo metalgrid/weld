@@ -175,19 +175,9 @@ func (c *Container) HandleEvent(context *EventContext, event Event) bool {
 		return c.handleStyledEvent(context, event)
 	}
 	if event.Target == c.id && (event.Type == EventPointerMove || event.Type == EventPointerDown || event.Type == EventPointerUp || event.Type == EventMouseWheel) {
-		if !(Rect{Width: c.width, Height: c.height}).Contains(event.Pointer) {
-			return false
-		}
-		for i, child := range c.children {
-			rect := c.childRects[i]
-			pointer := event.Pointer
-			pointer.X -= rect.X
-			pointer.Y -= rect.Y
-			if (Rect{Width: rect.Width, Height: rect.Height}).Contains(pointer) {
-				event.Pointer = pointer
-				event.Target = child.ID()
-				return context.handleEvent(child, event)
-			}
+		if child, local := c.childAt(event.Pointer); child != nil {
+			event.Pointer, event.Target = local, child.ID()
+			return context.handleEvent(child, event)
 		}
 		return false
 	}
