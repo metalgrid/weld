@@ -347,7 +347,8 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	// A resize can hide an inline editor before the next dirty draw.
 	// Do not let a queued text or commit event use its old bounds.
 	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
-		if i, ok := w.input.ids[w.router.Focused()]; ok && w.input.nodes[i].tableAccess != nil {
+		// A document edit can also precede line navigation in the same batch.
+		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline != nil && documentNavigation(event)) {
 			before := w.router.TextInput()
 			if visible, err := w.layoutForInput(); !visible || err != nil {
 				return err
@@ -388,6 +389,17 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		return w.drainAccessibility(pending)
 	}
 	return nil
+}
+
+func documentNavigation(event ui.Event) bool {
+	if event.Type != ui.EventKeyDown {
+		return false
+	}
+	switch event.Key {
+	case "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End":
+		return true
+	}
+	return false
 }
 
 func (w *window) layoutForInput() (bool, error) {
@@ -529,6 +541,13 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		w.preeditHandled = preeditOwner != "" && (handled || (w.preeditHandled && w.preeditOwner == preeditOwner))
 		w.preeditOwner = preeditOwner
 	} else if event.Type == ui.EventKeyDown && ime.Canceled(&w.router, string(w.preeditOwner)) {
+		// Escape leaves the same document focused. Stop the old session so
+		// SDL discards commits queued for the canceled composition.
+		if i, ok := w.input.ids[w.preeditOwner]; ok && w.input.nodes[i].multiline != nil {
+			if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+				return err
+			}
+		}
 		w.preeditOwner, w.preeditHandled = "", false
 	}
 	if event.Type == ui.EventPointerDown {
@@ -718,7 +737,14 @@ func (w *window) syncTextInput() error {
 	intent := w.router.TextInput()
 	var draft uint64
 	if i, ok := w.input.ids[intent.Owner]; ok {
-		draft = tablesem.Draft(w.input.nodes[i].tableAccess)
+		node := w.input.nodes[i]
+		draft = tablesem.Draft(node.tableAccess)
+		if editor.CancelStale(node.multiline) {
+			if err := w.setTextInput(ui.TextInputIntent{}); err != nil {
+				return err
+			}
+			w.invalidate()
+		}
 	}
 	// Consecutive drafts share one focus ID. Stop the old session so
 	// SDL discards its pending edit and commit events.

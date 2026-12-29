@@ -104,9 +104,9 @@ type Router struct {
 // pointerPress tracks the press owner and the elements that forwarded the down.
 // Disabling any of them invalidates the gesture.
 type pointerPress struct {
-	owner  Element
-	via    *pointerPress
-	offset Point // The press position in owner space minus its position in Route space.
+	owner                Element
+	via                  *pointerPress
+	localDown, routeDown Point // Keep both origins to avoid rounding a stationary release.
 }
 
 func (p *pointerPress) includes(id ID) bool {
@@ -467,8 +467,8 @@ func (r *Router) routeCaptured(context *EventContext, press *pointerPress, event
 	}
 	context.press = press
 	event.Target = press.owner.ID()
-	event.Pointer.X += press.offset.X
-	event.Pointer.Y += press.offset.Y
+	event.Pointer.X = press.localDown.X + (event.Pointer.X - press.routeDown.X)
+	event.Pointer.Y = press.localDown.Y + (event.Pointer.Y - press.routeDown.Y)
 	return context.deliverEvent(press.owner, event, nil)
 }
 
@@ -524,10 +524,7 @@ func (r *Router) handleEvent(context *EventContext, element Element, event Event
 					return handled
 				}
 				r.localPointerCapture = editor.PointerCapture{Cursor: shape, Current: request.Current}
-				press.offset = Point{
-					X: event.Pointer.X - context.downOrigin.X,
-					Y: event.Pointer.Y - context.downOrigin.Y,
-				}
+				press.localDown, press.routeDown = event.Pointer, context.downOrigin
 			}
 			return handled
 		}
