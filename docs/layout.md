@@ -75,6 +75,69 @@ a specific descendant. Weld can reveal the whole custom parent instead.
 
 The view clips paint but does not virtualize document layout or drawing.
 
+## Virtual lists and tables
+
+Use `widget.NewVirtualList` or `widget.NewVirtualTable` for large collections.
+Both return a `*widget.VirtualView`. The view owns vertical scrolling.
+Give it a bounded area instead of wrapping it in another scroll view.
+
+The application owns the data. Implement `widget.RowModel` with fast lookups
+in both directions. For example, a generated collection needs no row array:
+
+```go
+type records int
+
+func (m records) RowCount() int { return int(m) }
+func (m records) RowID(i int) ui.ID { return ui.ID(strconv.Itoa(i)) }
+func (m records) IndexOf(id ui.ID) (int, bool) {
+    i, err := strconv.Atoi(string(id))
+    return i, err == nil && i >= 0 && i < int(m) && m.RowID(i) == id
+}
+func (m records) CellText(i, column int) string {
+    if column == 0 {
+        return fmt.Sprintf("Record %d", i)
+    }
+    return "Available"
+}
+```
+
+```go
+view := widget.NewVirtualTable("results", []string{"Name", "Status"},
+    records(1_000_000), widget.DefaultStyle(), func(id ui.ID) {
+        log.Printf("Selected %s", id)
+    })
+```
+
+This example uses immutable record numbers. For sortable data, use a stable
+record key, not the current index. Keep a reverse index in the model.
+IDs must be unique and nonempty. Weld checks visited IDs, not the whole model.
+Do not block, change the view or change the model inside a lookup.
+
+- The list reads column zero. The table reads every column of each visible row.
+  Its equal-width columns have a fixed header. Each row uses the same font
+  metrics and padding. The view requests no offscreen cell text.
+- Supply single-line UTF-8 captions without NUL. The view fits text with an
+  ellipsis and limits each run to 256 bytes at a rune boundary. Existing GPU
+  frame limits still apply to the visible cells.
+- Call `Select(id)` for a silent selection change. Use `Select("")` to clear it.
+  `ScrollTo(id)` aligns the row to the top when space permits.
+  Check the returned errors. Read the current ID with `Selected()`.
+- Use the UI thread for changes. For example, update your model in a
+  `Window.Post` callback. Call `Refresh()` before the callback returns.
+  Keep the model stable until the next update. Correct invalid mappings
+  before retrying a failed refresh.
+- Refresh preserves the selected ID and the top visible ID when possible.
+  A missing selection clears. A missing anchor uses the old index, clamped
+  to the remaining range. Refresh cancels an active press or thumb drag.
+- Tab focuses the view. Up and Down select rows and wrap. Home and End select
+  the first and last rows. Enter calls the selection callback for the current
+  ID. Page Up and Page Down scroll without changing selection.
+- Rows have no individual widget IDs or AT-SPI action targets. A recycled
+  position cannot acquire a previous row's accessibility action. These views
+  do not yet expose row selection to assistive technology.
+
+Use the existing `NewList` and `NewDataTable` for small in-memory collections.
+
 ## Measured baseline (historical evidence)
 
 The focused specs in `ui/sizing_baseline_test.go` establish these observations:
