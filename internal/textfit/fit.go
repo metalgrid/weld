@@ -28,11 +28,27 @@ func (measure Measurer) Fit(text, font string, size, width float32) (string, ui.
 // size. Only the default font (an empty font ID) is eligible for truncation.
 // An empty result with no error means there is no drawable label.
 func (measure Measurer) FitMeasured(text, font string, size, width float32, full ui.Size) (string, ui.Size, error) {
+	return measure.fitMeasured(text, font, size, width, full, font == "")
+}
+
+// FitLabel permits ellipsis for text in registered faces as well as the default face.
+func (measure Measurer) FitLabel(text, font string, size, width float32) (string, ui.Size, error) {
+	if text == "" || width <= 0 {
+		return "", ui.Size{}, nil
+	}
+	full, err := measure(text, font, size)
+	if err != nil {
+		return "", ui.Size{}, err
+	}
+	return measure.fitMeasured(text, font, size, width, full, true)
+}
+
+func (measure Measurer) fitMeasured(text, font string, size, width float32, full ui.Size, ellipsisAllowed bool) (string, ui.Size, error) {
 	if text == "" || width <= 0 {
 		return "", ui.Size{}, nil
 	}
 	m := full
-	if m.Width > width && font == "" {
+	if m.Width > width && ellipsisAllowed {
 		const ellipsis = "…"
 		measureRun := func(run string) (ui.Size, error) {
 			if run == text {
