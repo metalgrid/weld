@@ -329,11 +329,7 @@ func (t *DataTable) Paint(context *ui.PaintContext) {
 	contentContext.SetClip(ui.Rect{Width: t.width, Height: t.height})
 	t.style.paintBackground(contentContext, ui.Rect{Width: t.width, Height: t.height})
 
-	padding := t.style.Padding
-	viewport := ui.Size{
-		Width:  max(0, t.width-2*padding),
-		Height: max(0, t.height-2*padding),
-	}
+	padding, viewport := t.style.Padding, t.tableViewport()
 	if viewport.Width > 0 && viewport.Height > 0 {
 		tableContext := contentContext.Child(ui.Point{X: padding, Y: padding})
 		tableContext.SetClip(ui.Rect{Width: viewport.Width, Height: viewport.Height})
@@ -354,6 +350,37 @@ func (t *DataTable) Paint(context *ui.PaintContext) {
 		contentContext.Append(tableContext.Commands())
 	}
 	context.Append(contentContext.Commands())
+}
+
+func (t *DataTable) tableViewport() ui.Size {
+	padding := t.style.Padding
+	return ui.Size{Width: max(0, t.width-2*padding), Height: max(0, t.height-2*padding)}
+}
+
+func (t *DataTable) tablePartAt(point ui.Point) string {
+	padding, viewport := t.style.Padding, t.tableViewport()
+	if !(ui.Rect{X: padding, Y: padding, Width: viewport.Width, Height: viewport.Height}).Contains(point) {
+		return ""
+	}
+	x := point.X - padding
+	for _, width := range t.columnWidths {
+		if x < width {
+			y := point.Y - padding
+			if y < t.headerHeight {
+				return "header"
+			}
+			y -= t.headerHeight
+			for _, height := range t.rowHeights {
+				if y < height {
+					return "cell"
+				}
+				y -= height
+			}
+			return ""
+		}
+		x -= width
+	}
+	return ""
 }
 
 func (t *DataTable) paintRow(context *ui.PaintContext, y, rowHeight float32, texts []string, sizes []ui.Size, viewport ui.Size, colors partColors, fitted []textcell.Caption) {

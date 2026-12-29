@@ -271,14 +271,19 @@ func (p *progressPaint) paintTrack(painter surface.Painter) {
 	}
 }
 
-func (p *progressPaint) paintRange(painter surface.Painter, value float32) {
+func (p *progressPaint) rangeBox() ui.Rect {
 	padding := p.style.Padding
-	width, height := p.box.Width-2*padding, p.box.Height-2*padding
+	return ui.Rect{X: padding, Y: padding, Width: p.box.Width - 2*padding, Height: p.box.Height - 2*padding}
+}
+
+func (p *progressPaint) paintRange(painter surface.Painter, value float32) {
+	box := p.rangeBox()
+	width, height := box.Width, box.Height
 	if width <= 0 || height <= 0 || width*value <= 0 {
 		return
 	}
 	if !p.fill.HasStops() || p.style.Shadow != nil {
-		legacy := painter.Context.Child(ui.Point{X: padding, Y: padding})
+		legacy := painter.Context.Child(ui.Point{X: box.X, Y: box.Y})
 		legacy.SetClip(ui.Rect{Width: width, Height: height})
 		fill := ui.Rect{Width: width * value, Height: height}
 		if p.fill.HasStops() {
@@ -289,7 +294,7 @@ func (p *progressPaint) paintRange(painter surface.Painter, value float32) {
 		painter.Context.Append(legacy.Commands())
 	}
 	if p.fill.HasStops() {
-		painter.Fill(ui.Rect{X: padding, Y: padding, Width: width, Height: height}, p.fill, value)
+		painter.Fill(box, p.fill, value)
 	}
 }
 

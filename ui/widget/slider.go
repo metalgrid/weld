@@ -237,26 +237,53 @@ func (s *Slider) layout(constraints ui.Constraints, resolved *Style, scoped *pre
 	return size, nil
 }
 
-// Paint emits the track, selected portion, and thumb at the live value.
-func (s *Slider) Paint(context *ui.PaintContext) {
-	fraction := float64(0)
+func (s *Slider) position() (fraction, travel float32) {
 	if s.max > s.min {
-		fraction = (float64(s.normalize(s.state.Value())) - float64(s.min)) / (float64(s.max) - float64(s.min))
+		f := (float64(s.normalize(s.state.Value())) - float64(s.min)) / (float64(s.max) - float64(s.min))
+		return float32(f), float32(float64(s.track.Width) * f)
 	}
-	travel := float32(float64(s.track.Width) * fraction)
-	content := context.Child(s.style.contentOrigin())
+	return 0, 0
+}
+
+func (s *Slider) thumbAt(travel float32) ui.Rect {
 	if s.cssPaint.enabled {
 		thumb := s.thumb
 		thumb.X += travel
-		s.paintCSS(content, thumb, float32(fraction))
+		return thumb
+	}
+	indicator := max(0, s.style.IndicatorSize)
+	return ui.Rect{
+		X: s.track.X + travel - indicator/2, Y: s.track.Y + s.track.Height/2 - indicator/2,
+		Width: indicator, Height: indicator,
+	}
+}
+
+func (s *Slider) rangeAt(fraction, travel float32) ui.Rect {
+	if s.cssPaint.enabled {
+		fill := s.cssPaint.fillBox(s.track)
+		fill.Width *= fraction
+		return fill
+	}
+	fill := s.track
+	fill.Width = travel
+	return fill
+}
+
+// Paint emits the track, selected portion, and thumb at the live value.
+func (s *Slider) Paint(context *ui.PaintContext) {
+	fraction, travel := s.position()
+	thumb := s.thumbAt(travel)
+	content := context.Child(s.style.contentOrigin())
+	if s.cssPaint.enabled {
+		s.paintCSS(content, thumb, fraction)
 	} else {
 		content.SetClip(ui.Rect{Width: s.width, Height: s.height})
-		s.paintPlain(content, travel)
+		s.paintPlain(content, thumb, travel)
 	}
 	context.Append(content.Commands())
 }
 
-func (s *Slider) paintPlain(context *ui.PaintContext, travel float32) {
+func (s *Slider) paintPlain(context *ui.PaintContext, thumb ui.Rect, travel float32) {
 	onTrack := context.Child(ui.Point{X: s.track.X, Y: s.track.Y})
 	s.trackColors.paintFill(onTrack, ui.Rect{Width: s.track.Width, Height: s.track.Height}, s.style, s.style.BackgroundColor)
 	if travel > 0 {
@@ -264,12 +291,8 @@ func (s *Slider) paintPlain(context *ui.PaintContext, travel float32) {
 	}
 	context.Append(onTrack.Commands())
 
-	indicator := max(0, s.style.IndicatorSize)
-	onThumb := context.Child(ui.Point{
-		X: s.track.X + travel - indicator/2,
-		Y: s.track.Y + s.track.Height/2 - indicator/2,
-	})
-	s.thumbColors.paintFill(onThumb, ui.Rect{Width: indicator, Height: indicator}, s.style, s.style.SelectionColor)
+	onThumb := context.Child(ui.Point{X: thumb.X, Y: thumb.Y})
+	s.thumbColors.paintFill(onThumb, ui.Rect{Width: thumb.Width, Height: thumb.Height}, s.style, s.style.SelectionColor)
 	context.Append(onThumb.Commands())
 }
 

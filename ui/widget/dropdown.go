@@ -600,11 +600,17 @@ func (d *Dropdown) Paint(context *ui.PaintContext) {
 	context.Append(contentContext.Commands())
 }
 
+func (d *Dropdown) optionAt(point ui.Point) int {
+	for i, rect := range d.rowRects {
+		if rect.Contains(point) {
+			return d.visible[i]
+		}
+	}
+	return -1
+}
+
 func (d *Dropdown) handlePointer(event ui.Event) bool {
-	pointer := event.Pointer
-	origin := d.style.contentOrigin()
-	pointer.X -= origin.X
-	pointer.Y -= origin.Y
+	pointer := d.style.contentPoint(event.Pointer)
 	if d.headerRect.Contains(pointer) {
 		if d.state.Open() {
 			d.closeMenu()
@@ -619,11 +625,9 @@ func (d *Dropdown) handlePointer(event ui.Event) bool {
 	if d.searchable && d.inputRect.Contains(pointer) {
 		return true
 	}
-	for i, rect := range d.rowRects {
-		if rect.Contains(pointer) {
-			d.selectOption(d.visible[i])
-			return true
-		}
+	if option := d.optionAt(pointer); option >= 0 {
+		d.selectOption(option)
+		return true
 	}
 	if d.menuRect.Contains(pointer) {
 		return true

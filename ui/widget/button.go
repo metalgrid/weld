@@ -163,10 +163,8 @@ func (b *Button) Paint(context *ui.PaintContext) {
 	}
 	contentContext.SetClip(borderBox)
 	b.style.paintBackground(contentContext, borderBox)
-	textContext := contentContext.Child(ui.Point{
-		X: (b.width - b.textSize.Width) / 2,
-		Y: (b.height - b.textSize.Height) / 2,
-	})
+	label := b.plainLabelBox()
+	textContext := contentContext.Child(ui.Point{X: label.X, Y: label.Y})
 	textContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,
 		Rect:     ui.Rect{Width: b.textSize.Width, Height: b.textSize.Height},
@@ -177,6 +175,13 @@ func (b *Button) Paint(context *ui.PaintContext) {
 	})
 	contentContext.Append(textContext.Commands())
 	context.Append(contentContext.Commands())
+}
+
+func (b *Button) plainLabelBox() ui.Rect {
+	return ui.Rect{
+		X: (b.width - b.textSize.Width) / 2, Y: (b.height - b.textSize.Height) / 2,
+		Width: b.textSize.Width, Height: b.textSize.Height,
+	}
 }
 
 // HandleEvent focuses on pointer down and activates on pointer up or Enter

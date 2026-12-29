@@ -72,6 +72,13 @@ func sliderPartSurface(slots presentation.Slots, part surface.Style, style Style
 	return part.WithBackground(fallback, style.BorderRadius, style.Gradient, style.Background)
 }
 
+func (p sliderCSSPaint) fillBox(track ui.Rect) ui.Rect {
+	return ui.Rect{
+		X: track.X + p.fillInset.Left, Y: track.Y + p.fillInset.Top,
+		Width: max(0, track.Width-p.fillInset.Horizontal()), Height: max(0, track.Height-p.fillInset.Vertical()),
+	}
+}
+
 func (s *Slider) paintCSS(context *ui.PaintContext, thumb ui.Rect, fraction float32) {
 	paint := s.cssPaint
 	painter := surface.Painter{Context: context}
@@ -86,11 +93,7 @@ func (s *Slider) paintCSS(context *ui.PaintContext, thumb ui.Rect, fraction floa
 	if s.track.Width > 0 && s.track.Height > 0 {
 		shadow(s.track)
 		painter.Surface(s.track, paint.track)
-		fill := s.track
-		fill.X += paint.fillInset.Left
-		fill.Y += paint.fillInset.Top
-		fill.Width = max(0, fill.Width-paint.fillInset.Horizontal())
-		fill.Height = max(0, fill.Height-paint.fillInset.Vertical())
+		fill := paint.fillBox(s.track)
 		filled := fill
 		filled.Width *= fraction
 		if filled.Width > 0 && filled.Height > 0 {

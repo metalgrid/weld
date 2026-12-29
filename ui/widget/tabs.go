@@ -274,6 +274,22 @@ func (t *Tabs) selectTab(index int) {
 	}
 }
 
+func (t *Tabs) panelAt(point ui.Point) (ui.Element, ui.Point) {
+	if i := t.selectedIndex(); i >= 0 && t.contentRect.Contains(point) {
+		return t.items[i].Content, ui.Point{X: point.X - t.contentRect.X, Y: point.Y - t.contentRect.Y}
+	}
+	return nil, ui.Point{}
+}
+
+func (t *Tabs) tabAt(point ui.Point) int {
+	for i, rect := range t.tabRects {
+		if rect.Contains(point) {
+			return i
+		}
+	}
+	return -1
+}
+
 // HandleEvent routes pointer input to the selected panel and supports tab
 // selection through pointer and arrow-key events.
 func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
@@ -281,27 +297,16 @@ func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		return false
 	}
 	if event.Type == ui.EventPointerMove || event.Type == ui.EventPointerDown || event.Type == ui.EventPointerUp || event.Type == ui.EventMouseWheel {
-		if index := t.selectedIndex(); index >= 0 && t.items[index].Content != nil {
-			content := t.items[index].Content
-			rect := t.contentRect
-			pointer := event.Pointer
-			origin := t.style.contentOrigin()
-			pointer.X -= origin.X
-			pointer.Y -= origin.Y
-			local := pointer
-			local.X -= rect.X
-			local.Y -= rect.Y
-			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
-				event.Pointer = local
-				event.Target = content.ID()
-				// Let an editor keep its composition. Focus the tab only if
-				// the enabled panel declines the press.
-				handled := context.HandleEvent(content, event)
-				if !handled && event.Type == ui.EventPointerDown && !context.IsDisabled(content) {
-					_ = context.Focus(t.id)
-				}
-				return handled
+		if content, local := t.panelAt(t.style.contentPoint(event.Pointer)); content != nil {
+			event.Pointer = local
+			event.Target = content.ID()
+			// Let an editor keep its composition. Focus the tab only if
+			// the enabled panel declines the press.
+			handled := context.HandleEvent(content, event)
+			if !handled && event.Type == ui.EventPointerDown && !context.IsDisabled(content) {
+				_ = context.Focus(t.id)
 			}
+			return handled
 		}
 	}
 	switch event.Type {
@@ -311,18 +316,9 @@ func (t *Tabs) HandleEvent(context *ui.EventContext, event ui.Event) bool {
 		if !context.CanActivatePointerRelease(t.id) {
 			return false
 		}
-		pointer := event.Pointer
-		origin := t.style.contentOrigin()
-		pointer.X -= origin.X
-		pointer.Y -= origin.Y
-		for i, rect := range t.tabRects {
-			local := pointer
-			local.X -= rect.X
-			local.Y -= rect.Y
-			if (ui.Rect{Width: rect.Width, Height: rect.Height}).Contains(local) {
-				t.selectTab(i)
-				return true
-			}
+		if i := t.tabAt(t.style.contentPoint(event.Pointer)); i >= 0 {
+			t.selectTab(i)
+			return true
 		}
 	case ui.EventKeyDown:
 		if event.Key != "ArrowLeft" && event.Key != "ArrowRight" || len(t.items) == 0 {
