@@ -263,9 +263,6 @@ func (s Style) resolvedCopy() (Style, error) {
 	if err := s.validate(); err != nil {
 		return Style{}, err
 	}
-	if !s.hasFiniteDimensions() {
-		return Style{}, errors.New("widget: resolved style dimensions must be finite")
-	}
 	return s.clone(), nil
 }
 
@@ -283,6 +280,9 @@ func finiteDimension(n float32) bool {
 }
 
 func (s Style) validate() error {
+	if !s.hasFiniteDimensions() {
+		return errors.New("widget: style dimensions must be finite")
+	}
 	var errs []error
 	if s.FontSize <= 0 {
 		errs = append(errs, errors.New("widget: font size must be positive"))
