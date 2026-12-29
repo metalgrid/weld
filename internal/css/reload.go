@@ -173,8 +173,9 @@ func (r *Reloader) publish(prev *snapshotData, styles [2]*Styles, active Theme) 
 
 func (s Style) dirtySince(before Style) DirtyFlags {
 	var flags DirtyFlags
+	// A cursor change doesn't require layout, repainting, or new semantic bounds.
 	for slot, old := range before.values {
-		if s.values[slot] != old {
+		if slot != cursorSlot && s.values[slot] != old {
 			if slot.affectsGeometry() {
 				return DirtyAll
 			}
@@ -182,7 +183,7 @@ func (s Style) dirtySince(before Style) DirtyFlags {
 		}
 	}
 	for slot := range s.values {
-		if _, present := before.values[slot]; !present {
+		if _, present := before.values[slot]; slot != cursorSlot && !present {
 			if slot.affectsGeometry() {
 				return DirtyAll
 			}

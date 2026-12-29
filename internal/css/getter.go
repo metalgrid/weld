@@ -34,9 +34,9 @@ func (s Style) Factor(slot string) (float32, bool) {
 	return float32(v), ok
 }
 
-// Alignment returns the canonical alignment keyword at a canonical slot. An
-// absent slot or a slot of another kind returns an empty string and false.
+// Alignment returns the canonical keyword for an alignment or cursor slot.
+// An absent slot or a slot of another kind returns an empty string and false.
 func (s Style) Alignment(slot string) (string, bool) {
-	v, ok := s.values[propertySlot(slot)].(alignmentValue)
+	v, ok := s.values[propertySlot(slot)].(keywordValue)
 	return string(v), ok
 }
