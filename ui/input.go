@@ -7,6 +7,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
+	"github.com/metalgrid/weld/internal/mount"
 )
 
 // EventType identifies a platform-independent input event.
@@ -78,11 +79,13 @@ type Event struct {
 	EditLength int32
 }
 
+type localTransfer = mount.Transfer[Router, ID]
 type localFocusRevision = editor.FocusRevision
 type localPointerCapture = editor.PointerCapture
 
 // Router registers elements and routes events by stable ID.
 type Router struct {
+	localTransfer
 	localCancellation
 	localEditorInput
 	localFocusRevision
@@ -125,6 +128,7 @@ func (r *Router) Register(element Element) error {
 		return errors.New("ui: element ID must not be empty")
 	}
 	if r.elements == nil {
+		r.localTransfer = (*Router).replace
 		r.elements = make(map[ID]Element)
 	}
 	if _, exists := r.elements[id]; exists {
@@ -132,6 +136,29 @@ func (r *Router) Register(element Element) error {
 	}
 	r.elements[id] = element
 	return nil
+}
+
+// replace runs only after discovery succeeds. Block reentrant routing while
+// cleanup handlers can still see the old registration map.
+func (r *Router) replace(next *Router) []ID {
+	r.stopped = true
+	r.CancelPointer()
+	var retired []ID
+	for id, old := range r.elements {
+		if reflect.ValueOf(old).Kind() != reflect.Pointer || old != next.elements[id] {
+			retired = append(retired, id)
+			if id == r.focused {
+				r.Blur()
+			}
+			delete(r.disabled, id)
+		}
+	}
+	next.focused = r.focused
+	next.localFocusRevision = r.localFocusRevision
+	next.disabled = r.disabled
+	next.pointerCanceled = true
+	*r = *next
+	return retired
 }
 
 // Focus moves keyboard focus to a registered element.
