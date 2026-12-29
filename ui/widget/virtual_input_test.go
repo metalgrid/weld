@@ -168,6 +168,47 @@ var _ = ginkgo.Describe("Virtual input", func() {
 		Expect(v.CursorAt(ui.Point{X: 10, Y: 8})).To(Equal(ui.CursorPointer))
 		Expect(v.CursorAt(ui.Point{X: 232, Y: 8})).To(Equal(ui.CursorDefault))
 	})
+	ginkgo.It("pages from the clamped anchor before the first post-refresh layout", func() {
+		ctx := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) { return ui.Size{Width: 10, Height: 16}, nil }}
+		Expect(v.Layout(ctx, bounds)).Error().NotTo(HaveOccurred())
+		Expect(router.Focus(v.ID())).To(Succeed())
+		rows[0], rows[99] = rows[99], rows[0]
+		Expect(v.Refresh()).To(Succeed())
+		Expect(key("PageUp")).To(BeTrue())
+		Expect(v.rows.first).To(Equal(92))
+	})
+	ginkgo.It("keeps all four rows at the end beyond float64 integer precision", func() {
+		if strconv.IntSize < 64 {
+			ginkgo.Skip("requires 64-bit row indices")
+		}
+		count := int64(1) << 60
+		m := &virtualModelFixture{count: int(count), rowID: func(i int) ui.ID { return ui.ID(strconv.Itoa(i)) }, indexOf: func(id ui.ID) (int, bool) { i, err := strconv.Atoi(string(id)); return i, err == nil }}
+		v = NewVirtualList("huge", m, DefaultStyle(), nil)
+		router = &ui.Router{}
+		Expect(router.Register(v)).To(Succeed())
+		ctx := &ui.LayoutContext{Measure: func(_, _ string, _ float32) (ui.Size, error) { return ui.Size{Width: 10, Height: 16}, nil }}
+		c := ui.Constraints{Max: ui.Size{Width: 12, Height: 128}}
+		Expect(v.Layout(ctx, c)).Error().NotTo(HaveOccurred())
+		Expect(router.Focus(v.ID())).To(Succeed())
+		Expect(key("End")).To(BeTrue())
+		Expect(v.rows.first).To(Equal(int(count) - 4))
+		Expect(key("PageUp")).To(BeTrue())
+		Expect(v.rows.first).To(Equal(int(count) - 8))
+		Expect(v.ScrollTo(m.RowID(int(count) - 1))).To(Succeed())
+		Expect(v.Layout(ctx, c)).Error().NotTo(HaveOccurred())
+		Expect(v.rows.first).To(Equal(int(count) - 4))
+	})
+	ginkgo.It("reveals the bottom of the last row when only part of one row overflows", func() {
+		v = NewVirtualList("short", rows[:5], DefaultStyle(), nil)
+		router = &ui.Router{}
+		Expect(router.Register(v)).To(Succeed())
+		layout()
+		Expect(router.Focus(v.ID())).To(Succeed())
+		Expect(key("End")).To(BeTrue())
+		Expect(v.inset).To(BeNumerically("~", 16, 0.001))
+		Expect(key("PageUp")).To(BeTrue())
+		Expect(v.inset).To(BeZero())
+	})
 	ginkgo.It("passes a wheel event at the limit to its parent", func() {
 		wheel := ui.Event{Target: v.ID(), Type: ui.EventMouseWheel, Pointer: ui.Point{X: 10, Y: 48}, Wheel: ui.Point{Y: 1}}
 		Expect(router.Route(wheel)).To(BeFalse())

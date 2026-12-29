@@ -1,8 +1,6 @@
 package widget
 
 import (
-	"math"
-
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
 )
@@ -57,22 +55,24 @@ func (v *VirtualView) offset() float64 {
 	return float64(v.rows.first)*float64(v.frame.height) + v.inset
 }
 
-func (v *VirtualView) scroll(to float64) bool {
-	before := v.offset()
-	return v.move(to) == nil && v.offset() != before
+func (v *VirtualView) scroll(delta float64) bool {
+	first, inset := v.rows.first, v.inset
+	return v.move(first, inset+delta) == nil && (first != v.rows.first || inset != v.inset)
 }
 
-func (v *VirtualView) move(to float64) error {
-	offset := min(v.frame.maximum, max(0, to))
-	if offset == v.offset() || math.IsNaN(offset) || v.frame.body.Height <= 0 {
+func (v *VirtualView) move(base int, delta float64) error {
+	if v.frame.body.Height <= 0 {
 		return nil
 	}
-	inset, err := v.rows.position(offset, v.frame.height)
+	first := v.rows.first
+	inset, err := v.rows.position(base, delta, v.frame.height, v.frame.body.Height)
 	if err != nil {
 		return err
 	}
+	if first != v.rows.first || inset != v.inset {
+		v.pressed = ""
+	}
 	v.inset = inset
-	v.pressed = ""
 	return nil
 }
 
@@ -82,12 +82,12 @@ func (v *VirtualView) choose(id ui.ID) bool {
 		return false
 	}
 	h := float64(v.frame.height)
-	top := float64(index) * h
+	top := float64(index-v.rows.first)*h - v.inset
 	page := float64(v.frame.body.Height)
-	if top < v.offset() || page < h {
-		err = v.move(top)
-	} else if top+h > v.offset()+page {
-		err = v.move(top + h - page)
+	if top < 0 || page < h {
+		err = v.move(index, 0)
+	} else if top+h > page {
+		err = v.move(index, h-page)
 	}
 	if err != nil {
 		return false
@@ -123,9 +123,9 @@ func (v *VirtualView) key(key ui.Key) bool {
 	case "Enter":
 		return v.rows.selected != "" && v.choose(v.rows.selected)
 	case "PageUp":
-		return v.scroll(v.offset() - float64(v.frame.body.Height))
+		return v.scroll(-float64(v.frame.body.Height))
 	case "PageDown":
-		return v.scroll(v.offset() + float64(v.frame.body.Height))
+		return v.scroll(float64(v.frame.body.Height))
 	default:
 		return false
 	}
@@ -151,9 +151,16 @@ func (v *VirtualView) HandleEvent(ctx *ui.EventContext, e ui.Event) bool {
 	switch e.Type {
 	case ui.EventKeyDown:
 		mods := editor.Keys(ctx)
-		return !mods.Ctrl && !mods.Shift && !mods.Other && v.key(e.Key)
+		if mods.Ctrl || mods.Shift || mods.Other {
+			return false
+		}
+		// ScrollTo may still await layout. Resolve its end clamp before paging.
+		if err := v.move(v.rows.first, v.inset); err != nil {
+			return false
+		}
+		return v.key(e.Key)
 	case ui.EventMouseWheel:
-		return f.box.Contains(p) && v.scroll(v.offset()-float64(e.Wheel.Y)*float64(f.height))
+		return f.box.Contains(p) && v.scroll(-float64(e.Wheel.Y)*float64(f.height))
 	case ui.EventPointerDown:
 		v.pressed, v.drag = "", nil
 		if !f.box.Contains(p) || ctx.Focus(v.id) != nil {
@@ -172,14 +179,17 @@ func (v *VirtualView) HandleEvent(ctx *ui.EventContext, e ui.Event) bool {
 			if p.Y < bar.thumb.Y {
 				page = -page
 			}
-			v.scroll(v.offset() + page)
+			v.scroll(page)
 		} else {
 			v.pressed = f.hit(p)
 		}
 		return true
 	case ui.EventPointerMove, ui.EventPointerUp:
 		if d := v.drag; d != nil {
-			v.scroll(d.bar.dragPosition(d.offset, p.Y-d.start, f.maximum))
+			to := d.bar.dragPosition(d.offset, p.Y-d.start, f.maximum)
+			if to != v.offset() {
+				_ = v.move(0, to)
+			}
 			if e.Type == ui.EventPointerUp {
 				v.drag = nil
 			}

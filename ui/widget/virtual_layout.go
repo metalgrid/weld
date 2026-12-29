@@ -103,15 +103,11 @@ func (v *VirtualView) layout(ctx *ui.LayoutContext, c ui.Constraints, s Style, b
 	if previous := v.frame.height; previous > 0 && previous != height {
 		inset *= float64(height) / float64(previous)
 	}
-	offset := float64(r.first)*float64(height) + inset
-	// Preserve the exact model index on jumps and style changes.
-	if f.body.Height > 0 && offset > f.maximum {
-		offset = f.maximum
-		inset, err = r.position(offset, height)
-		if err != nil {
-			return ui.Size{}, err
-		}
+	inset, err = r.position(r.first, inset, height, f.body.Height)
+	if err != nil {
+		return ui.Size{}, err
 	}
+	offset := float64(r.first)*float64(height) + inset
 	if f.maximum > 0 && f.body.Height > 0 {
 		track, _ := b.PartSlots("track")
 		thumb, _ := b.PartSlots("thumb")

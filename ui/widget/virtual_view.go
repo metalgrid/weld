@@ -55,17 +55,20 @@ func (v *VirtualView) Selected() ui.ID { return v.rows.selected }
 func (v *VirtualView) Refresh() error {
 	v.pressed, v.drag = "", nil
 	v.ready = false
-	if err := v.rows.refresh(); err != nil {
+	rows := v.rows
+	if err := rows.refresh(); err != nil {
 		return err
 	}
-	if v.rows.count == 0 {
-		v.inset = 0
-	}
-	v.ready = true
+
 	// Discard old hit targets, but keep the last page size. Keyboard
 	// input can arrive before the next layout.
 	h, page := v.frame.height, v.frame.body.Height
-	v.frame = virtualFrame{height: h, body: ui.Rect{Height: page}, maximum: max(0, float64(v.rows.count)*float64(h)-float64(page))}
+	inset, err := rows.position(rows.first, v.inset, h, page)
+	if err != nil {
+		return err
+	}
+	v.ready, v.rows, v.inset = true, rows, inset
+	v.frame = virtualFrame{height: h, body: ui.Rect{Height: page}, maximum: max(0, float64(rows.count)*float64(h)-float64(page))}
 	return nil
 }
 
@@ -106,28 +109,55 @@ func (v *VirtualView) ScrollTo(id ui.ID) error {
 	return nil
 }
 
-func (r *virtualRows) position(offset float64, height float32) (float64, error) {
+// position adds a pixel displacement to an exact row index. Only the
+// scrollbar needs a floating-point estimate of the full document height.
+func (r *virtualRows) position(base int, delta float64, height, page float32) (float64, error) {
 	if r.count == 0 {
 		return 0, nil
 	}
-	if math.IsNaN(offset) || math.IsInf(offset, 0) {
+	if height <= 0 || page <= 0 {
+		return delta, nil
+	}
+	if math.IsNaN(delta) {
 		return 0, errors.New("widget: invalid virtual scroll position")
 	}
 	h := float64(height)
-	first := int(math.Floor(offset / h))
-	// Division can round to either side of an exact row boundary.
-	if float64(first)*h > offset {
-		first--
-	} else if float64(first+1)*h <= offset {
-		first++
+	// Count back from the end, not from an imprecise total pixel height.
+	last := 0
+	var limit float64
+	if span := math.Ceil(float64(page) / h); span <= float64(r.count) {
+		last = r.count - int(span)
+		limit = span*h - float64(page)
 	}
-	if first < 0 || first >= r.count {
-		return 0, errors.New("widget: virtual row outside model")
+	first, inset := base, delta
+	switch {
+	case delta < -float64(base)*h:
+		first, inset = 0, 0
+	case delta >= float64(r.count-base)*h:
+		first, inset = last, limit
+	default:
+		steps := int(math.Floor(delta / h))
+		first += steps
+		inset -= float64(steps) * h
+		if inset < 0 {
+			first--
+			inset += h
+		} else if inset >= h {
+			first++
+			inset -= h
+		}
+		if first < 0 {
+			first, inset = 0, 0
+		} else if first > last || first == last && inset > limit {
+			first, inset = last, limit
+		}
 	}
-	id, err := r.id(first)
-	if err != nil {
-		return 0, err
+	if first != r.first {
+		id, err := r.id(first)
+		if err != nil {
+			return 0, err
+		}
+		r.first, r.anchor = first, id
 	}
-	r.first, r.anchor = first, id
-	return offset - float64(first)*float64(height), nil
+	return inset, nil
 }
