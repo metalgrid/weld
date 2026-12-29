@@ -347,7 +347,8 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	// A resize can hide an inline editor before the next dirty draw.
 	// Do not let a queued text or commit event use its old bounds.
 	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
-		if i, ok := w.input.ids[w.router.Focused()]; ok && w.input.nodes[i].tableAccess != nil {
+		// A document edit can also precede line navigation in the same batch.
+		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline && event.Type == ui.EventKeyDown) {
 			before := w.router.TextInput()
 			if visible, err := w.layoutForInput(); !visible || err != nil {
 				return err

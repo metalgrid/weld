@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/ui"
 )
@@ -26,6 +27,7 @@ type inputNode struct {
 	tabStop           ui.TabStop
 	accessibility     ui.AccessibilityProvider
 	tableAccess       *tablesem.Slot
+	multiline         bool
 	end               int // One past the subtree, or zero while discovering it.
 	root              bool
 	visibleFromParent bool // The parent's answer for this pass; consumed in preorder.
@@ -46,7 +48,7 @@ func (t *inputTree) add(router *ui.Router, element ui.Element, root bool) error 
 	accessibility, _ := element.(ui.AccessibilityProvider)
 	t.ids[id] = len(t.nodes)
 	t.nodes = append(t.nodes, inputNode{
-		id: id, tabStop: stop, accessibility: accessibility, tableAccess: tablesem.Of(element),
+		id: id, tabStop: stop, accessibility: accessibility, tableAccess: tablesem.Of(element), multiline: editor.Lines(element) != nil,
 		root: root, end: len(t.nodes) + 1,
 	})
 	return nil

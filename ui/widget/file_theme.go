@@ -51,7 +51,7 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // so themes with many Sliders can reach a limit before 4,096 elements. If
 // loading fails, all previous attachments are left intact.
 //
-// Supported elements are Button, Label, InputBox, PasswordBox, Checkbox, Radio,
+// Supported elements are Button, Label, Paragraph, TextArea, InputBox, PasswordBox, Checkbox, Radio,
 // Switch, Slider, ProgressBar, List, Tree, DataTable, Table, VirtualView, Tabs, ScrollView, Dropdown, FontPicker,
 // FontSizePicker, and RadioGroup. A custom element that embeds CursorStyle
 // and provides style metadata can attach for host cursor styling only.
@@ -149,6 +149,8 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 		var parts, optionalParts []string
 		var decorations bool
 		switch widget := element.(type) {
+		case *TextArea:
+			optionalParts = []string{"selection"}
 		case *Button:
 			optionalParts, decorations = buttonParts, true
 		case *InputBox, *PasswordBox, *Checkbox, *Radio:
@@ -262,7 +264,7 @@ func validateFileThemeElement(element ui.Element) error {
 
 func fileThemeMetadata(element ui.Element) *styleMetadata {
 	switch element.(type) {
-	case *Button, *Label, *Paragraph, *InputBox, *PasswordBox, *Checkbox, *Radio, *Switch, *Slider, *ProgressBar, *List, *Tree,
+	case *Button, *Label, *Paragraph, *TextArea, *InputBox, *PasswordBox, *Checkbox, *Radio, *Switch, *Slider, *ProgressBar, *List, *Tree,
 		*DataTable, *Table, *VirtualView, *Tabs, *ScrollView, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
 		// The supported concrete types all embed styleMetadata.
 		return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata()
@@ -278,7 +280,7 @@ func (m *styleMetadata) fileThemeMetadata() *styleMetadata { return m }
 // defaults frozen by LoadFileTheme. Custom CursorStyle hosts are not supported.
 // The snapshot excludes named parts and host properties not represented by
 // Style, such as width, height, alignment, and border width/color. For Button,
-// InputBox, PasswordBox, Paragraph, and Label with explicit justify-content,
+// InputBox, PasswordBox, Paragraph, TextArea, and Label with explicit justify-content,
 // unequal effective padding projects to the constructor's scalar padding;
 // ordinary Layout uses the resolved CSS edges.
 //

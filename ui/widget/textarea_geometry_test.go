@@ -1,0 +1,135 @@
+package widget
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"unicode/utf8"
+
+	"github.com/metalgrid/weld/ui"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func areaMetrics(text, _ string, _ float32) (ui.Size, error) {
+	return ui.Size{Width: float32(utf8.RuneCountInString(text)) * 6, Height: 12}, nil
+}
+
+var _ = ginkgo.Describe("Multiline geometry", func() {
+	var state DocumentState
+	var area *TextArea
+	var ctx *ui.LayoutContext
+	var limits ui.Constraints
+	ginkgo.BeforeEach(func() {
+		state = DocumentState{}
+		style := DefaultStyle()
+		style.Padding = 0
+		area = NewTextArea("page", &state, style, nil)
+		area.SetStateMetadata(ui.StateMetadata{Focus: true})
+		ctx = &ui.LayoutContext{Measure: areaMetrics}
+		limits = ui.Constraints{Max: ui.Size{Width: 60, Height: 36}}
+	})
+	layout := func() *ui.PaintContext {
+		_, err := area.Layout(ctx, limits)
+		Expect(err).NotTo(HaveOccurred())
+		paint := ui.NewPaintContext(ui.Point{X: 3, Y: 7})
+		area.Paint(paint)
+		return paint
+	}
+	ginkgo.It("uses the nearest page destination when a full page does not remain", func() {
+		selection := func() [2]int { anchor, active := state.Selection(); return [2]int{anchor, active} }
+		state.SetText("abc\na\nabc\ndef\nabc")
+		Expect(state.SetSelection(6, 6)).To(Succeed())
+		layout()
+		area.moveVertical(-1, true, false)
+		Expect(selection()).To(Equal([2]int{0, 0}))
+		layout()
+		area.moveVertical(1, true, false)
+		Expect(selection()).To(Equal([2]int{10, 10}))
+		layout()
+		area.moveVertical(1, true, false)
+		Expect(selection()).To(Equal([2]int{14, 14}))
+	})
+	ginkgo.It("uses file theme geometry, selection color and the native text cursor", func() {
+		files := fstest.MapFS{"base.css": {Data: []byte("text-area { width: 52px; height: 34px; padding: 2px 3px 4px 5px; } text-area::part(selection) { background-color: #285d78; }")}, "light.css": {}, "dark.css": {}}
+		_, err := LoadThemeFS(files, "base.css", "light.css", "dark.css", area)
+		Expect(err).NotTo(HaveOccurred())
+		state.SetText("ab\ncd")
+		Expect(state.SetSelection(0, 4)).To(Succeed())
+		paint := layout()
+		Expect(area.frame.view).To(Equal(ui.Rect{X: 5, Y: 2, Width: 44, Height: 28}))
+		Expect(area.CursorAt(ui.Point{X: 1, Y: 1})).To(Equal(ui.CursorText))
+		Expect(paint.Commands()).To(ContainElement(HaveField("Color", ui.Color{R: 40, G: 93, B: 120, A: 255})))
+		candidate, ok := paint.TextInputArea(area.ID())
+		Expect(ok).To(BeTrue())
+		Expect(candidate.Bounds.Y).To(Equal(float32(21)))
+		Expect(candidate.Cursor).To(Equal(float32(14)))
+	})
+	ginkgo.It("does not shape every grapheme in a distant unwrapped range", func() {
+		area.SetWrap(false)
+		state.SetText(strings.Repeat("X", 100000))
+		calls := 0
+		ctx.Measure = func(text, font string, size float32) (ui.Size, error) {
+			calls++
+			if len(text) > 256 {
+				return ui.Size{}, errors.New("oversized text")
+			}
+			return areaMetrics(text, font, size)
+		}
+		paint := layout()
+		Expect(len(paint.Commands())).To(BeNumerically("<", 10))
+		Expect(calls).To(BeNumerically("<", 1024))
+		candidate, ok := paint.TextInputArea(area.ID())
+		Expect(ok).To(BeTrue())
+		Expect(candidate.Cursor).To(BeNumerically("~", 62, 0.1))
+	})
+	ginkgo.It("keeps the previous geometry when shaping fails", func() {
+		state.SetText("old")
+		before := layout().Commands()
+		ctx.Shape = func(string, string, float32) (ui.TextGeometry, error) {
+			return ui.TextGeometry{}, errors.New("shape failed")
+		}
+		state.SetText("replacement")
+		_, err := area.Layout(ctx, limits)
+		Expect(err).To(MatchError("shape failed"))
+		paint := ui.NewPaintContext(ui.Point{X: 3, Y: 7})
+		area.Paint(paint)
+		Expect(paint.Commands()).To(Equal(before))
+	})
+})
+
+func BenchmarkAreaEditLayout(b *testing.B) {
+	for _, test := range []struct {
+		name, text string
+		wrap       bool
+	}{
+		{"10000-lines", strings.Repeat("Report: completed.\n", 10000), true},
+		{"100000-byte-line", strings.Repeat("A", 100000), false},
+		{"100000-byte-wrapped", strings.Repeat("A", 100000), true},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			var doc DocumentState
+			doc.SetText(test.text)
+			area := NewTextArea("page", &doc, DefaultStyle(), nil)
+			area.SetWrap(test.wrap)
+			ctx := &ui.LayoutContext{Measure: areaMetrics}
+			limits := ui.Constraints{Max: ui.Size{Width: 640, Height: 360}}
+			b.ReportAllocs()
+			n := 0
+			for b.Loop() {
+				end := len(doc.Text())
+				doc.replace(end-n%2, end, []string{"x", ""}[n%2])
+				n++
+				if _, err := area.Layout(ctx, limits); err != nil {
+					b.Fatal(err)
+				}
+				paint := ui.NewPaintContext(ui.Point{})
+				area.Paint(paint)
+				if len(paint.Commands()) > 100 {
+					b.Fatal("unexpected offscreen paint")
+				}
+			}
+		})
+	}
+}

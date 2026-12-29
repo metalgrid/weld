@@ -181,7 +181,7 @@ var _ = ginkgo.Describe("Public TextArea", func() {
 		Expect(len(runs)).To(BeNumerically("<=", 32), "paint should visit only a viewport's worth of runs")
 		for _, run := range runs {
 			Expect(utf8.ValidString(run.Text)).To(BeTrue())
-			Expect(len(run.Text)).To(BeNumerically("<=", 1024), "paint should not submit an entire long line")
+			Expect(len(run.Text)).To(BeNumerically("<=", 256), "paint should not submit an entire long line")
 			Expect(run.Text).NotTo(ContainSubstring("the last line"))
 		}
 	},
