@@ -19,8 +19,8 @@ var registerWakeEvent = sync.OnceValue(func() sdl.EventType {
 	return sdl.EventType(sdl.RegisterEvents(1))
 })
 
-// Session owns SDL video and its global event queue. Except for Wake, use it
-// serially on the SDL main thread with the caller locked to that thread.
+// Session owns SDL video, its global event queue, and native cursor handles.
+// Except for Wake, use it serially on the SDL main thread with the caller locked to that thread.
 // A Session must not be copied.
 type Session struct {
 	platforms  map[sdl.WindowID]*Platform
@@ -28,6 +28,7 @@ type Session struct {
 	ttfReady   bool // One reference held until all window text resources are closed.
 	gpuDevice  sessionGPUDevice
 	gpuError   error // The first terminal failure persists even after device teardown.
+	cursors    cursorState
 
 	wakeMu    sync.Mutex // Protects wakeEvent and each child's wakeEnabled.
 	wakeEvent sdl.EventType
@@ -62,6 +63,15 @@ func openSession(standalone bool) (_ *Session, err error) {
 	}
 	return &Session{
 		platforms: make(map[sdl.WindowID]*Platform), standalone: standalone, wakeEvent: wakeEvent,
+		cursors: cursorState{
+			mouseFocus:   sdl.GetMouseFocus,
+			mouseState:   sdl.GetMouseState,
+			create:       sdl.CreateSystemCursor,
+			active:       sdl.GetCursor,
+			defaultArrow: sdl.GetDefaultCursor,
+			set:          sdl.SetCursor,
+			destroy:      sdl.DestroyCursor,
+		},
 	}, nil
 }
 
@@ -109,6 +119,7 @@ func (s *Session) Close() error {
 		ttf.Quit()
 		s.ttfReady = false
 	}
+	s.cursors.close()
 	sdl.Quit()
 	sessionInUse.Store(false)
 	return err
