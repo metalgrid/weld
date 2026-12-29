@@ -26,10 +26,6 @@ func (w *window) revealFocus() {
 	// A later layout (including one caused by wheel scrolling) must not
 	// scroll back to the same continuously focused element.
 	w.revealedFocus = revision
-	// Pointer focus during a captured gesture must not move its ancestors.
-	if editor.CapturedCursor(&w.router) != 0 {
-		return
-	}
 	focused := w.router.Focused()
 	child, found := w.input.ids[focused]
 	if !found || !w.targetEligible(focused) {

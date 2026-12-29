@@ -2,6 +2,7 @@ package window
 
 import (
 	"testing"
+	"testing/fstest"
 
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
@@ -21,15 +22,37 @@ var _ = Describe("ScrollView focus routing", func() {
 		v := widget.NewScrollView("view", doc, widget.DefaultStyle())
 		w, err := newWindow(p, v)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(w.draw(size)).To(BeTrue())
-		Expect(w.moveTabFocus(false)).To(Succeed())
+		tab := sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}}
+		Expect(w.routeNative(tab)).To(Succeed())
 		Expect(w.router.Focused()).To(Equal(v.ID()))
 		height = 10
 		Expect(w.applyFocusRequest("", true)).To(Succeed())
-		Expect(w.draw(size)).To(BeTrue())
-		Expect(w.moveTabFocus(false)).To(Succeed())
+		Expect(w.routeNative(tab)).To(Succeed())
 		Expect(w.router.Focused()).To(BeEmpty())
 	})
+	DescribeTable("keeps pointer focus on a partially visible viewport from scrolling its parent", func(y float32) {
+		size := ui.Size{Width: 200, Height: 100}
+		p := &fakePlatform{size: size, focus: true}
+		doc := &testElement{id: "doc", layout: func(_ *ui.LayoutContext, c ui.Constraints) (ui.Size, error) {
+			return ui.Size{Width: 100, Height: 500}.Constrain(c), nil
+		}}
+		s := widget.DefaultStyle()
+		s.Padding = 0
+		inner := widget.NewScrollView("inner", doc, s)
+		fs := fstest.MapFS{"base": {Data: []byte("scroll-view { height: 150px; }")}, "light": {}, "dark": {}}
+		Expect(widget.LoadThemeFS(fs, "base", "light", "dark", inner)).Error().NotTo(HaveOccurred())
+		outer := widget.NewScrollView("outer", inner, s)
+		w, err := newWindow(p, outer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.draw(size)).To(BeTrue())
+		outer.SetOffset(ui.Point{Y: 20})
+		for _, kind := range []ui.EventType{ui.EventPointerDown, ui.EventPointerUp} {
+			Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: kind, Pointer: ui.Point{X: 175, Y: y}}})).To(Succeed())
+		}
+		Expect(w.router.Focused()).To(Equal(inner.ID()))
+		Expect(w.draw(size)).To(BeTrue())
+		Expect(outer.Offset().Y).To(Equal(float32(20)))
+	}, Entry("thumb", float32(4)), Entry("track", float32(72)))
 	It("reveals a focused descendant once and lets the user scroll away", func() {
 		size := ui.Size{Width: 200, Height: 100}
 		p := &fakePlatform{size: size, focus: true}

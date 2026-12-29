@@ -334,6 +334,10 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		if err := w.reconcileInput(); err != nil {
 			return err
 		}
+		// Overflow determines whether a viewport participates in traversal.
+		if visible, err := w.layoutForInput(); !visible || err != nil {
+			return err
+		}
 		// SDL gives ISO Left Tab its own key name on some layouts.
 		if err := w.moveTabFocus(result.Shift || event.Key == "LeftTab"); err != nil {
 			return err
@@ -357,6 +361,17 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		return w.drainAccessibility(pending)
 	}
 	return nil
+}
+
+func (w *window) layoutForInput() (bool, error) {
+	if !w.layoutDirty {
+		return true, nil
+	}
+	size, err := w.frameSize()
+	if err != nil || size == (ui.Size{}) {
+		return false, err
+	}
+	return true, w.layout(size)
 }
 
 func (w *window) moveTabFocus(reverse bool) error {
@@ -406,17 +421,8 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		return nil
 	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
 		positional = true
-		if w.layoutDirty {
-			size, err := w.frameSize()
-			if err != nil {
-				return err
-			}
-			if size == (ui.Size{}) {
-				return nil // No visible surface to hit-test.
-			}
-			if err := w.layout(size); err != nil {
-				return err
-			}
+		if visible, err := w.layoutForInput(); !visible || err != nil {
+			return err
 		}
 	}
 
@@ -496,6 +502,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	}
 	if event.Type == ui.EventPointerDown {
 		w.pointerDown = handled
+		// Pointer focus targets an already visible hit. Revealing it again can
+		// move the track after a down/up pair in one event batch.
+		if revision := editor.Revision(&w.router); handled && revision != focusRevision {
+			w.revealedFocus = revision
+		}
 		if !handled {
 			w.router.Blur()
 		}
