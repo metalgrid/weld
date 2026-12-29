@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/internal/viewport"
 )
 
@@ -64,9 +65,12 @@ func (e Edges) Validate() error {
 	return errors.Join(errs...)
 }
 
+type localTableAccess = tablesem.Slot
+
 // Spaced wraps an element with padding and margin.
 type Spaced struct {
 	localViewport
+	*localTableAccess
 	element   Element
 	padding   Edges
 	margin    Edges
@@ -82,7 +86,7 @@ func NewSpaced(element Element, padding, margin Edges) *Spaced {
 			element = nil
 		}
 	}
-	s := &Spaced{element: element, padding: padding, margin: margin}
+	s := &Spaced{element: element, padding: padding, margin: margin, localTableAccess: tablesem.Of(element)}
 	viewport.Bind(&s.localViewport, s.revealChild, s.viewportKey)
 	return s
 }

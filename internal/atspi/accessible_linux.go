@@ -3,6 +3,7 @@ package atspi
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -104,6 +105,8 @@ func (v objectView) role() (uint32, string) {
 		return 40, "password text"
 	case semantics.RoleLabel:
 		return 29, "label"
+	case semantics.RoleTable:
+		return 55, "table"
 	default:
 		return 67, "unknown"
 	}
@@ -171,6 +174,19 @@ func (v objectView) interfaces() []string {
 	return names
 }
 
+func (v objectView) description() string {
+	if v.node.Role != semantics.RoleTable {
+		return ""
+	}
+	if v.node.SelectedRow == 0 {
+		return "No selection"
+	}
+	if v.node.SelectedColumn == 0 {
+		return fmt.Sprintf("Selected row %d", v.node.SelectedRow)
+	}
+	return fmt.Sprintf("Selected row %d, column %d", v.node.SelectedRow, v.node.SelectedColumn)
+}
+
 func (v objectView) properties(iface string) (map[string]dbus.Variant, *dbus.Error) {
 	prop := dbus.MakeVariant
 	switch iface {
@@ -186,7 +202,7 @@ func (v objectView) properties(iface string) (map[string]dbus.Variant, *dbus.Err
 		return map[string]dbus.Variant{
 			"version": prop(uint32(1)), "Name": prop(name), "Parent": prop(v.parent()),
 			"ChildCount": prop(int32(len(v.children()))), "AccessibleId": prop(id),
-			"Description": prop(""), "Locale": prop(""), "HelpText": prop(""),
+			"Description": prop(v.description()), "Locale": prop(""), "HelpText": prop(""),
 		}, nil
 	case applicationInterface:
 		if v.application {
