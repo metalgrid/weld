@@ -1,0 +1,16 @@
+:root {
+  --canvas: #141d2c;
+  --surface: #1e2b40;
+  --ink: #eef4ff;
+  --muted: #acbed8;
+  --accent: #9dc3ff;
+  --line: #607797;
+  --control: #293d5a;
+  --hover: #354e70;
+  --pressed: #405e86;
+  --primary: #a4c7ff;
+  --primary-hover: #c2d9ff;
+  --on-primary: #122541;
+  --focus: #66e4ce;
+  --backdrop: #030911ad;
+}

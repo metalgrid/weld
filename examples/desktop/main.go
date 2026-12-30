@@ -1,0 +1,197 @@
+// Command desktop demonstrates Weld's public desktop interaction APIs.
+package main
+
+import (
+	"cmp"
+	"embed"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/metalgrid/weld"
+	"github.com/metalgrid/weld/ui"
+	"github.com/metalgrid/weld/ui/widget"
+)
+
+//go:embed theme/*.css
+var styles embed.FS
+
+const (
+	workspaceName = "Weld Desktop Workspace"
+	windowWidth   = 640
+	windowHeight  = 360
+	editLayer     = "edit-draft"
+	confirmLayer  = "confirm-discard"
+	helpLayer     = "quick-help"
+)
+
+func init() { runtime.LockOSThread() }
+
+func main() {
+	d := &desktop{savedTitle: "Field notes"}
+	if err := weld.Run(weld.Options{
+		Title: workspaceName, AccessibilityName: workspaceName,
+		Width: windowWidth, Height: windowHeight,
+	}, d.build); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+type desktop struct {
+	host                   *widget.OverlayHost
+	edit, confirm, help    *widget.OverlayHandle
+	theme                  *widget.FileTheme
+	dark                   bool
+	palette                *widget.Button
+	draft                  widget.TextState
+	savedTitle             string
+	title, status, caption *widget.Label
+}
+
+func (d *desktop) build(*weld.Window) (ui.Element, error) {
+	style := widget.DefaultStyle()
+	var themed []ui.Element
+	label := func(id ui.ID, text string) *widget.Label {
+		l := widget.NewLabel(id, text, style)
+		l.SetAccessibleName(text)
+		themed = append(themed, l)
+		return l
+	}
+	button := func(id ui.ID, text string, action func()) *widget.Button {
+		b := widget.NewButton(id, text, style, action)
+		themed = append(themed, b)
+		return b
+	}
+	panel := func(id ui.ID, children ...ui.Element) *widget.ScrollView {
+		p := widget.NewScrollView(id, ui.NewColumn(id+"-body", children...), style)
+		themed = append(themed, p)
+		return p
+	}
+
+	d.title = label("draft-title", d.savedTitle)
+	d.status = label("status", "Ready to edit.")
+	d.palette = button("palette", "Use dark theme", d.toggleTheme)
+	helpButton := button("open-help", "Quick help", func() { d.show(helpLayer, &d.help) })
+	anchor := widget.NewAnchor("help-anchor", helpButton)
+	base := panel("workspace",
+		label("masthead", "WELD  /  DESKTOP WORKSPACE"),
+		label("workspace-title", "Draft studio"),
+		label("intro", "Edit a local draft or explore keyboard shortcuts."),
+		label("draft-caption", "CURRENT DRAFT"), d.title,
+		ui.NewRow("workspace-actions", button("open-editor", "Edit draft", d.editDraft), anchor, d.palette),
+		d.status,
+	)
+
+	field := widget.NewInputBox("draft-input", &d.draft, style, nil)
+	field.SetAccessibleName("Draft title")
+	themed = append(themed, field)
+	d.caption = label("input-caption", "Draft title")
+	dialog := panel("editor",
+		label("editor-title", "Edit draft"),
+		d.caption, field,
+		ui.NewRow("edit-actions",
+			button("save", "Save draft", d.saveDraft),
+			button("review-discard", "Discard…", func() { d.show(confirmLayer, &d.confirm) })),
+	)
+	keep := button("keep-editing", "Keep editing", func() { d.confirm.Close() })
+	confirmation := panel("confirmation",
+		label("confirm-title", "Discard changes?"),
+		label("confirm-message", "The saved title will stay as it is."),
+		ui.NewRow("confirm-actions", keep, button("discard", "Discard changes", d.discardDraft)),
+	)
+	closeHelp := button("close-help", "Close help", func() { d.help.Close() })
+	help := panel("help",
+		label("help-title", "Keyboard shortcuts"),
+		label("help-tab", "Tab moves between controls."),
+		label("help-escape", "Esc closes the top layer."),
+		closeHelp,
+	)
+
+	// The same tree stays mounted as layers open and close.
+	d.host = widget.NewOverlayHost("desktop", base,
+		widget.Overlay{ID: editLayer, Content: dialog, InitialFocus: field.ID(),
+			CanDismiss: func() bool { return d.draft.Text() == d.savedTitle },
+			OnDismiss:  func() { d.edit = nil }},
+		widget.Overlay{ID: confirmLayer, Content: confirmation, InitialFocus: keep.ID(),
+			OnDismiss: func() { d.confirm = nil }},
+		widget.Overlay{ID: helpLayer, Content: help, InitialFocus: closeHelp.ID(), Anchor: anchor,
+			OnDismiss: func() { d.help = nil }},
+	)
+	theme, err := widget.LoadThemeFS(styles, "theme/base.css", "theme/light.css", "theme/dark.css", append(themed, d.host)...)
+	if err != nil {
+		return nil, fmt.Errorf("desktop: load theme: %w", err)
+	}
+	d.theme = theme
+	return d.host, nil
+}
+
+func (d *desktop) show(id ui.ID, handle **widget.OverlayHandle) bool {
+	opened, err := d.host.Show(id)
+	if err != nil {
+		d.report(fmt.Errorf("desktop: open %s: %w", id, err))
+		return false
+	}
+	*handle = opened
+	return true
+}
+
+func (d *desktop) editDraft() {
+	if d.show(editLayer, &d.edit) {
+		d.draft.SetText(d.savedTitle)
+		d.setCaption("Draft title")
+	}
+}
+
+func (d *desktop) setCaption(text string) {
+	d.caption.SetText(text)
+	d.caption.SetAccessibleName(text)
+}
+
+func (d *desktop) saveDraft() {
+	title := strings.TrimSpace(d.draft.Text())
+	// A single GPU label accepts up to 256 UTF-8 bytes.
+	if utf8.RuneCountInString(title) > 64 {
+		d.setCaption("Draft title: use at most 64 characters.")
+		return
+	}
+	if d.edit.Close() {
+		d.savedTitle = cmp.Or(strings.Clone(title), "Untitled draft")
+		d.title.SetText(d.savedTitle)
+		d.title.SetAccessibleName(d.savedTitle)
+		d.setStatus("Draft saved.")
+	}
+}
+
+func (d *desktop) discardDraft() {
+	if d.confirm.Close() && d.edit.Close() {
+		d.setStatus("Changes discarded.")
+	}
+}
+
+func (d *desktop) toggleTheme() {
+	if err := d.theme.SetDark(!d.dark); err != nil {
+		d.report(fmt.Errorf("desktop: switch palette: %w", err))
+		return
+	}
+	d.dark = !d.dark
+	if d.dark {
+		d.palette.SetText("Use light theme")
+		d.setStatus("Dark theme active.")
+	} else {
+		d.palette.SetText("Use dark theme")
+		d.setStatus("Light theme active.")
+	}
+}
+
+func (d *desktop) report(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	d.setStatus(err.Error())
+}
+
+func (d *desktop) setStatus(text string) {
+	d.status.SetText(text)
+	d.status.SetAccessibleName(text)
+}

@@ -192,6 +192,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
 | VirtualView (`list` or `data-table`) | `width`, `height`, `color`, `font-size`, `background-color`, `selection-color`, `border-radius`, `indicator-size` (scrollbar) |
+| OverlayHost (`overlay-host`) | `background-color` on `::part(backdrop)` for centered dialogs. A transparent fill disables dimming. Style layer content separately. |
 | ScrollView (`scroll-view`) | `width`, `height`, `indicator-size`, `font-size` (scroll step), `background-color`, `selection-color`, `border-radius` |
 | Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height` |
 | ProgressBar (`progress-bar`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |

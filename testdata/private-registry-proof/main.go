@@ -358,7 +358,23 @@ func (p *proof) runMultiwindow() error {
 			verifyErr := c.verifyMultiwindow(first, sibling, replacement, func() error {
 				swapped := make(chan error, 1)
 				if err := a.Post(func() error {
-					swapped <- a.SetRoot(first.root(func() { activations = append(activations, "new tree") }))
+					var host *widget.OverlayHost
+					var handle *widget.OverlayHandle
+					base := first.root(func() {
+						activations = append(activations, "new tree")
+						var err error
+						handle, err = host.Show("dialog")
+						if err != nil {
+							activations = append(activations, "open failed")
+						}
+					})
+					closeButton := widget.NewButton("close-dialog", "Dismiss proof", widget.DefaultStyle(), func() {
+						if handle.Close() {
+							activations = append(activations, "dismiss")
+						}
+					})
+					host = widget.NewOverlayHost("layers", base, widget.Overlay{ID: "dialog", Content: closeButton})
+					swapped <- a.SetRoot(host)
 					return nil
 				}); err != nil {
 					return err
@@ -401,7 +417,7 @@ func (p *proof) runMultiwindow() error {
 	case <-ctx.Done():
 		return fmt.Errorf("waiting for multi-window client: %w", ctx.Err())
 	}
-	want := []string{first.title, sibling.title, "new tree", sibling.title, replacement.title, sibling.title}
+	want := []string{first.title, sibling.title, "new tree", sibling.title, "dismiss", sibling.title, replacement.title, sibling.title}
 	if !slices.Equal(activations, want) {
 		return fmt.Errorf("action callbacks: got %q, want %q", activations, want)
 	}
@@ -443,6 +459,19 @@ func (c *registryClient) verifyMultiwindow(first, sibling, replacement proofWind
 		return fmt.Errorf("missing replacement AccessibleId: %q", id)
 	}
 	c.expect(aButton, action+".DoAction", "(true,)", "0")
+	// A covered action must not survive the transition, even after dismissal.
+	c.expectRetired(a, aButton)
+	dialog := c.child(app, 0)
+	c.waitChildCount(dialog, 1)
+	dismiss := c.child(dialog, 0)
+	c.expect(dismiss, properties+".Get", "(<'Dismiss proof'>,)", accessible, "Name")
+	c.expectChildren(b, bButton)
+	c.expect(bButton, action+".DoAction", "(true,)", "0")
+	c.expect(dismiss, action+".DoAction", "(true,)", "0")
+	c.expectRetired(dialog, dismiss)
+	c.expect(aButton, action+".DoAction", "(false,)", "0")
+	a = c.child(app, 0)
+	aButton = c.verifyFrame(app, a, first, 0)
 	c.expectChildren(b, bButton)
 	if c.err != nil {
 		return c.err

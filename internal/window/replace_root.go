@@ -17,6 +17,9 @@ func (w *window) replaceRoot(root ui.Element) error {
 	if err := tree.discover(&router, root, 0); err != nil {
 		return fmt.Errorf("window: replace root: %w", err)
 	}
+	if err := w.validateOverlayOwner(root); err != nil {
+		return err
+	}
 	if !w.mailbox.Claim() {
 		return mailbox.ErrClosed
 	}
@@ -24,6 +27,7 @@ func (w *window) replaceRoot(root ui.Element) error {
 	retired := mount.Replace(&w.router, &router)
 	w.pointerDown = false
 	w.root, w.input = root, tree
+	w.mountOverlays(root)
 	// Bind the method to the installed tree, not the staging copy.
 	w.input.yield = w.input.visit
 	w.revealedFocus = 0

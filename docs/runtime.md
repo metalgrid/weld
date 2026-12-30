@@ -164,15 +164,56 @@ other windows on the same thread. See the [GPU guide](../internal/sdl3/GPU.md).
 
 ## Dialogs and modal input
 
-General dialogs are not implemented. The intended design for dialog **#149** is
-that a native dialog is owned by its parent window and completes through the
-original window handle. A completion arriving after that handle has closed or
-been replaced is stale and must be rejected.
-These ownership and completion rules are the intended contract, not current
-public dialog API behavior.
+Use one `widget.OverlayHost` as the window root. Declare the base and each
+layer once. Give each layer a unique local ID. All elements, including hidden
+content, still need unique element IDs. Use `SetRoot` to change membership.
 
-Modal input blocking, including **#148**, is not implemented. Independent windows
-continue to receive input according to their own state and visibility.
+```go
+style := widget.DefaultStyle()
+var host *widget.OverlayHost
+var current *widget.OverlayHandle
+open := widget.NewButton("open", "Show details", style, func() {
+    handle, err := host.Show("details")
+    if err != nil {
+        log.Print(err)
+        return
+    }
+    current = handle
+})
+done := widget.NewButton("done", "Done", style, func() { current.Close() })
+host = widget.NewOverlayHost("root", open, widget.Overlay{
+    ID: "details", Content: done, InitialFocus: done.ID(),
+})
+```
+
+`Show` centers a dialog and dims the content below it. To position a layer
+beside a control, wrap that control with `widget.NewAnchor(id, child)`.
+Include the wrapper in the tree and set the layer's `Anchor` to that wrapper.
+Weld prefers the space below the visible anchor and can move the layer above
+it. If the anchor disappears, Weld closes that opening. `ShowAt(id, point)`
+uses window-local logical coordinates instead. Neither placement dims the base.
+
+Only the top layer receives input. Tab stays inside it. Weld tries
+`InitialFocus`, then the first eligible Tab stop. Without a target, focus
+stays empty. Dismissal restores eligible prior focus. Obscured controls cannot
+receive accessibility actions. Window and application shortcuts do not run
+behind a layer. Other windows continue to work.
+
+Editors handle Escape first. Otherwise Escape requests dismissal. An outside
+click also requests dismissal for an anchored or point layer. The click never
+activates content below it. Return false from `CanDismiss` to refuse a user
+request during an operation.
+
+Use the handle from a specific opening for delayed completion. Post the work
+to the owning window. Do not read a shared “latest handle” in a delayed callback.
+`Open` stays true while another layer covers the opening. `Close` bypasses
+the guard but returns false for covered or stale handles. `OnDismiss` runs
+once after closure, including anchor loss. Host removal and shutdown retire
+handles without callbacks. Use these methods on the UI thread, never during
+layout or paint.
+
+These layers stay inside the window. Native file and directory pickers are
+separate work (#149).
 
 ## Replace a widget tree
 
