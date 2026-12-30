@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/metalgrid/weld"
 	"github.com/metalgrid/weld/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -43,7 +47,7 @@ var _ = Describe("Desktop workspace", func() {
 		frame.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
 		frame.EnableAccessibilityBounds()
 		root.Paint(frame)
-		for _, id := range []ui.ID{"open-editor", "open-help", "palette"} {
+		for _, id := range []ui.ID{"open-editor", "open-help", "palette", "more"} {
 			bounds, ok := frame.AccessibilityBounds(id)
 			Expect(ok).To(BeTrue(), "%s has no accessible bounds", id)
 			Expect(bounds.Width).To(BeNumerically(">=", 100), "%s was clipped", id)
@@ -52,6 +56,66 @@ var _ = Describe("Desktop workspace", func() {
 		_, visible := frame.AccessibilityBounds("draft-input")
 		Expect(visible).To(BeFalse())
 	})
+
+	It("shows both picker actions in the existing More menu", func() {
+		size := ui.Size{Width: windowWidth, Height: windowHeight}
+		constraints := ui.Constraints{Min: size, Max: size}
+		_, err := root.Layout(nil, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = d.host.Show("actions")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = root.Layout(nil, constraints)
+		Expect(err).NotTo(HaveOccurred())
+		tree := make(workspaceTree)
+		tree.discover(root, true)
+		Expect(tree).To(ContainElements(
+			workspaceControl{"Pick file…", true},
+			workspaceControl{"Pick directory…", true},
+		))
+	})
+
+	DescribeTable("displays only a safe name for a picker selection", func(kind, path, want string) {
+		var finish func(string, error)
+		d.pick(kind, func(done func(string, error)) error {
+			finish = done
+			return nil
+		})
+		Expect(d.status.Accessibility().Name).To(Equal("Opening " + kind + " picker…"))
+		Expect(finish).NotTo(BeNil())
+		finish(path, nil)
+		status := d.status.Accessibility().Name
+		Expect(status).To(Equal(want))
+		Expect(utf8.ValidString(status)).To(BeTrue())
+		Expect(len(status)).To(BeNumerically("<=", 256))
+		Expect(d.savedTitle).To(Equal("Field notes"))
+	},
+		Entry("file", "file", "/private/work/notes.txt", "Selected file: notes.txt"),
+		Entry("directory", "directory", "/private/work/archive/", "Selected directory: archive"),
+		Entry("filesystem root", "directory", "/", "Selected directory."),
+		Entry("controls and invalid UTF-8", "file", "/private/work/notes\n\x1b\u202e\\\xff.txt", "Selected file: notes�����.txt"),
+		Entry("long multibyte name", "directory", "/private/"+strings.Repeat("𐍈", 49), "Selected directory: "+strings.Repeat("𐍈", 48)+"…"),
+		Entry("invalid relative result", "file", "private/notes.txt", "Could not pick a file."),
+	)
+
+	DescribeTable("reports picker failures without disclosing paths or error text", func(failure error, want string) {
+		failure = fmt.Errorf("/private/notes.txt: %w", failure)
+		d.pick("file", func(func(string, error)) error { return failure })
+		Expect(d.status.Accessibility().Name).To(Equal(want))
+
+		var finish func(string, error)
+		d.pick("file", func(done func(string, error)) error {
+			finish = done
+			return nil
+		})
+		Expect(finish).NotTo(BeNil())
+		finish("/private/notes.txt", failure)
+		Expect(d.status.Accessibility().Name).To(Equal(want))
+	},
+		Entry("cancelled", weld.ErrPickerCancelled, "Selection cancelled."),
+		Entry("unavailable", weld.ErrPickerUnavailable, "Picker unavailable."),
+		Entry("busy", weld.ErrPickerBusy, "A picker is already open."),
+		Entry("other failure", errors.New("private detail"), "Could not pick a file."),
+	)
 
 	It("centers draft text vertically in both palettes", func() {
 		d.editDraft()
