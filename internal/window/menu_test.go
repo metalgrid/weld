@@ -101,6 +101,57 @@ var _ = Describe("Context gestures", func() {
 		send(space)
 		Expect(clicks).To(Equal(1))
 	})
+	It("opens after a layout-only Tab", func() {
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}})
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Menu"}})
+		Expect(w.modal()).To(BeTrue())
+	})
+	It("does not open for an obscured anchor", func() {
+		s := widget.DefaultStyle()
+		a := widget.NewAnchor("behind", widget.NewButton("source", "Open", s, nil))
+		h := widget.NewOverlayHost("root", ui.NewStack("stack", a, widget.NewButton("cover", "Cover", s, nil)), widget.Overlay{ID: "menu", Content: widget.NewButton("action", "Go", s, nil), Context: true, Anchor: a})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown, Pointer: ui.Point{X: 1, Y: 1}}, PointerButton: sdl3.PointerButton{Button: uint8(sdl.ButtonRight)}})
+		Expect(w.modal()).To(BeFalse())
+	})
+	It("lets the focused control consume the gesture first", func() {
+		source := &testElement{id: "source", event: func(_ *ui.EventContext, e ui.Event) bool {
+			if e.Key == "F10" {
+				clicks++
+				return true
+			}
+			return false
+		}}
+		a := widget.NewAnchor("anchor", source)
+		h := widget.NewOverlayHost("root", a, widget.Overlay{ID: "menu", Content: widget.NewButton("action", "Go", widget.DefaultStyle(), nil), Context: true, Anchor: a})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		Expect(w.router.Focus("source")).To(Succeed())
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F10"}, Modifiers: sdl.KeymodLShift})
+		Expect(clicks).To(Equal(1))
+		Expect(w.modal()).To(BeFalse())
+	})
+	It("consumes repeats and release after a keyboard opening", func() {
+		s := widget.DefaultStyle()
+		a := widget.NewAnchor("anchor", widget.NewButton("source", "Open", s, nil))
+		target := &testElement{id: "target", event: func(_ *ui.EventContext, e ui.Event) bool {
+			if e.Key == "Menu" {
+				clicks++
+			}
+			return false
+		}}
+		h := widget.NewOverlayHost("root", a, widget.Overlay{ID: "menu", Content: target, InitialFocus: "target", Context: true, Anchor: a})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		Expect(w.router.Focus("source")).To(Succeed())
+		r := sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Menu"}}
+		send(r)
+		Expect(w.router.Focused()).To(Equal(ui.ID("target")))
+		r.Repeat = true
+		send(r)
+		r.Event.Type = ui.EventKeyUp
+		r.Repeat = false
+		send(r)
+		Expect(clicks).To(BeZero())
+	})
 	It("ignores other chords", func() {
 		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F10"}, Modifiers: sdl.KeymodLShift | sdl.KeymodLCtrl})
 		Expect(w.modal()).To(BeFalse())

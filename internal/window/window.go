@@ -83,6 +83,7 @@ type window struct {
 	layoutDirty    bool
 	frameHidden    bool
 	heldActivation activationKeys
+	heldContext    contextKeys
 	viewport       ui.Size
 	pointerDown    bool // An accepted native down still awaiting an up.
 	pointerButton  sdl3.PointerButton
@@ -328,6 +329,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 	if result.FocusLost || result.CancelPointer {
 		w.heldActivation = activationKeys{}
+		w.heldContext = contextKeys{}
 		w.cancelPointer()
 	} else if result.MouseLeft && editor.ClearHover(&w.router) {
 		w.invalidate()
@@ -516,8 +518,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 			event.Target = w.root.ID()
 		}
 	}
-	if handled, err := w.contextGesture(event, result); handled || err != nil {
-		return err
+	if w.heldContext.consume(event, result.Repeat) {
+		return nil
+	}
+	if w.layers.host != nil && !w.mailbox.Claim() {
+		return nil
 	}
 	if event.Type == ui.EventPointerUp {
 		// The standalone router accepts targeted releases without a press.
@@ -569,7 +574,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		})
 	}
 	editor.SetKeys(&w.router, keys)
+	press := w.contextPress(event, result)
 	handled, err := w.router.Route(event)
+	if press != nil {
+		press.Open = nil
+	}
 	if err != nil {
 		return fmt.Errorf("window: route event: %w", err)
 	}
@@ -610,6 +619,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		return nil
 	}
 	if !handled && editor.Revision(&w.router) == focusRevision {
+		if toFocus && !hadPreedit {
+			if opened, err := w.contextKey(event, result); opened || err != nil {
+				return err
+			}
+		}
 		if w.modal() && event.Type == ui.EventKeyDown && event.Key == "Escape" && !hadPreedit && !keys.Shift && !keys.Ctrl && !keys.Other && !result.Repeat && !result.SuppressKeyboard {
 			w.dismissLayer()
 			return w.reconcileInput()

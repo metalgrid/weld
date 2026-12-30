@@ -84,6 +84,9 @@ func (a *Anchor) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
 		if (ui.Rect{Width: a.size.Width, Height: a.size.Height}).Contains(event.Pointer) {
+			if event.Type == ui.EventPointerDown && editor.OpenContext(ctx, string(a.id)) {
+				return true
+			}
 			event.Target = a.child.ID()
 			return ctx.HandleEvent(a.child, event)
 		}

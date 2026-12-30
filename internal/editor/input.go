@@ -23,6 +23,7 @@ type Input struct {
 	shift, ctrl, other, repeat bool
 	access                     *clipboardAccess
 	capture                    *CaptureRequest
+	contextPress               *ContextPress
 }
 
 func (i *Input) editorInput() *Input { return i }
@@ -59,6 +60,18 @@ func ExpireClipboard(t target) {
 	if access := t.editorInput().access; access != nil {
 		*access = clipboardAccess{}
 	}
+}
+
+// ContextPress is valid only during the originating secondary press.
+type ContextPress struct{ Open func(string) bool }
+
+func SetContextPress(t target, p *ContextPress) { t.editorInput().contextPress = p }
+func OpenContext(t target, id string) bool {
+	if isNil(t) {
+		return false
+	}
+	p := t.editorInput().contextPress
+	return p != nil && p.Open != nil && p.Open(id)
 }
 
 // CaptureRequest holds the options of one routed pointer-down handler.

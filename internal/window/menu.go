@@ -2,54 +2,97 @@ package window
 
 import (
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/overlay"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/ui"
 )
 
-func (w *window) contextGesture(event ui.Event, r sdl3.EventResult) (bool, error) {
+// Only a hit-tested anchor can consume a secondary press. Painted bounds
+// alone cannot distinguish overlapping siblings.
+func (w *window) contextPress(event ui.Event, r sdl3.EventResult) *editor.ContextPress {
 	host := w.layers.host
-	if !overlay.HasContext(host) {
+	if event.Type != ui.EventPointerDown || r.PointerButton.Button != uint8(sdl.ButtonRight) || !overlay.HasContext(host) {
+		return nil
+	}
+	revision := w.layerRevision()
+	press := &editor.ContextPress{Open: func(anchor string) bool {
+		if !w.mailbox.Claim() || revision != w.layerRevision() {
+			return true
+		}
+		return overlay.OpenContext(host, event.Pointer.X, event.Pointer.Y, true, func(id string) int {
+			if id == anchor && w.targetEligible(ui.ID(id)) {
+				return 0
+			}
+			return -1
+		})
+	}}
+	editor.SetContextPress(&w.router, press)
+	return press
+}
+
+type contextKeys struct{ menu, application, f10 bool }
+
+func (k *contextKeys) key(key ui.Key) *bool {
+	switch key {
+	case "Menu":
+		return &k.menu
+	case "Application":
+		return &k.application
+	case "F10":
+		return &k.f10
+	}
+	return nil
+}
+func (k *contextKeys) consume(event ui.Event, repeat bool) bool {
+	if event.Type != ui.EventKeyDown && event.Type != ui.EventKeyUp {
+		return false
+	}
+	held := k.key(event.Key)
+	if held == nil || !*held {
+		return false
+	}
+	if event.Type == ui.EventKeyDown && repeat {
+		return true
+	}
+	*held = false
+	return event.Type == ui.EventKeyUp
+}
+
+func (w *window) contextKey(event ui.Event, r sdl3.EventResult) (bool, error) {
+	host := w.layers.host
+	if event.Type != ui.EventKeyDown || r.Repeat || w.preeditOwner != "" || !overlay.HasContext(host) {
 		return false, nil
 	}
-	pointer := event.Type == ui.EventPointerDown && r.PointerButton.Button == uint8(sdl.ButtonRight)
-	if !pointer {
-		if event.Type != ui.EventKeyDown || r.Repeat || w.preeditOwner != "" {
+	held := w.heldContext.key(event.Key)
+	if held == nil {
+		return false, nil
+	}
+	mods := r.Modifiers &^ (sdl.KeymodCaps | sdl.KeymodNum | sdl.KeymodScroll)
+	if event.Key == "F10" {
+		if mods&sdl.KeymodShift == 0 || mods&^sdl.KeymodShift != 0 {
 			return false, nil
 		}
-		mods := r.Modifiers &^ (sdl.KeymodCaps | sdl.KeymodNum | sdl.KeymodScroll)
-		switch event.Key {
-		case "Application", "Menu":
-			if mods != 0 {
-				return false, nil
-			}
-		case "F10":
-			if mods&sdl.KeymodShift == 0 || mods&^sdl.KeymodShift != 0 {
-				return false, nil
-			}
-		default:
-			return false, nil
-		}
+	} else if mods != 0 {
+		return false, nil
 	}
-	// The first click can precede presentation. Positional layout alone
-	// does not project the clipped anchor into window coordinates.
-	if w.layoutDirty || pointer {
-		size, err := w.frameSize()
-		if err != nil || size == (ui.Size{}) {
-			return true, err
-		}
-		before := w.layerRevision()
-		if _, _, _, err = w.prepareFrame(size, false); err != nil || before != w.layerRevision() {
-			return true, err
-		}
+	// Tab may have completed layout without painting any anchors.
+	focus := w.router.Focused()
+	before := w.layerRevision()
+	size, err := w.frameSize()
+	if err != nil || size == (ui.Size{}) || !w.mailbox.Claim() {
+		return true, err
 	}
-	focused, hasFocus := w.input.ids[w.router.Focused()]
-	opened := overlay.OpenContext(host, event.Pointer.X, event.Pointer.Y, pointer, func(id string) int {
+	if _, _, _, err = w.prepareFrame(size, false); err != nil || before != w.layerRevision() || !w.mailbox.Claim() || focus != w.router.Focused() {
+		return true, err
+	}
+	focused, ok := w.input.ids[focus]
+	if !ok {
+		return false, nil
+	}
+	opened := overlay.OpenContext(host, 0, 0, false, func(id string) int {
 		i, ok := w.input.ids[ui.ID(id)]
-		if !ok || !w.targetEligible(ui.ID(id)) {
-			return -1
-		}
-		if !pointer && (!hasFocus || focused < i || focused >= w.input.nodes[i].end) {
+		if !ok || !w.targetEligible(ui.ID(id)) || focused < i || focused >= w.input.nodes[i].end {
 			return -1
 		}
 		return i
@@ -57,5 +100,6 @@ func (w *window) contextGesture(event ui.Event, r sdl3.EventResult) (bool, error
 	if !opened {
 		return false, nil
 	}
+	*held = true
 	return true, w.reconcileInput()
 }
