@@ -59,6 +59,43 @@ func main() {
 [OneWindow example](../examples/onewindow/main.go) also demonstrates compiled
 and file themes.
 
+## Window size, decorations and fullscreen
+
+Windows normally open decorated, resizable and windowed. Set these options
+before calling `Run` or `Application.NewWindow`:
+
+```go
+options := weld.Options{
+    Title: "Preview", Width: 1100, Height: 720,
+    MinWidth: 640, MinHeight: 580,
+}
+```
+
+- `Frameless` requests no native decorations. Provide your own close action.
+- `FixedSize` disables user resizing. Do not combine it with size limits.
+- `MinWidth`, `MinHeight`, `MaxWidth` and `MaxHeight` apply independently
+  in logical pixels. Zero means no limit. Each bound must fit a nonnegative
+  signed 32-bit integer. The initial width and height must satisfy the limits.
+- `Fullscreen` requests desktop fullscreen without changing the display mode.
+  Supply positive windowed dimensions even when starting fullscreen.
+  A fullscreen window can exceed its windowed limits.
+
+The compositor controls placement and can ignore size hints. For example, a
+tiling compositor can assign a different size after fullscreen ends. Use
+the actual layout constraints for positioning and hit testing. Keep controls
+usable when the available area is smaller than requested.
+
+Call `w.SetFullscreen(true)` to enter fullscreen or `w.SetFullscreen(false)`
+to leave. Any goroutine can submit a request. It shares the `Post` queue
+and its admission errors. Closing the window discards pending requests.
+If native submission fails, `Run` or `RunApp` returns the error.
+
+A nil result means Weld queued the request. The compositor can delay or
+deny it. `w.Fullscreen()` reports the last native state Weld observed,
+not the pending request. It returns false for a closed window.
+For a keyboard toggle, use `w.SetFullscreen(!w.Fullscreen())` and check
+the error. Repeated calls before confirmation can request the same state.
+
 ## Application identity and window icons
 
 For one window, set `weld.Options.AppID` before calling `weld.Run`.

@@ -51,6 +51,12 @@ func TestInvalidOptions(t *testing.T) {
 	}{
 		{"zero width", func(o *weld.Options) { o.Width = 0 }, "width must be"},
 		{"negative height", func(o *weld.Options) { o.Height = -1 }, "height must be"},
+		{"negative minimum", func(o *weld.Options) { o.MinHeight = -1 }, "height bounds"},
+		{"negative maximum", func(o *weld.Options) { o.MaxWidth = -1 }, "width bounds"},
+		{"inverted limits", func(o *weld.Options) { o.MinWidth = 100; o.MaxWidth = 90 }, "width bounds"},
+		{"outside minimum", func(o *weld.Options) { o.MinHeight = 65 }, "height outside"},
+		{"outside maximum", func(o *weld.Options) { o.MaxWidth = 95; o.Fullscreen = true }, "width outside"},
+		{"fixed with bounds", func(o *weld.Options) { o.FixedSize = true; o.MinWidth = 96 }, "fixed size"},
 		{"negative image cache", func(o *weld.Options) { o.ImageCacheBytes = -1 }, "image cache bytes must not be negative"},
 		{"unknown backend", func(o *weld.Options) { o.Backend = "gup" }, "unknown backend"},
 		{"translucent clear", func(o *weld.Options) { o.Background = ui.Color{A: 120} }, "background must be opaque"},
@@ -69,6 +75,9 @@ func TestInvalidOptions(t *testing.T) {
 		})
 	}
 	if width, err := strconv.Atoi("2147483648"); err == nil {
+		if err := weld.Run(weld.Options{Width: 96, Height: 64, MaxHeight: width}, build); err == nil || !strings.Contains(err.Error(), "height bounds") {
+			t.Fatalf("overflowing bound: %v", err)
+		}
 		if err := weld.Run(weld.Options{Width: width, Height: 64}, build); err == nil || !strings.Contains(err.Error(), "width must be") {
 			t.Fatalf("overflowing Run width = %v", err)
 		}
@@ -80,6 +89,9 @@ func TestInvalidOptions(t *testing.T) {
 
 func TestZeroWindow(t *testing.T) {
 	var w weld.Window
+	if w.Fullscreen() || !errors.Is(w.SetFullscreen(true), weld.ErrWindowClosed) {
+		t.Fatal("zero window accepted fullscreen")
+	}
 	if err := w.Post(func() error { return nil }); !errors.Is(err, weld.ErrWindowClosed) {
 		t.Fatalf("zero Window.Post = %v; want ErrWindowClosed", err)
 	}
@@ -170,6 +182,24 @@ func checkDummyRuntime() {
 	assert(err != nil && strings.Contains(err.Error(), "initialize video"), "invalid driver startup", err)
 	requireOK(os.Setenv("SDL_VIDEODRIVER", "dummy"))
 
+	bounded := opts
+	bounded.Backend = weld.BackendRenderer
+	bounded.Fullscreen = true
+	bounded.MinWidth, bounded.MaxHeight = 120, 200
+	requireOK(weld.Run(bounded, func(w *weld.Window) (ui.Element, error) {
+		assert(w.Fullscreen(), "initial desktop fullscreen", w.Fullscreen())
+		requireOK(w.SetFullscreen(false))
+		// The first paint can precede the native leave event.
+		go func() {
+			deadline := time.Now().Add(2 * time.Second)
+			for w.Fullscreen() && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			assert(!w.Fullscreen(), "fullscreen exit", w.Fullscreen())
+			requireOK(w.Close())
+		}()
+		return ui.NewColumn("root"), nil
+	}))
 	opts.Backend = weld.BackendGPU
 	err = weld.Run(opts, unusedBuild)
 	assert(err != nil && strings.Contains(err.Error(), "gpu"), "strict GPU under dummy video", err)

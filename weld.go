@@ -29,6 +29,18 @@ const (
 
 // Options configures one window.
 type Options struct {
+	// Frameless requests a window without native decorations.
+	Frameless bool
+	// FixedSize disables user resizing. Do not combine it with size bounds.
+	FixedSize bool
+	// Fullscreen requests desktop fullscreen at startup. Width and Height
+	// still specify the requested windowed size.
+	Fullscreen bool
+	// Windowed size hints use logical pixels. Zero leaves an axis unbounded.
+	// The compositor can assign a different size.
+	MinWidth, MinHeight int
+	MaxWidth, MaxHeight int
+
 	// AppID sets the desktop identity for Run. In NewWindow, leave it empty
 	// or repeat the ID supplied to RunAppWithOptions.
 	AppID string
@@ -122,6 +134,11 @@ func withRuntime(run func() error) error {
 func (o Options) windowOptions() window.WindowOptions {
 	o = o.withDefaults()
 	return window.WindowOptions{
+		Style: window.WindowStyle{
+			Frameless: o.Frameless, FixedSize: o.FixedSize, Fullscreen: o.Fullscreen,
+			MinWidth: int32(o.MinWidth), MinHeight: int32(o.MinHeight),
+			MaxWidth: int32(o.MaxWidth), MaxHeight: int32(o.MaxHeight),
+		},
 		AppID: o.AppID, Icon: o.Icon, Cursors: o.cursorImages(),
 		Title: o.Title, AccessibilityName: o.AccessibilityName,
 		Width: int32(o.Width), Height: int32(o.Height), Backend: string(o.Backend),
@@ -149,11 +166,18 @@ func (o Options) validate(missingBuild bool) error {
 		errs = append(errs, errors.New("weld: build callback is required"))
 	}
 	for _, dim := range []struct {
-		name  string
-		value int
-	}{{"width", o.Width}, {"height", o.Height}} {
-		if dim.value <= 0 || dim.value > math.MaxInt32 {
+		name             string
+		value, low, high int
+	}{{"width", o.Width, o.MinWidth, o.MaxWidth}, {"height", o.Height, o.MinHeight, o.MaxHeight}} {
+		switch {
+		case dim.value <= 0 || dim.value > math.MaxInt32:
 			errs = append(errs, fmt.Errorf("weld: %s must be between 1 and %d, got %d", dim.name, math.MaxInt32, dim.value))
+		case dim.low < 0 || dim.low > math.MaxInt32 || dim.high < 0 || dim.high > math.MaxInt32 || dim.high != 0 && dim.low > dim.high:
+			errs = append(errs, fmt.Errorf("weld: invalid %s bounds %d..%d", dim.name, dim.low, dim.high))
+		case o.FixedSize && (dim.low != 0 || dim.high != 0):
+			errs = append(errs, fmt.Errorf("weld: fixed size conflicts with %s bounds", dim.name))
+		case dim.value < dim.low || dim.high != 0 && dim.value > dim.high:
+			errs = append(errs, fmt.Errorf("weld: initial %s outside window bounds", dim.name))
 		}
 	}
 	switch o.Backend {
@@ -180,7 +204,7 @@ func (o Options) validate(missingBuild bool) error {
 // A successful callback invalidates layout and paint; a callback error ends the
 // application and is returned by Run or RunApp. Use errors.Is to check for
 // ErrWindowClosed (including the zero Window) or ErrQueueFull. The queue holds
-// up to 256 unstarted items, including focus requests. If Post returns an error,
+// up to 256 unstarted items, including focus and fullscreen requests. If Post returns an error,
 // the callback was not accepted.
 // Close or failure discards unstarted callbacks, including callbacks posted
 // during build that never reach the loop.
@@ -201,6 +225,20 @@ func (w *Window) SetRoot(root ui.Element) error {
 	}
 	return w.handle.SetRoot(root)
 }
+
+// SetFullscreen queues a desktop fullscreen or windowed request. It shares
+// Post's queue, ordering and admission errors. A native submission failure
+// ends Run or RunApp. The compositor can delay or deny an accepted request.
+func (w *Window) SetFullscreen(on bool) error {
+	if w.handle == nil {
+		return ErrWindowClosed
+	}
+	return w.handle.SetFullscreen(on)
+}
+
+// Fullscreen reports the last native state observed by the window thread.
+// It returns false for a closed window. A queued request does not change it.
+func (w *Window) Fullscreen() bool { return w.handle != nil && w.handle.Fullscreen() }
 
 // RequestFocus queues a logical keyboard focus change on the window thread.
 // It shares Post's queue, ordering, and admission errors. A nil error means
