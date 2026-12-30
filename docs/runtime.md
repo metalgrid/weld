@@ -78,7 +78,8 @@ component starts with an ASCII letter or underscore. Subsequent characters
 can also be digits or hyphens.
 
 Set `Options.Icon` to a [ui.Image](images.md) for each window that needs
-an icon. A zero image leaves the default in place. Weld does not decode ICO.
+an icon. A zero image or either dimension above 1024 pixels leaves the
+native default in place. Weld does not decode ICO.
 On X11, SDL sets the class in `WM_CLASS` and supplies `_NET_WM_ICON`.
 On Wayland, install a matching desktop file such as
 `org.example.Editor.desktop` with an `Icon=` entry. Some compositors use

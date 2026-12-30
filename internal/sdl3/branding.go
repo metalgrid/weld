@@ -10,7 +10,11 @@ import (
 )
 
 func windowIcon(w *sdl.Window, icon ui.Image) bool {
-	if w == nil {
+	// Bound the temporary native copy and the X11 icon property. A trusted
+	// application can increase its image decoding budget independently.
+	const maxIconDimension = 1024
+	size := icon.Size()
+	if w == nil || size.X > maxIconDimension || size.Y > maxIconDimension {
 		return false
 	}
 	surface := newBrandingSurface(icon)

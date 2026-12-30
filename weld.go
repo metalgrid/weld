@@ -33,6 +33,7 @@ type Options struct {
 	// or repeat the ID supplied to RunAppWithOptions.
 	AppID string
 	// Icon requests a native window icon where the desktop supports one.
+	// Zero images and images larger than 1024 pixels per axis keep the default.
 	Icon ui.Image
 	// Cursors overrides native shapes by resolved role, excluding CursorAuto.
 	// Weld snapshots the map before build. Missing roles use system cursors.

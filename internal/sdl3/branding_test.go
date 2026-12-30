@@ -82,6 +82,11 @@ var _ = Describe("native branding images", func() {
 		Expect(cursor).NotTo(BeNil(), "%s", sdl.GetError())
 		defer sdl.DestroyCursor(cursor)
 
+		oversized, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 1025, 1)))
+		Expect(err).NotTo(HaveOccurred())
+		sdl.ClearError()
+		Expect(windowIcon(window, oversized)).To(BeFalse())
+		Expect(sdl.GetError()).To(BeEmpty())
 		Expect(windowIcon(window, ui.Image{})).To(BeFalse())
 		Expect(windowIcon(nil, img)).To(BeFalse())
 		Expect(colorCursor(ui.Image{}, ui.Image{}, image.Point{})).To(BeNil())
