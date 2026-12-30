@@ -17,8 +17,14 @@ type Application struct {
 	active atomic.Pointer[application]
 }
 
+// CursorImage describes native cursor artwork for a resolved role.
+type CursorImage = sdl3.CursorImage
+
 // WindowOptions is the validated configuration of one application window.
 type WindowOptions struct {
+	AppID                    string
+	Icon                     ui.Image
+	Cursors                  map[ui.Cursor]CursorImage
 	Title, AccessibilityName string
 	Width, Height            int32
 	Backend                  string
@@ -31,6 +37,7 @@ type WindowOptions struct {
 
 func (o WindowOptions) platformOptions() sdl3.PlatformOptions {
 	return sdl3.PlatformOptions{
+		AppID: o.AppID, Icon: o.Icon, Cursors: o.Cursors,
 		Title: o.Title, Width: o.Width, Height: o.Height,
 		Backend: sdl3.Backend(o.Backend), ImageCacheBytes: o.ImageCacheBytes,
 		Fonts: o.Fonts, FontBytes: o.FontBytes,
@@ -38,11 +45,16 @@ func (o WindowOptions) platformOptions() sdl3.PlatformOptions {
 }
 
 // RunApp gives the dispatcher one SDL session on the caller's locked startup thread.
-func RunApp(setup func(*Application) error) (err error) {
+func RunApp(setup func(*Application) error) error {
+	return RunAppWithID("", setup)
+}
+
+// RunAppWithID applies the shared application ID before SDL starts.
+func RunAppWithID(id string, setup func(*Application) error) (err error) {
 	if err := checkStartupThread("RunApp"); err != nil {
 		return err
 	}
-	session, err := sdl3.OpenSession()
+	session, err := sdl3.OpenSessionWithID(id)
 	if err != nil {
 		return fmt.Errorf("window: open SDL session: %w", err)
 	}
@@ -63,6 +75,7 @@ func (app *Application) NewWindow(options WindowOptions, build func(*Handle, str
 		return nil, errors.New("window: application is not running")
 	}
 	return a.newWindow(applicationWindowOptions{
+		icon: options.Icon, cursors: options.Cursors,
 		title: options.Title, accessibilityName: options.AccessibilityName,
 		width: options.Width, height: options.Height, backend: sdl3.Backend(options.Backend),
 		background: options.Background, primary: options.Primary, imageCacheBytes: options.ImageCacheBytes,
@@ -88,6 +101,7 @@ type sdlApplicationSource struct {
 
 func (s sdlApplicationSource) open(options applicationWindowOptions) (applicationPlatform, error) {
 	return s.session.NewPlatformWithOptions(sdl3.PlatformOptions{
+		Icon: options.icon, Cursors: options.cursors,
 		Title: options.title, Width: options.width, Height: options.height,
 		Backend: options.backend, ImageCacheBytes: options.imageCacheBytes,
 		Fonts: options.fonts, FontBytes: options.fontBytes,

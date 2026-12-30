@@ -240,7 +240,11 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 		return EventResult{MouseLeft: true}
 	case sdl.EventWindowExposed:
 		return EventResult{Redraw: true}
-	case sdl.EventWindowResized, sdl.EventWindowPixelSizeChanged, sdl.EventWindowDisplayScaleChanged,
+	case sdl.EventWindowDisplayScaleChanged:
+		// Reapply unchanged artwork so SDL selects the new resolution.
+		p.refreshCursor = len(p.customCursors) != 0
+		return EventResult{Redraw: true, GeometryChanged: true}
+	case sdl.EventWindowResized, sdl.EventWindowPixelSizeChanged,
 		sdl.EventWindowDisplayChanged, sdl.EventWindowRestored, sdl.EventWindowMaximized, sdl.EventWindowShown:
 		return EventResult{Redraw: true, GeometryChanged: true}
 	case sdl.EventWindowMinimized, sdl.EventWindowHidden:

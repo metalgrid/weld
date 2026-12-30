@@ -22,6 +22,8 @@ type applicationPlatform interface {
 }
 
 type applicationWindowOptions struct {
+	icon              ui.Image
+	cursors           map[ui.Cursor]CursorImage
 	primary           bool
 	background        ui.Color
 	title             string

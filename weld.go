@@ -29,6 +29,16 @@ const (
 
 // Options configures one window.
 type Options struct {
+	// AppID sets the desktop identity for Run. In NewWindow, leave it empty
+	// or repeat the ID supplied to RunAppWithOptions.
+	AppID string
+	// Icon requests a native window icon where the desktop supports one.
+	// Zero images and images larger than 1024 pixels per axis keep the default.
+	Icon ui.Image
+	// Cursors overrides native shapes by resolved role, excluding CursorAuto.
+	// Weld snapshots the map before build. Missing roles use system cursors.
+	Cursors map[ui.Cursor]CursorImage
+
 	Title         string   // UTF-8 window title; may be empty but must not contain NUL.
 	Width, Height int      // Initial size in logical pixels; both must be positive and fit in int32.
 	Backend       Backend  // The zero value means BackendAuto.
@@ -112,6 +122,7 @@ func withRuntime(run func() error) error {
 func (o Options) windowOptions() window.WindowOptions {
 	o = o.withDefaults()
 	return window.WindowOptions{
+		AppID: o.AppID, Icon: o.Icon, Cursors: o.cursorImages(),
 		Title: o.Title, AccessibilityName: o.AccessibilityName,
 		Width: int32(o.Width), Height: int32(o.Height), Backend: string(o.Backend),
 		Background: o.Background, Primary: o.Primary, ImageCacheBytes: o.ImageCacheBytes,
@@ -131,6 +142,9 @@ func (o Options) withDefaults() Options {
 
 func (o Options) validate(missingBuild bool) error {
 	var errs []error
+	if err := o.validateBranding(); err != nil {
+		errs = append(errs, err)
+	}
 	if missingBuild {
 		errs = append(errs, errors.New("weld: build callback is required"))
 	}

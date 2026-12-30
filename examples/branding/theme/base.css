@@ -1,0 +1,61 @@
+label {
+  color: var(--ink);
+  font-size: 15px;
+  padding: 0;
+  justify-content: start;
+}
+
+#kicker {
+  color: var(--accent);
+  font-size: 12px;
+  margin: 0 0 3px 14px;
+}
+
+#title {
+  font-size: 31px;
+  margin-left: 14px;
+}
+
+#help {
+  color: var(--muted);
+  margin: 23px 0 16px;
+}
+
+button {
+  background-color: var(--action);
+  color: var(--action-ink);
+  font-size: 15px;
+  width: 168px;
+  height: 44px;
+  margin-right: 10px;
+  border-radius: 8px;
+  border-width: 2px;
+  border-color: var(--action);
+}
+
+#send {
+  cursor: pointer;
+}
+
+button:hover {
+  background-color: var(--hover);
+}
+
+button:focus {
+  border-color: var(--focus);
+}
+
+button:active {
+  background-color: var(--pressed);
+}
+
+button:disabled {
+  background-color: var(--well);
+  border-color: var(--well);
+  color: var(--muted);
+}
+
+#status {
+  color: var(--accent);
+  margin-top: 16px;
+}
