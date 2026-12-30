@@ -22,8 +22,9 @@ type MenuItem struct {
 // Menu is a single focus stop for a list of overlay actions.
 type Menu struct {
 	styleMetadata
-	id    ui.ID
-	items []MenuItem
+	id      ui.ID
+	items   []MenuItem
+	actions []menuAction
 
 	opening *OverlayHandle
 	active  int
@@ -38,7 +39,9 @@ type Menu struct {
 // NewMenu retains the supplied rows and style. Use the menu as the direct
 // content of an OverlayHost layer to activate its actions.
 func NewMenu(id ui.ID, style Style, items ...MenuItem) *Menu {
-	return &Menu{id: id, items: slices.Clone(items), styleMetadata: styleMetadata{typeName: "menu", defaultStyle: style.clone()}, active: -1, pressed: -1}
+	m := &Menu{id: id, items: slices.Clone(items), styleMetadata: styleMetadata{typeName: "menu", defaultStyle: style.clone()}, active: -1, pressed: -1}
+	m.initActions()
+	return m
 }
 
 // ID returns the menu's stable routing key.

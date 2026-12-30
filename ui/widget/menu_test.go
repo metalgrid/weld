@@ -3,6 +3,7 @@ package widget
 import (
 	"strconv"
 	"strings"
+	"testing/fstest"
 	"unicode/utf8"
 
 	"github.com/metalgrid/weld/ui"
@@ -195,11 +196,102 @@ var _ = ginkgo.Describe("Menu", func() {
 		Expect(menu.rowRect(last)).To(BeZero())
 	})
 
+	ginkgo.It("reveals the keyboard selection when the viewport shrinks", func() {
+		var executions int
+		mount(MenuItem{Label: "First"}, MenuItem{Label: "Middle"}, MenuItem{Label: "Last", Execute: func() { executions++ }})
+		layout()
+		last := len(menu.items) - 1
+		Expect(key("End")).To(BeTrue())
+		Expect(menu.rowRect(last)).NotTo(BeZero())
+		rowHeight := menu.rowBox(last).Height
+		size.Height = rowHeight
+		layout()
+		Expect(menu.active).To(Equal(last))
+		Expect(menu.rowRect(last).Height).To(Equal(rowHeight))
+		size.Height = 0
+		layout()
+		Expect(key("Enter")).To(BeTrue())
+		Expect(executions).To(BeZero())
+		size.Height = rowHeight
+		layout()
+		Expect(menu.rowRect(last).Height).To(Equal(rowHeight))
+		Expect(key("Enter")).To(BeTrue())
+		Expect(executions).To(Equal(1))
+	})
+
+	ginkgo.It("clears the keyboard selection only when wheel scrolling hides it", func() {
+		size.Height = 45
+		var executions int
+		mount(MenuItem{Label: "First", Execute: func() { executions++ }}, MenuItem{Label: "Middle"}, MenuItem{Label: "Last"})
+		layout()
+		Expect(key("Home")).To(BeTrue())
+		wheel := func(y float32) {
+			Expect(send(ui.Event{Type: ui.EventMouseWheel, Target: host.ID(), Pointer: point(0), Wheel: ui.Point{Y: y}})).To(BeTrue())
+		}
+		wheel(-0.1)
+		Expect(menu.rowRect(0).Height).To(BeNumerically("<", menu.rowBox(0).Height))
+		Expect(menu.active).To(Equal(0))
+		wheel(-100)
+		Expect(menu.rowRect(0)).To(BeZero())
+		Expect(menu.active).To(Equal(-1))
+		Expect(key("Enter")).To(BeTrue())
+		Expect(executions).To(BeZero())
+		Expect(handle.Open()).To(BeTrue())
+	})
+
+	ginkgo.It("resolves host and row-part cursors without calling Enabled", func() {
+		var checks int
+		style.Margin = ui.Edges{Left: 5, Top: 7}
+		mount(MenuItem{Label: "First"}, MenuItem{Separator: true}, MenuItem{Label: "Disabled", Enabled: func() bool {
+			checks++
+			return false
+		}})
+		files := fstest.MapFS{
+			"base.css": {Data: []byte(`
+				menu:hover { cursor: grab; }
+				menu::part(selection) { cursor: grabbing; }
+				menu::part(separator) { cursor: progress; }
+				menu::part(disabled) { cursor: not-allowed; }
+			`)},
+			"light.css": {},
+			"dark.css":  {},
+		}
+		Expect(LoadThemeFS(files, "base.css", "light.css", "dark.css", menu)).Error().NotTo(HaveOccurred())
+		layout()
+		Expect(key("Home")).To(BeTrue())
+		before := checks
+		Expect(host.CursorAt(point(0))).To(Equal(ui.CursorGrabbing))
+		Expect(host.CursorAt(point(1))).To(Equal(ui.CursorProgress))
+		Expect(host.CursorAt(point(2))).To(Equal(ui.CursorNotAllowed))
+		Expect(checks).To(Equal(before))
+		Expect(host.CursorAt(ui.Point{})).To(Equal(ui.CursorDefault))
+		Expect(handle.Close()).To(BeTrue())
+		open()
+		layout()
+		Expect(host.CursorAt(point(0))).To(Equal(ui.CursorGrab))
+	})
+
+	ginkgo.DescribeTable("includes the ellipsis in its 256-byte measurement budget", func(label string, width float32) {
+		style.Padding = 0
+		mount(MenuItem{Label: label})
+		ctx := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			Expect(len(text)).To(BeNumerically("<=", 256))
+			Expect(utf8.ValidString(text)).To(BeTrue())
+			Expect(text).NotTo(ContainSubstring("\n"))
+			return ui.Size{Width: float32(utf8.RuneCountInString(text)), Height: 8}, nil
+		}}
+		Expect(menu.Layout(ctx, ui.Constraints{Max: ui.Size{Width: width, Height: 10}})).Error().NotTo(HaveOccurred())
+		Expect(hostPaintCommands(menu)).To(ContainElement(HaveField("Text", strings.Repeat("a", 253)+"…")))
+	},
+		ginkgo.Entry("when a newline ends the label at the byte limit", strings.Repeat("a", 255)+"\n", float32(256)),
+		ginkgo.Entry("when the full label only just exceeds the width", strings.Repeat("a", 256), float32(255)),
+	)
+
 	ginkgo.It("bounds text measurement, painted captions, and hit geometry", func() {
 		size = ui.Size{Width: 28, Height: 5}
 		mount(MenuItem{Label: strings.Repeat("界", 1000)}, MenuItem{Label: "hidden"})
 		ctx := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
-			Expect(len(text)).To(BeNumerically("<=", menuLabelMaxBytes+len("…")))
+			Expect(len(text)).To(BeNumerically("<=", 256))
 			Expect(utf8.ValidString(text)).To(BeTrue())
 			return ui.Size{Width: float32(utf8.RuneCountInString(text) * 4), Height: 8}, nil
 		}}

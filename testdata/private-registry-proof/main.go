@@ -368,12 +368,16 @@ func (p *proof) runMultiwindow() error {
 							activations = append(activations, "open failed")
 						}
 					})
-					closeButton := widget.NewButton("close-dialog", "Dismiss proof", widget.DefaultStyle(), func() {
-						if handle.Close() {
-							activations = append(activations, "dismiss")
-						}
-					})
-					host = widget.NewOverlayHost("layers", base, widget.Overlay{ID: "dialog", Content: closeButton})
+					menu := widget.NewMenu("proof-menu", widget.DefaultStyle(),
+						widget.MenuItem{ID: "dismiss", Label: "Dismiss proof", Execute: func() {
+							if !handle.Open() {
+								activations = append(activations, "dismiss")
+							}
+						}},
+						widget.MenuItem{Separator: true},
+						widget.MenuItem{ID: "disabled", Label: "Unavailable", Enabled: func() bool { return false }, Execute: func() { activations = append(activations, "disabled") }},
+					)
+					host = widget.NewOverlayHost("layers", base, widget.Overlay{ID: "dialog", Content: menu})
 					swapped <- a.SetRoot(host)
 					return nil
 				}); err != nil {
@@ -462,8 +466,13 @@ func (c *registryClient) verifyMultiwindow(first, sibling, replacement proofWind
 	// A covered action must not survive the transition, even after dismissal.
 	c.expectRetired(a, aButton)
 	dialog := c.child(app, 0)
-	c.waitChildCount(dialog, 1)
-	dismiss := c.child(dialog, 0)
+	c.waitChildCount(dialog, 2)
+	dismiss, disabled := c.child(dialog, 0), c.child(dialog, 1)
+	c.expect(dismiss, accessible+".GetRole", "(uint32 43,)")
+	c.expect(dismiss, properties+".Get", "(<1>,)", action, "NActions")
+	c.expect(disabled, properties+".Get", "(<'Unavailable'>,)", accessible, "Name")
+	c.expect(disabled, properties+".Get", "(<0>,)", action, "NActions")
+	c.expect(disabled, action+".DoAction", "(false,)", "0")
 	c.expect(dismiss, properties+".Get", "(<'Dismiss proof'>,)", accessible, "Name")
 	c.expectChildren(b, bButton)
 	c.expect(bButton, action+".DoAction", "(true,)", "0")

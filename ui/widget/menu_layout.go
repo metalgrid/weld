@@ -2,6 +2,8 @@ package widget
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -10,8 +12,6 @@ import (
 	"github.com/metalgrid/weld/internal/textfit"
 	"github.com/metalgrid/weld/ui"
 )
-
-const menuLabelMaxBytes = 256
 
 type menuFrame struct {
 	style                          Style
@@ -88,10 +88,18 @@ func (m *Menu) Layout(ctx *ui.LayoutContext, constraints ui.Constraints) (ui.Siz
 		return ui.Size{}, fmt.Errorf("widget: invalid menu %.32q bounds", m.id)
 	}
 	labelWidth := max(0, frame.box.Width-2*padding)
+	fit := textfit.Measurer(func(candidate, font string, size float32) (ui.Size, error) {
+		// FitLabel adds an ellipsis to each prefix it probes. Reject probes
+		// that exceed the run budget without sending them to the measurer.
+		if len(candidate) > virtualCaptionMaxBytes {
+			return ui.Size{Width: float32(math.Inf(1))}, nil
+		}
+		return measure(candidate, font, size)
+	})
 	for i := range frame.rows {
 		row := &frame.rows[i]
 		if row.size.Width > labelWidth {
-			row.text, row.size, err = measure.FitLabel(row.text, style.FontPath, style.FontSize, labelWidth)
+			row.text, row.size, err = fit.FitLabel(row.text, style.FontPath, style.FontSize, labelWidth)
 			if err != nil {
 				return ui.Size{}, fmt.Errorf("widget: fit menu %.32q item %.32q: %w", m.id, m.items[i].ID, err)
 			}
@@ -109,14 +117,17 @@ func (m *Menu) Layout(ctx *ui.LayoutContext, constraints ui.Constraints) (ui.Siz
 	m.scroll.SetViewportSize(frame.box.Height)
 	m.scroll.SetOffset(previous)
 	if m.pressed >= 0 && (m.frame.box != frame.box || m.frame.style.contentOrigin() != style.contentOrigin() ||
-		m.pressed >= len(frame.rows) || !frame.rows[m.pressed].enabled || m.scroll.Offset() != previous ||
+		m.pressed >= len(frame.rows) || !frame.rows[m.pressed].enabled ||
 		m.frame.offsets[m.pressed] != frame.offsets[m.pressed] || m.frame.offsets[m.pressed+1] != frame.offsets[m.pressed+1]) {
 		m.pressed = -1
 	}
-	firstLayout := len(m.frame.offsets) == 0
+	geometryChanged := m.frame.box != frame.box || !slices.Equal(m.frame.offsets, frame.offsets)
 	m.frame = frame
-	if firstLayout {
+	if geometryChanged && frame.box.Width > 0 && frame.box.Height > 0 {
 		m.reveal(m.active)
+	}
+	if m.scroll.Offset() != previous {
+		m.pressed = -1
 	}
 	return size, nil
 }
@@ -124,22 +135,19 @@ func (m *Menu) Layout(ctx *ui.LayoutContext, constraints ui.Constraints) (ui.Siz
 func (item MenuItem) caption() string {
 	const ellipsis = "…"
 	label := item.Label
-	truncated := len(label) > menuLabelMaxBytes
-	if truncated {
-		end := menuLabelMaxBytes - len(ellipsis)
-		for end > 0 && !utf8.RuneStart(label[end]) {
-			end--
-		}
-		label = label[:end]
-	}
-	if end := strings.IndexAny(label, "\x00\r\n"); end >= 0 {
+	truncated := len(label) > virtualCaptionMaxBytes
+	if end := strings.IndexAny(label[:min(len(label), virtualCaptionMaxBytes)], "\x00\r\n"); end >= 0 {
 		label, truncated = label[:end], true
 	}
-	label = strings.ToValidUTF8(label, "?")
 	if truncated {
-		return strings.TrimRight(label, " ") + ellipsis
+		end := min(len(label), virtualCaptionMaxBytes-len(ellipsis))
+		for end < len(label) && end > 0 && !utf8.RuneStart(label[end]) {
+			end--
+		}
+		label = strings.TrimRight(label[:end], " ")
+		return strings.ToValidUTF8(label, "?") + ellipsis
 	}
-	return label
+	return strings.ToValidUTF8(label, "?")
 }
 
 // rowRect returns the part of a row visible in the menu's local coordinates.
@@ -173,6 +181,9 @@ func (m *Menu) Paint(ctx *ui.PaintContext) {
 	first, end := m.scroll.VisibleRange(frame.offsets)
 	for i := first; i < end; i++ {
 		m.paintRow(content, i)
+		if !m.items[i].Separator {
+			ctx.ReportAccessibilityBounds(m.actions[i].id, m.rowRect(i))
+		}
 	}
 	ctx.Append(content.Commands())
 }

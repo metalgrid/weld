@@ -54,6 +54,9 @@ func (m *Menu) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
 		m.scroll.ScrollBy(-event.Wheel.Y * max(20, m.frame.style.FontSize*2))
 		if m.scroll.Offset() != before {
 			m.pressed = -1
+			if m.rowRect(m.active) == (ui.Rect{}) {
+				m.active = -1
+			}
 		}
 		return true
 	case ui.EventKeyDown:
@@ -78,7 +81,9 @@ func (m *Menu) handleKey(ctx *ui.EventContext, handle *OverlayHandle, key ui.Key
 		start, step = len(m.items)-1, -1
 	case "Enter", " ", "Space":
 		m.pressed = -1
-		m.activate(ctx, handle, m.active)
+		if m.rowRect(m.active) != (ui.Rect{}) {
+			m.activate(ctx, handle, m.active)
+		}
 		return true
 	default:
 		return false
@@ -100,15 +105,19 @@ func (m *Menu) handleKey(ctx *ui.EventContext, handle *OverlayHandle, key ui.Key
 
 // activate rechecks the exact opening after Enabled, which can run arbitrary
 // application code. Close also rejects covered or retired openings.
-func (m *Menu) activate(ctx *ui.EventContext, handle *OverlayHandle, index int) {
+func (m *Menu) activate(ctx *ui.EventContext, handle *OverlayHandle, index int) bool {
 	if m.checkingEnabled || !m.currentOpening(handle) || ctx.IsDisabled(m) || !m.itemEnabled(index) ||
 		!m.currentOpening(handle) || ctx.IsDisabled(m) {
-		return
+		return false
 	}
 	execute := m.items[index].Execute
-	if handle.Close() && execute != nil {
+	if !handle.Close() {
+		return false
+	}
+	if execute != nil {
 		execute()
 	}
+	return true
 }
 
 func (m *Menu) rowAt(point ui.Point) int {
