@@ -59,6 +59,12 @@ func loadClipboardAPI() clipboardAPI {
 // ReadClipboard returns the clipboard text, or an empty string if no text is
 // available. Call on the locked SDL main thread with an open Platform.
 func (p *Platform) ReadClipboard() (string, error) {
+	if p.session != nil && p.session.transfer != nil {
+		if err := p.checkClipboard(&nativeClipboard); err != nil {
+			return "", err
+		}
+		return p.session.transfer.ReadClipboard()
+	}
 	return p.readClipboard(&nativeClipboard)
 }
 
@@ -93,6 +99,12 @@ func (p *Platform) readClipboard(api *clipboardAPI) (string, error) {
 // WriteClipboard replaces the clipboard text. Empty text clears it. Call on
 // the locked SDL main thread with an open Platform.
 func (p *Platform) WriteClipboard(text string) error {
+	if p.session != nil && p.session.transfer != nil {
+		if err := p.checkClipboard(&nativeClipboard); err != nil {
+			return err
+		}
+		return p.session.transfer.WriteClipboard(text)
+	}
 	return p.writeClipboard(&nativeClipboard, text)
 }
 
