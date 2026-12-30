@@ -3,6 +3,7 @@ package weld_test
 import (
 	"errors"
 	"fmt"
+	"image"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ type applicationTest struct{}
 func checkDummyApplication() {
 	t := applicationTest{}
 	t.zeroWindowsDuringSetup()
+	t.branding()
 	t.rejectsNegativeImageCacheBytes()
 	t.rejectsInvalidFontOptions()
 	t.duplicateWidgetIDsAndIndependentClose()
@@ -74,6 +76,47 @@ func (t applicationTest) mustOpen(app *weld.Application, primary bool) *weld.Win
 	w, err := t.open(app, primary)
 	t.requireOK(err)
 	return w
+}
+
+func (t applicationTest) branding() {
+	const id = "org.example.Weld"
+	base, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	t.requireOK(err)
+	double, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 32, 32)))
+	t.requireOK(err)
+	opt := t.options(false)
+	opt.AppID = id
+	opt.Icon = base
+	role := weld.CursorImage{Image: base, Image2x: double, Hotspot: image.Pt(4, 11)}
+	opt.Cursors = map[ui.Cursor]weld.CursorImage{ui.CursorPointer: role}
+	t.requireOK(weld.Run(opt, func(w *weld.Window) (ui.Element, error) {
+		return ui.NewColumn("root"), w.Close()
+	}))
+	t.requireOK(weld.RunAppWithOptions(weld.AppOptions{ID: id}, func(app *weld.Application) error {
+		for _, appID := range []string{"", id} {
+			opt.AppID = appID
+			w, err := app.NewWindow(opt, t.build("branded"))
+			t.requireOK(err)
+			t.requireOK(w.Close())
+		}
+		opt.AppID = "org.example.Conflict"
+		_, err := app.NewWindow(opt, t.build("invalid"))
+		t.requireError(err, "conflicting AppID")
+		return nil
+	}))
+	for _, bad := range []string{"bad id", "../app", "org..name", "org.\x00bad", strings.Repeat("a", 256)} {
+		t.requireError(weld.RunAppWithOptions(weld.AppOptions{ID: bad}, func(*weld.Application) error { panic("invalid ID reached setup") }), "invalid ID")
+	}
+	opt.AppID = id
+	for _, bad := range []map[ui.Cursor]weld.CursorImage{
+		{ui.CursorAuto: role}, {255: role}, {ui.CursorDefault: {}},
+		{ui.CursorPointer: {Image: base, Hotspot: image.Pt(-1, 0)}},
+		{ui.CursorPointer: {Image: base, Hotspot: image.Pt(0, 16)}},
+		{ui.CursorPointer: {Image: base, Image2x: base}},
+	} {
+		opt.Cursors = bad
+		t.requireError(weld.Run(opt, func(*weld.Window) (ui.Element, error) { panic("invalid cursor reached build") }), "invalid cursor")
+	}
 }
 
 func (t applicationTest) zeroWindowsDuringSetup() {

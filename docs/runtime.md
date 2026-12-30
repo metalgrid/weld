@@ -59,6 +59,36 @@ func main() {
 [OneWindow example](../examples/onewindow/main.go) also demonstrates compiled
 and file themes.
 
+## Application identity and window icons
+
+For one window, set `weld.Options.AppID` before calling `weld.Run`.
+For a shared identity, call:
+
+```go
+err := weld.RunAppWithOptions(weld.AppOptions{ID: "org.example.Editor"}, setup)
+```
+
+Weld sets the ID before SDL starts. Each window inherits that ID.
+Leave `NewWindow`'s `AppID` empty or repeat the same ID. A different ID
+returns an error. Plain `RunApp` and an empty ID keep the platform default.
+The desktop ID does not set the title or enable accessibility.
+
+Use a reverse domain name of at most 255 bytes. Each dot-separated
+component starts with an ASCII letter or underscore. Subsequent characters
+can also be digits or hyphens.
+
+Set `Options.Icon` to a [ui.Image](images.md) for each window that needs
+an icon. A zero image leaves the default in place. Weld does not decode ICO.
+On X11, SDL sets the class in `WM_CLASS` and supplies `_NET_WM_ICON`.
+On Wayland, install a matching desktop file such as
+`org.example.Editor.desktop` with an `Icon=` entry. Some compositors use
+only that entry and do not support the native window icon protocol.
+Weld does not install desktop files. Missing native icon support does not
+prevent startup.
+
+See the [Beacon example](../examples/branding/) and
+[custom cursor artwork](styling.md#custom-cursor-artwork).
+
 ## Run an application
 
 Use `weld.RunApp` when windows need independent state or lifetimes. This

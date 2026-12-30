@@ -11,6 +11,7 @@ import (
 // inactive. A handle retained after RunApp exits does not keep windows alive.
 type Application struct {
 	handle *window.Application
+	id     string
 }
 
 // RunApp runs an application on the process startup thread. Call it directly
@@ -22,12 +23,21 @@ type Application struct {
 // Quit, a native application quit, or a terminal runtime error ends RunApp
 // even if other windows remain. Panics propagate after teardown.
 func RunApp(setup func(*Application) error) error {
+	return RunAppWithOptions(AppOptions{}, setup)
+}
+
+// RunAppWithOptions follows the same lifecycle as RunApp. It sets the
+// application identity before the native session starts.
+func RunAppWithOptions(options AppOptions, setup func(*Application) error) error {
+	if err := options.validate(); err != nil {
+		return err
+	}
 	if setup == nil {
 		return errors.New("weld: setup callback is required")
 	}
 	return withRuntime(func() error {
-		return window.RunApp(func(handle *window.Application) error {
-			return setup(&Application{handle: handle})
+		return window.RunAppWithID(options.ID, func(handle *window.Application) error {
+			return setup(&Application{handle: handle, id: options.ID})
 		})
 	})
 }
@@ -45,6 +55,9 @@ func (app *Application) NewWindow(options Options, build func(*Window) (ui.Eleme
 	}
 	if app.handle == nil {
 		return nil, errors.New("weld: application is not running")
+	}
+	if options.AppID != "" && options.AppID != app.id {
+		return nil, errors.New("weld: window AppID conflicts with application ID")
 	}
 	var w *Window
 	_, err := app.handle.NewWindow(options.windowOptions(), func(h *window.Handle, backend string, fallback error) (ui.Element, error) {

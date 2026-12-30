@@ -117,7 +117,7 @@ same registry budget.
 
 ## Native cursors
 
-Weld uses the desktop pointer theme. Editable fields and dropdown search use
+By default, Weld uses the desktop pointer theme. Editable fields and dropdown search use
 an I-beam before focus. Actionable buttons and options use a hand. Empty
 space and disabled controls use the default arrow.
 
@@ -129,7 +129,7 @@ dropdown::part(search) { cursor: auto; }
 
 A hit on a named part checks the most specific supported region first, then
 the host. An explicit `auto` restores the automatic choice. An explicit
-`default` forces the arrow. A hit counts as `:hover` for cursor selection
+`default` selects the default role. A hit counts as `:hover` for cursor selection
 even when layout moves a control under a stationary mouse. This check
 does not dispatch a pointer event or change keyboard focus. Selection and
 slider drags retain their press cursor until release or cancellation.
@@ -139,6 +139,32 @@ Supported values are `auto`, `default`, `pointer`, `text`, `ew-resize`,
 has no separate open and closed hands. Weld uses the pointing hand for
 `grab` and the move cursor for `grabbing`. Missing system shapes fall
 back to the default arrow. Cursor URLs are not supported.
+
+### Custom cursor artwork
+
+Set `weld.Options.Cursors` when you open a window. For example, with
+two loaded images and the standard `image` package:
+
+```go
+options.Cursors = map[ui.Cursor]weld.CursorImage{
+    ui.CursorPointer: {
+        Image: pointer, Image2x: pointer2x, Hotspot: image.Pt(4, 11),
+    },
+}
+```
+
+Use a base image from 1 to 256 pixels on each axis. The hotspot must
+lie inside that image. Optional `Image2x` must have twice its width and
+height. Otherwise, omit it and Weld doubles each pixel. Supply one hotspot
+in base pixels, not a second scaled hotspot. The native driver chooses the
+representation for the display. Weld snapshots the map before build.
+
+CSS, active drags, pointer capture and the top overlay still determine the
+role. Artwork changes only the resulting shape. Map `ui.CursorDefault` to
+replace the arrow, including over disabled controls. Do not map
+`ui.CursorAuto`: it selects another role. Missing roles or unsupported
+native cursors use the normal system fallback. If an optional image fails
+to load, omit its entry. An invalid entry fails window creation.
 
 ### Custom controls
 
