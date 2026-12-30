@@ -1,0 +1,59 @@
+/* Shared geometry; light.css and dark.css supply the palette. */
+scroll-view {
+  background-color: var(--surface);
+  padding: 18px;
+  border-radius: 12px;
+}
+#workspace {
+  padding: 28px;
+  border-radius: 0;
+  background-color: var(--canvas);
+}
+#editor { width: 404px; height: 207px; }
+#confirmation { width: 368px; height: 152px; }
+#help { width: 278px; height: 164px; }
+
+overlay-host::part(backdrop) { background-color: var(--backdrop); }
+
+label {
+  color: var(--ink);
+  padding: 0;
+  font-size: 15px;
+  justify-content: start;
+}
+#masthead, #draft-caption { color: var(--accent); font-size: 12px; }
+#workspace-title { font-size: 36px; margin: 4px 0; }
+#intro { color: var(--muted); margin-bottom: 32px; }
+#draft-title { font-size: 24px; margin: 4px 0 8px; }
+#status { color: var(--muted); margin-top: 12px; }
+#editor-title, #confirm-title, #help-title { font-size: 23px; margin-bottom: 7px; }
+#input-caption { color: var(--muted); margin-bottom: 5px; }
+#confirm-message, #help-tab, #help-escape { color: var(--muted); }
+
+button, input {
+  border-radius: 7px;
+  border-width: 1px;
+  border-color: var(--line);
+  color: var(--ink);
+  background-color: var(--control);
+  height: 38px;
+  padding: 0 10px;
+}
+button {
+  width: 132px;
+  margin: 12px 10px 0 0;
+  font-size: 14px;
+}
+#discard { width: 152px; }
+#open-editor, #save {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+button:hover { background-color: var(--hover); }
+button:active { background-color: var(--pressed); }
+#open-editor:hover, #save:hover, #open-editor:active, #save:active {
+  background-color: var(--primary-hover);
+}
+button:focus, input:focus { border-width: 2px; border-color: var(--focus); }
+input { width: 350px; font-size: 16px; }
+input::part(mark) { background-color: var(--pressed); }
