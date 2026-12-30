@@ -23,6 +23,10 @@ embedded file themes. There is no storage or service setup.
   Right-click the button to open the menu at the pointer. With the button
   focused, press Shift+F10 or the Menu key. Use the arrow keys to skip
   **Version history** and the separator. Press Enter to select an action.
+  **Pick file…** and **Pick directory…** open a picker attached to the
+  workspace window when supported. The status shows only a shortened name,
+  or tells you if selection was cancelled, unavailable, or failed. The
+  example does not open or read the selection.
 - **Use dark theme** changes the palette, including the dialog backdrop. Open
   the editor again to see the new dim color. **Use light theme** restores the
   original palette.

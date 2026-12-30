@@ -437,6 +437,7 @@ func (a *application) detachLocked(entry *applicationWindow) {
 
 func (entry *applicationWindow) dispose() (err error) {
 	w := entry.core
+	w.picker.stop()
 	defer func() { err = errors.Join(err, entry.platform.Close()) }()
 	defer func() {
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))

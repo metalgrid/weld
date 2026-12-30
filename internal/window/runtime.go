@@ -115,6 +115,7 @@ func runWindow(p platform, background ui.Color, accessibility accessibilityOptio
 		// before the caller destroys SDL. A producer racing with detachment
 		// either sees nil or finds a stopped mailbox.
 		core.mailbox.Stop()
+		core.picker.stop()
 		core.deadlines.Close()
 		if core.a11y != nil && !core.ran {
 			core.a11y.stopActions()

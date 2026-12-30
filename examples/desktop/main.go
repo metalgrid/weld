@@ -4,10 +4,13 @@ package main
 import (
 	"cmp"
 	"embed"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/metalgrid/weld"
@@ -51,7 +54,7 @@ type desktop struct {
 	title, status, caption *widget.Label
 }
 
-func (d *desktop) build(*weld.Window) (ui.Element, error) {
+func (d *desktop) build(w *weld.Window) (ui.Element, error) {
 	style := widget.DefaultStyle()
 	var themed []ui.Element
 	label := func(id ui.ID, text string) *widget.Label {
@@ -81,6 +84,8 @@ func (d *desktop) build(*weld.Window) (ui.Element, error) {
 		widget.MenuItem{ID: "history", Label: "Version history", Enabled: func() bool { return false }},
 		widget.MenuItem{Separator: true},
 		widget.MenuItem{ID: "theme", Label: "Switch theme", Execute: d.toggleTheme},
+		widget.MenuItem{ID: "pick-file", Label: "Pick file…", Execute: func() { d.pick("file", w.PickFile) }},
+		widget.MenuItem{ID: "pick-directory", Label: "Pick directory…", Execute: func() { d.pick("directory", w.PickDirectory) }},
 	)
 	themed = append(themed, actions)
 	more := widget.NewAnchor("more-anchor", button("more", "More actions", func() {
@@ -198,6 +203,55 @@ func (d *desktop) toggleTheme() {
 		d.palette.SetText("Use dark theme")
 		d.setStatus("Light theme active.")
 	}
+}
+
+func (d *desktop) pick(kind string, start func(func(string, error)) error) {
+	finish := func(path string, err error) {
+		// Picker errors may contain private paths. Show fixed messages, not the error text.
+		switch {
+		case errors.Is(err, weld.ErrPickerCancelled):
+			d.setStatus("Selection cancelled.")
+		case errors.Is(err, weld.ErrPickerUnavailable):
+			d.setStatus("Picker unavailable.")
+		case errors.Is(err, weld.ErrPickerBusy):
+			d.setStatus("A picker is already open.")
+		case err != nil || !filepath.IsAbs(path):
+			d.setStatus("Could not pick a " + kind + ".")
+		default:
+			if name := pickerBasename(path); name != "" {
+				d.setStatus("Selected " + kind + ": " + name)
+			} else {
+				d.setStatus("Selected " + kind + ".")
+			}
+		}
+	}
+	d.setStatus("Opening " + kind + " picker…")
+	if err := start(finish); err != nil {
+		finish("", err)
+	}
+}
+
+func pickerBasename(path string) string {
+	base := filepath.Base(path)
+	if base == string(filepath.Separator) || base == "." || base == ".." {
+		return ""
+	}
+	// Leave room for the status prefix in the GPU label's 256-byte budget.
+	const maxRunes = 48
+	var name strings.Builder
+	count := 0
+	for _, r := range base {
+		if count == maxRunes {
+			name.WriteRune('…')
+			break
+		}
+		if !unicode.IsPrint(r) || r == '\\' {
+			r = '�'
+		}
+		name.WriteRune(r)
+		count++
+	}
+	return name.String()
 }
 
 func (d *desktop) report(err error) {

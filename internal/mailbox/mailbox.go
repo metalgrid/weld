@@ -21,12 +21,13 @@ var (
 // Mailbox hands callbacks from concurrent producers to a single UI thread.
 // A Mailbox must not be copied. Its zero value is closed.
 type Mailbox struct {
-	mu    sync.Mutex
-	wake  func() error
-	open  bool
-	queue [capacity]func() error
-	head  int
-	size  int
+	mu       sync.Mutex
+	wake     func() error
+	open     bool
+	queue    [capacity + 1]func() error
+	head     int
+	size     int
+	reserved int // One plus the queued completion index, or zero.
 }
 
 // New makes an open mailbox. The wake function is a required platform hook,
@@ -42,6 +43,15 @@ func New(wake func() error) *Mailbox {
 // Post queues a callback and requests a wake. If waking fails, the callback
 // is not accepted. The limit counts callbacks that have not yet started.
 func (m *Mailbox) Post(fn func() error) error {
+	return m.post(fn, false)
+}
+
+// PostCompletion admits one picker result even when ordinary slots are full.
+func (m *Mailbox) PostCompletion(fn func() error) error {
+	return m.post(fn, true)
+}
+
+func (m *Mailbox) post(fn func() error, completion bool) error {
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -51,20 +61,22 @@ func (m *Mailbox) Post(fn func() error) error {
 		m.mu.Unlock()
 		return ErrNilCallback
 	}
-	if m.size == capacity {
+	if completion && m.reserved != 0 || m.size == len(m.queue) || !completion && m.reserved == 0 && m.size == capacity {
 		m.mu.Unlock()
 		return ErrFull
 	}
 
 	// Publish before waking, but keep the UI thread and other producers from
 	// observing the new entry until the wake succeeds.
-	tail := (m.head + m.size) % capacity
+	tail := (m.head + m.size) % len(m.queue)
 	m.queue[tail] = fn
 	m.size++
 	err := m.wake()
 	if err != nil {
 		m.size--
 		m.queue[tail] = nil
+	} else if completion {
+		m.reserved = tail + 1
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -120,9 +132,12 @@ func (m *Mailbox) Drain() (quit bool, err error) {
 		}
 		// Claiming the entry starts it for cancellation purposes. Leave all
 		// unclaimed entries in the ring so a concurrent close can clear them.
+		if m.head+1 == m.reserved {
+			m.reserved = 0
+		}
 		fn := m.queue[m.head]
 		m.queue[m.head] = nil
-		m.head = (m.head + 1) % capacity
+		m.head = (m.head + 1) % len(m.queue)
 		m.size--
 		m.mu.Unlock()
 
@@ -150,5 +165,5 @@ func (m *Mailbox) stopLocked() {
 	m.open = false
 	m.wake = nil
 	clear(m.queue[:])
-	m.head, m.size = 0, 0
+	m.head, m.size, m.reserved = 0, 0, 0
 }
