@@ -71,7 +71,7 @@ func (w *window) suppressShortcutRepeat(key shortcutKey, event ui.Event, focused
 	// The initial press can close a menu and move focus out of the scope
 	// that owned the binding. Keep suppression until a fresh press.
 	if !key.repeat {
-		*held = w.shortcutRegistry(key.chord, focused) != nil
+		*held = w.modal() || w.shortcutRegistry(key.chord, focused) != nil
 		return false
 	}
 	return w.preeditOwner == "" && (*held || w.shortcutRegistry(key.chord, focused) != nil)
@@ -96,7 +96,11 @@ func (w *window) shortcutRegistry(chord shortcut.Chord, focused ui.ID) *shortcut
 	if focused != "" && w.targetEligible(focused) {
 		control = w.focusedCommands(focused)
 	}
-	for _, registry := range [...]*shortcut.Registry{control, &w.commands, w.appCommands} {
+	scopes := [...]*shortcut.Registry{control, &w.commands, w.appCommands}
+	for i, registry := range scopes {
+		if i > 0 && w.modal() {
+			break
+		}
 		if registry != nil {
 			if _, bound := registry.Lookup(chord); bound {
 				return registry
@@ -119,6 +123,7 @@ func (w *window) executeShortcut(chord shortcut.Chord, focused, target ui.ID) er
 		return nil
 	}
 	if command.Enabled != nil {
+		layerRevision := w.layerRevision()
 		before := editor.Revision(&w.router)
 		eligible := w.targetEligible(focused)
 		if !command.Enabled() || !w.mailbox.Claim() {
@@ -129,7 +134,7 @@ func (w *window) executeShortcut(chord shortcut.Chord, focused, target ui.ID) er
 		}
 		// Enabled may change focus or eligibility, or install a higher-priority
 		// binding. This press may not retry dispatch with a different winner.
-		if editor.Revision(&w.router) != before || w.preeditOwner != "" || !w.targetEligible(target) || w.targetEligible(focused) != eligible {
+		if w.layerRevision() != layerRevision || editor.Revision(&w.router) != before || w.preeditOwner != "" || !w.targetEligible(target) || w.targetEligible(focused) != eligible {
 			return nil
 		}
 	}

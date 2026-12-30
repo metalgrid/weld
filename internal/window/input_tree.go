@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/internal/editor"
+	"github.com/metalgrid/weld/internal/overlay"
 	"github.com/metalgrid/weld/internal/tablesem"
 	"github.com/metalgrid/weld/ui"
 )
@@ -39,6 +40,9 @@ type inputNode struct {
 func (t *inputTree) add(router *ui.Router, element ui.Element, root bool) error {
 	if isNil(element) {
 		return errors.New("nil element")
+	}
+	if !root && overlay.Of(element) != nil {
+		return errors.New("window: overlay host must be the window root")
 	}
 	if err := router.Register(element); err != nil {
 		return err

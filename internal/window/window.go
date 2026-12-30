@@ -53,6 +53,7 @@ type window struct {
 	mailbox     windowMailbox
 	root        ui.Element
 	router      ui.Router
+	layers      overlayState
 	background  ui.Color
 	a11y        *windowAccessibility // Set before the handle is shared, then fixed for the run.
 	commands    shortcut.Registry
@@ -138,6 +139,7 @@ func (w *window) attachRoot(root ui.Element, descendants ...ui.Element) error {
 	}
 	w.input.yield = w.input.visit
 	w.filter = w.targetEligible
+	w.mountOverlays(root)
 	return w.reconcileInput()
 }
 
@@ -246,6 +248,7 @@ func (w *window) run() (err error) {
 	w.ran = true
 	defer func() {
 		w.pointerDown = false
+		w.mountOverlays(nil)
 		w.router.Stop()
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
@@ -346,6 +349,11 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 
 	event := result.Event
+	if w.modal() && w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
+		if visible, err := w.layoutForInput(); !visible || err != nil {
+			return err
+		}
+	}
 	// A resize can hide an inline editor before the next dirty draw.
 	// Do not let a queued text or commit event use its old bounds.
 	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
@@ -411,6 +419,13 @@ func (w *window) layoutForInput() (bool, error) {
 	size, err := w.frameSize()
 	if err != nil || size == (ui.Size{}) {
 		return false, err
+	}
+	if w.modal() {
+		// Anchor placement needs the clipped origin from the current paint pass.
+		// Never present a speculative frame or forward a gesture after anchor loss.
+		before := w.layerRevision()
+		_, _, _, err = w.prepareFrame(size, false)
+		return err == nil && before == w.layerRevision(), err
 	}
 	return true, w.layout(size)
 }
@@ -503,6 +518,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		// move from the revealed position rather than undoing it at paint.
 		w.revealFocus()
 	}
+	layerRevision := w.layerRevision()
 	focusRevision := editor.Revision(&w.router)
 	focused := w.router.Focused()
 	toFocus := event.Target == "" || event.Target == focused
@@ -570,7 +586,14 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	}
 	// A focus transfer ends this press. Neither the old control nor its
 	// replacement should activate a command for the same event.
+	if layerRevision != w.layerRevision() {
+		return nil
+	}
 	if !handled && editor.Revision(&w.router) == focusRevision {
+		if w.modal() && event.Type == ui.EventKeyDown && event.Key == "Escape" && !hadPreedit && !keys.Shift && !keys.Ctrl && !keys.Other && !result.Repeat && !result.SuppressKeyboard {
+			w.dismissLayer()
+			return w.reconcileInput()
+		}
 		if !hadPreedit && w.preeditOwner == "" && !result.SuppressKeyboard &&
 			w.viewportKey(event, shortcutFocus, keys) {
 			return w.reconcileInput()
@@ -590,12 +613,27 @@ func (w *window) cancelPointer() {
 
 func (w *window) reconcileInput() error {
 	for range maxInputCleanupPasses {
+		if w.layerRevision() != w.layers.revision {
+			if err := w.changeLayer(); err != nil {
+				return err
+			}
+			continue
+		}
 		w.input.refresh(&w.router)
 		changed, pointerCanceled := w.router.ReconcileInput(w.filter)
 		if pointerCanceled {
 			w.pointerDown = false
 		}
 		if !changed {
+			if w.layerRevision() != w.layers.revision {
+				continue
+			}
+			if w.layers.pending {
+				if err := w.focusLayer(); err != nil {
+					return err
+				}
+				continue
+			}
 			return nil
 		}
 		w.invalidate()
@@ -655,16 +693,12 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	var owner string
 	var revision uint64
 	if size != (ui.Size{}) {
-		if err := w.layout(size); err != nil {
+		var ctx *ui.PaintContext
+		var err error
+		ctx, owner, revision, err = w.prepareFrame(size, collectBounds)
+		if err != nil {
 			return false, err
 		}
-		w.revealFocus()
-		ctx := ui.NewPaintContext(ui.Point{})
-		ctx.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
-		if collectBounds {
-			ctx.EnableAccessibilityBounds()
-		}
-		owner, revision = w.paintRoot(ctx)
 		result, err := w.platform.DrawFrame(w.background, ctx.Commands(), false)
 		if err != nil {
 			return false, fmt.Errorf("window: draw frame: %w", err)
