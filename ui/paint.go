@@ -451,10 +451,15 @@ func (c *PaintContext) Append(commands []PaintCommand) {
 	appended := c.commands[start:]
 	if c.clip == nil || len(appended) <= appendClipBlockSize {
 		c.clipAppended(appended)
-		return
+	} else {
+		for block := range slices.Chunk(appended, appendClipBlockSize) {
+			c.clipAppended(block)
+		}
 	}
-	for block := range slices.Chunk(appended, appendClipBlockSize) {
-		c.clipAppended(block)
+	if c.clip != nil && overlaygeom.Recording(c) {
+		for i := range commands {
+			overlaygeom.AppendClip(c, commands[i].Clip, appended[i].Clip, *c.clip, Rect.intersection)
+		}
 	}
 }
 

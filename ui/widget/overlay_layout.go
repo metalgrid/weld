@@ -93,7 +93,7 @@ func (h *OverlayHost) paintLayer(frame *ui.PaintContext, origin ui.Point, visibl
 		point = ui.Point{X: entry.point.X - origin.X, Y: entry.point.Y - origin.Y}
 	case layer.Anchor != nil:
 		anchor, ok := overlaygeom.Lookup(frame, layer.Anchor)
-		if !ok {
+		if !ok || anchor.Width <= 0 || anchor.Height <= 0 {
 			entry.anchorMissing = true
 			return
 		}
@@ -122,9 +122,7 @@ func (h *OverlayHost) paintLayer(frame *ui.PaintContext, origin ui.Point, visibl
 }
 
 func overlayClamp(value, start, span float32) float32 {
-	// Treat a non-finite user point like an out-of-window point, not an
-	// invisible barrier. The comparison also sends NaN to the near edge.
-	if !(value > start) {
+	if value <= start {
 		return start
 	}
 	return min(value, start+max(0, span))
@@ -180,6 +178,10 @@ func (a *Anchor) Paint(ctx *ui.PaintContext) {
 		return
 	}
 	bounds := ui.Rect{Width: a.size.Width, Height: a.size.Height}
+	child := ctx.Child(ui.Point{})
+	child.SetClip(bounds)
+	a.child.Paint(child)
+	commands := child.Commands()
 	if overlaygeom.Recording(ctx) {
 		origin, clip, valid := overlaygeom.Geometry(ctx)
 		abs := ui.Rect{X: origin.X, Y: origin.Y, Width: bounds.Width, Height: bounds.Height}
@@ -187,12 +189,13 @@ func (a *Anchor) Paint(ctx *ui.PaintContext) {
 		if clip != nil {
 			visible = overlayIntersection(visible, *clip)
 		}
-		overlaygeom.Report(ctx, a, visible, valid && visible != (ui.Rect{}))
+		var marker *ui.Rect
+		if len(commands) > 0 {
+			marker = commands[0].Clip
+		}
+		overlaygeom.Report(ctx, a, visible, valid && visible != (ui.Rect{}), marker)
 	}
-	child := ctx.Child(ui.Point{})
-	child.SetClip(bounds)
-	a.child.Paint(child)
-	ctx.Append(child.Commands())
+	ctx.Append(commands)
 }
 
 func (a *Anchor) revealChild(id string, local ui.Rect) ui.Rect {

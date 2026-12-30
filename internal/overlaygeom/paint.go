@@ -7,6 +7,7 @@ package overlaygeom
 type Slot[C, P, R any] struct {
 	view    func(C) (P, *R, bool)
 	anchors map[any]R
+	markers map[*R][]any
 }
 
 func (s *Slot[C, P, R]) overlayPaintSlot() *Slot[C, P, R] { return s }
@@ -30,7 +31,9 @@ func Geometry[C context[C, P, R], P, R any](ctx C) (origin P, clip *R, valid boo
 // Collect starts a new ordered paint scope. Only subsequently created children
 // can report into it. Reports are keyed by anchor identity, not by element ID.
 func Collect[C context[C, P, R], P, R any](ctx C) {
-	ctx.overlayPaintSlot().anchors = make(map[any]R)
+	slot := ctx.overlayPaintSlot()
+	slot.anchors = make(map[any]R)
+	slot.markers = make(map[*R][]any)
 }
 
 // Recording reports whether the context is part of an anchor paint scope.
@@ -40,12 +43,36 @@ func Recording[C context[C, P, R], P, R any](ctx C) bool {
 
 // Report records an already translated, clipped anchor box. An unavailable
 // anchor replaces any older report from the same scope.
-func Report[C context[C, P, R], P, R any](ctx C, anchor any, rect R, visible bool) {
+func Report[C context[C, P, R], P, R any](ctx C, anchor any, rect R, visible bool, marker *R) {
 	anchors := ctx.overlayPaintSlot().anchors
 	if !visible {
 		delete(anchors, anchor)
 	} else if anchors != nil {
 		anchors[anchor] = rect
+		if marker != nil {
+			markers := ctx.overlayPaintSlot().markers
+			markers[marker] = append(markers[marker], anchor)
+		}
+	}
+}
+
+// AppendClip follows the first command of an anchor through a parent append.
+// Clip pointers identify the copied command without adding a field to every
+// PaintCommand. Use the parent clip, not the glyph or shape's own bounds.
+func AppendClip[C context[C, P, R], P, R any](ctx C, old, next *R, clip R, intersect func(R, R) R) {
+	slot := ctx.overlayPaintSlot()
+	ids := slot.markers[old]
+	if len(ids) == 0 {
+		return
+	}
+	for _, id := range ids {
+		if rect, ok := slot.anchors[id]; ok {
+			slot.anchors[id] = intersect(rect, clip)
+		}
+	}
+	if old != next {
+		delete(slot.markers, old)
+		slot.markers[next] = ids
 	}
 }
 

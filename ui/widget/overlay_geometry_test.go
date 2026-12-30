@@ -56,6 +56,18 @@ func overlayRoute(router *ui.Router, id ui.ID, kind ui.EventType, at ui.Point) b
 	return handled
 }
 
+type lateClipBase struct {
+	*Anchor
+	height float32
+}
+
+func (b *lateClipBase) Paint(ctx *ui.PaintContext) {
+	child := ctx.Child(ui.Point{Y: 40})
+	b.Anchor.Paint(child)
+	ctx.SetClip(ui.Rect{Width: 100, Height: b.height})
+	ctx.Append(child.Commands())
+}
+
 var _ = ginkgo.Describe("Overlay geometry and routing", func() {
 	var base, lower, upper *overlayProbe
 	ginkgo.BeforeEach(func() {
@@ -84,6 +96,20 @@ var _ = ginkgo.Describe("Overlay geometry and routing", func() {
 		Expect(host.retireMissing()).To(BeFalse())
 	})
 
+	ginkgo.It("applies clips introduced when an ancestor appends the anchor", func() {
+		anchor := NewAnchor("anchor", lower)
+		b := &lateClipBase{Anchor: anchor, height: 45}
+		host := NewOverlayHost("host", b, Overlay{ID: "menu", Content: upper, Anchor: anchor})
+		h, err := host.Show("menu")
+		Expect(err).NotTo(HaveOccurred())
+		overlayLayout(host, 100, 80)
+		overlayPaint(host, ui.Point{})
+		Expect(host.top().rect.Y).To(Equal(float32(45)))
+		b.height = 20
+		overlayPaint(host, ui.Point{})
+		Expect(host.retireMissing()).To(BeTrue())
+		Expect(h.Open()).To(BeFalse())
+	})
 	ginkgo.It("projects a scrolled anchor from the current clipped frame and flips when needed", func() {
 		anchor := NewAnchor("anchor", lower)
 		scrolled := ui.NewColumn("document", &overlayProbe{id: "before", size: ui.Size{Height: 85.25}}, anchor,
