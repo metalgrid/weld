@@ -5,14 +5,19 @@ import (
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/overlay"
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/shortcut"
 	"github.com/metalgrid/weld/ui"
 )
+
+func (w *window) isContextPress(event ui.Event, r sdl3.EventResult) bool {
+	return event.Type == ui.EventPointerDown && r.PointerButton.Button == uint8(sdl.ButtonRight) && overlay.HasContext(w.layers.host)
+}
 
 // Only a hit-tested anchor can consume a secondary press. Painted bounds
 // alone cannot distinguish overlapping siblings.
 func (w *window) contextPress(event ui.Event, r sdl3.EventResult) *editor.ContextPress {
 	host := w.layers.host
-	if event.Type != ui.EventPointerDown || r.PointerButton.Button != uint8(sdl.ButtonRight) || !overlay.HasContext(host) {
+	if !w.isContextPress(event, r) {
 		return nil
 	}
 	revision := w.layerRevision()
@@ -20,9 +25,14 @@ func (w *window) contextPress(event ui.Event, r sdl3.EventResult) *editor.Contex
 		if !w.mailbox.Claim() || revision != w.layerRevision() {
 			return true
 		}
+		start, ok := w.input.ids[ui.ID(anchor)]
+		if !ok {
+			return false
+		}
 		return overlay.OpenContext(host, event.Pointer.X, event.Pointer.Y, true, func(id string) int {
-			if id == anchor && w.targetEligible(ui.ID(id)) {
-				return 0
+			i, found := w.input.ids[ui.ID(id)]
+			if found && i >= start && i < w.input.nodes[start].end && w.targetEligible(ui.ID(id)) {
+				return i - start
 			}
 			return -1
 		})
@@ -44,6 +54,7 @@ func (k *contextKeys) key(key ui.Key) *bool {
 	}
 	return nil
 }
+
 func (k *contextKeys) consume(event ui.Event, repeat bool) bool {
 	if event.Type != ui.EventKeyDown && event.Type != ui.EventKeyUp {
 		return false
@@ -59,7 +70,7 @@ func (k *contextKeys) consume(event ui.Event, repeat bool) bool {
 	return event.Type == ui.EventKeyUp
 }
 
-func (w *window) contextKey(event ui.Event, r sdl3.EventResult) (bool, error) {
+func (w *window) contextKey(event ui.Event, r sdl3.EventResult, chord shortcut.Chord) (bool, error) {
 	host := w.layers.host
 	if event.Type != ui.EventKeyDown || r.Repeat || w.preeditOwner != "" || !overlay.HasContext(host) {
 		return false, nil
@@ -76,8 +87,17 @@ func (w *window) contextKey(event ui.Event, r sdl3.EventResult) (bool, error) {
 	} else if mods != 0 {
 		return false, nil
 	}
-	// Tab may have completed layout without painting any anchors.
 	focus := w.router.Focused()
+	// Preserve a focused command, including a disabled one, before the
+	// anchor gesture. Normal shortcut dispatch rechecks its ownership.
+	if focus != "" && chord != (shortcut.Chord{}) {
+		if scope := w.focusedCommands(focus); scope != nil {
+			if _, bound := scope.Lookup(chord); bound {
+				return false, nil
+			}
+		}
+	}
+	// Tab may have completed layout without painting any anchors.
 	before := w.layerRevision()
 	size, err := w.frameSize()
 	if err != nil || size == (ui.Size{}) || !w.mailbox.Claim() {

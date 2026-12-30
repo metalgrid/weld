@@ -52,6 +52,9 @@ func (w *window) prepareFrame(size ui.Size, collectBounds bool) (*ui.PaintContex
 			return ctx, owner, revision, nil
 		}
 		w.invalidate()
+		if !w.mailbox.Claim() {
+			return nil, "", 0, nil
+		}
 		if err := w.syncTextInput(); err != nil {
 			return nil, "", 0, err
 		}

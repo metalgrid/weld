@@ -3,6 +3,7 @@ package window
 import (
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
 	. "github.com/onsi/ginkgo/v2"
@@ -151,6 +152,67 @@ var _ = Describe("Context gestures", func() {
 		r.Repeat = false
 		send(r)
 		Expect(clicks).To(BeZero())
+	})
+	It("gives a focused Shift+F10 command priority over its anchor", func() {
+		Expect(w.testFocusScope("source").Bind("Shift+F10", func() { clicks++ }, false)).To(Succeed())
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F10"}, Modifiers: sdl.KeymodLShift})
+		Expect(clicks).To(Equal(1))
+		Expect(w.modal()).To(BeFalse())
+	})
+	It("does not restore focus after a dismissal closes the window", func() {
+		s := widget.DefaultStyle()
+		h := widget.NewOverlayHost("root", widget.NewButton("source", "Open", s, nil), widget.Overlay{ID: "menu", Content: widget.NewButton("action", "Go", s, nil), OnDismiss: func() { Expect(w.Close()).To(Succeed()) }})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		Expect(w.router.Focus("source")).To(Succeed())
+		Expect(h.Show("menu")).Error().NotTo(HaveOccurred())
+		Expect(w.syncTextInput()).To(Succeed())
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Escape"}})
+		Expect(w.router.Focused()).NotTo(Equal(ui.ID("source")))
+	})
+	It("prefers the inner context anchor for pointer and keyboard", func() {
+		s := widget.DefaultStyle()
+		inner := widget.NewAnchor("inner", widget.NewButton("source", "Open", s, nil))
+		outer := widget.NewAnchor("outer", inner)
+		h := widget.NewOverlayHost("root", outer, widget.Overlay{ID: "outer-layer", Content: widget.NewButton("outer-action", "Outer", s, nil), Anchor: outer, Context: true}, widget.Overlay{ID: "inner-layer", Content: widget.NewButton("inner-action", "Inner", s, nil), Anchor: inner, Context: true})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		Expect(w.router.Focus("source")).To(Succeed())
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventPointerDown, Pointer: ui.Point{X: 1, Y: 1}}, PointerButton: sdl3.PointerButton{Button: uint8(sdl.ButtonRight)}})
+		Expect(w.router.Focused()).To(Equal(ui.ID("inner-action")))
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Escape"}})
+		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Menu"}})
+		Expect(w.router.Focused()).To(Equal(ui.ID("inner-action")))
+	})
+	It("exposes visible menu actions without extra tab stops and rechecks activation", func() {
+		s := widget.DefaultStyle()
+		s.Padding = 6
+		enabled := true
+		menu := widget.NewMenu("choices", s, widget.MenuItem{ID: "edit", Label: "Edit", Enabled: func() bool { return enabled }, Execute: func() { clicks++ }}, widget.MenuItem{Separator: true}, widget.MenuItem{ID: "cut", Label: "Cut", Enabled: func() bool { return false }})
+		h := widget.NewOverlayHost("root", widget.NewButton("source", "Open", s, nil), widget.Overlay{ID: "menu", Content: menu})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		handle, err := h.Show("menu")
+		Expect(err).NotTo(HaveOccurred())
+		ctx, _, _, err := w.prepareFrame(testViewport, true)
+		Expect(err).NotTo(HaveOccurred())
+		frame := w.input.captureAccessibilityFrame(ctx, testViewport)
+		snap, err := w.input.accessibilitySnapshot(&w.router, "Workspace", frame)
+		Expect(err).NotTo(HaveOccurred())
+		nodes := snap.Nodes()
+		Expect(nodes).To(HaveLen(3))
+		Expect(nodes[1].Label).To(Equal("Edit"))
+		Expect(nodes[1].Actions).To(Equal(semantics.ActionActivate))
+		Expect(nodes[1].Bounds.Width).To(BeNumerically(">", 0))
+		Expect(nodes[2].Label).To(Equal("Cut"))
+		Expect(nodes[2].Disabled).To(BeTrue())
+		Expect(nodes[2].Actions).To(BeZero())
+		Expect(w.moveTabFocus(false)).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(menu.ID()))
+		enabled = false
+		Expect(w.router.Route(ui.Event{Target: nodes[1].ID, Type: ui.EventKeyDown, Key: "Enter"})).To(BeFalse())
+		Expect(handle.Open()).To(BeTrue())
+		enabled = true
+		Expect(w.router.Route(ui.Event{Target: nodes[1].ID, Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(handle.Open()).To(BeFalse())
+		Expect(clicks).To(Equal(1))
 	})
 	It("ignores other chords", func() {
 		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F10"}, Modifiers: sdl.KeymodLShift | sdl.KeymodLCtrl})
