@@ -95,6 +95,23 @@ var _ = Describe("SDL session event demux", func() {
 		expectSessionEvent(pollSessionEvent(session), nil, EventResult{}, false, false)
 	}))
 
+	It("routes fullscreen changes only to their owning window", withSDLSession(func(session *Session) {
+		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := session.NewPlatform("second", 64, 48, BackendRenderer)
+		Expect(err).NotTo(HaveOccurred())
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+
+		pushSessionWindowEvent(sdl.EventWindowEnterFullscreen, second.windowID)
+		pushSessionWindowEvent(sdl.EventWindowLeaveFullscreen, first.windowID)
+		pushSessionWindowEvent(sdl.EventWindowEnterFullscreen, 999)
+
+		want := EventResult{FullscreenChanged: true, Redraw: true, GeometryChanged: true}
+		expectSessionEvent(pollSessionEvent(session), second, want, false, false)
+		expectSessionEvent(pollSessionEvent(session), first, want, false, false)
+		Expect(pollSessionEvent(session)).To(BeZero())
+	}))
+
 	It("preserves keyboard metadata while routing a shared session", withSDLSession(func(session *Session) {
 		p, err := session.NewPlatform("keyboard metadata", 64, 48, BackendRenderer)
 		Expect(err).NotTo(HaveOccurred())

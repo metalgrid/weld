@@ -18,7 +18,7 @@ label {
 
 #help {
   color: var(--muted);
-  margin: 23px 0 16px;
+  margin-top: 8px;
 }
 
 button {
@@ -27,13 +27,13 @@ button {
   font-size: 15px;
   width: 168px;
   height: 44px;
-  margin-right: 10px;
+  margin-top: 4px;
   border-radius: 8px;
   border-width: 2px;
   border-color: var(--action);
 }
 
-#send {
+#send, #close {
   cursor: pointer;
 }
 
@@ -57,5 +57,5 @@ button:disabled {
 
 #status {
   color: var(--accent);
-  margin-top: 16px;
+  margin-top: 8px;
 }

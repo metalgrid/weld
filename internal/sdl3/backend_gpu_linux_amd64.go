@@ -14,16 +14,14 @@ type platformGPUBackend struct {
 	presenter *gpuPresenter // Holds a lease until the presenter is closed.
 }
 
-func (p *Platform) startGPU(title string, width, height int32) error {
+func (p *Platform) startGPU(options PlatformOptions) error {
 	if video := sdl.GetCurrentVideoDriver(); video != "wayland" {
 		return fmt.Errorf("sdl3 gpu: hardware presentation requires Wayland, got video driver %q", video)
 	}
 	if !sdl.IsMainThread() {
 		return errors.New("sdl3 gpu: startup requires the SDL main thread")
 	}
-	return p.startGPUWindow(newHardwareGPU, func() *sdl.Window {
-		return sdl.CreateWindow(title, width, height, sdl.WindowResizable|sdl.WindowVulkan|sdl.WindowHighPixelDensity)
-	}, func(gpu *hardwareGPU, window *sdl.Window) (*gpuPresenter, error) {
+	return p.startGPUWindow(options, newHardwareGPU, sdl.CreateWindow, func(gpu *hardwareGPU, window *sdl.Window) (*gpuPresenter, error) {
 		// The first frame sizes the source from the current drawable, not the
 		// requested window dimensions, which the compositor can change.
 		return newGPUPresenter(gpu.abi, gpu.device, window, 1, 1, p.session)
@@ -32,15 +30,17 @@ func (p *Platform) startGPU(title string, width, height int32) error {
 
 // startGPUWindow owns rollback until both the window and its presenter are ready.
 func (p *Platform) startGPUWindow(
+	options PlatformOptions,
 	open func() (*hardwareGPU, gpuDeviceInfo, error),
-	create func() *sdl.Window,
+	create func(string, int32, int32, sdl.WindowFlags) *sdl.Window,
 	present func(*hardwareGPU, *sdl.Window) (*gpuPresenter, error),
 ) (err error) {
 	gpu, err := p.session.gpuDevice.acquire(open)
 	if err != nil {
 		return err
 	}
-	window := create()
+	flags := options.Style.creationFlags() | sdl.WindowVulkan | sdl.WindowHighPixelDensity
+	window := create(options.Title, options.Width, options.Height, flags)
 	var windowID sdl.WindowID
 	if window != nil {
 		windowID = sdl.GetWindowID(window)
@@ -62,6 +62,10 @@ func (p *Platform) startGPUWindow(
 	}
 	if windowID == 0 {
 		return gpuFailure("get presentation window ID", sdl.GetError())
+	}
+	// Show bounded windows after applying limits but before claiming the swapchain.
+	if err := options.Style.showBoundedWindow(window); err != nil {
+		return err
 	}
 	presenter, err := present(gpu, window)
 	if err != nil {

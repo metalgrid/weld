@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metalgrid/weld/internal/caret"
@@ -25,6 +26,8 @@ import (
 type platform interface {
 	runloop.EventSource
 	Wake() error
+	Fullscreen() bool
+	SetFullscreen(bool) error
 	FrameSize() (ui.Size, error)
 	MeasureText(string, string, float32) (ui.Size, error)
 	ShapeText(string, string, float32) (ui.TextGeometry, error)
@@ -50,6 +53,7 @@ type windowMailbox interface {
 }
 
 type window struct {
+	fullscreen  atomic.Bool
 	picker      pickerState
 	platform    platform
 	mailbox     windowMailbox
@@ -118,10 +122,12 @@ func newWindowCore(p platform) *window {
 }
 
 func newWindowWithMailbox(p platform, queue windowMailbox) *window {
-	return &window{
+	w := &window{
 		platform: p, mailbox: queue, background: ui.Color{A: 255},
 		dirty: true, layoutDirty: true, drags: &dragState{},
 	}
+	w.fullscreen.Store(p.Fullscreen())
+	return w
 }
 
 func (w *window) attachRoot(root ui.Element, descendants ...ui.Element) error {
@@ -308,6 +314,9 @@ func (w *window) invalidate() {
 func (w *window) routeNative(result sdl3.EventResult) error {
 	if result == (sdl3.EventResult{}) {
 		return nil
+	}
+	if result.FullscreenChanged {
+		w.fullscreen.Store(w.platform.Fullscreen())
 	}
 	var pending semantics.PendingAction
 	if result.Wake {

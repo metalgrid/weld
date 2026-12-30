@@ -24,6 +24,66 @@ var _ = Describe("Platform", func() {
 		Expect(platform.Present()).To(Succeed())
 	})
 
+	DescribeTable("creates a visible window with the requested style",
+		func(style WindowStyle, want sdl.WindowFlags) {
+			p, err := NewPlatformWithOptions(PlatformOptions{
+				Title: "window style", Width: 320, Height: 240, Backend: BackendRenderer, Style: style,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(p.Close)
+
+			const styleFlags = sdl.WindowHidden | sdl.WindowResizable | sdl.WindowBorderless | sdl.WindowFullscreen
+			Expect(sdl.GetWindowFlags(p.window) & styleFlags).To(Equal(want))
+			Expect(p.Fullscreen()).To(Equal(style.Fullscreen))
+		},
+		Entry("decorated and resizable by default", WindowStyle{}, sdl.WindowResizable),
+		Entry("frameless but resizable", WindowStyle{Frameless: true}, sdl.WindowBorderless|sdl.WindowResizable),
+		Entry("decorated and fixed-size", WindowStyle{FixedSize: true}, sdl.WindowFlags(0)),
+		Entry("desktop fullscreen at startup", WindowStyle{Fullscreen: true}, sdl.WindowFullscreen|sdl.WindowResizable),
+		Entry("desktop fullscreen after applying bounds", WindowStyle{Fullscreen: true, MinWidth: 160}, sdl.WindowFullscreen|sdl.WindowResizable),
+	)
+
+	It("keeps the window style and logical client bounds on renderer fallback", withSDLSession(func(session *Session) {
+		p, err := session.NewPlatformWithOptions(PlatformOptions{
+			Title: "bounded fallback", Width: 320, Height: 240, Backend: BackendAuto,
+			Style: WindowStyle{Frameless: true, MinHeight: 180, MaxWidth: 480},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Backend()).To(Equal(BackendRenderer))
+		Expect(p.FallbackReason()).To(HaveOccurred())
+		const styleFlags = sdl.WindowHidden | sdl.WindowResizable | sdl.WindowBorderless
+		Expect(sdl.GetWindowFlags(p.window) & styleFlags).To(Equal(sdl.WindowResizable | sdl.WindowBorderless))
+
+		var width, height int32
+		Expect(sdl.GetWindowMinimumSize(p.window, &width, &height)).To(BeTrue())
+		Expect(width).To(BeZero())
+		Expect(height).To(Equal(int32(180)))
+		Expect(sdl.GetWindowMaximumSize(p.window, &width, &height)).To(BeTrue())
+		Expect(width).To(Equal(int32(480)))
+		Expect(height).To(BeZero())
+	}))
+
+	It("requests desktop fullscreen and reports the native state", func() {
+		p, err := NewPlatform("fullscreen changes", 320, 240)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(p.Close)
+
+		Expect(p.Fullscreen()).To(BeFalse())
+		Expect(p.SetFullscreen(true)).To(Succeed())
+		Expect(p.Fullscreen()).To(BeTrue()) // The dummy driver applies requests immediately.
+		Expect(sdl.GetWindowFullscreenMode(p.window)).To(BeNil())
+		// SDL can change state independently of the adapter's last request.
+		Expect(sdl.SetWindowFullscreen(p.window, false)).To(BeTrue())
+		Expect(p.Fullscreen()).To(BeFalse())
+		Expect(p.SetFullscreen(true)).To(Succeed())
+		Expect(p.SetFullscreen(false)).To(Succeed())
+		Expect(p.Fullscreen()).To(BeFalse())
+
+		Expect(p.Close()).To(Succeed())
+		Expect(p.Fullscreen()).To(BeFalse())
+		Expect(p.SetFullscreen(true)).To(MatchError("sdl3: Platform is closed"))
+	})
+
 	It("returns a logical frame viewport only while the window is drawable", func() {
 		p, err := NewPlatform("frame size", 320, 240)
 		Expect(err).NotTo(HaveOccurred())

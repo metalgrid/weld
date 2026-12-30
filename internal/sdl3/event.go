@@ -43,6 +43,7 @@ type EventResult struct {
 	Event                   ui.Event
 	Redraw                  bool
 	GeometryChanged         bool // Recheck the logical viewport and drawable dimensions.
+	FullscreenChanged       bool // Recheck the native fullscreen state.
 	FocusLost               bool // Native keyboard focus was lost, even if no IME session was active.
 	CancelPointer           bool // The window became hidden or minimized, even if already restored.
 	Wake                    bool
@@ -244,6 +245,8 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 		// Reapply unchanged artwork so SDL selects the new resolution.
 		p.refreshCursor = len(p.customCursors) != 0
 		return EventResult{Redraw: true, GeometryChanged: true}
+	case sdl.EventWindowEnterFullscreen, sdl.EventWindowLeaveFullscreen:
+		return EventResult{Redraw: true, GeometryChanged: true, FullscreenChanged: true}
 	case sdl.EventWindowResized, sdl.EventWindowPixelSizeChanged,
 		sdl.EventWindowDisplayChanged, sdl.EventWindowRestored, sdl.EventWindowMaximized, sdl.EventWindowShown:
 		return EventResult{Redraw: true, GeometryChanged: true}

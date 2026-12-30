@@ -1,4 +1,4 @@
-// Command branding demonstrates a window icon and custom cursor artwork.
+// Command branding demonstrates window branding, custom cursors, and window modes.
 package main
 
 import (
@@ -17,6 +17,8 @@ const (
 	defaultAppID = "io.github.metalgrid.weld.branding"
 	windowWidth  = 480
 	windowHeight = 340
+	minWidth     = 280
+	minHeight    = 280
 )
 
 //go:embed theme/*.css
@@ -28,9 +30,15 @@ func main() {
 	appID := flag.String("app-id", defaultAppID, "application ID (empty to omit)")
 	backend := flag.String("backend", string(weld.BackendAuto), "rendering backend: auto, gpu, or renderer")
 	light := flag.Bool("light", false, "use the light CSS palette")
+	frameless := flag.Bool("frameless", false, "hide the native window frame")
+	fixed := flag.Bool("fixed", false, "disable user resizing in windowed mode")
+	fullscreen := flag.Bool("fullscreen", false, "start in fullscreen mode")
 	flag.Parse()
 
-	demo := branding{appID: *appID, backend: weld.Backend(*backend), light: *light}
+	demo := branding{
+		appID: *appID, backend: weld.Backend(*backend), light: *light,
+		frameless: *frameless, fixed: *fixed, fullscreen: *fullscreen,
+	}
 	if err := demo.run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -38,9 +46,19 @@ func main() {
 }
 
 type branding struct {
-	appID   string
-	backend weld.Backend
-	light   bool
+	appID      string
+	backend    weld.Backend
+	light      bool
+	frameless  bool
+	fixed      bool
+	fullscreen bool
+}
+
+type brandingWindow interface {
+	BindShortcut(string, func(), ...weld.BindOption) error
+	Fullscreen() bool
+	SetFullscreen(bool) error
+	Close() error
 }
 
 func (b branding) run() error {
@@ -48,8 +66,8 @@ func (b branding) run() error {
 	if err != nil {
 		return err
 	}
-	return weld.Run(options, func(*weld.Window) (ui.Element, error) {
-		return b.build(options.Icon)
+	return weld.Run(options, func(w *weld.Window) (ui.Element, error) {
+		return b.build(w, options.Icon)
 	})
 }
 
@@ -70,13 +88,18 @@ func (b branding) options() (weld.Options, error) {
 	if b.light {
 		background = ui.Color{R: 238, G: 246, B: 242, A: 255}
 	}
-	return weld.Options{
+	options := weld.Options{
 		Title: "Beacon — Window branding", AppID: b.appID, Icon: icon, Cursors: cursors,
 		Width: windowWidth, Height: windowHeight, Backend: b.backend, Background: background,
-	}, nil
+		Frameless: b.frameless, FixedSize: b.fixed, Fullscreen: b.fullscreen,
+	}
+	if !b.fixed {
+		options.MinWidth, options.MinHeight = minWidth, minHeight
+	}
+	return options, nil
 }
 
-func (b branding) build(icon ui.Image) (ui.Element, error) {
+func (b branding) build(w brandingWindow, icon ui.Image) (ui.Element, error) {
 	style := widget.DefaultStyle()
 	kicker := widget.NewLabel("kicker", "WELD  /  BRANDING LAB", style)
 	title := widget.NewLabel("title", "Beacon", style)
@@ -94,8 +117,20 @@ func (b branding) build(icon ui.Image) (ui.Element, error) {
 	locked := widget.NewButton("locked", "Offline · disabled", style, activate)
 	locked.SetStateMetadata(ui.StateMetadata{Disabled: true})
 
-	theme, err := widget.LoadThemeFS(styles, "theme/base.css", "theme/light.css", "theme/dark.css",
-		kicker, title, help, status, send, locked)
+	themed := []ui.Element{kicker, title, help, status, send, locked}
+	actions := []ui.Element{send, locked}
+	if b.frameless {
+		closeButton := widget.NewButton("close", "Close window", style, func() {
+			if err := w.Close(); err != nil {
+				fmt.Fprintf(os.Stderr, "branding: close window: %v\n", err)
+			}
+		})
+		themed = append(themed, closeButton)
+		// Keep the replacement for native window controls ahead of the demo actions.
+		actions = []ui.Element{closeButton, send, locked}
+	}
+
+	theme, err := widget.LoadThemeFS(styles, "theme/base.css", "theme/light.css", "theme/dark.css", themed...)
 	if err != nil {
 		return nil, fmt.Errorf("branding: load theme: %w", err)
 	}
@@ -103,8 +138,24 @@ func (b branding) build(icon ui.Image) (ui.Element, error) {
 		return nil, fmt.Errorf("branding: apply palette: %w", err)
 	}
 
+	setFullscreen := func(fullscreen bool) {
+		if err := w.SetFullscreen(fullscreen); err != nil {
+			fmt.Fprintf(os.Stderr, "branding: request fullscreen %t: %v\n", fullscreen, err)
+		}
+	}
+	if err := w.BindShortcut("F11", func() { setFullscreen(!w.Fullscreen()) }); err != nil {
+		return nil, fmt.Errorf("branding: bind F11: %w", err)
+	}
+	if err := w.BindShortcut("Escape", func() {
+		if w.Fullscreen() {
+			setFullscreen(false)
+		}
+	}); err != nil {
+		return nil, fmt.Errorf("branding: bind Escape: %w", err)
+	}
+
 	heading := ui.NewRow("heading", mark, ui.NewColumn("wordmark", kicker, title))
-	actions := ui.NewRow("actions", send, locked)
-	content := ui.NewColumn("beacon", heading, help, actions, status)
-	return ui.NewSpaced(content, ui.Edges{Top: 32, Right: 32, Bottom: 32, Left: 32}, ui.Edges{}), nil
+	// Stack actions so narrow actual window sizes do not squeeze the last button.
+	content := ui.NewColumn("beacon", heading, ui.NewColumn("actions", actions...), status, help)
+	return ui.NewSpaced(content, ui.Edges{Top: 8, Right: 16, Bottom: 8, Left: 16}, ui.Edges{}), nil
 }
