@@ -41,6 +41,7 @@ var errCloseRequested = errors.New("window: close requested")
 const maxInputCleanupPasses = 32
 
 type windowMailbox interface {
+	PostCompletion(func() error) error
 	Post(func() error) error
 	Close() error
 	Stop()
@@ -49,6 +50,7 @@ type windowMailbox interface {
 }
 
 type window struct {
+	picker      pickerState
 	platform    platform
 	mailbox     windowMailbox
 	root        ui.Element

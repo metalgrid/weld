@@ -337,6 +337,51 @@ When a source offers both a portal transfer key and a URI list, `DropFiles`
 uses the list. Weld does not redeem document portal keys. A portal-only
 offer does not provide local file paths.
 
+## Pick a local file or directory
+
+Call `w.PickFile(done)` or `w.PickDirectory(done)` from any goroutine.
+The return value tells you if Weld queued the request. A non-nil return
+means no callback. Check for `weld.ErrPickerBusy`, `weld.ErrQueueFull`,
+`weld.ErrWindowClosed`, a nil callback, or a wake error.
+
+```go
+err := w.PickFile(func(path string, err error) {
+    switch {
+    case errors.Is(err, weld.ErrPickerCancelled):
+        return
+    case errors.Is(err, weld.ErrPickerUnavailable):
+        status.SetText("No picker available")
+    case err != nil:
+        status.SetText("Selection failed")
+    default:
+        selected = path
+        status.SetText("File selected")
+    }
+})
+if err != nil {
+    status.SetText("Could not start selection")
+}
+```
+
+Weld runs the callback once on the UI thread if the window stays open.
+It then updates layout and paint. Each window can have one pending picker.
+The callback can start another. A full Post queue cannot discard a result.
+Closing the window retires the request and cancels unstarted callbacks.
+Weld asks the portal to close the dialog but does not wait for it on the UI thread.
+
+Linux requires a local session bus and the XDG FileChooser portal.
+Directory selection requires version 3 or later. Weld uses the SDL window's
+Wayland export handle or X11 window ID. Without a parent, Weld reports
+`ErrPickerUnavailable` instead of opening a detached dialog.
+Startup has a five-second limit. User selection has no time limit.
+Portal response 1 means cancellation. Other nonzero responses mean failure.
+In tests, the GTK portal returned 1 for **Cancel** but 2 for Escape.
+Weld cannot infer the user's intent from response 2.
+
+A successful selection supplies one absolute local path. Weld does not
+open it, verify its type or grant access. Treat the path as untrusted.
+The [desktop example](../examples/desktop/) shows only a shortened name.
+
 ## Replace a widget tree
 
 Use `Window.SetRoot` inside a callback posted to that same window. It runs
