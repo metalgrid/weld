@@ -1,13 +1,14 @@
-// Package viewport carries private focus-reveal and keyboard hooks without
-// depending on the UI package or its geometry types.
+// Package viewport carries private focus, hit-testing, and scrolling hooks
+// without depending on the UI package or its geometry types.
 package viewport
 
 // Slot seals the viewport hooks. Embed it through an unexported alias to
 // keep the field and the hooks out of the embedding type's public API.
 type Slot[R any] struct {
-	reveal func(childID string, childLocal R) R
-	key    func(key string) bool
-	hit    any
+	reveal     func(childID string, childLocal R) R
+	key        func(key string) bool
+	hit        any
+	autoScroll any
 }
 
 func (s *Slot[R]) viewportSlot() *Slot[R] { return s }
@@ -31,6 +32,22 @@ func Hit[R, E, P any](element E, point P) (E, P) {
 	}
 	var zero E
 	return zero, point
+}
+
+// BindAutoScroll sets or clears a viewport's optional drag autoscroll hook.
+func BindAutoScroll[R, P any](s *Slot[R], fn func(P) bool) { s.autoScroll = fn }
+
+// AutoScroll offers one step at an element-local point. It reports whether
+// the viewport moved, so callers can try an ancestor if it did not.
+func AutoScroll[R, P any](element any, at P) bool {
+	if owner, ok := element.(interface{ viewportSlot() *Slot[R] }); ok {
+		if s := owner.viewportSlot(); s != nil {
+			if step, ok := s.autoScroll.(func(P) bool); ok && step != nil {
+				return step(at)
+			}
+		}
+	}
+	return false
 }
 
 // Reveal asks a parent to reveal a target in a direct child's coordinates.
