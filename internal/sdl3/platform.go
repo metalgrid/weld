@@ -20,6 +20,9 @@ type PlatformOptions struct {
 	ImageCacheBytes int64
 	Fonts           map[string]ui.Font
 	FontBytes       int64
+
+	// AppID configures the SDL identity of a standalone session. Shared windows ignore it.
+	AppID string
 }
 
 func (o PlatformOptions) validate() error {
@@ -77,7 +80,7 @@ func NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
 		return nil, err
 	}
 	options.Fonts = fonts
-	s, err := openSession(true)
+	s, err := openSession(options.AppID, true)
 	if err != nil {
 		return nil, err
 	}

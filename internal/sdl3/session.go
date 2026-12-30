@@ -41,6 +41,7 @@ type transferClient interface {
 type Session struct {
 	transfers  transferQueue
 	transfer   transferClient
+	identity   appIdentity
 	platforms  map[sdl.WindowID]*Platform
 	standalone bool
 	ttfReady   bool // One reference held until all window text resources are closed.
@@ -55,11 +56,20 @@ type Session struct {
 // OpenSession initializes SDL video. It requires exclusive use of SDL and
 // stays open even when there are no windows. The caller decides when window
 // closure ends the session. Call Close on the same thread.
-func OpenSession() (*Session, error) { return openSession(false) }
+func OpenSession() (*Session, error) { return OpenSessionWithID("") }
 
-func openSession(standalone bool) (_ *Session, err error) {
+// OpenSessionWithID opens a shared SDL session with the given compositor app ID.
+// An empty ID leaves SDL's existing identity behavior unchanged.
+func OpenSessionWithID(id string) (*Session, error) { return openSession(id, false) }
+
+func openSession(id string, standalone bool) (_ *Session, err error) {
 	if !sessionInUse.CompareAndSwap(false, true) {
 		return nil, errors.New("sdl3: a Session already owns SDL")
+	}
+	identity, err := newAppIdentity(id)
+	if err != nil {
+		sessionInUse.Store(false)
+		return nil, err
 	}
 	s := &Session{}
 	transfer := s.prepareTransfer()
@@ -69,6 +79,7 @@ func openSession(standalone bool) (_ *Session, err error) {
 			if transfer != nil {
 				transfer.Close()
 			}
+			err = errors.Join(err, identity.restore())
 			sessionInUse.Store(false)
 		}
 	}()
@@ -91,6 +102,7 @@ func openSession(standalone bool) (_ *Session, err error) {
 	}
 	*s = Session{
 		transfer:  transfer,
+		identity:  identity,
 		platforms: make(map[sdl.WindowID]*Platform), standalone: standalone, wakeEvent: wakeEvent,
 		cursors: cursorState{
 			mouseFocus:   sdl.GetMouseFocus,
@@ -163,6 +175,7 @@ func (s *Session) Close() error {
 		s.transfer.Close()
 		s.transfer = nil
 	}
+	err = errors.Join(err, s.identity.restore())
 	sessionInUse.Store(false)
 	return err
 }
