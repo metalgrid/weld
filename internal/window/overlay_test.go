@@ -204,7 +204,7 @@ var _ = Describe("Window overlay scope", func() {
 		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Enter"}, Repeat: true})).To(Succeed())
 		Expect(calls).To(BeZero())
 	})
-	It("drops text when a canceled press changes layers during reconciliation", func() {
+	DescribeTable("drops text when a canceled press changes layers", func(inline bool) {
 		s := widget.DefaultStyle()
 		state := widget.NewTextState()
 		hook := &inputParent{testElement: &testElement{id: "hook", event: func(_ *ui.EventContext, e ui.Event) bool {
@@ -213,16 +213,24 @@ var _ = Describe("Window overlay scope", func() {
 			}
 			return true
 		}}}
-		host = widget.NewOverlayHost("host", ui.NewStack("base", widget.NewInputBox("old", widget.NewTextState(), s, nil), hook), widget.Overlay{ID: "second", Content: widget.NewInputBox("new", state, s, nil)})
+		var old ui.Element = widget.NewInputBox("old", widget.NewTextState(), s, nil)
+		if inline {
+			old = widget.NewTable("old", []widget.TableColumn{{ID: "name", Editable: true}}, tableSource{"a"}, s, widget.TableOptions{Commit: func(widget.TableCell, string) error { return nil }})
+		}
+		host = widget.NewOverlayHost("host", ui.NewStack("base", old, hook), widget.Overlay{ID: "second", Content: widget.NewInputBox("new", state, s, nil)})
 		Expect(w.replaceRoot(host)).To(Succeed())
 		Expect(w.router.Focus("old")).To(Succeed())
+		if inline {
+			Expect(old.(*widget.Table).BeginEdit(widget.TableCell{Row: "a", Column: "name"})).To(Succeed())
+		}
 		Expect(w.syncTextInput()).To(Succeed())
 		Expect(w.route(ui.Event{Type: ui.EventPointerDown, Target: "hook", Pointer: ui.Point{X: 5, Y: 5}})).To(Succeed())
 		hook.state.Disabled = true
+		w.invalidate()
 		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Text: "stale"}})).To(Succeed())
 		Expect(w.router.Focused()).To(Equal(ui.ID("new")))
 		Expect(state.Text()).To(BeEmpty())
-	})
+	}, Entry("during reconciliation", false), Entry("during inline editor layout", true))
 	It("tracks hosts through spacing and still rejects nested hosts", func() {
 		s := widget.DefaultStyle()
 		anchor := widget.NewAnchor("absent", widget.NewLabel("unused", "", s))

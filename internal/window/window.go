@@ -371,11 +371,12 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
 		// A document edit can also precede line navigation in the same batch.
 		if i, ok := w.input.ids[w.router.Focused()]; ok && (w.input.nodes[i].tableAccess != nil || w.input.nodes[i].multiline != nil && documentNavigation(event)) {
+			layer := w.layerRevision()
 			before := w.router.TextInput()
 			if visible, err := w.layoutForInput(); !visible || err != nil {
 				return err
 			}
-			if before.Mode != ui.TextInputNone && w.router.TextInput().Mode == ui.TextInputNone {
+			if layer != w.layerRevision() || (before.Mode != ui.TextInputNone && w.router.TextInput().Mode == ui.TextInputNone) {
 				return w.syncTextInput()
 			}
 		}
