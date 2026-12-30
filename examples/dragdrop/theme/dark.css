@@ -1,0 +1,14 @@
+:root {
+  --ink: #eff5ff;
+  --muted: #adbed4;
+  --accent: #6ff4cc;
+  --surface: #1b2940;
+  --well: #0c1424;
+  --edge: #344967;
+}
+
+/* Optional card selectors stay literal so this theme also loads for an empty lane. */
+.card:hover, .card:focus, .card:active {
+  border-color: #6ff4cc;
+  background-color: #223b47;
+}
