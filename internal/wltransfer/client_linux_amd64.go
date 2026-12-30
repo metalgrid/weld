@@ -5,15 +5,19 @@ import (
 	"unsafe"
 
 	"github.com/metalgrid/weld/internal/drag"
+	"github.com/metalgrid/weld/ui"
 	"golang.org/x/sys/unix"
 )
 
 // Client owns the data device on a connection that SDL imports at startup.
 // Only the SDL thread uses the protocol objects. SDL pumps the display after Open.
 type Client struct {
-	active localDrag
-	next   uint64
-	emit   func(uintptr, drag.Event)
+	active   transfer
+	trailing uintptr
+	wake     func()
+	offers   map[uintptr]offerActions
+	next     uint64
+	emit     func(uintptr, drag.Event)
 
 	w                                                  *wire
 	registry, seat, manager, device, pointer, keyboard uintptr
@@ -24,8 +28,8 @@ type Client struct {
 	failed                                             error
 }
 
-func Open(emit func(uintptr, drag.Event)) (*Client, error) {
-	c := &Client{emit: emit, formats: make(map[uintptr][]string)}
+func Open(emit func(uintptr, drag.Event), wake func()) (*Client, error) {
+	c := &Client{emit: emit, wake: wake, offers: make(map[uintptr]offerActions), formats: make(map[uintptr][]string)}
 	w, err := openWire(c.event)
 	if err != nil {
 		return nil, err
@@ -61,6 +65,16 @@ func (c *Client) initialize() error {
 		return err
 	}
 	return c.failed
+}
+
+// Attach binds a second receiver after SDL has registered its data device.
+// Hyprland routes drags to the first device. Weston routes them to the last.
+// Keep a single source, clipboard owner and active transfer across both.
+func (c *Client) Attach() {
+	if c.trailing != 0 || c.failed != nil {
+		return
+	}
+	c.trailing, _ = c.w.create(c.manager, 1, "wl_data_device", 3, 0, c.seat)
 }
 
 func (c *Client) Display() unsafe.Pointer { return c.w.display }
@@ -131,6 +145,7 @@ func (c *Client) event(proxy uintptr, op uint32, a arguments) {
 			c.global(a)
 		} else if op == 1 && (a.word(0) == c.seatName || a.word(0) == c.managerName) {
 			c.failed = errors.New("wltransfer: data device removed")
+			c.abort()
 		}
 	case c.seat:
 		if op == 0 {
@@ -159,12 +174,28 @@ func (c *Client) event(proxy uintptr, op uint32, a arguments) {
 				}
 			}
 		}
-	case c.device:
-		c.deviceEvent(op, a)
+	case c.device, c.trailing:
+		c.routeDevice(proxy, op, a)
 	case c.active.source:
 		c.sourceEvent(op, a)
+	case c.active.offer:
+		if op == 2 {
+			c.active.selected = ui.DragAction(a.word(0))
+			c.active.actionKnown = true
+		}
 	default:
 		if formats, ok := c.formats[proxy]; ok {
+			if op == 1 || op == 2 {
+				info := c.offers[proxy]
+				if op == 1 {
+					info.allowed = ui.DragAction(a.word(0)) & (ui.DragCopy | ui.DragMove)
+					info.advertised = true
+				} else {
+					info.selected = ui.DragAction(a.word(0))
+					info.actionKnown = true
+				}
+				c.offers[proxy] = info
+			}
 			if op == 0 && len(formats) < 128 {
 				if mime, valid := a.text(0, 256); valid {
 					c.formats[proxy] = append(formats, mime)
@@ -174,6 +205,38 @@ func (c *Client) event(proxy uintptr, op uint32, a arguments) {
 		}
 		c.clipboard.event(c.w, proxy, op, a)
 	}
+}
+
+func (c *Client) routeDevice(device uintptr, op uint32, a arguments) {
+	d := &c.active
+	switch op {
+	case 1:
+		if d.offer != 0 && d.receivingDevice != device {
+			c.discardOffer(a.word(4))
+			return
+		}
+		c.deviceEvent(op, a)
+		if d.offer != 0 {
+			d.receivingDevice = device
+		}
+		return
+	case 2, 3, 4:
+		if d.receivingDevice != device {
+			return
+		}
+	case 5:
+		if device != c.device {
+			c.discardOffer(a.word(0))
+			return
+		}
+	}
+	c.deviceEvent(op, a)
+}
+
+func (c *Client) discardOffer(offer uintptr) {
+	delete(c.formats, offer)
+	delete(c.offers, offer)
+	c.w.destroy(offer, 2)
 }
 
 func (c *Client) deviceEvent(op uint32, a arguments) {
@@ -190,7 +253,7 @@ func (c *Client) deviceEvent(op uint32, a arguments) {
 	case 2:
 		c.leave()
 	case 3:
-		if d := &c.active; d.offer != 0 && d.pipe == nil && !d.released {
+		if d := &c.active; d.offer != 0 && !d.dropped {
 			d.at = position(a, 1)
 			c.emit(d.destination, drag.Event{ID: d.id, Phase: drag.Motion, At: d.at})
 		}
@@ -198,6 +261,7 @@ func (c *Client) deviceEvent(op uint32, a arguments) {
 		c.drop()
 	case 5:
 		offer := a.word(0)
+		delete(c.offers, offer)
 		c.clipboard.changed(c.w, offer, c.formats[offer])
 		delete(c.formats, offer)
 	}
