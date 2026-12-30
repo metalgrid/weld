@@ -516,6 +516,9 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 			event.Target = w.root.ID()
 		}
 	}
+	if handled, err := w.contextGesture(event, result); handled || err != nil {
+		return err
+	}
 	if event.Type == ui.EventPointerUp {
 		// The standalone router accepts targeted releases without a press.
 		// A native up must consume a down exactly once instead.

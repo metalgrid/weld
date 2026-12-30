@@ -14,6 +14,7 @@ type Overlay struct {
 	Content      ui.Element
 	InitialFocus ui.ID
 	Anchor       *Anchor
+	Context      bool // Enable right-click and keyboard context gestures on Anchor.
 	CanDismiss   func() bool
 	OnDismiss    func()
 }
@@ -28,6 +29,7 @@ type OverlayHost struct {
 	base           ui.Element
 	layers         []Overlay
 	stack          []*overlayEntry
+	contextBounds  []ui.Rect
 	size, baseSize ui.Size
 }
 
@@ -42,6 +44,7 @@ type overlayEntry struct {
 	size            ui.Size
 	rect, hit       ui.Rect
 	anchorMissing   bool
+	trackAnchor     bool
 }
 
 // OverlayHandle refers to one opening of a layer. Use it on the UI thread.
@@ -70,6 +73,13 @@ func (a *Anchor) ID() ui.ID { return a.id }
 func NewOverlayHost(id ui.ID, base ui.Element, layers ...Overlay) *OverlayHost {
 	h := &OverlayHost{id: id, base: base, layers: slices.Clone(layers), styleMetadata: styleMetadata{typeName: "overlay-host", defaultStyle: DefaultStyle()}}
 	overlay.Bind(&h.localOverlay, func() { h.dismiss(h.top()) }, h.retireOverlays, h.retireMissing)
+	for _, layer := range h.layers {
+		if layer.Context && layer.Anchor != nil {
+			h.contextBounds = make([]ui.Rect, len(h.layers))
+			overlay.BindContext(&h.localOverlay, h.openContext)
+			break
+		}
+	}
 	return h
 }
 
@@ -146,7 +156,11 @@ func (h *OverlayHost) show(id ui.ID, point *ui.Point) (*OverlayHandle, error) {
 	entry.scope.Initial = string(h.layers[index].InitialFocus)
 	h.stack = append(h.stack, entry)
 	overlay.Change(&h.localOverlay, &entry.scope)
-	return &OverlayHandle{entry: entry}, nil
+	handle := &OverlayHandle{entry: entry}
+	if content, ok := h.layers[index].Content.(interface{ bindOpening(*OverlayHandle) }); ok {
+		content.bindOpening(handle)
+	}
+	return handle, nil
 }
 
 // Open reports whether this opening is still live, even when it is covered.
