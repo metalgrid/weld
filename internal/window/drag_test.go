@@ -81,6 +81,14 @@ var _ = Describe("Internal drag gestures", func() {
 		Expect(calls).To(Equal([]string{"begin", "show", "clear", "drop", "end"}))
 		Expect(result).To(Equal([]ui.DragResult{{Action: ui.DragMove, Status: ui.DragCompleted}}))
 	})
+	It("updates feedback when the local point changes within one target", func() {
+		start()
+		send(ui.EventPointerMove, 11)
+		send(ui.EventPointerMove, 12)
+		send(ui.EventPointerMove, 12)
+		send(ui.EventPointerUp, 11)
+		Expect(calls).To(Equal([]string{"begin", "show", "show", "clear", "drop", "end"}))
+	})
 	It("ignores motion and release from another device", func() {
 		send(ui.EventPointerDown, 5)
 		primary.Device++

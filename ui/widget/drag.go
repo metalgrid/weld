@@ -22,7 +22,8 @@ type DragOptions struct {
 type DropOptions struct {
 	// Accept inspects the offer at a target-local point without changing application state.
 	Accept func(ui.DragOffer, ui.Point) ui.DropChoice
-	// Feedback receives a zero choice to clear feedback.
+	// Feedback tracks the target-local point, even when the choice stays the same.
+	// A zero choice clears the feedback.
 	Feedback func(at ui.Point, choice ui.DropChoice)
 	// Drop returns nil after accepting the change.
 	Drop func(ui.Drop) error
