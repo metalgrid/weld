@@ -19,6 +19,10 @@ embedded file themes. There is no storage or service setup.
   workspace. Close it with **Close help**, Escape, or a click outside. Focus
   returns to the opener and the outside click does not activate anything behind
   the layer. The same button can reopen it.
+- Select **More actions** to open the menu below or above the button.
+  Right-click the button to open the menu at the pointer. With the button
+  focused, press Shift+F10 or the Menu key. Use the arrow keys to skip
+  **Version history** and the separator. Press Enter to select an action.
 - **Use dark theme** changes the palette, including the dialog backdrop. Open
   the editor again to see the new dim color. **Use light theme** restores the
   original palette.

@@ -52,6 +52,9 @@ func (w *window) prepareFrame(size ui.Size, collectBounds bool) (*ui.PaintContex
 			return ctx, owner, revision, nil
 		}
 		w.invalidate()
+		if !w.mailbox.Claim() {
+			return nil, "", 0, nil
+		}
 		if err := w.syncTextInput(); err != nil {
 			return nil, "", 0, err
 		}
@@ -83,7 +86,7 @@ func (w *window) changeLayer() error {
 	s.active = overlay.Current(s.host)
 	s.pending = true
 	// A posted callback can change layers between a press and its repeat.
-	w.heldActivation = activationKeys{enter: true, escape: true}
+	w.heldActivation = activationKeys{enter: true, escape: true, space: true}
 	if w.preeditHandled && w.preeditOwner != "" && w.router.TextInput().Owner == w.preeditOwner {
 		if _, err := w.router.Route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}); err != nil {
 			return err

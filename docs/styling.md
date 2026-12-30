@@ -192,6 +192,8 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | RadioGroup (`radio-group`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius` |
 | Switch (`switch`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color`; `background-color` on `::part(track)` and `::part(thumb)` overrides their respective fills. |
 | VirtualView (`list` or `data-table`) | `width`, `height`, `color`, `font-size`, `background-color`, `selection-color`, `border-radius`, `indicator-size` (scrollbar) |
+| Menu (`menu`) | Background, text, font size, padding, width and height. Use `::part(selection)`, `::part(disabled)` and `::part(separator)` for row colors. |
+| Popover (`popover`) | Content-sized vertical panel. Set dimensions or min/max bounds. Use the same `track` and `thumb` parts as a scroll view. |
 | OverlayHost (`overlay-host`) | `background-color` on `::part(backdrop)` for centered dialogs. A transparent fill disables dimming. Style layer content separately. |
 | ScrollView (`scroll-view`) | `width`, `height`, `indicator-size`, `font-size` (scroll step), `background-color`, `selection-color`, `border-radius` |
 | Slider (`slider`) | `indicator-size`, `background-color`, `selection-color`, `border-radius`, `width`, `height` |

@@ -194,6 +194,9 @@ var _ = Describe("Keyboard events", func() {
 				Expect(pollResult(platform)).To(Equal(want))
 			})()
 		},
+		Entry("context menu", sdl.EventKeyDown, sdl.KeycodeMenu, sdl.Keymod(0), EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Menu"}}),
+		Entry("application menu", sdl.EventKeyDown, sdl.KeycodeApplication, sdl.Keymod(0), EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Application"}}),
+		Entry("keyboard context gesture", sdl.EventKeyDown, sdl.KeycodeF10, sdl.KeymodLShift, EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F10"}}),
 		Entry("left-shifted Tab", sdl.EventKeyDown, sdl.KeycodeTab, sdl.KeymodLShift, EventResult{
 			Event: ui.Event{Type: ui.EventKeyDown, Key: "Tab"}, Shift: true,
 		}),

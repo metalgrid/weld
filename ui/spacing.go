@@ -94,6 +94,7 @@ func NewSpaced(element Element, padding, margin Edges) *Spaced {
 	}
 	s := &Spaced{element: element, localOverlay: overlay.Of(element), padding: padding, margin: margin, localTableAccess: tablesem.Of(element), localMultiline: editor.Lines(element)}
 	viewport.Bind(&s.localViewport, s.revealChild, s.viewportKey)
+	viewport.BindHit(&s.localViewport, s.pointerChild)
 	return s
 }
 

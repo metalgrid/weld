@@ -59,10 +59,14 @@ func (h *OverlayHost) Paint(ctx *ui.PaintContext) {
 	frame := ctx.Child(ui.Point{})
 	frame.SetClip(ui.Rect{Width: h.size.Width, Height: h.size.Height})
 	paintclip.Seal(frame)
-	for _, entry := range h.stack {
-		if entry.point == nil && h.layers[entry.layerIndex].Anchor != nil {
-			overlaygeom.Collect(frame)
-			break
+	if h.contextBounds != nil {
+		overlaygeom.Collect(frame)
+	} else {
+		for _, entry := range h.stack {
+			if entry.point == nil && h.layers[entry.layerIndex].Anchor != nil {
+				overlaygeom.Collect(frame)
+				break
+			}
 		}
 	}
 	if h.base != nil {
@@ -78,6 +82,9 @@ func (h *OverlayHost) Paint(ctx *ui.PaintContext) {
 	for _, entry := range h.stack {
 		h.paintLayer(frame, origin, visible, entry)
 	}
+	for i := range h.contextBounds {
+		h.contextBounds[i], _ = overlaygeom.Lookup(frame, h.layers[i].Anchor)
+	}
 	ctx.Append(frame.Commands())
 }
 
@@ -90,6 +97,12 @@ func (h *OverlayHost) paintLayer(frame *ui.PaintContext, origin ui.Point, visibl
 	var point ui.Point
 	switch {
 	case entry.point != nil:
+		if entry.trackAnchor {
+			if r, ok := overlaygeom.Lookup(frame, layer.Anchor); !ok || r.Width <= 0 || r.Height <= 0 {
+				entry.anchorMissing = true
+				return
+			}
+		}
 		point = ui.Point{X: entry.point.X - origin.X, Y: entry.point.Y - origin.Y}
 	case layer.Anchor != nil:
 		anchor, ok := overlaygeom.Lookup(frame, layer.Anchor)

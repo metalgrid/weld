@@ -70,6 +70,7 @@ type Tabs struct {
 func NewTabs(id ui.ID, items []TabItem, state *TabState, style Style, onSelect func(ui.ID)) *Tabs {
 	t := &Tabs{id: id, items: slices.Clone(items), state: state, style: style, onSelect: onSelect, typeName: "tabs", defaultStyle: style}
 	viewport.Bind(&t.localViewport, t.revealChild, nil)
+	viewport.BindHit(&t.localViewport, t.panelAt)
 	return t
 }
 

@@ -52,8 +52,9 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // loading fails, all previous attachments are left intact.
 //
 // Supported elements are Button, Label, Paragraph, TextArea, InputBox, PasswordBox, Checkbox, Radio,
-// Switch, Slider, ProgressBar, List, Tree, DataTable, Table, VirtualView, Tabs, ScrollView, OverlayHost, Dropdown, FontPicker,
-// FontSizePicker, and RadioGroup. A custom element that embeds CursorStyle
+// Switch, Slider, ProgressBar, List, Tree, DataTable, Table, VirtualView, Tabs,
+// ScrollView, OverlayHost, Menu, Popover, Dropdown, FontPicker, FontSizePicker,
+// and RadioGroup. A custom element that embeds CursorStyle
 // and provides style metadata can attach for host cursor styling only.
 // Use ordinary Layout with attached widgets.
 // A Dropdown's owned search field and a RadioGroup's owned radio options use
@@ -180,8 +181,10 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 			optionalParts = radioGroupParts
 		case *OverlayHost:
 			optionalParts = []string{"backdrop"}
-		case *ScrollView:
+		case *ScrollView, *Popover:
 			optionalParts = []string{"track", "thumb"}
+		case *Menu:
+			optionalParts = []string{"selection", "disabled", "separator"}
 		case *Slider:
 			optionalParts = presentation.SliderParts[:]
 		case *ProgressBar:
@@ -267,7 +270,7 @@ func validateFileThemeElement(element ui.Element) error {
 func fileThemeMetadata(element ui.Element) *styleMetadata {
 	switch element.(type) {
 	case *Button, *Label, *Paragraph, *TextArea, *InputBox, *PasswordBox, *Checkbox, *Radio, *Switch, *Slider, *ProgressBar, *List, *Tree,
-		*DataTable, *Table, *VirtualView, *Tabs, *ScrollView, *OverlayHost, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
+		*DataTable, *Table, *VirtualView, *Tabs, *ScrollView, *OverlayHost, *Menu, *Popover, *Dropdown, *FontPicker, *FontSizePicker, *RadioGroup:
 		// The supported concrete types all embed styleMetadata.
 		return element.(interface{ fileThemeMetadata() *styleMetadata }).fileThemeMetadata()
 	default:

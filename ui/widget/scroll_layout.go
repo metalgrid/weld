@@ -20,7 +20,14 @@ type scrollFrame struct {
 
 // Layout gives the document room to grow along each scrolling axis.
 func (v *ScrollView) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, error) {
+	return v.layout(ctx, c, false)
+}
+
+func (v *ScrollView) layout(ctx *ui.LayoutContext, c ui.Constraints, fit bool) (ui.Size, error) {
 	if v.child == nil {
+		if fit {
+			return ui.Size{}, errors.New("widget: popover requires a child")
+		}
 		return ui.Size{}, errors.New("widget: scroll view requires a child")
 	}
 	var f scrollFrame
@@ -40,12 +47,15 @@ func (v *ScrollView) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, e
 	f.minimum = ui.Size{Width: thumb.Pixels("width", size), Height: thumb.Pixels("height", size)}
 	bounds := f.style.contentConstraints(c)
 	host := binding.Slots(presentation.Host)
-	f.box = ui.Size{Width: host.Pixels("width", bounds.Max.Width), Height: host.Pixels("height", bounds.Max.Height)}.Constrain(bounds)
 	var child ui.LayoutContext
 	if ctx != nil {
 		child = *ctx
 		child.Children = nil
 	}
+	if fit {
+		return v.layoutPopover(child, c, bounds, host, f, thickness.Width)
+	}
+	f.box = ui.Size{Width: host.Pixels("width", bounds.Max.Width), Height: host.Pixels("height", bounds.Max.Height)}.Constrain(bounds)
 	probing := viewport.Probing(&child)
 	autoW, autoH := f.box.Width == math.MaxFloat32, f.box.Height == math.MaxFloat32
 	if probing && !autoW && !autoH {
@@ -53,31 +63,10 @@ func (v *ScrollView) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, e
 	}
 	padding := 2 * f.style.Padding
 	f.inner = ui.Size{Width: max(0, f.box.Width-padding), Height: max(0, f.box.Height-padding)}
-	measure := func(port ui.Size, probe bool) (ui.Size, error) {
-		if v.axes&ScrollHorizontal != 0 {
-			port.Width = math.MaxFloat32
-		}
-		if v.axes&ScrollVertical != 0 {
-			port.Height = math.MaxFloat32
-		}
-		pass := child
-		if probe {
-			viewport.Probe(&pass)
-		}
-		limits := ui.Constraints{Max: port}
-		s, err := v.child.Layout(&pass, limits)
-		if err != nil {
-			return ui.Size{}, err
-		}
-		if !finiteDimension(s.Width) || !finiteDimension(s.Height) || s.Width < 0 || s.Height < 0 {
-			return ui.Size{}, errors.New("widget: invalid scroll content size")
-		}
-		return s.Constrain(limits), nil
-	}
 	// A probe never starts a second pass. A bounded nested view answers
 	// from its allocation alone, without visiting its document.
 	retry := !probing && !autoW && !autoH && (v.axes == ScrollVertical || v.axes == ScrollHorizontal)
-	content, err := measure(f.inner, retry)
+	content, err := v.measureDocument(child, f.inner, retry)
 	if err != nil {
 		return ui.Size{}, err
 	}
@@ -114,11 +103,37 @@ func (v *ScrollView) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, e
 		return result, nil
 	}
 	if retry {
-		content, err = measure(port, false)
+		content, err = v.measureDocument(child, port, false)
 		if err != nil {
 			return ui.Size{}, err
 		}
 	}
+	v.applyFrame(f, content, port)
+	return result, nil
+}
+
+func (v *ScrollView) measureDocument(pass ui.LayoutContext, port ui.Size, probe bool) (ui.Size, error) {
+	if v.axes&ScrollHorizontal != 0 {
+		port.Width = math.MaxFloat32
+	}
+	if v.axes&ScrollVertical != 0 {
+		port.Height = math.MaxFloat32
+	}
+	if probe {
+		viewport.Probe(&pass)
+	}
+	limits := ui.Constraints{Max: port}
+	s, err := v.child.Layout(&pass, limits)
+	if err != nil {
+		return ui.Size{}, err
+	}
+	if !finiteDimension(s.Width) || !finiteDimension(s.Height) || s.Width < 0 || s.Height < 0 {
+		return ui.Size{}, errors.New("widget: invalid scroll content size")
+	}
+	return s.Constrain(limits), nil
+}
+
+func (v *ScrollView) applyFrame(f scrollFrame, content, port ui.Size) {
 	oldOrigin := v.frame.origin()
 	v.frame = f
 	v.setBounds(content, port)
@@ -131,7 +146,6 @@ func (v *ScrollView) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, e
 			v.drag = nil
 		}
 	}
-	return result, nil
 }
 
 func (f *scrollFrame) origin() ui.Point {

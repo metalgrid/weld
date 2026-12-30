@@ -76,12 +76,24 @@ func (d *desktop) build(*weld.Window) (ui.Element, error) {
 	d.palette = button("palette", "Use dark theme", d.toggleTheme)
 	helpButton := button("open-help", "Quick help", func() { d.show(helpLayer, &d.help) })
 	anchor := widget.NewAnchor("help-anchor", helpButton)
+	actions := widget.NewMenu("draft-menu", style,
+		widget.MenuItem{ID: "edit", Label: "Edit draft", Execute: d.editDraft},
+		widget.MenuItem{ID: "history", Label: "Version history", Enabled: func() bool { return false }},
+		widget.MenuItem{Separator: true},
+		widget.MenuItem{ID: "theme", Label: "Switch theme", Execute: d.toggleTheme},
+	)
+	themed = append(themed, actions)
+	more := widget.NewAnchor("more-anchor", button("more", "More actions", func() {
+		if _, err := d.host.Show("actions"); err != nil {
+			d.report(err)
+		}
+	}))
 	base := panel("workspace",
 		label("masthead", "WELD  /  DESKTOP WORKSPACE"),
 		label("workspace-title", "Draft studio"),
 		label("intro", "Edit a local draft or explore keyboard shortcuts."),
 		label("draft-caption", "CURRENT DRAFT"), d.title,
-		ui.NewRow("workspace-actions", button("open-editor", "Edit draft", d.editDraft), anchor, d.palette),
+		ui.NewRow("workspace-actions", button("open-editor", "Edit draft", d.editDraft), anchor, d.palette, more),
 		d.status,
 	)
 
@@ -103,15 +115,17 @@ func (d *desktop) build(*weld.Window) (ui.Element, error) {
 		ui.NewRow("confirm-actions", keep, button("discard", "Discard changes", d.discardDraft)),
 	)
 	closeHelp := button("close-help", "Close help", func() { d.help.Close() })
-	help := panel("help",
+	help := widget.NewPopover("help", ui.NewColumn("help-body",
 		label("help-title", "Keyboard shortcuts"),
 		label("help-tab", "Tab moves between controls."),
 		label("help-escape", "Esc closes the top layer."),
 		closeHelp,
-	)
+	), style)
+	themed = append(themed, help)
 
 	// The same tree stays mounted as layers open and close.
 	d.host = widget.NewOverlayHost("desktop", base,
+		widget.Overlay{ID: "actions", Content: actions, Anchor: more, Context: true},
 		widget.Overlay{ID: editLayer, Content: dialog, InitialFocus: field.ID(),
 			CanDismiss: func() bool { return d.draft.Text() == d.savedTitle },
 			OnDismiss:  func() { d.edit = nil }},

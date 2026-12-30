@@ -83,6 +83,7 @@ type window struct {
 	layoutDirty    bool
 	frameHidden    bool
 	heldActivation activationKeys
+	heldContext    contextKeys
 	viewport       ui.Size
 	pointerDown    bool // An accepted native down still awaiting an up.
 	pointerButton  sdl3.PointerButton
@@ -328,6 +329,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 	if result.FocusLost || result.CancelPointer {
 		w.heldActivation = activationKeys{}
+		w.heldContext = contextKeys{}
 		w.cancelPointer()
 	} else if result.MouseLeft && editor.ClearHover(&w.router) {
 		w.invalidate()
@@ -516,6 +518,17 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 			event.Target = w.root.ID()
 		}
 	}
+	if w.isContextPress(event, result) && !w.modal() {
+		if _, _, _, err := w.prepareFrame(w.viewport, false); err != nil {
+			return err
+		}
+	}
+	if w.heldContext.consume(event, result.Repeat) {
+		return nil
+	}
+	if w.layers.host != nil && !w.mailbox.Claim() {
+		return nil
+	}
 	if event.Type == ui.EventPointerUp {
 		// The standalone router accepts targeted releases without a press.
 		// A native up must consume a down exactly once instead.
@@ -566,7 +579,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		})
 	}
 	editor.SetKeys(&w.router, keys)
+	press := w.contextPress(event, result)
 	handled, err := w.router.Route(event)
+	if press != nil {
+		press.Open = nil
+	}
 	if err != nil {
 		return fmt.Errorf("window: route event: %w", err)
 	}
@@ -598,6 +615,9 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		}
 	}
 	w.invalidate()
+	if w.layers.host != nil && !w.mailbox.Claim() {
+		return nil
+	}
 	if err := w.reconcileInput(); err != nil {
 		return err
 	}
@@ -607,8 +627,16 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		return nil
 	}
 	if !handled && editor.Revision(&w.router) == focusRevision {
+		if toFocus && !hadPreedit && event.Type == ui.EventKeyDown {
+			if opened, err := w.contextKey(event, result, fallback); opened || err != nil {
+				return err
+			}
+		}
 		if w.modal() && event.Type == ui.EventKeyDown && event.Key == "Escape" && !hadPreedit && !keys.Shift && !keys.Ctrl && !keys.Other && !result.Repeat && !result.SuppressKeyboard {
 			w.dismissLayer()
+			if !w.mailbox.Claim() {
+				return nil
+			}
 			return w.reconcileInput()
 		}
 		if !hadPreedit && w.preeditOwner == "" && !result.SuppressKeyboard &&
@@ -713,7 +741,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		var ctx *ui.PaintContext
 		var err error
 		ctx, owner, revision, err = w.prepareFrame(size, collectBounds)
-		if err != nil {
+		if err != nil || ctx == nil {
 			return false, err
 		}
 		result, err := w.platform.DrawFrame(w.background, ctx.Commands(), false)
