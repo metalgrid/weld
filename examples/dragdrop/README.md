@@ -13,7 +13,7 @@ Use `-backend renderer` to select the SDL renderer explicitly. If the windows ov
 
 `Accept` only checks the private move offer. `Drop` rechecks it and commits once to the shared model; keyboard commands use the same insertion operation. `End` never removes a card. Feedback paints over the retained row, and posted tree updates wait for the drag to end. Cards keep their IDs when rebuilt or moved. The CSS under `theme/` is embedded; no working-directory assets are required.
 
-This app does not import files, accept external drops, or save changes. Live pointer drag, cancellation, and edge scrolling require Weld's drag runtime; they cannot be exercised on a wrappers-only checkout. The tests run without starting windows and cover the model, focused-command behavior, and themed tree builds:
+This app does not import files, accept external drops, or save changes. Pointer transfers between windows require a supported Wayland session. Keyboard transfers do not. The tests run without starting windows and cover the model, focused-command behavior, and themed tree builds:
 
 ```sh
 go test ./examples/dragdrop
