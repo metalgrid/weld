@@ -155,11 +155,11 @@ func (h *OverlayHost) show(id ui.ID, point *ui.Point) (*OverlayHandle, error) {
 	entry := &overlayEntry{host: h, layerIndex: index, point: point}
 	entry.scope.Initial = string(h.layers[index].InitialFocus)
 	h.stack = append(h.stack, entry)
-	overlay.Change(&h.localOverlay, &entry.scope)
 	handle := &OverlayHandle{entry: entry}
 	if content, ok := h.layers[index].Content.(interface{ bindOpening(*OverlayHandle) }); ok {
 		content.bindOpening(handle)
 	}
+	overlay.Change(&h.localOverlay, &entry.scope)
 	return handle, nil
 }
 
