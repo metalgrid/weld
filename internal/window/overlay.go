@@ -77,11 +77,13 @@ func (w *window) changeLayer() error {
 	// A cancellation callback can open another layer before the intermediate
 	// scope ever receives focus. Keep its saved target in that case.
 	if !s.pending {
-		s.scope().Saved = w.router.Focused()
+		s.scope().Saved = string(w.router.Focused())
 	}
 	s.revision = w.layerRevision()
 	s.active = overlay.Current(s.host)
 	s.pending = true
+	// A posted callback can change layers between a press and its repeat.
+	w.heldActivation = activationKeys{enter: true, escape: true}
 	if w.preeditHandled && w.preeditOwner != "" && w.router.TextInput().Owner == w.preeditOwner {
 		if _, err := w.router.Route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}); err != nil {
 			return err
@@ -101,7 +103,7 @@ func (w *window) focusLayer() error {
 	s := &w.layers
 	s.pending = false
 	scope := s.scope()
-	for _, id := range []ui.ID{scope.Saved, scope.Initial} {
+	for _, id := range []ui.ID{ui.ID(scope.Saved), ui.ID(scope.Initial)} {
 		if id == "" || id == w.root.ID() {
 			continue
 		}

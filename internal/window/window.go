@@ -479,8 +479,12 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	if event.Type == ui.EventNone {
 		return nil
 	}
+	before := w.layers.revision
 	if err := w.reconcileInput(); err != nil {
 		return err
+	}
+	if (event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) && before != w.layerRevision() {
+		return nil
 	}
 	// A late release from another device or button cannot consume a new press.
 	if event.Type == ui.EventPointerUp && result.PointerButton != w.pointerButton {
@@ -599,14 +603,6 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	// A focus transfer ends this press. Neither the old control nor its
 	// replacement should activate a command for the same event.
 	if layerRevision != w.layerRevision() {
-		if event.Type == ui.EventKeyDown {
-			switch event.Key {
-			case "Enter":
-				w.heldActivation.enter = true
-			case "Escape":
-				w.heldActivation.escape = true
-			}
-		}
 		return nil
 	}
 	if !handled && editor.Revision(&w.router) == focusRevision {

@@ -2,11 +2,9 @@
 // runtime controls on the widget.
 package overlay
 
-import "github.com/metalgrid/weld/ui"
-
 // Scope belongs to one opening. The base has its own persistent scope.
 type Scope struct {
-	Initial, Saved ui.ID
+	Initial, Saved string
 }
 
 // Slot provides the private hooks for a root overlay host.
@@ -21,7 +19,7 @@ type Slot struct {
 
 func (s *Slot) overlaySlot() *Slot { return s }
 
-func Of(root ui.Element) *Slot {
+func Of(root any) *Slot {
 	if host, ok := root.(interface{ overlaySlot() *Slot }); ok {
 		return host.overlaySlot()
 	}

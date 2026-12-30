@@ -191,6 +191,50 @@ var _ = Describe("Window overlay scope", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(h.Open()).To(BeTrue())
 	})
+	It("suppresses Enter repeats when a posted callback opens a layer", func() {
+		s := widget.DefaultStyle()
+		base := widget.NewButton("opener", "Open", s, func() { Expect(w.Post(func() error { _, err := host.Show("dialog"); return err })).To(Succeed()) })
+		target := widget.NewButton("target", "Accept", s, func() { calls++ })
+		host = widget.NewOverlayHost("host", base, widget.Overlay{ID: "dialog", Content: target})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		Expect(w.router.Focus(base.ID())).To(Succeed())
+		key("Enter")
+		Expect(w.routeNative(sdl3.EventResult{Wake: true})).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(target.ID()))
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Enter"}, Repeat: true})).To(Succeed())
+		Expect(calls).To(BeZero())
+	})
+	It("drops text when a canceled press changes layers during reconciliation", func() {
+		s := widget.DefaultStyle()
+		state := widget.NewTextState()
+		hook := &inputParent{testElement: &testElement{id: "hook", event: func(_ *ui.EventContext, e ui.Event) bool {
+			if e.Type == ui.EventPointerCancel {
+				Expect(host.Show("second")).Error().NotTo(HaveOccurred())
+			}
+			return true
+		}}}
+		host = widget.NewOverlayHost("host", ui.NewStack("base", widget.NewInputBox("old", widget.NewTextState(), s, nil), hook), widget.Overlay{ID: "second", Content: widget.NewInputBox("new", state, s, nil)})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		Expect(w.router.Focus("old")).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.route(ui.Event{Type: ui.EventPointerDown, Target: "hook", Pointer: ui.Point{X: 5, Y: 5}})).To(Succeed())
+		hook.state.Disabled = true
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Text: "stale"}})).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(ui.ID("new")))
+		Expect(state.Text()).To(BeEmpty())
+	})
+	It("tracks hosts through spacing and still rejects nested hosts", func() {
+		s := widget.DefaultStyle()
+		anchor := widget.NewAnchor("absent", widget.NewLabel("unused", "", s))
+		h := widget.NewOverlayHost("wrapped", widget.NewLabel("content", "", s), widget.Overlay{ID: "help", Anchor: anchor, Content: widget.NewLabel("more", "", s)})
+		wrapped := ui.NewSpaced(h, ui.Edges{}, ui.Edges{})
+		Expect(w.replaceRoot(wrapped)).To(Succeed())
+		handle, err := h.Show("help")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.draw(testViewport)).To(BeTrue())
+		Expect(handle.Open()).To(BeFalse())
+		Expect(w.replaceRoot(ui.NewColumn("nested", wrapped))).To(HaveOccurred())
+	})
 	It("silently retires handles only after a successful root replacement", func() {
 		h := open("first")
 		Expect(w.replaceRoot(ui.NewColumn("duplicate", widget.NewLabel("duplicate", "", widget.DefaultStyle())))).To(HaveOccurred())
