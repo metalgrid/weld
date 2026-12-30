@@ -17,6 +17,9 @@ func (w *window) replaceRoot(root ui.Element) error {
 	if err := tree.discover(&router, root, 0); err != nil {
 		return fmt.Errorf("window: replace root: %w", err)
 	}
+	if err := w.validateOverlayOwner(root); err != nil {
+		return err
+	}
 	if !w.mailbox.Claim() {
 		return mailbox.ErrClosed
 	}

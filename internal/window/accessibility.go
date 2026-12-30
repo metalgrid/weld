@@ -145,7 +145,7 @@ func (w *window) drainAccessibility(pending semantics.PendingAction) error {
 }
 
 func (w *window) applyAccessibilityAction(node semantics.Node, action semantics.Action) (bool, error) {
-	if !w.targetEligible(node.ID) || w.router.Disabled(node.ID) || w.a11y.stopped.Load() {
+	if w.layerRevision() != w.layers.revision || !w.targetEligible(node.ID) || w.router.Disabled(node.ID) || w.a11y.stopped.Load() {
 		return false, nil
 	}
 	var handled bool

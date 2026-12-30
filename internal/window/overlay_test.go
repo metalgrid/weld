@@ -2,6 +2,7 @@ package window
 
 import (
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/internal/shortcut"
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -95,6 +96,100 @@ var _ = Describe("Window overlay scope", func() {
 		}, Execute: func() { calls++ }}, false)).To(Succeed())
 		key("F1")
 		Expect(calls).To(BeZero())
+	})
+	It("does not activate a newly opened layer on a held Enter", func() {
+		s := widget.DefaultStyle()
+		base := widget.NewButton("opener", "Open", s, func() { _, err := host.Show("dialog"); Expect(err).NotTo(HaveOccurred()) })
+		target := widget.NewButton("target", "Accept", s, func() { calls++ })
+		host = widget.NewOverlayHost("host", base, widget.Overlay{ID: "dialog", Content: target})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		Expect(w.router.Focus(base.ID())).To(Succeed())
+		key("Enter")
+		Expect(w.router.Focused()).To(Equal(target.ID()))
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Enter"}, Repeat: true})).To(Succeed())
+		Expect(calls).To(BeZero())
+		key("Enter")
+		Expect(calls).To(Equal(1))
+	})
+	It("marks its own window dirty even from a sibling's callback", func() {
+		w.dirty, w.layoutDirty = false, false
+		h, err := host.Show("first")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.dirty && w.layoutDirty).To(BeTrue())
+		w.dirty, w.layoutDirty = false, false
+		Expect(h.Close()).To(BeTrue())
+		Expect(w.dirty && w.layoutDirty).To(BeTrue())
+	})
+	It("discards a dequeued commit and sends cancellation to the original editor", func() {
+		base := newApplicationInputEditor()
+		state := widget.NewTextState()
+		host = widget.NewOverlayHost("host", base, widget.Overlay{ID: "edit", Content: widget.NewInputBox("new", state, widget.DefaultStyle(), nil)})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		Expect(w.router.Focus(base.ID())).To(Succeed())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextEditing, Text: "draft"}})).To(Succeed())
+		Expect(host.Show("edit")).Error().NotTo(HaveOccurred())
+		Expect(w.routeNative(sdl3.EventResult{Event: ui.Event{Type: ui.EventTextInput, Text: "stale"}})).To(Succeed())
+		Expect(state.Text()).To(BeEmpty())
+		Expect(base.edits).To(HaveLen(2))
+		Expect(base.edits[1].Text).To(BeEmpty())
+		Expect(w.router.Focused()).To(Equal(ui.ID("new")))
+	})
+	It("preserves base focus across a second opening from pointer cancellation", func() {
+		var nested *widget.OverlayHandle
+		hook := &testElement{id: "hook", event: func(_ *ui.EventContext, e ui.Event) bool {
+			if e.Type == ui.EventPointerCancel {
+				var err error
+				nested, err = host.Show("second")
+				Expect(err).NotTo(HaveOccurred())
+			}
+			return true
+		}}
+		base := widget.NewButton("base", "Open", widget.DefaultStyle(), nil)
+		host = widget.NewOverlayHost("host", base, widget.Overlay{ID: "first", Content: hook}, widget.Overlay{ID: "second", Content: widget.NewLabel("busy", "Busy", widget.DefaultStyle())})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		Expect(w.router.Focus(base.ID())).To(Succeed())
+		first := open("first")
+		Expect(w.route(ui.Event{Type: ui.EventPointerDown, Pointer: ui.Point{X: 5, Y: 5}})).To(Succeed())
+		Expect(first.Close()).To(BeTrue())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(nested.Close()).To(BeTrue())
+		Expect(w.syncTextInput()).To(Succeed())
+		Expect(w.router.Focused()).To(Equal(base.ID()))
+	})
+	It("retires openings created by shutdown cleanup", func() {
+		var late *widget.OverlayHandle
+		hook := &testElement{id: "hook", event: func(_ *ui.EventContext, e ui.Event) bool {
+			if e.Type == ui.EventPointerCancel {
+				var err error
+				late, err = host.Show("second")
+				Expect(err).NotTo(HaveOccurred())
+			}
+			return true
+		}}
+		host = widget.NewOverlayHost("host", hook, widget.Overlay{ID: "second", Content: widget.NewLabel("busy", "Busy", widget.DefaultStyle())})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		p.send(ui.Event{Type: ui.EventPointerDown, Pointer: ui.Point{X: 5, Y: 5}})
+		p.quit()
+		Expect(w.run()).To(Succeed())
+		Expect(late).NotTo(BeNil())
+		Expect(late.Open()).To(BeFalse())
+	})
+	It("rejects a stale accessible activation before reconciliation", func() {
+		s := widget.DefaultStyle()
+		base := widget.NewButton("base", "Open", s, func() { calls++ })
+		host = widget.NewOverlayHost("host", base, widget.Overlay{ID: "first", Content: widget.NewLabel("busy", "Busy", s)})
+		Expect(w.replaceRoot(host)).To(Succeed())
+		w.a11y = &windowAccessibility{transport: &accessibilityProbe{}, handoff: semantics.NewActionHandoff(p.Wake)}
+		Expect(host.Show("first")).Error().NotTo(HaveOccurred())
+		Expect(w.applyAccessibilityAction(semantics.Node{ID: base.ID(), Role: semantics.RoleButton}, semantics.ActionActivate)).To(BeFalse())
+		Expect(calls).To(BeZero())
+	})
+	It("rejects sharing a host between windows without retiring the first window", func() {
+		h := open("first")
+		_, err := newWindow(&fakePlatform{size: testViewport}, host)
+		Expect(err).To(HaveOccurred())
+		Expect(h.Open()).To(BeTrue())
 	})
 	It("silently retires handles only after a successful root replacement", func() {
 		h := open("first")

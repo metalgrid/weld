@@ -440,7 +440,7 @@ func (entry *applicationWindow) dispose() (err error) {
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
 	w.pointerDown = false
-	w.mountOverlays(nil)
+	defer w.mountOverlays(nil)
 	w.router.Stop()
 	return nil
 }

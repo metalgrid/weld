@@ -139,8 +139,15 @@ func (w *window) attachRoot(root ui.Element, descendants ...ui.Element) error {
 	}
 	w.input.yield = w.input.visit
 	w.filter = w.targetEligible
+	if err := w.validateOverlayOwner(root); err != nil {
+		return err
+	}
 	w.mountOverlays(root)
-	return w.reconcileInput()
+	if err := w.reconcileInput(); err != nil {
+		w.mountOverlays(nil)
+		return err
+	}
+	return nil
 }
 
 func isNil(value any) bool {
@@ -248,7 +255,7 @@ func (w *window) run() (err error) {
 	w.ran = true
 	defer func() {
 		w.pointerDown = false
-		w.mountOverlays(nil)
+		defer w.mountOverlays(nil)
 		w.router.Stop()
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
 	}()
@@ -349,6 +356,11 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 
 	event := result.Event
+	if (event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) && w.layerRevision() != w.layers.revision {
+		// The old SDL session already supplied this event before a sibling
+		// changed this window's layer. Do not send it to the new editor.
+		return w.syncTextInput()
+	}
 	if w.modal() && w.layoutDirty && (event.Type == ui.EventKeyDown || event.Type == ui.EventTextInput || event.Type == ui.EventTextEditing) {
 		if visible, err := w.layoutForInput(); !visible || err != nil {
 			return err
@@ -587,6 +599,14 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 	// A focus transfer ends this press. Neither the old control nor its
 	// replacement should activate a command for the same event.
 	if layerRevision != w.layerRevision() {
+		if event.Type == ui.EventKeyDown {
+			switch event.Key {
+			case "Enter":
+				w.heldActivation.enter = true
+			case "Escape":
+				w.heldActivation.escape = true
+			}
+		}
 		return nil
 	}
 	if !handled && editor.Revision(&w.router) == focusRevision {

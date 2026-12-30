@@ -11,11 +11,12 @@ type Scope struct {
 
 // Slot provides the private hooks for a root overlay host.
 type Slot struct {
-	current  *Scope
-	revision uint64
-	dismiss  func()
-	retire   func()
-	missing  func() bool
+	invalidate func()
+	current    *Scope
+	revision   uint64
+	dismiss    func()
+	retire     func()
+	missing    func() bool
 }
 
 func (s *Slot) overlaySlot() *Slot { return s }
@@ -31,9 +32,20 @@ func Bind(s *Slot, dismiss, retire func(), missing func() bool) {
 	s.dismiss, s.retire, s.missing = dismiss, retire, missing
 }
 
+func Mounted(s *Slot) bool { return s != nil && s.invalidate != nil }
+
+func Mount(s *Slot, invalidate func()) {
+	if s != nil {
+		s.invalidate = invalidate
+	}
+}
+
 func Change(s *Slot, top *Scope) {
 	s.current = top
 	s.revision++
+	if s.invalidate != nil {
+		s.invalidate()
+	}
 }
 
 func Current(s *Slot) *Scope {
@@ -53,6 +65,7 @@ func Revision(s *Slot) uint64 {
 func Dismiss(s *Slot) { s.dismiss() }
 func Retire(s *Slot) {
 	if s != nil {
+		s.invalidate = nil
 		s.retire()
 		s.current = nil
 	}

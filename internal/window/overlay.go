@@ -17,6 +17,13 @@ type overlayState struct {
 	pending  bool
 }
 
+func (w *window) validateOverlayOwner(root ui.Element) error {
+	if next := overlay.Of(root); next != w.layers.host && overlay.Mounted(next) {
+		return errors.New("window: overlay host belongs to another window")
+	}
+	return nil
+}
+
 func (w *window) mountOverlays(root ui.Element) {
 	next := overlay.Of(root)
 	if w.layers.host == next {
@@ -24,6 +31,7 @@ func (w *window) mountOverlays(root ui.Element) {
 	}
 	overlay.Retire(w.layers.host)
 	w.layers = overlayState{host: next}
+	overlay.Mount(next, w.invalidate)
 }
 
 // prepareFrame resolves projected anchors without publishing speculative
@@ -66,10 +74,19 @@ func (s *overlayState) scope() *overlay.Scope {
 // identity before changing eligibility. Never restore an old native IME session.
 func (w *window) changeLayer() error {
 	s := &w.layers
-	s.scope().Saved = w.router.Focused()
+	// A cancellation callback can open another layer before the intermediate
+	// scope ever receives focus. Keep its saved target in that case.
+	if !s.pending {
+		s.scope().Saved = w.router.Focused()
+	}
 	s.revision = w.layerRevision()
 	s.active = overlay.Current(s.host)
 	s.pending = true
+	if w.preeditHandled && w.preeditOwner != "" && w.router.TextInput().Owner == w.preeditOwner {
+		if _, err := w.router.Route(ui.Event{Type: ui.EventTextEditing, EditStart: -1, EditLength: -1}); err != nil {
+			return err
+		}
+	}
 	w.cancelPointer()
 	w.router.Blur()
 	if w.caretOwner != "" || w.preeditOwner != "" {
