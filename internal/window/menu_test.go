@@ -78,6 +78,29 @@ var _ = Describe("Context gestures", func() {
 		Expect(other.modal()).To(BeFalse())
 		Expect(other.router.Focused()).To(Equal(ui.ID("source")))
 	})
+	It("does not toggle the restored checkbox on repeated Space after closing a layer", func() {
+		s := widget.DefaultStyle()
+		check := widget.NewCheckbox("source", "Pin", widget.NewCheckboxState(), s, func(bool) { clicks++ })
+		var current *widget.OverlayHandle
+		action := widget.NewCheckbox("action", "Pin", widget.NewCheckboxState(), s, func(bool) { current.Close() })
+		h := widget.NewOverlayHost("root", check, widget.Overlay{ID: "actions", Content: action})
+		Expect(w.replaceRoot(h)).To(Succeed())
+		Expect(w.router.Focus("source")).To(Succeed())
+		var err error
+		current, err = h.Show("actions")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.syncTextInput()).To(Succeed())
+		space := sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "Space"}}
+		send(space)
+		Expect(current.Open()).To(BeFalse())
+		Expect(w.router.Focused()).To(Equal(ui.ID("source")))
+		space.Repeat = true
+		send(space)
+		Expect(clicks).To(BeZero())
+		space.Repeat = false
+		send(space)
+		Expect(clicks).To(Equal(1))
+	})
 	It("ignores other chords", func() {
 		send(sdl3.EventResult{Event: ui.Event{Type: ui.EventKeyDown, Key: "F10"}, Modifiers: sdl.KeymodLShift | sdl.KeymodLCtrl})
 		Expect(w.modal()).To(BeFalse())

@@ -49,11 +49,17 @@ func nativeShortcut(result sdl3.EventResult) shortcutKey {
 	}
 }
 
-type activationKeys struct{ enter, escape bool }
+type activationKeys struct{ enter, escape, space bool }
 
 func (w *window) suppressShortcutRepeat(key shortcutKey, event ui.Event, focused ui.ID) bool {
 	var held *bool
 	switch event.Key {
+	case "Space", " ":
+		// Only suppress Space across a layer change. Repeats within an editor remain valid.
+		if event.Type == ui.EventKeyUp || event.Type == ui.EventKeyDown && !key.repeat {
+			w.heldActivation.space = false
+		}
+		return event.Type == ui.EventKeyDown && key.repeat && w.heldActivation.space
 	case "Enter":
 		held = &w.heldActivation.enter
 	case "Escape":
