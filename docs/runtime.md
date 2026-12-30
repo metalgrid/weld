@@ -215,6 +215,47 @@ layout or paint.
 These layers stay inside the window. Native file and directory pickers are
 separate work (#149).
 
+## Context menus and popovers
+
+Declare a menu as the content of an overlay. Use an anchor around the control
+that opens it. Set `Context: true` to enable right-click, the Menu key and
+Shift+F10. A keyboard gesture uses the anchor of the focused control.
+A right-click uses the pointer position. Both openings close if the anchor
+disappears. Explicit `ShowAt` does not depend on the anchor.
+
+```go
+var host *widget.OverlayHost
+more := widget.NewButton("more", "More actions", style, func() {
+    if _, err := host.Show("actions"); err != nil {
+        report(err)
+    }
+})
+anchor := widget.NewAnchor("more-anchor", more)
+menu := widget.NewMenu("draft-menu", style,
+    widget.MenuItem{ID: "rename", Label: "Rename", Execute: rename},
+    widget.MenuItem{Separator: true},
+    widget.MenuItem{ID: "remove", Label: "Remove", Enabled: canRemove, Execute: remove},
+)
+host = widget.NewOverlayHost("root", anchor, widget.Overlay{
+    ID: "actions", Content: menu, Anchor: anchor, Context: true,
+})
+```
+
+Use the same callbacks as your commands. A menu does not register shortcuts.
+Keep `Enabled` fast and free of side effects. Omit it for an available action.
+Up and Down skip separators and unavailable actions. Enter or Space selects
+the active item. The menu closes before `Execute` runs.
+
+The menu has one keyboard focus stop. With accessibility enabled, each
+visible action appears as a button. Disabled actions have no activation
+action. Separators do not appear. Weld checks availability again before
+activation. Reserve IDs of the form `<menu ID>:action:<row index>` for these
+targets. Item IDs are local to the menu.
+
+For content other than a list of actions, use
+`widget.NewPopover(id, child, style)` as the layer content. It scrolls when
+the child needs more height. See [the desktop workspace](../examples/desktop/).
+
 ## Replace a widget tree
 
 Use `Window.SetRoot` inside a callback posted to that same window. It runs

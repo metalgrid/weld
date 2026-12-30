@@ -1,5 +1,5 @@
 /* Shared geometry; light.css and dark.css supply the palette. */
-scroll-view {
+scroll-view, popover {
   background-color: var(--surface);
   padding: 18px;
   border-radius: 12px;
@@ -12,6 +12,17 @@ scroll-view {
 #editor { width: 404px; height: 207px; }
 #confirmation { width: 368px; height: 152px; }
 #help { width: 278px; height: 164px; }
+
+menu {
+  background-color: var(--surface);
+  color: var(--ink);
+  padding: 8px;
+  font-size: 15px;
+  border-radius: 8px;
+}
+menu::part(selection) { background-color: var(--hover); }
+menu::part(disabled) { color: var(--muted); }
+menu::part(separator) { background-color: var(--line); }
 
 overlay-host::part(backdrop) { background-color: var(--backdrop); }
 
