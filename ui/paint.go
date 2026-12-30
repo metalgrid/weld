@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/overlaygeom"
 	"github.com/metalgrid/weld/internal/paintclip"
 )
 
@@ -200,11 +201,13 @@ type textInputAreaCollector struct {
 
 type caretSlot = caret.Slot
 type paintClipSlot = paintclip.Slot[Rect]
+type overlayPaintSlot = overlaygeom.Slot[*PaintContext, Point, Rect]
 
 // PaintContext collects paint operations for one frame.
 type PaintContext struct {
 	caretSlot
 	paintClipSlot
+	overlayPaintSlot
 	origin              Point
 	commands            []PaintCommand
 	clip                *Rect
@@ -215,23 +218,32 @@ type PaintContext struct {
 
 // NewPaintContext creates a paint context at an origin.
 func NewPaintContext(origin Point) *PaintContext {
-	return &PaintContext{origin: origin}
+	c := &PaintContext{origin: origin}
+	overlaygeom.Bind(c, (*PaintContext).overlayGeometry)
+	return c
+}
+
+func (c *PaintContext) overlayGeometry() (Point, *Rect, bool) {
+	return c.origin, c.clip, !c.boundsClipInvalid
 }
 
 // Child creates a context relative to a parent origin.
 func (c *PaintContext) Child(origin Point) *PaintContext {
-	return &PaintContext{
+	child := &PaintContext{
 		origin: Point{
 			X: c.origin.X + origin.X,
 			Y: c.origin.Y + origin.Y,
 		},
 		caretSlot:           c.caretSlot,
 		paintClipSlot:       c.paintClipSlot,
+		overlayPaintSlot:    c.overlayPaintSlot,
 		clip:                c.clip,
 		boundsClipInvalid:   c.boundsClipInvalid,
 		textInput:           c.textInputCollector(),
 		accessibilityBounds: c.accessibilityBounds,
 	}
+	overlaygeom.Bind(child, (*PaintContext).overlayGeometry)
+	return child
 }
 
 func (c *PaintContext) textInputCollector() *textInputAreaCollector {

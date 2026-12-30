@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/overlay"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -17,33 +18,30 @@ type Overlay struct {
 	OnDismiss    func()
 }
 
+type localOverlay = overlay.Slot
+
 // OverlayHost retains a fixed set of window-root children and stacks open layers.
 type OverlayHost struct {
+	localOverlay
 	styleMetadata
-	id     ui.ID
-	base   ui.Element
-	layers []Overlay
-	stack  []*overlayEntry
-
-	// stackChanged observes committed changes before OnDismiss runs.
-	stackChanged func(overlayStackChange)
+	id             ui.ID
+	base           ui.Element
+	layers         []Overlay
+	stack          []*overlayEntry
+	size, baseSize ui.Size
 }
 
 // overlayEntry identifies one opening, not just its declared layer. Clearing
 // host invalidates all handles to that opening without retaining the host.
 type overlayEntry struct {
+	scope           overlay.Scope
 	host            *OverlayHost
 	layerIndex      int
 	point           *ui.Point // When set, this overrides the declared anchor.
 	checkingDismiss bool
-}
-
-// overlayStackChange describes the input scope transition. An opening has no
-// closed entry; removing a covered entry leaves the top unchanged.
-type overlayStackChange struct {
-	previousTop *overlayEntry
-	currentTop  *overlayEntry
-	closed      *overlayEntry
+	size            ui.Size
+	rect, hit       ui.Rect
+	anchorMissing   bool
 }
 
 // OverlayHandle refers to one opening of a layer. Use it on the UI thread.
@@ -54,13 +52,15 @@ type OverlayHandle struct {
 // Anchor provides a retained placement reference for an overlay.
 type Anchor struct {
 	styleMetadata
+	localViewport
+	size  ui.Size
 	id    ui.ID
 	child ui.Element
 }
 
 // NewAnchor associates a placement reference with a retained child.
 func NewAnchor(id ui.ID, child ui.Element) *Anchor {
-	return &Anchor{id: id, child: child, typeName: "anchor"}
+	return &Anchor{id: id, child: child, styleMetadata: styleMetadata{typeName: "anchor"}}
 }
 
 // ID returns the anchor's stable element ID.
@@ -68,11 +68,25 @@ func (a *Anchor) ID() ui.ID { return a.id }
 
 // NewOverlayHost declares the base and layers once, all layers initially closed.
 func NewOverlayHost(id ui.ID, base ui.Element, layers ...Overlay) *OverlayHost {
-	return &OverlayHost{id: id, base: base, layers: slices.Clone(layers), typeName: "overlay-host"}
+	h := &OverlayHost{id: id, base: base, layers: slices.Clone(layers), styleMetadata: styleMetadata{typeName: "overlay-host", defaultStyle: DefaultStyle()}}
+	overlay.Bind(&h.localOverlay, func() { h.dismiss(h.top()) }, h.retireOverlays, h.retireMissing)
+	return h
 }
 
 // ID returns the host's stable element ID.
 func (h *OverlayHost) ID() ui.ID { return h.id }
+
+// Only dialogs dim the window. An explicit transparent fill disables dimming.
+func (h *OverlayHost) backdrop() ui.Color {
+	if b := h.hostBinding; b != nil {
+		binding, _ := b.frame().Lookup(b.key, h.interactionState())
+		part := newPartColors(binding, "backdrop")
+		if part.hasFill {
+			return part.fill
+		}
+	}
+	return ui.Color{A: 96}
+}
 
 // InputChildren visits the base and declared layer content in stable order.
 // Only the active input subtree is visible to the router.
@@ -101,6 +115,12 @@ func (h *OverlayHost) ShowAt(id ui.ID, point ui.Point) (*OverlayHandle, error) {
 }
 
 func (h *OverlayHost) show(id ui.ID, point *ui.Point) (*OverlayHandle, error) {
+	if id == "" {
+		return nil, fmt.Errorf("widget: empty overlay ID")
+	}
+	if point != nil && (!finiteDimension(point.X) || !finiteDimension(point.Y)) {
+		return nil, fmt.Errorf("widget: overlay point must be finite")
+	}
 	index := -1
 	for i, layer := range h.layers {
 		if layer.ID == id {
@@ -122,12 +142,10 @@ func (h *OverlayHost) show(id ui.ID, point *ui.Point) (*OverlayHandle, error) {
 		}
 	}
 
-	previousTop := h.top()
 	entry := &overlayEntry{host: h, layerIndex: index, point: point}
+	entry.scope.Initial = h.layers[index].InitialFocus
 	h.stack = append(h.stack, entry)
-	if h.stackChanged != nil {
-		h.stackChanged(overlayStackChange{previousTop: previousTop, currentTop: entry})
-	}
+	overlay.Change(&h.localOverlay, &entry.scope)
 	return &OverlayHandle{entry: entry}, nil
 }
 
@@ -178,8 +196,12 @@ func (h *OverlayHost) closeEntry(entry *overlayEntry) bool {
 	onDismiss := h.layers[entry.layerIndex].OnDismiss
 	h.stack = slices.Delete(h.stack, index, index+1)
 	entry.host = nil
-	if h.stackChanged != nil {
-		h.stackChanged(overlayStackChange{previousTop: previousTop, currentTop: h.top(), closed: entry})
+	if previousTop == entry {
+		var scope *overlay.Scope
+		if top := h.top(); top != nil {
+			scope = &top.scope
+		}
+		overlay.Change(&h.localOverlay, scope)
 	}
 	if onDismiss != nil {
 		onDismiss()

@@ -4,6 +4,7 @@ import (
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/metalgrid/weld/internal/overlay"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -160,26 +161,22 @@ var _ = ginkgo.Describe("Overlay retained state", func() {
 	ginkgo.It("commits closure and publishes its transition before invoking OnDismiss", func() {
 		var host *OverlayHost
 		var original, reopened *OverlayHandle
-		var changes []overlayStackChange
 		layers[0].CanDismiss = func() bool { return true }
 		layers[0].OnDismiss = func() {
 			Expect(original.Open()).To(BeFalse())
 			Expect(host.top()).To(BeNil())
-			Expect(changes).To(HaveLen(2))
-			Expect(changes[1].previousTop).To(BeIdenticalTo(original.entry))
-			Expect(changes[1].currentTop).To(BeNil())
+			Expect(overlay.Current(&host.localOverlay)).To(BeNil())
 			var err error
 			reopened, err = host.Show("first")
 			Expect(err).NotTo(HaveOccurred())
 		}
 		host = NewOverlayHost("host", base, layers...)
-		host.stackChanged = func(change overlayStackChange) { changes = append(changes, change) }
 		var err error
 		original, err = host.Show("first")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(host.dismiss(host.top())).To(BeTrue())
 		Expect(reopened.Open()).To(BeTrue())
-		Expect(changes).To(HaveLen(3))
+		Expect(overlay.Current(&host.localOverlay)).To(BeIdenticalTo(&reopened.entry.scope))
 	})
 
 	ginkgo.It("cleans up an unavailable covered layer without running its guard", func() {
@@ -191,15 +188,13 @@ var _ = ginkgo.Describe("Overlay retained state", func() {
 		Expect(err).NotTo(HaveOccurred())
 		active, err := host.Show("second")
 		Expect(err).NotTo(HaveOccurred())
-		var change overlayStackChange
-		host.stackChanged = func(c overlayStackChange) { change = c }
+		before := overlay.Revision(&host.localOverlay)
 		Expect(host.closeEntry(covered.entry)).To(BeTrue())
 		Expect(host.closeEntry(covered.entry)).To(BeFalse())
 		Expect(covered.Open()).To(BeFalse())
 		Expect(active.Open()).To(BeTrue())
-		Expect(change.previousTop).To(BeIdenticalTo(active.entry))
-		Expect(change.currentTop).To(BeIdenticalTo(active.entry))
-		Expect(change.closed).To(BeIdenticalTo(covered.entry))
+		Expect(overlay.Current(&host.localOverlay)).To(BeIdenticalTo(&active.entry.scope))
+		Expect(overlay.Revision(&host.localOverlay)).To(Equal(before))
 		Expect(dismissals).To(Equal(1))
 	})
 
