@@ -27,14 +27,16 @@ func (w *window) scheduleDragScroll(g *dragGesture, now time.Time) {
 		if visible, err := w.layoutForInput(); !visible || err != nil {
 			return err
 		}
-		if w.dragCurrent(g) {
-			w.updateDrag(g, g.position, false)
-		}
-		if w.dragCurrent(g) {
-			w.scheduleDragScroll(g, t)
-		}
+		w.hoverDrag(g, g.position, t)
 		return nil
 	})
+}
+
+func (g *dragGesture) stopScroll() {
+	if g.scrollPending {
+		g.receiver.deadlines.Cancel(dragScrollKey)
+		g.scrollPending = false
+	}
 }
 
 // Give the innermost viewport the first opportunity to scroll.

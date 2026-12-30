@@ -12,6 +12,10 @@ import (
 
 const dragThreshold = 6
 
+type dragState struct {
+	active *dragGesture // Only one drag may start on the application thread.
+}
+
 type dragHit struct {
 	hooks *drag.Hooks
 	id    ui.ID
@@ -19,14 +23,20 @@ type dragHit struct {
 }
 
 type dragGesture struct {
-	source, target dragHit
-	down           ui.Point
-	button         sdl3.PointerButton
-	offer          ui.DragOffer
-	choice         ui.DropChoice
-	started        bool
-	position       ui.Point
-	scrollPending  bool
+	origin, receiver           *window
+	originLayer, receiverLayer uint64
+	source, target             dragHit
+	down, position             ui.Point
+	button                     sdl3.PointerButton
+	offer                      ui.DragOffer
+	choice                     ui.DropChoice
+	started, scrollPending     bool
+
+	nativeID   uint64
+	takingOver bool
+	releasing  bool // A verified Release must be answered with Finish, not Cancel.
+	updating   bool
+	negotiated ui.DropChoice
 }
 
 // Follow the same front children and translations as pointer dispatch.
@@ -47,16 +57,52 @@ func (w *window) dragHit(at ui.Point, source bool) dragHit {
 	return hit
 }
 
-func (w *window) cancelDrag() {
-	g := w.gesture
-	w.gesture = nil
-	if g != nil && g.scrollPending {
-		w.deadlines.Cancel(dragScrollKey)
+func (w *window) dragParticipant() *dragGesture {
+	if g := w.drags.active; g != nil && g.live() && (g.origin == w || g.receiver == w) {
+		return g
 	}
-	if g != nil && g.started {
+	return w.gesture
+}
+
+func (w *window) cancelDrag() {
+	if g := w.dragParticipant(); g != nil {
+		g.cancel()
+	}
+}
+
+func (g *dragGesture) live() bool { return g.origin.gesture == g }
+
+func (g *dragGesture) detach() {
+	g.origin.gesture = nil
+	if g.receiver != nil {
+		g.stopScroll()
+		g.receiver.invalidate()
+	}
+	g.origin.invalidate()
+}
+
+func (g *dragGesture) retire() {
+	if g.origin.drags.active == g {
+		g.origin.drags.active = nil
+	}
+}
+
+func (g *dragGesture) cancel() {
+	if !g.live() {
+		return
+	}
+	g.detach()
+	if g.nativeID != 0 {
+		if g.releasing {
+			g.receiver.platform.(drag.Native).FinishDrag(g.nativeID, false)
+		} else {
+			g.origin.platform.(drag.Native).CancelDrag(g.nativeID)
+		}
+	}
+	g.retire()
+	if g.started {
+		defer g.end(ui.DragResult{Status: ui.DragCancelled})
 		g.clear()
-		g.end(ui.DragResult{Status: ui.DragCancelled})
-		w.invalidate()
 	}
 }
 
@@ -75,8 +121,37 @@ func (g *dragGesture) end(result ui.DragResult) {
 	}
 }
 
+func (g *dragGesture) eligibleIn(w *window) bool {
+	if !w.mailbox.Claim() || w.frameHidden {
+		return false
+	}
+	layer := w.layerRevision()
+	return (w != g.origin || layer == g.originLayer && w.targetEligible(g.source.id)) &&
+		(w != g.receiver || layer == g.receiverLayer && (g.target.hooks == nil || w.targetEligible(g.target.id)))
+}
+
+// A callback in either window can hide or disable controls before that window's
+// next normal reconciliation. Check both trees before using a retained hook.
+func (g *dragGesture) valid() bool {
+	if !g.live() || !g.origin.mailbox.Claim() || g.receiver != nil && !g.receiver.mailbox.Claim() {
+		return false
+	}
+	g.origin.input.refresh(&g.origin.router)
+	if g.receiver != nil && g.receiver != g.origin {
+		g.receiver.input.refresh(&g.receiver.router)
+	}
+	return g.live() && g.eligibleIn(g.origin) && (g.receiver == nil || g.eligibleIn(g.receiver))
+}
+
 func (w *window) dragCurrent(g *dragGesture) bool {
-	return w.gesture == g && w.mailbox.Claim() && w.layerRevision() == w.layers.revision && w.targetEligible(g.source.id)
+	if g.receiver != w || !g.live() {
+		return false
+	}
+	if !g.valid() {
+		g.cancel()
+		return false
+	}
+	return g.receiver == w
 }
 
 func (w *window) dragInput(e ui.Event, r sdl3.EventResult) bool {
@@ -84,9 +159,9 @@ func (w *window) dragInput(e ui.Event, r sdl3.EventResult) bool {
 	switch e.Type {
 	case ui.EventPointerDown:
 		w.cancelDrag()
-		if r.PointerButton.Button == uint8(sdl.ButtonLeft) {
+		if w.drags.active == nil && w.gesture == nil && r.PointerButton.Button == uint8(sdl.ButtonLeft) {
 			if source := w.dragHit(e.Pointer, true); source.hooks != nil {
-				w.gesture = &dragGesture{source: source, down: e.Pointer, button: r.PointerButton}
+				w.gesture = &dragGesture{origin: w, originLayer: w.layerRevision(), source: source, down: e.Pointer, button: r.PointerButton}
 			}
 		}
 		return false
@@ -100,7 +175,7 @@ func (w *window) dragInput(e ui.Event, r sdl3.EventResult) bool {
 		if g == nil {
 			return false
 		}
-		if r.PointerButton.Device != g.button.Device {
+		if r.PointerButton.Device != g.button.Device || g.updating || g.releasing {
 			return true
 		}
 	default:
@@ -109,86 +184,154 @@ func (w *window) dragInput(e ui.Event, r sdl3.EventResult) bool {
 	release := e.Type == ui.EventPointerUp
 	if !g.started {
 		if release {
-			w.gesture = nil
+			g.cancel()
 			return false
 		}
 		dx, dy := e.Pointer.X-g.down.X, e.Pointer.Y-g.down.Y
 		if dx*dx+dy*dy < dragThreshold*dragThreshold {
 			return false
 		}
-		if !w.dragCurrent(g) {
+		if w.drags.active != nil || !g.valid() {
 			w.cancelPointer()
 			return true
 		}
-		data, ok := g.source.hooks.Begin(g.source.at)
-		if !ok {
-			w.gesture = nil
+		if !g.begin() {
 			return false
 		}
-		g.started = true
-		g.offer = drag.Offer(data)
-		// Retire the child's click before the first drag update.
-		w.router.CancelPointer()
-		w.pointerDown = false
-		w.invalidate()
+		if g.nativeID != 0 {
+			return true
+		}
 	}
-	if !w.dragCurrent(g) {
-		w.cancelDrag()
-		return true
-	}
-	g.position = e.Pointer
-	w.updateDrag(g, e.Pointer, release)
-	if !release && w.dragCurrent(g) && !g.scrollPending {
-		w.scheduleDragScroll(g, time.Now())
+	if release {
+		g.releasing = true
+		w.commitDrag(g, e.Pointer)
+	} else {
+		w.hoverDrag(g, e.Pointer, time.Now())
 	}
 	return true
 }
 
-func (w *window) updateDrag(g *dragGesture, p ui.Point, release bool) {
-	var hit dragHit
-	var choice ui.DropChoice
-	if (ui.Rect{Width: w.viewport.Width, Height: w.viewport.Height}).Contains(p) {
-		hit = w.dragHit(p, false)
-		if hit.hooks != nil {
-			choice = hit.hooks.Accept(g.offer, hit.at)
-			if choice.Format != "" || !drag.Allows(g.offer, choice) {
-				hit = dragHit{}
-				choice = ui.DropChoice{}
-			}
+// Begin can retire its own source. A successful Begin still owns one End,
+// but it must not start native capture against the retired tree.
+func (g *dragGesture) begin() bool {
+	w := g.origin
+	w.drags.active = g
+	g.updating = true
+	defer func() { g.updating = false }()
+	data, ok := g.source.hooks.Begin(g.source.at)
+	if !ok {
+		g.cancel()
+		return false
+	}
+	if !g.live() {
+		g.end(ui.DragResult{Status: ui.DragCancelled})
+		return true
+	}
+	g.started = true
+	// Retire the child's click before the compositor can synthesize button up.
+	w.resetPointer()
+	if !g.valid() {
+		g.cancel()
+		return true
+	}
+	if g.startNative(data) {
+		return true
+	}
+	g.offer = drag.Offer(data)
+	g.receiver, g.receiverLayer = w, g.originLayer
+	return true
+}
+
+func (w *window) acceptDrag(g *dragGesture, p ui.Point) (dragHit, ui.DropChoice) {
+	if !(ui.Rect{Width: w.viewport.Width, Height: w.viewport.Height}).Contains(p) {
+		return dragHit{}, ui.DropChoice{}
+	}
+	hit := w.dragHit(p, false)
+	if hit.hooks != nil && w.dragHitCurrent(g, hit) {
+		choice := hit.hooks.Accept(g.offer, hit.at)
+		if choice.Format == "" && drag.Allows(g.offer, choice) {
+			return hit, choice
 		}
 	}
+	return dragHit{}, ui.DropChoice{}
+}
+
+func (w *window) hoverDrag(g *dragGesture, p ui.Point, now time.Time) {
 	if !w.dragCurrent(g) {
-		w.cancelDrag()
 		return
 	}
-	if release || hit.hooks != g.target.hooks || choice != g.choice {
+	g.updating = true
+	defer func() { g.updating = false }()
+	g.position = p
+	hit, choice := w.acceptDrag(g, p)
+	if !w.dragHitCurrent(g, hit) {
+		return
+	}
+	if hit.hooks != g.target.hooks || choice != g.choice {
 		g.clear()
-		if !w.dragCurrent(g) {
-			w.cancelDrag()
+		if !w.dragHitCurrent(g, hit) {
 			return
 		}
 	}
 	w.invalidate()
-	if !release {
-		changed := hit != g.target
-		g.target, g.choice = hit, choice
-		if changed && hit.hooks != nil && hit.hooks.Feedback != nil {
-			hit.hooks.Feedback(hit.at, choice)
+	changed := hit != g.target
+	g.target, g.choice = hit, choice
+	if changed && hit.hooks != nil && hit.hooks.Feedback != nil {
+		hit.hooks.Feedback(hit.at, choice)
+	}
+	if !w.dragCurrent(g) {
+		return
+	}
+	if g.nativeID != 0 {
+		g.negotiated = choice
+		w.platform.(drag.Native).ChooseDrag(g.nativeID, choice)
+	}
+	if !g.scrollPending && w.dragCurrent(g) {
+		w.scheduleDragScroll(g, now)
+	}
+}
+
+func (w *window) dragHitCurrent(g *dragGesture, hit dragHit) bool {
+	if !w.dragCurrent(g) {
+		return false
+	}
+	if hit.hooks != nil && !w.targetEligible(hit.id) {
+		g.cancel()
+		return false
+	}
+	return true
+}
+
+func (w *window) commitDrag(g *dragGesture, p ui.Point) {
+	if !w.dragCurrent(g) {
+		return
+	}
+	g.clear()
+	if !w.dragCurrent(g) {
+		return
+	}
+	hit, choice := w.acceptDrag(g, p)
+	if !w.dragHitCurrent(g, hit) {
+		return
+	}
+	if hit.hooks == nil || g.nativeID != 0 && choice != g.negotiated {
+		g.cancel()
+		return
+	}
+	// Once commit starts, reentrant Close or scope changes cannot retract it.
+	// Keep the application slot occupied until the transport gets its answer.
+	g.detach()
+	result := ui.DragResult{Status: ui.DragCancelled}
+	defer func() {
+		if g.nativeID != 0 {
+			w.platform.(drag.Native).FinishDrag(g.nativeID, result.Status == ui.DragCompleted)
 		}
-		return
+		g.retire()
+		g.end(result)
+	}()
+	if err := hit.hooks.Drop(ui.Drop{At: hit.at, Offer: g.offer, Choice: choice}); err != nil {
+		result = ui.DragResult{Status: ui.DragFailed, Err: err}
+	} else {
+		result = ui.DragResult{Action: choice.Action, Status: ui.DragCompleted}
 	}
-	w.gesture = nil
-	if g.scrollPending {
-		w.deadlines.Cancel(dragScrollKey)
-	}
-	if hit.hooks == nil {
-		g.end(ui.DragResult{Status: ui.DragCancelled})
-		return
-	}
-	err := hit.hooks.Drop(ui.Drop{At: hit.at, Offer: g.offer, Choice: choice})
-	if err != nil {
-		g.end(ui.DragResult{Status: ui.DragFailed, Err: err})
-		return
-	}
-	g.end(ui.DragResult{Action: choice.Action, Status: ui.DragCompleted})
 }

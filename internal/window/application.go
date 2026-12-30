@@ -65,6 +65,7 @@ type application struct {
 	openFailure error // A terminal device failure, even if the caller ignores the open error.
 
 	accessibility applicationAccessibility
+	drag          dragState
 
 	// Only the UI thread adds or removes entries in these dispatcher indexes.
 	sharedWake *applicationWake
@@ -224,6 +225,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
+	entry.core.drags = &a.drag
 	entry.core.appCommands = &a.commands
 	entry.core.closeRequest = entry.requestClose
 	entry.prepareAccessibility(options)
