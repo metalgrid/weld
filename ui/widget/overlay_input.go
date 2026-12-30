@@ -3,6 +3,7 @@ package widget
 import (
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/pointer"
+	"github.com/metalgrid/weld/internal/viewport"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -75,6 +76,21 @@ func (a *Anchor) CursorAt(p ui.Point) ui.Cursor {
 	return pointer.CursorAt(a.child, p)
 }
 
+// Match only the front child at each level. A painted anchor behind
+// another child must not suppress the enclosing anchor's context menu.
+func (a *Anchor) openContextAt(ctx *ui.EventContext, p ui.Point) bool {
+	for child := a.child; child != nil && !ctx.IsDisabled(child); {
+		if inner, ok := child.(*Anchor); ok {
+			if inner.openContextAt(ctx, p) {
+				return true
+			}
+			break
+		}
+		child, p = viewport.Hit[ui.Rect](child, p)
+	}
+	return editor.OpenContext(ctx, string(a.id))
+}
+
 // HandleEvent forwards positional input. The router sends keyboard and text
 // events directly to the focused child, if any.
 func (a *Anchor) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
@@ -84,7 +100,7 @@ func (a *Anchor) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp, ui.EventMouseWheel:
 		if (ui.Rect{Width: a.size.Width, Height: a.size.Height}).Contains(event.Pointer) {
-			if event.Type == ui.EventPointerDown && editor.OpenContext(ctx, string(a.id)) {
+			if event.Type == ui.EventPointerDown && editor.HasContextPress(ctx) && a.openContextAt(ctx, event.Pointer) {
 				return true
 			}
 			event.Target = a.child.ID()

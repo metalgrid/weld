@@ -1,12 +1,14 @@
 package widget
 
 import (
-	"github.com/metalgrid/weld/ui"
+	"crypto/rand"
 	"strconv"
+
+	"github.com/metalgrid/weld/ui"
 )
 
 // Each action is a fixed routing target for accessibility, not a Tab stop.
-// Namespace the targets by menu and ordinal so item IDs can remain local.
+// Keep private routing IDs independent of application IDs and label text.
 type menuAction struct {
 	menu  *Menu
 	index int
@@ -15,9 +17,10 @@ type menuAction struct {
 
 func (m *Menu) initActions() {
 	m.actions = make([]menuAction, len(m.items))
+	prefix := ui.ID("menu:" + rand.Text() + ":")
 	for i, item := range m.items {
 		if !item.Separator {
-			m.actions[i] = menuAction{menu: m, index: i, id: m.id + ":action:" + ui.ID(strconv.Itoa(i))}
+			m.actions[i] = menuAction{menu: m, index: i, id: prefix + ui.ID(strconv.Itoa(i))}
 		}
 	}
 }

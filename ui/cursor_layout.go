@@ -21,10 +21,13 @@ func localPoint(rect Rect, p Point) Point { return Point{X: p.X - rect.X, Y: p.Y
 
 // CursorAt uses the same clipped child and translation as pointer events.
 func (c *Container) CursorAt(p Point) Cursor {
+	return cursorFor(c.pointerChild(p))
+}
+func (c *Container) pointerChild(p Point) (Element, Point) {
 	if c.styled != nil {
-		return cursorFor(c.styledChildAt(c.id, p))
+		return c.styledChildAt(c.id, p)
 	}
-	return cursorFor(c.childAt(p))
+	return c.childAt(p)
 }
 
 func (c *Container) childAt(p Point) (Element, Point) {
@@ -73,8 +76,11 @@ func (g *Grid) childAt(p Point) (Element, Point) {
 
 // CursorAt leaves the arrow over the outer margin and padding.
 func (s *Spaced) CursorAt(p Point) Cursor {
+	return cursorFor(s.pointerChild(p))
+}
+func (s *Spaced) pointerChild(p Point) (Element, Point) {
 	if !s.childRect.Contains(p) {
-		return CursorDefault
+		return nil, Point{}
 	}
-	return cursorFor(s.element, localPoint(s.childRect, p))
+	return s.element, localPoint(s.childRect, p)
 }

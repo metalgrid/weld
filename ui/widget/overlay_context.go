@@ -15,8 +15,7 @@ func (h *OverlayHost) openContext(x, y float32, pointer bool, rank func(string) 
 			best, index = n, i
 		}
 	}
-	// A deeper candidate must first receive the real hit through its parents.
-	if index < 0 || pointer && best != 0 {
+	if index < 0 {
 		return false
 	}
 	id := h.layers[index].ID

@@ -7,6 +7,7 @@ package viewport
 type Slot[R any] struct {
 	reveal func(childID string, childLocal R) R
 	key    func(key string) bool
+	hit    any
 }
 
 func (s *Slot[R]) viewportSlot() *Slot[R] { return s }
@@ -14,6 +15,22 @@ func (s *Slot[R]) viewportSlot() *Slot[R] { return s }
 // Bind sets the hooks on an embedded slot. Either hook may be nil.
 func Bind[R any](s *Slot[R], reveal func(childID string, childLocal R) R, key func(key string) bool) {
 	s.reveal, s.key = reveal, key
+}
+
+// BindHit shares a container's normal hit test with nested context anchors.
+func BindHit[R, E, P any](s *Slot[R], hit func(P) (E, P)) { s.hit = hit }
+
+// Hit returns the front child and its local point, without sending a press.
+func Hit[R, E, P any](element E, point P) (E, P) {
+	if owner, ok := any(element).(interface{ viewportSlot() *Slot[R] }); ok {
+		if s := owner.viewportSlot(); s != nil {
+			if hit, ok := s.hit.(func(P) (E, P)); ok {
+				return hit(point)
+			}
+		}
+	}
+	var zero E
+	return zero, point
 }
 
 // Reveal asks a parent to reveal a target in a direct child's coordinates.

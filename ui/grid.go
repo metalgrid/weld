@@ -53,6 +53,7 @@ func NewGrid(id ID, rows, columns int, cells ...GridCell) *Grid {
 		fill:       true,
 	}
 	viewport.Bind(&g.localViewport, g.revealChild, nil)
+	viewport.BindHit(&g.localViewport, g.childAt)
 	return g
 }
 

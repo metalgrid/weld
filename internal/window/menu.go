@@ -25,14 +25,9 @@ func (w *window) contextPress(event ui.Event, r sdl3.EventResult) *editor.Contex
 		if !w.mailbox.Claim() || revision != w.layerRevision() {
 			return true
 		}
-		start, ok := w.input.ids[ui.ID(anchor)]
-		if !ok {
-			return false
-		}
 		return overlay.OpenContext(host, event.Pointer.X, event.Pointer.Y, true, func(id string) int {
-			i, found := w.input.ids[ui.ID(id)]
-			if found && i >= start && i < w.input.nodes[start].end && w.targetEligible(ui.ID(id)) {
-				return i - start
+			if id == anchor && w.targetEligible(ui.ID(id)) {
+				return 0
 			}
 			return -1
 		})

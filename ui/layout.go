@@ -53,6 +53,7 @@ func newContainer(id ID, direction LayoutDirection, children ...Element) *Contai
 		childRects: make([]Rect, len(children)),
 	}
 	viewport.Bind(&c.localViewport, c.revealChild, nil)
+	viewport.BindHit(&c.localViewport, c.pointerChild)
 	return c
 }
 

@@ -66,6 +66,7 @@ func ExpireClipboard(t target) {
 type ContextPress struct{ Open func(string) bool }
 
 func SetContextPress(t target, p *ContextPress) { t.editorInput().contextPress = p }
+func HasContextPress(t target) bool             { return !isNil(t) && t.editorInput().contextPress != nil }
 func OpenContext(t target, id string) bool {
 	if isNil(t) {
 		return false

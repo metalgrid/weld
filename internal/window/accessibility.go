@@ -171,6 +171,9 @@ func (w *window) applyAccessibilityAction(node semantics.Node, action semantics.
 	if err != nil {
 		return false, fmt.Errorf("window: route accessibility action: %w", err)
 	}
+	if !w.mailbox.Claim() {
+		return handled, nil
+	}
 	// A handler may mutate even if it returns false. Reconcile native input
 	// and publish the resulting live state before releasing the waiter. The
 	// last presented bounds are not a basis for another action until repaint.

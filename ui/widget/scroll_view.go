@@ -32,6 +32,12 @@ type ScrollView struct {
 func NewScrollView(id ui.ID, child ui.Element, style Style) *ScrollView {
 	v := &ScrollView{id: id, child: child, axes: ScrollVertical, typeName: "scroll-view", defaultStyle: style}
 	viewport.Bind(&v.localViewport, v.revealChild, v.scrollKey)
+	viewport.BindHit(&v.localViewport, func(p ui.Point) (ui.Element, ui.Point) {
+		if local, ok := v.childPoint(v.frame.local(p)); ok {
+			return v.child, local
+		}
+		return nil, ui.Point{}
+	})
 	return v
 }
 

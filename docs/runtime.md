@@ -249,8 +249,8 @@ the active item. The menu closes before `Execute` runs.
 The menu has one keyboard focus stop. With accessibility enabled, each
 visible action appears as a button. Disabled actions have no activation
 action. Separators do not appear. Weld checks availability again before
-activation. Reserve IDs of the form `<menu ID>:action:<row index>` for these
-targets. Item IDs are local to the menu.
+activation. Item IDs are local to the menu. Weld assigns separate routing IDs
+to the accessible buttons.
 
 For content other than a list of actions, use
 `widget.NewPopover(id, child, style)` as the layer content. It scrolls when
