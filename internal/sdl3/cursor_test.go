@@ -77,6 +77,59 @@ var _ = Describe("native cursor selection", func() {
 		second = &Platform{session: session, window: &new(cursorTestWindow).window}
 	})
 
+	It("selects per-window artwork before the shared system fallback", func() {
+		pointer := &new(cursorTestHandle).cursor
+		arrow := &new(cursorTestHandle).cursor
+		first.customCursors = map[ui.Cursor]*sdl.Cursor{ui.CursorPointer: pointer, ui.CursorDefault: arrow}
+		api.focus = first.window
+		first.SetCursor(ui.CursorDefault)
+		Expect(api.active).To(BeIdenticalTo(arrow))
+		first.SetCursor(ui.CursorPointer)
+		first.SetCursor(ui.CursorPointer)
+		Expect(api.switches).To(HaveLen(2))
+		Expect(api.active).To(BeIdenticalTo(pointer))
+		first.SetCursor(ui.CursorGrab)
+		Expect(api.created).To(Equal([]sdl.SystemCursor{sdl.SystemCursorPointer}))
+		system := api.active
+		api.failSet = pointer
+		first.SetCursor(ui.CursorPointer)
+		Expect(api.active).To(BeIdenticalTo(system))
+		api.failSet = nil
+		first.SetCursor(ui.CursorPointer)
+		api.focus = second.window
+		second.SetCursor(ui.CursorPointer)
+		Expect(api.active).To(BeIdenticalTo(system))
+		first.closeCustomCursors()
+		first.closeCustomCursors()
+		Expect(api.destroyed).To(ConsistOf(BeIdenticalTo(arrow), BeIdenticalTo(pointer)))
+		Expect(api.active).To(BeIdenticalTo(system))
+	})
+	It("refreshes active artwork once after a scale change, not on ordinary motion", func() {
+		custom := &new(cursorTestHandle).cursor
+		first.customCursors = map[ui.Cursor]*sdl.Cursor{ui.CursorPointer: custom}
+		api.focus = first.window
+		first.windowID = 17
+		first.SetCursor(ui.CursorPointer)
+		first.processEvent(syntheticTargetedEvent(sdl.EventWindowDisplayScaleChanged, 19))
+		first.SetCursor(ui.CursorPointer)
+		Expect(api.switches).To(HaveLen(1))
+		first.processEvent(syntheticTargetedEvent(sdl.EventWindowDisplayScaleChanged, 17))
+		first.SetCursor(ui.CursorPointer)
+		first.SetCursor(ui.CursorPointer)
+		Expect(api.switches).To(HaveLen(3))
+		Expect(api.switches[1]).To(BeIdenticalTo(api.arrow))
+		Expect(api.active).To(BeIdenticalTo(custom))
+	})
+	It("detaches a custom cursor on teardown even after mouse focus leaves", func() {
+		custom := &new(cursorTestHandle).cursor
+		first.customCursors = map[ui.Cursor]*sdl.Cursor{ui.CursorText: custom}
+		api.focus = first.window
+		first.SetCursor(ui.CursorText)
+		api.focus = nil
+		first.closeCustomCursors()
+		Expect(api.active).To(BeIdenticalTo(api.arrow))
+		Expect(api.destroyed).To(HaveLen(1))
+	})
 	It("does not switch, allocate, or sample without native mouse focus", func() {
 		for _, focus := range []*sdl.Window{nil, second.window, &new(cursorTestWindow).window} {
 			api.focus = focus

@@ -14,6 +14,8 @@ const defaultImageCacheBytes int64 = 64 << 20
 
 // PlatformOptions configures one SDL window. A zero ImageCacheBytes uses 64 MiB.
 type PlatformOptions struct {
+	Icon            ui.Image
+	Cursors         map[ui.Cursor]CursorImage
 	Title           string
 	Width, Height   int32
 	Backend         Backend
@@ -39,6 +41,8 @@ func (o PlatformOptions) validate() error {
 // use it serially on the SDL main thread with the caller locked to that thread.
 // A Platform must not be copied.
 type Platform struct {
+	customCursors   map[ui.Cursor]*sdl.Cursor
+	refreshCursor   bool
 	session         *Session // Set before publication and never changed.
 	window          *sdl.Window
 	windowID        sdl.WindowID
@@ -118,6 +122,12 @@ func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, 
 		}
 		p.backend = BackendRenderer
 	}
+	// A renderer or GPU fallback can recreate the window. Apply artwork
+	// only to the final native handle. Desktop support is optional.
+	if options.Icon != (ui.Image{}) {
+		windowIcon(p.window, options.Icon)
+	}
+	p.createCustomCursors(options.Cursors)
 	p.windowFocused = sdl.GetKeyboardFocus() == p.window
 	p.textInput = textInputSession{
 		start: p.startTextInput, clear: p.clearComposition,
@@ -161,6 +171,7 @@ func (p *Platform) closeWindow() error {
 	err := p.textInput.sync(ui.TextInputIntent{})
 	p.textInput = textInputSession{}
 	p.bitmaps.clear(sdl.DestroyTexture)
+	p.closeCustomCursors()
 	p.closeImages()
 	if p.text != nil {
 		p.text.close()
