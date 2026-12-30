@@ -189,11 +189,17 @@ func (a *Anchor) Paint(ctx *ui.PaintContext) {
 		if clip != nil {
 			visible = overlayIntersection(visible, *clip)
 		}
-		var marker *ui.Rect
-		if len(commands) > 0 {
-			marker = commands[0].Clip
+		if valid && visible != (ui.Rect{}) {
+			// An empty control still needs a clip to follow through Append.
+			// Carry it on a transparent rectangle only during anchor collection.
+			if len(commands) == 0 {
+				child.Add(ui.PaintCommand{Type: ui.PaintRect, Rect: bounds})
+				commands = child.Commands()
+			}
+			overlaygeom.Report(ctx, a, visible, true, commands[0].Clip)
+		} else {
+			overlaygeom.Report(ctx, a, ui.Rect{}, false, nil)
 		}
-		overlaygeom.Report(ctx, a, visible, valid && visible != (ui.Rect{}), marker)
 	}
 	ctx.Append(commands)
 }
