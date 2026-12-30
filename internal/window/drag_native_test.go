@@ -17,18 +17,29 @@ const nativeDragID = 29
 
 type nativeDragPlatform struct {
 	fakePlatform
-	id     uint64
-	name   string
-	record func(string)
+	id      uint64
+	name    string
+	record  func(string)
+	onStart func(ui.DragData)
+}
+
+func (p *nativeDragPlatform) ReceiveDrag(id uint64, limit int64) {
+	p.record(fmt.Sprintf("%s:receive:%d:%d", p.name, id, limit))
+}
+
+type cancellingDragPlatform struct{ *nativeDragPlatform }
+
+func (p *cancellingDragPlatform) CancelDragResult(id uint64) ui.DragResult {
+	p.record(fmt.Sprintf("%s:cancel-result:%d", p.name, id))
+	return ui.DragResult{Action: ui.DragMove, Status: ui.DragUnconfirmed}
 }
 
 func (p *nativeDragPlatform) Close() error { p.record(p.name + ":close"); return nil }
 func (p *nativeDragPlatform) StartDrag(data ui.DragData) uint64 {
 	p.record(p.name + ":start")
-	Expect(data.Value).To(Equal("private"))
-	Expect(data.Text).To(BeEmpty())
-	Expect(data.Files).To(BeEmpty())
-	Expect(data.MIME).To(BeEmpty())
+	if p.onStart != nil {
+		p.onStart(data)
+	}
 	return p.id
 }
 
@@ -77,7 +88,7 @@ var _ = Describe("Native private drags", func() {
 				v, ok := ui.DragValue[string](o)
 				Expect(ok).To(BeTrue())
 				Expect(v).To(Equal("private"))
-				Expect(o.HasText()).To(Equal(origin.id == 0))
+				Expect(o.HasText()).To(BeTrue())
 				record(fmt.Sprintf("hit:%g", p.X))
 				return accept(p)
 			},
@@ -163,7 +174,9 @@ var _ = Describe("Native private drags", func() {
 			native(to, nativeDragID, drag.Leave, 0)
 			Expect(w.deadlines.Next()).To(BeZero())
 			native(to, nativeDragID, drag.Motion, 99)
-			accept = func(ui.Point) ui.DropChoice { return ui.DropChoice{Action: ui.DragCopy, Format: ui.DropText} }
+			accept = func(ui.Point) ui.DropChoice {
+				return ui.DropChoice{Action: ui.DragCopy, Format: "application/x-not-offered"}
+			}
 			native(to, nativeDragID, drag.Enter, 8)
 			native(from, nativeDragID, drag.Cancel, 0)
 			Expect(log).To(Equal([]string{"begin", "origin:start", "hit:7", "show", "receiver:choose:29:2", "clear", "hit:8", "receiver:choose:29:0", "end"}))

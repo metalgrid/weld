@@ -12,16 +12,14 @@ func (s *dragState) nativeActive() bool {
 	return g != nil && (g.nativeID != 0 || g.takingOver)
 }
 
-// Only the application-private value participates in S3c. A zero ID leaves
-// the existing local gesture and offer intact.
+// A zero ID leaves the existing local gesture and offer intact.
 func (g *dragGesture) startNative(data ui.DragData) bool {
 	p, ok := g.origin.platform.(drag.Native)
-	if !ok || data.Value == nil {
+	if !ok {
 		return false
 	}
-	private := ui.DragData{Value: data.Value, Actions: data.Actions}
 	g.takingOver = true
-	id := p.StartDrag(private)
+	id := p.StartDrag(data)
 	g.takingOver = false
 	if !g.live() {
 		if id != 0 {
@@ -33,11 +31,23 @@ func (g *dragGesture) startNative(data ui.DragData) bool {
 		return false
 	}
 	g.nativeID = id
-	g.offer = drag.Offer(private)
 	if !g.valid() {
 		g.cancel()
 	}
 	return true
+}
+
+func (g *dragGesture) cancelNative() ui.DragResult {
+	if g.releasing || g.receiveLimit > 0 {
+		g.receiver.platform.(drag.Native).FinishDrag(g.nativeID, false)
+	} else if g.origin == nil {
+		g.receiver.platform.(drag.Native).CancelDrag(g.nativeID)
+	} else if p, ok := g.origin.platform.(interface{ CancelDragResult(uint64) ui.DragResult }); ok {
+		return p.CancelDragResult(g.nativeID)
+	} else {
+		g.origin.platform.(drag.Native).CancelDrag(g.nativeID)
+	}
+	return ui.DragResult{Status: ui.DragCancelled}
 }
 
 func (w *window) consumeNativeDragInput(event ui.Event) bool {
@@ -58,6 +68,12 @@ func (w *window) consumeNativeDragInput(event ui.Event) bool {
 }
 
 func (g *dragGesture) leave() {
+	if g.origin == nil {
+		// The compositor already withdrew the foreign offer.
+		g.nativeID = 0
+		g.cancel()
+		return
+	}
 	g.stopScroll()
 	g.receiver.invalidate()
 	g.receiver = nil
@@ -66,19 +82,38 @@ func (g *dragGesture) leave() {
 }
 
 func (w *window) routeDrag(event drag.Event) error {
-	g := w.drags.active
-	if g == nil || !g.live() || event.ID == 0 || g.nativeID != event.ID || g.releasing {
+	if _, ok := w.platform.(drag.Native); !ok || event.ID == 0 {
 		return nil
 	}
-	if event.Phase == drag.Cancel {
-		if w == g.origin {
+	g := w.drags.active
+	if g == nil && event.Phase == drag.Enter && event.Offer.Actions() != ui.DragNone {
+		// A queued release must not revive a press from before native Enter.
+		w.cancelPointer()
+		if w.drags.active != nil || !w.mailbox.Claim() {
+			return nil
+		}
+		g = &dragGesture{state: w.drags, nativeID: event.ID, offer: event.Offer, receiver: w, receiverLayer: w.layerRevision()}
+		w.drags.active = g
+	}
+	if g == nil || !g.live() || g.nativeID != event.ID {
+		return nil
+	}
+	switch event.Phase {
+	case drag.Cancel:
+		if w == g.origin || g.origin == nil && w == g.receiver {
 			// The compositor already ended this session.
 			g.nativeID = 0
 			g.cancel()
 		}
 		return nil
+	case drag.Complete:
+		if w == g.origin && !g.releasing && (g.receiveLimit == 0 || event.Result.Status != ui.DragCompleted) {
+			g.detach()
+			g.conclude(event.Result)
+		}
+		return nil
 	}
-	if _, ok := w.platform.(drag.Native); !ok || g.updating && event.Phase != drag.Release {
+	if g.releasing || g.updating || g.receiveLimit > 0 && event.Phase != drag.Release {
 		return nil
 	}
 	switch event.Phase {
@@ -98,12 +133,11 @@ func (w *window) routeDrag(event drag.Event) error {
 				return nil
 			}
 			if w != g.origin {
-				// A queued SDL release must not revive a press from before Enter.
 				w.cancelPointer()
 			}
 			g.receiver, g.receiverLayer = w, w.layerRevision()
 		}
-	case drag.Motion, drag.Leave, drag.Release:
+	case drag.Motion, drag.Leave, drag.Receive, drag.Release:
 		if g.receiver != w {
 			return nil
 		}
@@ -115,16 +149,14 @@ func (w *window) routeDrag(event drag.Event) error {
 		return nil
 	}
 
-	if event.Phase == drag.Release {
+	if event.Phase == drag.Receive || event.Phase == drag.Release {
 		g.releasing = true
-		// Ineligible windows and layout failure still owe the verified release
-		// a reply. Cancel sends Finish(false) until commit detaches the gesture.
-		defer g.cancel()
-		if !w.dragCurrent(g) {
-			return nil
-		}
-		g.clear()
-		w.invalidate()
+		// Layout and callback failures still owe the compositor a reply.
+		defer func() {
+			if g.releasing {
+				g.cancel()
+			}
+		}()
 	}
 	if !w.dragCurrent(g) {
 		return nil
@@ -133,10 +165,36 @@ func (w *window) routeDrag(event drag.Event) error {
 		g.cancel()
 		return err
 	}
-	if event.Phase == drag.Release {
-		w.commitDrag(g, event.At)
-	} else {
+	switch event.Phase {
+	case drag.Receive:
+		w.receiveDrag(g, event.At)
+	case drag.Release:
+		w.commitDrag(g, event.At, event.Data)
+	default:
 		w.hoverDrag(g, event.At, time.Now())
 	}
 	return nil
+}
+
+func (w *window) receiveDrag(g *dragGesture, p ui.Point) {
+	receiver, ok := w.platform.(drag.Receiver)
+	if !ok || g.negotiated.Format == "" {
+		return
+	}
+	hit, choice := w.acceptDrag(g, p)
+	if !w.dragHitCurrent(g, hit) || !hit.sameTarget(g.target) || choice != g.negotiated || hit != w.dragHit(p, false) {
+		return
+	}
+	limit := hit.hooks.MaxBytes
+	if limit < 0 {
+		return
+	}
+	if limit == 0 {
+		limit = drag.DefaultLimit
+	}
+	// Keep the target and choice unchanged until the reader reports Release.
+	g.stopScroll()
+	g.receiveLimit = limit
+	g.releasing = false
+	receiver.ReceiveDrag(g.nativeID, limit)
 }

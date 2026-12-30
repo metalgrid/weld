@@ -13,7 +13,7 @@ import (
 const dragThreshold = 6
 
 type dragState struct {
-	active *dragGesture // Only one drag may start on the application thread.
+	active *dragGesture // Only one gesture may use the application thread's drag slot.
 }
 
 type dragHit struct {
@@ -22,7 +22,10 @@ type dragHit struct {
 	at    ui.Point
 }
 
+func (h dragHit) sameTarget(other dragHit) bool { return h.hooks == other.hooks && h.id == other.id }
+
 type dragGesture struct {
+	state                      *dragState
 	origin, receiver           *window
 	originLayer, receiverLayer uint64
 	source, target             dragHit
@@ -32,11 +35,13 @@ type dragGesture struct {
 	choice                     ui.DropChoice
 	started, scrollPending     bool
 
-	nativeID   uint64
-	takingOver bool
-	releasing  bool // A verified Release must be answered with Finish, not Cancel.
-	updating   bool
-	negotiated ui.DropChoice
+	nativeID     uint64
+	takingOver   bool
+	releasing    bool // A verified Receive or Release must be answered with Finish, not Cancel.
+	updating     bool
+	detached     bool
+	receiveLimit int64 // Positive only after the negotiated target has been frozen.
+	negotiated   ui.DropChoice
 }
 
 // Follow the same front children and translations as pointer dispatch.
@@ -70,20 +75,23 @@ func (w *window) cancelDrag() {
 	}
 }
 
-func (g *dragGesture) live() bool { return g.origin.gesture == g }
+func (g *dragGesture) live() bool { return !g.detached }
 
 func (g *dragGesture) detach() {
-	g.origin.gesture = nil
+	g.detached = true
+	if g.origin != nil {
+		g.origin.gesture = nil
+		g.origin.invalidate()
+	}
 	if g.receiver != nil {
 		g.stopScroll()
 		g.receiver.invalidate()
 	}
-	g.origin.invalidate()
 }
 
 func (g *dragGesture) retire() {
-	if g.origin.drags.active == g {
-		g.origin.drags.active = nil
+	if g.state.active == g {
+		g.state.active = nil
 	}
 }
 
@@ -92,18 +100,19 @@ func (g *dragGesture) cancel() {
 		return
 	}
 	g.detach()
+	result := ui.DragResult{Status: ui.DragCancelled}
 	if g.nativeID != 0 {
-		if g.releasing {
-			g.receiver.platform.(drag.Native).FinishDrag(g.nativeID, false)
-		} else {
-			g.origin.platform.(drag.Native).CancelDrag(g.nativeID)
-		}
+		result = g.cancelNative()
 	}
+	g.conclude(result)
+}
+
+func (g *dragGesture) conclude(result ui.DragResult) {
 	g.retire()
 	if g.started {
-		defer g.end(ui.DragResult{Status: ui.DragCancelled})
-		g.clear()
+		defer g.end(result)
 	}
+	g.clear()
 }
 
 func (g *dragGesture) clear() {
@@ -133,14 +142,16 @@ func (g *dragGesture) eligibleIn(w *window) bool {
 // A callback in either window can hide or disable controls before that window's
 // next normal reconciliation. Check both trees before using a retained hook.
 func (g *dragGesture) valid() bool {
-	if !g.live() || !g.origin.mailbox.Claim() || g.receiver != nil && !g.receiver.mailbox.Claim() {
+	if !g.live() || g.origin != nil && !g.origin.mailbox.Claim() || g.receiver != nil && !g.receiver.mailbox.Claim() {
 		return false
 	}
-	g.origin.input.refresh(&g.origin.router)
+	if g.origin != nil {
+		g.origin.input.refresh(&g.origin.router)
+	}
 	if g.receiver != nil && g.receiver != g.origin {
 		g.receiver.input.refresh(&g.receiver.router)
 	}
-	return g.live() && g.eligibleIn(g.origin) && (g.receiver == nil || g.eligibleIn(g.receiver))
+	return g.live() && (g.origin == nil || g.eligibleIn(g.origin)) && (g.receiver == nil || g.eligibleIn(g.receiver))
 }
 
 func (w *window) dragCurrent(g *dragGesture) bool {
@@ -161,7 +172,7 @@ func (w *window) dragInput(e ui.Event, r sdl3.EventResult) bool {
 		w.cancelDrag()
 		if w.drags.active == nil && w.gesture == nil && r.PointerButton.Button == uint8(sdl.ButtonLeft) {
 			if source := w.dragHit(e.Pointer, true); source.hooks != nil {
-				w.gesture = &dragGesture{origin: w, originLayer: w.layerRevision(), source: source, down: e.Pointer, button: r.PointerButton}
+				w.gesture = &dragGesture{state: w.drags, origin: w, originLayer: w.layerRevision(), source: source, down: e.Pointer, button: r.PointerButton}
 			}
 		}
 		return false
@@ -204,7 +215,7 @@ func (w *window) dragInput(e ui.Event, r sdl3.EventResult) bool {
 	}
 	if release {
 		g.releasing = true
-		w.commitDrag(g, e.Pointer)
+		w.commitDrag(g, e.Pointer, nil)
 	} else {
 		w.hoverDrag(g, e.Pointer, time.Now())
 	}
@@ -234,10 +245,10 @@ func (g *dragGesture) begin() bool {
 		g.cancel()
 		return true
 	}
+	g.offer = drag.Offer(data)
 	if g.startNative(data) {
 		return true
 	}
-	g.offer = drag.Offer(data)
 	g.receiver, g.receiverLayer = w, g.originLayer
 	return true
 }
@@ -249,7 +260,7 @@ func (w *window) acceptDrag(g *dragGesture, p ui.Point) (dragHit, ui.DropChoice)
 	hit := w.dragHit(p, false)
 	if hit.hooks != nil && w.dragHitCurrent(g, hit) {
 		choice := hit.hooks.Accept(g.offer, hit.at)
-		if choice.Format == "" && drag.Allows(g.offer, choice) {
+		if (choice.Format == "" || g.nativeID != 0) && drag.Allows(g.offer, choice) {
 			return hit, choice
 		}
 	}
@@ -302,10 +313,11 @@ func (w *window) dragHitCurrent(g *dragGesture, hit dragHit) bool {
 	return true
 }
 
-func (w *window) commitDrag(g *dragGesture, p ui.Point) {
+func (w *window) commitDrag(g *dragGesture, p ui.Point, data []byte) {
 	if !w.dragCurrent(g) {
 		return
 	}
+	negotiated := g.target
 	g.clear()
 	if !w.dragCurrent(g) {
 		return
@@ -314,7 +326,11 @@ func (w *window) commitDrag(g *dragGesture, p ui.Point) {
 	if !w.dragHitCurrent(g, hit) {
 		return
 	}
-	if hit.hooks == nil || g.nativeID != 0 && choice != g.negotiated {
+	if hit.hooks == nil || g.nativeID != 0 && (choice != g.negotiated || !hit.sameTarget(negotiated) || hit != w.dragHit(p, false)) {
+		g.cancel()
+		return
+	}
+	if choice.Format != "" && (g.receiveLimit == 0 || int64(len(data)) > g.receiveLimit) {
 		g.cancel()
 		return
 	}
@@ -326,10 +342,19 @@ func (w *window) commitDrag(g *dragGesture, p ui.Point) {
 		if g.nativeID != 0 {
 			w.platform.(drag.Native).FinishDrag(g.nativeID, result.Status == ui.DragCompleted)
 		}
-		g.retire()
-		g.end(result)
+		g.conclude(result)
 	}()
-	if err := hit.hooks.Drop(ui.Drop{At: hit.at, Offer: g.offer, Choice: choice}); err != nil {
+	var drop ui.Drop
+	if choice.Format != "" {
+		var err error
+		drop, err = drag.DecodeLimit(choice.Format, data, g.receiveLimit)
+		if err != nil {
+			result = ui.DragResult{Status: ui.DragFailed, Err: err}
+			return
+		}
+	}
+	drop.At, drop.Offer, drop.Choice = hit.at, g.offer, choice
+	if err := hit.hooks.Drop(drop); err != nil {
 		result = ui.DragResult{Status: ui.DragFailed, Err: err}
 	} else {
 		result = ui.DragResult{Action: choice.Action, Status: ui.DragCompleted}
