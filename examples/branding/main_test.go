@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/metalgrid/weld"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -77,7 +81,7 @@ func TestThemedCursorAndButtonBehavior(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			root, err := demo.build(options.Icon)
+			root, err := demo.build(&windowProbe{}, options.Icon)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,6 +150,189 @@ func TestThemedCursorAndButtonBehavior(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWindowModes(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		demo branding
+	}{
+		{"default", branding{}},
+		{"frameless", branding{frameless: true}},
+		{"fixed", branding{fixed: true}},
+		{"fullscreen", branding{fullscreen: true}},
+		{"combined", branding{frameless: true, fixed: true, fullscreen: true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options, err := test.demo.options()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if options.Frameless != test.demo.frameless || options.FixedSize != test.demo.fixed || options.Fullscreen != test.demo.fullscreen {
+				t.Fatalf("options did not preserve the requested modes: %+v", options)
+			}
+			wantWidth, wantHeight := minWidth, minHeight
+			if test.demo.fixed {
+				wantWidth, wantHeight = 0, 0
+			}
+			if options.MinWidth != wantWidth || options.MinHeight != wantHeight || options.MaxWidth != 0 || options.MaxHeight != 0 {
+				t.Errorf("size limits = min (%d, %d), max (%d, %d); want min (%d, %d), no max",
+					options.MinWidth, options.MinHeight, options.MaxWidth, options.MaxHeight, wantWidth, wantHeight)
+			}
+		})
+	}
+}
+
+func TestFullscreenShortcutsUseObservedState(t *testing.T) {
+	demo := branding{fullscreen: true}
+	options, err := demo.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &windowProbe{fullscreen: true}
+	if _, err := demo.build(w, options.Icon); err != nil {
+		t.Fatal(err)
+	}
+	toggle, exit := w.shortcuts["F11"], w.shortcuts["Escape"]
+	if toggle == nil || exit == nil {
+		t.Fatal("expected window-wide F11 and Escape shortcuts")
+	}
+
+	exit()
+	// The requests are queued: until the observer reports a change, F11
+	// still sees fullscreen and requests another exit.
+	toggle()
+	w.fullscreen = false
+	exit()
+	toggle()
+	w.fullscreen = true
+	toggle()
+	if want := []bool{false, false, true, false}; !slices.Equal(w.requests, want) {
+		t.Errorf("fullscreen requests = %v; want %v", w.requests, want)
+	}
+	if w.closes != 0 {
+		t.Errorf("fullscreen shortcuts closed the window %d times", w.closes)
+	}
+}
+
+func TestShortcutBindingFailureAbortsBuild(t *testing.T) {
+	demo := branding{}
+	options, err := demo.options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shortcut := range []string{"F11", "Escape"} {
+		t.Run(shortcut, func(t *testing.T) {
+			w := &windowProbe{failBinding: shortcut}
+			root, err := demo.build(w, options.Icon)
+			if root != nil || !errors.Is(err, weld.ErrShortcutConflict) || !strings.Contains(err.Error(), "bind "+shortcut) {
+				t.Errorf("build = (%v, %v); want a wrapped %s binding error", root, err, shortcut)
+			}
+		})
+	}
+}
+
+func TestButtonsFitAtSmallActualSizes(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		frameless bool
+	}{{"framed", false}, {"frameless", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			demo := branding{frameless: test.frameless}
+			options, err := demo.options()
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &windowProbe{}
+			root, err := demo.build(w, options.Icon)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paint := func(size ui.Size) *ui.PaintContext {
+				t.Helper()
+				if _, err := root.Layout(nil, ui.Constraints{Min: size, Max: size}); err != nil {
+					t.Fatal(err)
+				}
+				frame := ui.NewPaintContext(ui.Point{})
+				frame.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
+				frame.EnableAccessibilityBounds()
+				root.Paint(frame)
+				return frame
+			}
+			regular := paint(ui.Size{Width: windowWidth, Height: windowHeight})
+			ids := []ui.ID{"send", "locked"}
+			if demo.frameless {
+				ids = append(ids, "close")
+			}
+			for _, size := range []ui.Size{{Width: minWidth, Height: minHeight}, {Width: 208, Height: 220}} {
+				frame := paint(size)
+				for _, id := range ids {
+					want, _ := regular.AccessibilityBounds(id)
+					got, visible := frame.AccessibilityBounds(id)
+					if !visible || got.Height != want.Height || got.Width < 168 {
+						t.Fatalf("at %v, %q bounds = %v (visible = %t); want height %v and width at least 168", size, id, got, visible, want.Height)
+					}
+				}
+				if !demo.frameless {
+					if _, visible := frame.AccessibilityBounds("close"); visible {
+						t.Error("framed window showed the close button")
+					}
+					continue
+				}
+				if !slices.ContainsFunc(frame.Commands(), func(cmd ui.PaintCommand) bool { return cmd.Text == "Close window" }) {
+					t.Error("frameless window did not paint the close caption")
+				}
+				box, _ := frame.AccessibilityBounds("close")
+				point := ui.Point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
+				if got := root.(ui.CursorProvider).CursorAt(point); got != ui.CursorPointer {
+					t.Errorf("close cursor = %v; want pointer", got)
+				}
+				closes := w.closes
+				var router ui.Router
+				registerTree(t, &router, root)
+				for _, event := range []ui.EventType{ui.EventPointerDown, ui.EventPointerUp} {
+					handled, err := router.Route(ui.Event{Type: event, Pointer: point, Target: root.ID()})
+					if err != nil || !handled {
+						t.Fatalf("close event %v: handled = %t, err = %v", event, handled, err)
+					}
+				}
+				if w.closes != closes+1 {
+					t.Errorf("close calls = %d; want %d", w.closes, closes+1)
+				}
+			}
+		})
+	}
+}
+
+type windowProbe struct {
+	fullscreen  bool
+	requests    []bool
+	closes      int
+	shortcuts   map[string]func()
+	failBinding string
+}
+
+func (w *windowProbe) BindShortcut(key string, execute func(), _ ...weld.BindOption) error {
+	if key == w.failBinding {
+		return weld.ErrShortcutConflict
+	}
+	if w.shortcuts == nil {
+		w.shortcuts = make(map[string]func())
+	}
+	w.shortcuts[key] = execute
+	return nil
+}
+
+func (w *windowProbe) Fullscreen() bool { return w.fullscreen }
+
+func (w *windowProbe) SetFullscreen(fullscreen bool) error {
+	w.requests = append(w.requests, fullscreen)
+	return nil
+}
+
+func (w *windowProbe) Close() error {
+	w.closes++
+	return nil
 }
 
 func registerTree(t *testing.T, router *ui.Router, element ui.Element) {
