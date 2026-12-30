@@ -47,11 +47,11 @@ button, input {
   border-color: var(--line);
   color: var(--ink);
   background-color: var(--control);
-  height: 38px;
-  padding: 0 10px;
 }
 button {
   width: 132px;
+  height: 38px;
+  padding: 0 10px;
   margin: 12px 10px 0 0;
   font-size: 14px;
 }
@@ -66,5 +66,5 @@ button:active { background-color: var(--pressed); }
   background-color: var(--primary-hover);
 }
 button:focus, input:focus { border-width: 2px; border-color: var(--focus); }
-input { width: 350px; font-size: 16px; }
+input { width: 350px; padding: 9px 10px; font-size: 16px; }
 input::part(mark) { background-color: var(--pressed); }

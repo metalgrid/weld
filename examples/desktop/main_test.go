@@ -53,6 +53,37 @@ var _ = Describe("Desktop workspace", func() {
 		Expect(visible).To(BeFalse())
 	})
 
+	It("centers draft text vertically in both palettes", func() {
+		d.editDraft()
+		const title = "A revised title"
+		d.draft.SetText(title)
+		size := ui.Size{Width: windowWidth, Height: windowHeight}
+		for _, height := range []float32{18, 20} {
+			layout := &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+				return ui.Size{Width: float32(len(text)) * 7, Height: height}, nil
+			}}
+			_, err := root.Layout(layout, ui.Constraints{Min: size, Max: size})
+			Expect(err).NotTo(HaveOccurred())
+			frame := ui.NewPaintContext(ui.Point{})
+			frame.EnableAccessibilityBounds()
+			root.Paint(frame)
+			field, ok := frame.AccessibilityBounds("draft-input")
+			Expect(ok).To(BeTrue())
+			var run ui.Rect
+			for _, cmd := range frame.Commands() {
+				if cmd.Type == ui.PaintText && cmd.Text == title {
+					run = cmd.Rect
+				}
+			}
+			Expect(run.Height).To(Equal(height))
+			top := run.Y - field.Y
+			bottom := field.Y + field.Height - run.Y - run.Height
+			Expect(top).To(BeNumerically(">", 0))
+			Expect(top).To(Equal(bottom))
+			d.toggleTheme()
+		}
+	})
+
 	It("keeps oversized drafts editable and saves a corrected title", func() {
 		d.editDraft()
 		d.draft.SetText(strings.Repeat("x", 257))
