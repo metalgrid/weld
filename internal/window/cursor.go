@@ -21,6 +21,14 @@ func (w *window) syncCursor(result sdl3.EventResult) {
 		p.SetCursor(ui.CursorDefault)
 		return
 	}
+	if g := w.gesture; g != nil && g.started {
+		if g.target.hooks == nil {
+			p.SetCursor(ui.CursorNotAllowed)
+		} else {
+			p.SetCursor(ui.CursorGrabbing)
+		}
+		return
+	}
 	if c := editor.CapturedCursor(&w.router); c != 0 {
 		p.SetCursor(ui.Cursor(c))
 		return

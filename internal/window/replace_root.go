@@ -24,6 +24,7 @@ func (w *window) replaceRoot(root ui.Element) error {
 		return mailbox.ErrClosed
 	}
 
+	w.cancelDrag()
 	retired := mount.Replace(&w.router, &router)
 	w.pointerDown = false
 	w.root, w.input = root, tree

@@ -87,6 +87,7 @@ type window struct {
 	viewport       ui.Size
 	pointerDown    bool // An accepted native down still awaiting an up.
 	pointerButton  sdl3.PointerButton
+	gesture        *dragGesture
 
 	preeditOwner   ui.ID // The native session with preedit delivered to logical focus.
 	preeditHandled bool  // Only editors that accepted preedit need cancellation on hide.
@@ -255,6 +256,7 @@ func (w *window) run() (err error) {
 	}
 	w.ran = true
 	defer func() {
+		w.cancelDrag()
 		w.pointerDown = false
 		defer w.mountOverlays(nil)
 		w.router.Stop()
@@ -507,7 +509,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 
 	if positional {
 		viewport := ui.Rect{Width: w.viewport.Width, Height: w.viewport.Height}
-		dragMotion := event.Type == ui.EventPointerMove && w.pointerDown
+		dragMotion := event.Type == ui.EventPointerMove && (w.pointerDown || w.gesture != nil)
 		if !viewport.Contains(event.Pointer) && !dragMotion {
 			if event.Type != ui.EventMouseWheel {
 				w.cancelPointer()
@@ -517,6 +519,9 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		if event.Target == "" {
 			event.Target = w.root.ID()
 		}
+	}
+	if w.dragInput(event, result) {
+		return nil
 	}
 	if w.isContextPress(event, result) && !w.modal() {
 		if _, _, _, err := w.prepareFrame(w.viewport, false); err != nil {
@@ -651,6 +656,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 }
 
 func (w *window) cancelPointer() {
+	w.cancelDrag()
 	w.pointerDown = false
 	w.router.CancelPointer()
 	w.invalidate()
@@ -665,8 +671,16 @@ func (w *window) reconcileInput() error {
 			continue
 		}
 		w.input.refresh(&w.router)
+		if g := w.gesture; g != nil && (!w.targetEligible(g.source.id) || g.target.hooks != nil && !w.targetEligible(g.target.id)) {
+			w.cancelPointer()
+			continue
+		}
 		changed, pointerCanceled := w.router.ReconcileInput(w.filter)
 		if pointerCanceled {
+			// An active drag already canceled the child press at the threshold.
+			if w.gesture != nil && !w.gesture.started {
+				w.cancelDrag()
+			}
 			w.pointerDown = false
 		}
 		if !changed {

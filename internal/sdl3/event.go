@@ -255,6 +255,9 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
 	result := EventResult{Event: p.translateEvent(raw)}
+	if typ == sdl.EventMouseMotion {
+		result.PointerButton.Device = raw.Motion().Which
+	}
 	if typ == sdl.EventMouseButtonDown || typ == sdl.EventMouseButtonUp {
 		button := raw.Button()
 		result.PointerButton = PointerButton{Device: button.Which, Button: button.Button}
