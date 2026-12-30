@@ -12,6 +12,51 @@ import (
 
 const defaultImageCacheBytes int64 = 64 << 20
 
+// WindowStyle carries validated window settings from the runtime. Zero bounds
+// leave the corresponding size limits unset.
+type WindowStyle struct {
+	Frameless, FixedSize, Fullscreen         bool
+	MinWidth, MinHeight, MaxWidth, MaxHeight int32
+}
+
+func (s WindowStyle) creationFlags() sdl.WindowFlags {
+	var flags sdl.WindowFlags
+	if !s.FixedSize {
+		flags |= sdl.WindowResizable
+	}
+	if s.Frameless {
+		flags |= sdl.WindowBorderless
+	}
+	if s.Fullscreen {
+		flags |= sdl.WindowFullscreen
+	}
+	if s.hasBounds() {
+		flags |= sdl.WindowHidden
+	}
+	return flags
+}
+
+func (s WindowStyle) hasBounds() bool {
+	return s.MinWidth != 0 || s.MinHeight != 0 || s.MaxWidth != 0 || s.MaxHeight != 0
+}
+
+// Show a bounded window only after SDL has its logical client size limits.
+func (s WindowStyle) showBoundedWindow(window *sdl.Window) error {
+	if !s.hasBounds() {
+		return nil
+	}
+	if (s.MinWidth != 0 || s.MinHeight != 0) && !sdl.SetWindowMinimumSize(window, s.MinWidth, s.MinHeight) {
+		return fmt.Errorf("sdl3: set window minimum size: %w", errors.New(sdl.GetError()))
+	}
+	if (s.MaxWidth != 0 || s.MaxHeight != 0) && !sdl.SetWindowMaximumSize(window, s.MaxWidth, s.MaxHeight) {
+		return fmt.Errorf("sdl3: set window maximum size: %w", errors.New(sdl.GetError()))
+	}
+	if !sdl.ShowWindow(window) {
+		return fmt.Errorf("sdl3: show bounded window: %w", errors.New(sdl.GetError()))
+	}
+	return nil
+}
+
 // PlatformOptions configures one SDL window. A zero ImageCacheBytes uses 64 MiB.
 type PlatformOptions struct {
 	Icon            ui.Image
@@ -19,6 +64,7 @@ type PlatformOptions struct {
 	Title           string
 	Width, Height   int32
 	Backend         Backend
+	Style           WindowStyle
 	ImageCacheBytes int64
 	Fonts           map[string]ui.Font
 	FontBytes       int64
@@ -96,7 +142,7 @@ func NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
 }
 
 // newPlatform requires validated options with a private font snapshot.
-func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, string, int32, int32) error) (*Platform, error) {
+func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, PlatformOptions) error) (*Platform, error) {
 	if s.gpuError != nil {
 		return nil, s.gpuError
 	}
@@ -104,7 +150,7 @@ func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, 
 		session: s, imageCacheBytes: cmp.Or(options.ImageCacheBytes, defaultImageCacheBytes), fonts: options.Fonts,
 	}
 	if options.Backend != BackendRenderer {
-		err := startGPU(p, options.Title, options.Width, options.Height)
+		err := startGPU(p, options)
 		switch {
 		case err == nil:
 			p.backend = BackendGPU
@@ -117,7 +163,7 @@ func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, 
 		}
 	}
 	if p.backend != BackendGPU {
-		if err := p.startRenderer(options.Title, options.Width, options.Height); err != nil {
+		if err := p.startRenderer(options); err != nil {
 			return nil, errors.Join(p.fallback, err, p.closeWindow())
 		}
 		p.backend = BackendRenderer
@@ -138,15 +184,15 @@ func (s *Session) newPlatform(options PlatformOptions, startGPU func(*Platform, 
 	return p, nil
 }
 
-func (p *Platform) startRenderer(title string, width, height int32) error {
-	if !sdl.CreateWindowAndRenderer(title, width, height, sdl.WindowResizable, &p.window, &p.renderer) {
+func (p *Platform) startRenderer(options PlatformOptions) error {
+	if !sdl.CreateWindowAndRenderer(options.Title, options.Width, options.Height, options.Style.creationFlags(), &p.window, &p.renderer) {
 		return fmt.Errorf("sdl3: create window and renderer: %w", errors.New(sdl.GetError()))
 	}
 	p.windowID = sdl.GetWindowID(p.window)
 	if p.windowID == 0 {
 		return fmt.Errorf("sdl3: get window ID: %w", errors.New(sdl.GetError()))
 	}
-	return nil
+	return options.Style.showBoundedWindow(p.window)
 }
 
 // Close releases the window and its resources even if text input cleanup
@@ -200,6 +246,25 @@ func (p *Platform) closeWindow() error {
 		p.session.discardWindowEvents(windowID)
 	}
 	return err
+}
+
+// SetFullscreen requests desktop fullscreen or windowed mode. SDL may apply
+// the change asynchronously; a successful request is not confirmation.
+func (p *Platform) SetFullscreen(fullscreen bool) error {
+	if p.window == nil {
+		return errors.New("sdl3: Platform is closed")
+	}
+	// Weld never selects an exclusive display mode, so SDL uses desktop fullscreen.
+	if !sdl.SetWindowFullscreen(p.window, fullscreen) {
+		return fmt.Errorf("sdl3: request fullscreen %t: %w", fullscreen, errors.New(sdl.GetError()))
+	}
+	return nil
+}
+
+// Fullscreen reports the current SDL state on the main thread, not the last
+// requested state. It reports false after Close.
+func (p *Platform) Fullscreen() bool {
+	return p.window != nil && sdl.GetWindowFlags(p.window)&sdl.WindowFullscreen != 0
 }
 
 // WindowSize returns the current window client size, or an error after Close.

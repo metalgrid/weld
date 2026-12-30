@@ -376,10 +376,10 @@ or establish performance or broader driver compatibility.
 ## T07f: Wayland/Vulkan presentation
 
 On Linux/amd64, `newGPUPresenter(abi, device, window, sourceWidth, sourceHeight, session)`
-claims a resizable Wayland window on its locked SDL main thread. The caller owns
-SDL, the hardware Vulkan device and the window; it pumps window events, uses
-`present(commands, screenshot)` serially, and calls `close()` before destroying
-its window or device. The presenter releases its paint resources and then the
+claims a Wayland window on its locked SDL main thread. The window need not be
+resizable. The caller owns SDL, the hardware Vulkan device and the window; it
+pumps window events, uses `present(commands, screenshot)` serially, and calls
+`close()` before destroying its window or device. The presenter releases its paint resources and then the
 window claim. The child destroys the window, destroys the device, quits SDL and
 closes the adapter. The GPU `Platform` uses this same presenter in responsive
 mode and borrows SDL_ttf from the session. The fixed-size test path passes a nil
@@ -471,6 +471,21 @@ resize (`WELD_GPU_PRESENT_VALIDATED`). All four offscreen hardware proofs also
 passed. This verifies native-size source rendering and SDL submission, not
 compositor output, display scanout, frame pacing, color accuracy, performance,
 or device recovery.
+
+## Native window style
+
+Renderer and Vulkan windows use the same style settings: frameless omits
+native decoration, fixed-size disables user resizing, and initial fullscreen
+uses desktop fullscreen rather than an exclusive display mode. `BackendAuto`
+retains these options on renderer fallback. Windows with size bounds start
+hidden and set the limits in logical client units before being shown. For
+Vulkan this occurs before the presenter claims the swapchain. With no style
+settings, windows are shown, decorated and resizable as before.
+
+Fullscreen requests do not wait for compositor confirmation. SDL enter/leave
+events prompt the caller to reread the live window flags and recheck geometry
+before drawing. The compositor can deny a fullscreen request; a request's
+success alone does not establish a state change.
 
 ## M11: GPU devices shared by session windows
 

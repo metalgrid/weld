@@ -69,10 +69,18 @@ var _ = Describe("SDL session GPU ownership", func() {
 		}
 		released := 0
 		queueFailureEvents := false
-		start := func(fail bool) func(*Platform, string, int32, int32) error {
-			return func(p *Platform, title string, width, height int32) error {
-				return p.startGPUWindow(open, func() *sdl.Window {
-					return sdl.CreateWindow(title, width, height, sdl.WindowResizable)
+		start := func(fail bool) func(*Platform, PlatformOptions) error {
+			return func(p *Platform, options PlatformOptions) error {
+				return p.startGPUWindow(options, open, func(title string, width, height int32, flags sdl.WindowFlags) *sdl.Window {
+					const gpuFlags = sdl.WindowVulkan | sdl.WindowHighPixelDensity
+					want := gpuFlags | sdl.WindowResizable
+					if !fail {
+						want |= sdl.WindowBorderless | sdl.WindowHidden | sdl.WindowFullscreen
+					} else if options.Style.FixedSize {
+						want = gpuFlags
+					}
+					Expect(flags).To(Equal(want))
+					return sdl.CreateWindow(title, width, height, flags&^sdl.WindowVulkan)
 				}, func(device *hardwareGPU, window *sdl.Window) (*gpuPresenter, error) {
 					Expect(device).To(BeIdenticalTo(opened[len(opened)-1]))
 					Expect(session.gpuDevice.device).To(BeIdenticalTo(device))
@@ -86,6 +94,11 @@ var _ = Describe("SDL session GPU ownership", func() {
 						}
 						return nil, wantErr
 					}
+					Expect(sdl.GetWindowFlags(window) & sdl.WindowHidden).To(BeZero())
+					var minWidth, minHeight int32
+					Expect(sdl.GetWindowMinimumSize(window, &minWidth, &minHeight)).To(BeTrue())
+					Expect(minWidth).To(Equal(int32(40)))
+					Expect(minHeight).To(Equal(int32(30)))
 					return &gpuPresenter{window: window, paint: &gpuPaintRenderer{}, api: gpuPresentAPI{
 						release: func(*sdl.GPUDevice, *sdl.Window) { released++ },
 					}}, nil
@@ -93,7 +106,7 @@ var _ = Describe("SDL session GPU ownership", func() {
 			}
 		}
 
-		failed, err := session.newPlatform(PlatformOptions{Title: "first attempt", Width: 64, Height: 48, Backend: BackendGPU}, start(true))
+		failed, err := session.newPlatform(PlatformOptions{Title: "first attempt", Width: 64, Height: 48, Backend: BackendGPU, Style: WindowStyle{FixedSize: true}}, start(true))
 		Expect(failed).To(BeNil())
 		Expect(err).To(MatchError(wantErr))
 		Expect(opened).To(HaveLen(1))
@@ -104,6 +117,7 @@ var _ = Describe("SDL session GPU ownership", func() {
 		const budget int64 = 1 << 30
 		survivor, err := session.newPlatform(PlatformOptions{
 			Title: "survivor", Width: 64, Height: 48, Backend: BackendGPU, ImageCacheBytes: budget,
+			Style: WindowStyle{Frameless: true, Fullscreen: true, MinWidth: 40, MinHeight: 30},
 		}, start(false))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(survivor.gpu.(*platformGPUBackend).presenter.paint.imageCacheBytes).To(Equal(budget))

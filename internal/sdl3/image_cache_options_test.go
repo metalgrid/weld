@@ -57,7 +57,7 @@ var _ = Describe("Image cache options", func() {
 	It("makes the per-window budget available at GPU startup and retains it on fallback", withSDLSession(func(session *Session) {
 		options := PlatformOptions{Title: "automatic", Width: 64, Height: 48, Backend: BackendAuto, ImageCacheBytes: oneGiB}
 		unavailable := errors.New("test GPU unavailable")
-		p, err := session.newPlatform(options, func(p *Platform, _ string, _, _ int32) error {
+		p, err := session.newPlatform(options, func(p *Platform, _ PlatformOptions) error {
 			Expect(p.imageCacheBytes).To(Equal(oneGiB))
 			return unavailable
 		})

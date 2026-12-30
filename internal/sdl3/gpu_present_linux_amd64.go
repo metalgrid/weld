@@ -42,9 +42,6 @@ func newGPUPresenter(abi *gpuABI, device *sdl.GPUDevice, window *sdl.Window, sou
 	if !sdl.IsMainThread() || sdl.GetCurrentVideoDriver() != "wayland" || sdl.GetGPUDeviceDriver(device) != "vulkan" {
 		return nil, errors.New("sdl3 gpu: presenter requires Wayland and Vulkan on the SDL main thread")
 	}
-	if sdl.GetWindowFlags(window)&sdl.WindowResizable == 0 {
-		return nil, errors.New("sdl3 gpu: presenter requires a resizable window")
-	}
 	p := &gpuPresenter{device: device, api: gpuPresentAPI{
 		claim: sdl.ClaimWindowForGPUDevice, release: sdl.ReleaseWindowFromGPUDevice,
 		supportsMode: sdl.WindowSupportsGPUPresentMode, setSwapchain: sdl.SetGPUSwapchainParameters,

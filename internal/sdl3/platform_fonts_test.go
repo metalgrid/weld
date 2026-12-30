@@ -16,7 +16,7 @@ var _ = Describe("Platform font options", func() {
 		fonts := map[string]ui.Font{"custom": font}
 		unavailable := errors.New("test GPU unavailable")
 		session := &Session{}
-		p, err := session.newPlatform(PlatformOptions{Backend: BackendGPU, Fonts: fonts}, func(p *Platform, _ string, _, _ int32) error {
+		p, err := session.newPlatform(PlatformOptions{Backend: BackendGPU, Fonts: fonts}, func(p *Platform, _ PlatformOptions) error {
 			Expect(p.fonts).To(Equal(fonts))
 			return unavailable
 		})
