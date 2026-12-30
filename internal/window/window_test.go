@@ -22,12 +22,15 @@ func TestWindow(t *testing.T) {
 var testViewport = ui.Size{Width: 100, Height: 60}
 
 type fakePlatform struct {
-	events []sdl3.EventResult
-	idle   []func()
-	size   ui.Size
-	focus  bool
-	intent ui.TextInputIntent
-	area   ui.TextInputArea
+	fullscreen    bool
+	fullscreenErr error
+	requests      []bool
+	events        []sdl3.EventResult
+	idle          []func()
+	size          ui.Size
+	focus         bool
+	intent        ui.TextInputIntent
+	area          ui.TextInputArea
 
 	frames, skips, retries, measures, shapes int
 	commands                                 []ui.PaintCommand

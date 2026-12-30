@@ -20,8 +20,12 @@ type Application struct {
 // CursorImage describes native cursor artwork for a resolved role.
 type CursorImage = sdl3.CursorImage
 
+// WindowStyle carries validated creation settings to either backend.
+type WindowStyle = sdl3.WindowStyle
+
 // WindowOptions is the validated configuration of one application window.
 type WindowOptions struct {
+	Style                    WindowStyle
 	AppID                    string
 	Icon                     ui.Image
 	Cursors                  map[ui.Cursor]CursorImage
@@ -37,7 +41,7 @@ type WindowOptions struct {
 
 func (o WindowOptions) platformOptions() sdl3.PlatformOptions {
 	return sdl3.PlatformOptions{
-		AppID: o.AppID, Icon: o.Icon, Cursors: o.Cursors,
+		Style: o.Style, AppID: o.AppID, Icon: o.Icon, Cursors: o.Cursors,
 		Title: o.Title, Width: o.Width, Height: o.Height,
 		Backend: sdl3.Backend(o.Backend), ImageCacheBytes: o.ImageCacheBytes,
 		Fonts: o.Fonts, FontBytes: o.FontBytes,
@@ -75,7 +79,7 @@ func (app *Application) NewWindow(options WindowOptions, build func(*Handle, str
 		return nil, errors.New("window: application is not running")
 	}
 	return a.newWindow(applicationWindowOptions{
-		icon: options.Icon, cursors: options.Cursors,
+		style: options.Style, icon: options.Icon, cursors: options.Cursors,
 		title: options.Title, accessibilityName: options.AccessibilityName,
 		width: options.Width, height: options.Height, backend: sdl3.Backend(options.Backend),
 		background: options.Background, primary: options.Primary, imageCacheBytes: options.ImageCacheBytes,
@@ -101,7 +105,7 @@ type sdlApplicationSource struct {
 
 func (s sdlApplicationSource) open(options applicationWindowOptions) (applicationPlatform, error) {
 	return s.session.NewPlatformWithOptions(sdl3.PlatformOptions{
-		Icon: options.icon, Cursors: options.cursors,
+		Style: options.style, Icon: options.icon, Cursors: options.cursors,
 		Title: options.title, Width: options.width, Height: options.height,
 		Backend: options.backend, ImageCacheBytes: options.imageCacheBytes,
 		Fonts: options.fonts, FontBytes: options.fontBytes,

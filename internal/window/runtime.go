@@ -44,6 +44,27 @@ func (h *Handle) SetRoot(root ui.Element) error {
 	return core.replaceRoot(root)
 }
 
+// SetFullscreen submits a request on the owning thread, without waiting
+// for the compositor or predicting the outcome from the requested state.
+func (h *Handle) SetFullscreen(on bool) error {
+	w := h.core.Load()
+	if w == nil {
+		return mailbox.ErrClosed
+	}
+	return w.mailbox.Post(func() error {
+		if err := w.platform.SetFullscreen(on); err != nil {
+			return fmt.Errorf("window: set fullscreen: %w", err)
+		}
+		return nil
+	})
+}
+
+// Fullscreen never accesses native window state from a worker thread.
+func (h *Handle) Fullscreen() bool {
+	w := h.core.Load()
+	return w != nil && w.mailbox.Claim() && w.fullscreen.Load()
+}
+
 func (h *Handle) RequestFocus(id ui.ID) error {
 	if core := h.core.Load(); core != nil {
 		return core.mailbox.Post(func() error { return core.applyFocusRequest(id, false) })
