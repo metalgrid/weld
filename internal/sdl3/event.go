@@ -163,6 +163,10 @@ func pollNativeEvent() (sdl.Event, bool) {
 }
 
 func (s *Session) demuxEvent(raw *sdl.Event) SessionEvent {
+	if s.transfer != nil {
+		s.transfers.retry(postTransfer)
+		s.transfer.Drain()
+	}
 	if s.transfers.typ != 0 && raw.Type() == s.transfers.typ {
 		return s.dequeueDrag(raw)
 	}
@@ -210,6 +214,10 @@ func (s *Session) discardWindowEvents(windowID sdl.WindowID) {
 
 func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	typ := raw.Type()
+	if p.session != nil && p.session.standalone && p.session.transfer != nil {
+		p.session.transfers.retry(postTransfer)
+		p.session.transfer.Drain()
+	}
 	if p.session != nil && p.session.transfers.typ != 0 && typ == p.session.transfers.typ {
 		return p.session.dequeueDrag(raw).Result
 	}

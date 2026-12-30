@@ -21,10 +21,15 @@ var registerWakeEvent = sync.OnceValue(func() sdl.EventType {
 })
 
 type transferClient interface {
+	Attach()
 	Start(uintptr, ui.DragData) uint64
 	Choose(uintptr, uint64, ui.DropChoice)
 	Finish(uint64, bool)
 	Cancel(uint64)
+	CancelResult(uint64) ui.DragResult
+	Receive(uintptr, uint64, int64)
+	Drain()
+	Forget(uintptr)
 	ReadClipboard() (string, error)
 	WriteClipboard(string) error
 	Close()
@@ -98,7 +103,12 @@ func openSession(standalone bool) (_ *Session, err error) {
 		},
 	}
 	if transfer != nil {
+		// Some compositors send an offer to both data devices. Do not let
+		// SDL read files or text before a Weld target accepts the drop.
+		sdl.SetEventEnabled(sdl.EventDropFile, false)
+		sdl.SetEventEnabled(sdl.EventDropText, false)
 		s.transfers.typ = registerTransferEvent()
+		transfer.Attach()
 	}
 	return s, nil
 }

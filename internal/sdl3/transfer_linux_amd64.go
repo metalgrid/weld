@@ -26,7 +26,7 @@ func (s *Session) prepareTransfer() transferClient {
 	if props == 0 || sdl.GetPointerProperty(props, displayProperty, nil) != nil {
 		return nil
 	}
-	client, err := wltransfer.Open(s.queueDrag)
+	client, err := wltransfer.Open(s.queueDrag, func() { _ = s.Wake() })
 	if err != nil {
 		return nil
 	}

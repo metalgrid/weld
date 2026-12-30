@@ -174,6 +174,9 @@ func (p *Platform) closeWindow() error {
 	p.fonts = nil
 	windowID := p.windowID
 	if p.window != nil {
+		if p.session.transfer != nil {
+			p.session.transfer.Forget(p.surface())
+		}
 		sdl.DestroyWindow(p.window)
 		p.window = nil
 	}
