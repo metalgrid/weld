@@ -256,6 +256,87 @@ For content other than a list of actions, use
 `widget.NewPopover(id, child, style)` as the layer content. It scrolls when
 the child needs more height. See [the desktop workspace](../examples/desktop/).
 
+## Drag and drop
+
+Wrap the draggable child in `widget.NewDragSource`. Wrap the receiving child
+in `widget.NewDropTarget`. Give each wrapper its own ID. A primary press
+remains a normal click until the pointer moves six logical pixels.
+`Begin` can decline the drag. Points in callbacks use local coordinates.
+
+Use `ui.DragData.Value` for transfers within the application. For example,
+the [exhibit board](../examples/dragdrop/) moves a card by its stable ID.
+The keyboard commands use the same operation as the drop handler.
+A Go value never crosses the process boundary.
+
+To offer files to other applications, set `Files` explicitly. A file offer
+contains absolute local paths, not file contents. The recipient can request
+those paths before release. Offer only paths you intend to share.
+
+```go
+source := widget.NewDragSource("export", exportButton, widget.DragOptions{
+    Begin: func(ui.Point) (ui.DragData, bool) {
+        return ui.DragData{Files: []string{selectedPath}}, selectedPath != ""
+    },
+})
+target := widget.NewDropTarget("import", importPanel, widget.DropOptions{
+    MaxBytes: 64 << 10,
+    Accept: func(offer ui.DragOffer, at ui.Point) ui.DropChoice {
+        if offer.HasFiles() && offer.Actions()&ui.DragCopy != 0 {
+            return ui.DropChoice{Action: ui.DragCopy, Format: ui.DropFiles}
+        }
+        return ui.DropChoice{}
+    },
+    Drop: func(drop ui.Drop) error {
+        return reviewPaths(drop.Files)
+    },
+})
+```
+
+Treat all incoming paths and data as untrusted. Weld does not open files,
+resolve symlinks, check existence, or grant access. Validate each path against
+your application's policy. Reject a drop by returning an error from `Drop`.
+A successful handler returns nil after accepting the change.
+
+Keep `Accept` free of side effects. Weld can repeat it during motion,
+edge scrolling, and before delivery. A zero choice rejects the offer.
+Use `Feedback` to show the insertion point. Clear it on a zero choice.
+Do not replace the target tree to update feedback.
+
+| Choice format | Source | Data in the drop |
+| --- | --- | --- |
+| Empty string | `Value` | `ui.DragValue[T](drop.Offer)` |
+| `ui.DropFiles` | `Files` | Local paths from `text/uri-list` |
+| `ui.DropText` | `Text` | UTF-8 plain text |
+| Exact custom MIME name | `MIME[name]` | `drop.Bytes` |
+
+Choose one format and one allowed action. The default action is copy.
+`MaxBytes` defaults to 16 MiB for incoming external data. For files,
+it limits the URI list. A malformed entry rejects the whole list.
+
+Weld calls MIME providers outside the UI thread. A recipient can make
+multiple requests, including concurrent requests. Use an immutable snapshot.
+Observe the context, return write errors, and do not retain the writer.
+Reserve the built-in formats and the `application/x-weld-` prefix for Weld.
+
+`End` reports one result per started gesture. A recipient can read data
+and still cancel. In that case, `DragUnconfirmed` does not authorize removal.
+Weld never deletes a file or removes a model item. For a shared model,
+apply the move once in `Drop`, not again in `End`.
+
+Weld automatically uses the Wayland data device on supported Linux amd64
+sessions with libwayland-client and data device manager version 3.
+Other backends retain same-window private drags and SDL clipboard handling.
+
+Weld rejects a drop if the compositor selects a different action.
+On Hyprland 0.57.2, Dolphin offered both copy and move. The compositor
+selected move even after the target requested only copy. Weld rejected
+the drop before reading the paths. Do not accept a move to bypass this
+restriction. Other source applications can remove data after a move.
+
+When a source offers both a portal transfer key and a URI list, `DropFiles`
+uses the list. Weld does not redeem document portal keys. A portal-only
+offer does not provide local file paths.
+
 ## Replace a widget tree
 
 Use `Window.SetRoot` inside a callback posted to that same window. It runs

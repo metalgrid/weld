@@ -38,6 +38,7 @@ func NewScrollView(id ui.ID, child ui.Element, style Style) *ScrollView {
 		}
 		return nil, ui.Point{}
 	})
+	viewport.BindAutoScroll(&v.localViewport, v.dragAutoScroll)
 	return v
 }
 

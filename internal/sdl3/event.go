@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/drag"
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/ui"
 )
@@ -36,6 +37,7 @@ type PointerButton struct {
 // EventResult describes one dequeued event without exposing native event types.
 // A zero result means the event had no effect, not that the queue was empty.
 type EventResult struct {
+	Drag                    *drag.Event
 	PointerButton           PointerButton
 	MouseEntered, MouseLeft bool // Mouse focus changes do not imply a redraw.
 	Event                   ui.Event
@@ -161,6 +163,13 @@ func pollNativeEvent() (sdl.Event, bool) {
 }
 
 func (s *Session) demuxEvent(raw *sdl.Event) SessionEvent {
+	if s.transfer != nil {
+		s.transfers.retry(postTransfer)
+		s.transfer.Drain()
+	}
+	if s.transfers.typ != 0 && raw.Type() == s.transfers.typ {
+		return s.dequeueDrag(raw)
+	}
 	if s.wakeEvent != 0 && raw.Type() == s.wakeEvent {
 		return SessionEvent{Result: EventResult{Wake: true}}
 	}
@@ -205,6 +214,13 @@ func (s *Session) discardWindowEvents(windowID sdl.WindowID) {
 
 func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	typ := raw.Type()
+	if p.session != nil && p.session.standalone && p.session.transfer != nil {
+		p.session.transfers.retry(postTransfer)
+		p.session.transfer.Drain()
+	}
+	if p.session != nil && p.session.transfers.typ != 0 && typ == p.session.transfers.typ {
+		return p.session.dequeueDrag(raw).Result
+	}
 	if p.session != nil && p.session.wakeEvent != 0 && typ == p.session.wakeEvent {
 		return EventResult{Wake: true}
 	}
@@ -255,6 +271,9 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
 	result := EventResult{Event: p.translateEvent(raw)}
+	if typ == sdl.EventMouseMotion {
+		result.PointerButton.Device = raw.Motion().Which
+	}
 	if typ == sdl.EventMouseButtonDown || typ == sdl.EventMouseButtonUp {
 		button := raw.Button()
 		result.PointerButton = PointerButton{Device: button.Which, Button: button.Button}

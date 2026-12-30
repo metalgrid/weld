@@ -1,0 +1,82 @@
+/* Surface and text roles shared by both palettes. */
+label {
+  color: var(--ink);
+  font-size: 14px;
+  padding: 0;
+  justify-content: start;
+}
+
+.kicker {
+  color: var(--accent);
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+
+.heading {
+  font-size: 34px;
+  margin-bottom: 3px;
+}
+
+.count {
+  color: var(--muted);
+  margin-bottom: 13px;
+}
+
+.pointer-help, .key-help {
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.status {
+  color: var(--accent);
+  margin: 8px 0 12px;
+}
+
+scroll-view {
+  width: 640px;
+  height: 324px;
+  padding: 6px;
+  background-color: var(--well);
+  border-radius: 12px;
+  border-width: 1px;
+  border-color: var(--edge);
+}
+
+scroll-view::part(track) {
+  width: 10px;
+  background-color: var(--well);
+}
+
+scroll-view::part(thumb) {
+  height: 24px;
+  background-color: var(--edge);
+  border-radius: 5px;
+}
+
+.card, .end {
+  width: 640px;
+  height: 39px;
+  margin: 0 3px 4px 0;
+  padding: 0 12px;
+  border-width: 1px;
+  border-color: var(--edge);
+  border-radius: 7px;
+  justify-content: start;
+  color: var(--ink);
+  background-color: var(--surface);
+  font-size: 15px;
+}
+
+.card {
+  cursor: grab;
+}
+
+.card:active {
+  cursor: grabbing;
+}
+
+.end {
+  color: var(--accent);
+  background-color: var(--well);
+  font-size: 14px;
+}

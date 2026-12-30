@@ -87,6 +87,8 @@ type window struct {
 	viewport       ui.Size
 	pointerDown    bool // An accepted native down still awaiting an up.
 	pointerButton  sdl3.PointerButton
+	gesture        *dragGesture // A press that originated here.
+	drags          *dragState   // Shared by the application's windows, or private to Run.
 
 	preeditOwner   ui.ID // The native session with preedit delivered to logical focus.
 	preeditHandled bool  // Only editors that accepted preedit need cancellation on hide.
@@ -116,7 +118,7 @@ func newWindowCore(p platform) *window {
 func newWindowWithMailbox(p platform, queue windowMailbox) *window {
 	return &window{
 		platform: p, mailbox: queue, background: ui.Color{A: 255},
-		dirty: true, layoutDirty: true,
+		dirty: true, layoutDirty: true, drags: &dragState{},
 	}
 }
 
@@ -255,6 +257,7 @@ func (w *window) run() (err error) {
 	}
 	w.ran = true
 	defer func() {
+		w.cancelDrag()
 		w.pointerDown = false
 		defer w.mountOverlays(nil)
 		w.router.Stop()
@@ -330,7 +333,12 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if result.FocusLost || result.CancelPointer {
 		w.heldActivation = activationKeys{}
 		w.heldContext = contextKeys{}
-		w.cancelPointer()
+		if result.CancelPointer || !w.drags.nativeActive() || w.dragParticipant() != w.drags.active {
+			w.cancelPointer()
+		} else {
+			// Keyboard focus can move between windows during compositor capture.
+			w.resetPointer()
+		}
 	} else if result.MouseLeft && editor.ClearHover(&w.router) {
 		w.invalidate()
 	}
@@ -352,6 +360,12 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	}
 	if result.Redraw {
 		w.dirty = true
+	}
+	if result.Drag != nil {
+		if err := w.routeDrag(*result.Drag); err != nil || !w.mailbox.Claim() {
+			return err
+		}
+		return w.syncTextInput()
 	}
 	if result.SuppressKeyboard || (w.frameHidden && result.Event.Type == ui.EventKeyDown) {
 		return nil
@@ -479,7 +493,7 @@ func (w *window) route(event ui.Event) error {
 }
 
 func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
-	if event.Type == ui.EventNone {
+	if event.Type == ui.EventNone || w.consumeNativeDragInput(event) {
 		return nil
 	}
 	before := w.layers.revision
@@ -507,7 +521,7 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 
 	if positional {
 		viewport := ui.Rect{Width: w.viewport.Width, Height: w.viewport.Height}
-		dragMotion := event.Type == ui.EventPointerMove && w.pointerDown
+		dragMotion := event.Type == ui.EventPointerMove && (w.pointerDown || w.gesture != nil)
 		if !viewport.Contains(event.Pointer) && !dragMotion {
 			if event.Type != ui.EventMouseWheel {
 				w.cancelPointer()
@@ -517,6 +531,9 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 		if event.Target == "" {
 			event.Target = w.root.ID()
 		}
+	}
+	if w.dragInput(event, result) {
+		return nil
 	}
 	if w.isContextPress(event, result) && !w.modal() {
 		if _, _, _, err := w.prepareFrame(w.viewport, false); err != nil {
@@ -651,6 +668,11 @@ func (w *window) routeInput(event ui.Event, result sdl3.EventResult) error {
 }
 
 func (w *window) cancelPointer() {
+	w.cancelDrag()
+	w.resetPointer()
+}
+
+func (w *window) resetPointer() {
 	w.pointerDown = false
 	w.router.CancelPointer()
 	w.invalidate()
@@ -665,8 +687,16 @@ func (w *window) reconcileInput() error {
 			continue
 		}
 		w.input.refresh(&w.router)
+		if g := w.dragParticipant(); g != nil && !g.eligibleIn(w) {
+			w.cancelPointer()
+			continue
+		}
 		changed, pointerCanceled := w.router.ReconcileInput(w.filter)
 		if pointerCanceled {
+			// An active drag already canceled the child press at the threshold.
+			if w.gesture != nil && !w.gesture.started {
+				w.cancelDrag()
+			}
 			w.pointerDown = false
 		}
 		if !changed {

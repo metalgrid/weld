@@ -8,6 +8,7 @@ import (
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/ui"
 )
 
 // SDL_Quit is process-wide; only one Session may own it at a time.
@@ -19,10 +20,27 @@ var registerWakeEvent = sync.OnceValue(func() sdl.EventType {
 	return sdl.EventType(sdl.RegisterEvents(1))
 })
 
+type transferClient interface {
+	Attach()
+	Start(uintptr, ui.DragData) uint64
+	Choose(uintptr, uint64, ui.DropChoice)
+	Finish(uint64, bool)
+	Cancel(uint64)
+	CancelResult(uint64) ui.DragResult
+	Receive(uintptr, uint64, int64)
+	Drain()
+	Forget(uintptr)
+	ReadClipboard() (string, error)
+	WriteClipboard(string) error
+	Close()
+}
+
 // Session owns SDL video, its global event queue, and native cursor handles.
 // Except for Wake, use it serially on the SDL main thread with the caller locked to that thread.
 // A Session must not be copied.
 type Session struct {
+	transfers  transferQueue
+	transfer   transferClient
 	platforms  map[sdl.WindowID]*Platform
 	standalone bool
 	ttfReady   bool // One reference held until all window text resources are closed.
@@ -43,14 +61,24 @@ func openSession(standalone bool) (_ *Session, err error) {
 	if !sessionInUse.CompareAndSwap(false, true) {
 		return nil, errors.New("sdl3: a Session already owns SDL")
 	}
+	s := &Session{}
+	transfer := s.prepareTransfer()
 	defer func() {
 		if err != nil {
 			sdl.Quit()
+			if transfer != nil {
+				transfer.Close()
+			}
 			sessionInUse.Store(false)
 		}
 	}()
 	if !sdl.Init(sdl.InitVideo) {
 		return nil, fmt.Errorf("sdl3: initialize video: %w", errors.New(sdl.GetError()))
+	}
+	if transfer != nil && sdl.GetCurrentVideoDriver() != "wayland" {
+		sdl.ClearProperty(sdl.GetGlobalProperties(), "SDL.video.wayland.wl_display")
+		transfer.Close()
+		transfer = nil
 	}
 	// SDL would otherwise post a global quit for a native close request on
 	// the last window, bypassing the shared session caller's close policy.
@@ -61,7 +89,8 @@ func openSession(standalone bool) (_ *Session, err error) {
 	if wakeEvent == 0 {
 		return nil, errors.New("sdl3: allocate wake event type")
 	}
-	return &Session{
+	*s = Session{
+		transfer:  transfer,
 		platforms: make(map[sdl.WindowID]*Platform), standalone: standalone, wakeEvent: wakeEvent,
 		cursors: cursorState{
 			mouseFocus:   sdl.GetMouseFocus,
@@ -72,7 +101,16 @@ func openSession(standalone bool) (_ *Session, err error) {
 			set:          sdl.SetCursor,
 			destroy:      sdl.DestroyCursor,
 		},
-	}, nil
+	}
+	if transfer != nil {
+		// Some compositors send an offer to both data devices. Do not let
+		// SDL read files or text before a Weld target accepts the drop.
+		sdl.SetEventEnabled(sdl.EventDropFile, false)
+		sdl.SetEventEnabled(sdl.EventDropText, false)
+		s.transfers.typ = registerTransferEvent()
+		transfer.Attach()
+	}
+	return s, nil
 }
 
 // NewPlatform opens one window. A failed open does not close the Session or
@@ -121,6 +159,10 @@ func (s *Session) Close() error {
 	}
 	s.cursors.close()
 	sdl.Quit()
+	if s.transfer != nil {
+		s.transfer.Close()
+		s.transfer = nil
+	}
 	sessionInUse.Store(false)
 	return err
 }

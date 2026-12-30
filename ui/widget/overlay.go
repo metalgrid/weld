@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/overlay"
+	"github.com/metalgrid/weld/internal/viewport"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -24,6 +25,7 @@ type localOverlay = overlay.Slot
 // OverlayHost retains a fixed set of window-root children and stacks open layers.
 type OverlayHost struct {
 	localOverlay
+	localViewport
 	styleMetadata
 	id             ui.ID
 	base           ui.Element
@@ -63,7 +65,14 @@ type Anchor struct {
 
 // NewAnchor associates a placement reference with a retained child.
 func NewAnchor(id ui.ID, child ui.Element) *Anchor {
-	return &Anchor{id: id, child: child, styleMetadata: styleMetadata{typeName: "anchor"}}
+	a := &Anchor{id: id, child: child, styleMetadata: styleMetadata{typeName: "anchor"}}
+	viewport.BindHit(&a.localViewport, func(p ui.Point) (ui.Element, ui.Point) {
+		if (ui.Rect{Width: a.size.Width, Height: a.size.Height}).Contains(p) {
+			return a.child, p
+		}
+		return nil, p
+	})
+	return a
 }
 
 // ID returns the anchor's stable element ID.
@@ -72,6 +81,7 @@ func (a *Anchor) ID() ui.ID { return a.id }
 // NewOverlayHost declares the base and layers once, all layers initially closed.
 func NewOverlayHost(id ui.ID, base ui.Element, layers ...Overlay) *OverlayHost {
 	h := &OverlayHost{id: id, base: base, layers: slices.Clone(layers), styleMetadata: styleMetadata{typeName: "overlay-host", defaultStyle: DefaultStyle()}}
+	viewport.BindHit(&h.localViewport, func(p ui.Point) (ui.Element, ui.Point) { return h.hit(h.top(), p) })
 	overlay.Bind(&h.localOverlay, func() { h.dismiss(h.top()) }, h.retireOverlays, h.retireMissing)
 	for _, layer := range h.layers {
 		if layer.Context && layer.Anchor != nil {
