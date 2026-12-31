@@ -11,13 +11,17 @@ import (
 // the stylesheet used. The cascade ranks assignments to the same slot together.
 type propertySlot string
 
-const cursorSlot propertySlot = "cursor"
+const (
+	cursorSlot          propertySlot = "cursor"
+	fontFamilySlot      propertySlot = "font-family"
+	backgroundImageSlot propertySlot = "background-image"
+)
 
 // affectsGeometry reports whether a change to the slot affects layout.
 // A geometry change may also require repainting.
 func (s propertySlot) affectsGeometry() bool {
 	switch s {
-	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color", cursorSlot:
+	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color", cursorSlot, backgroundImageSlot:
 		return false
 	default:
 		return true
@@ -30,7 +34,7 @@ type assignment struct {
 }
 
 // Every property value is comparable, so the cascade can compare assignments
-// without considering alternate spellings or retaining any source strings.
+// without considering alternate spellings or retaining the source buffers.
 type propertyValue interface{ isPropertyValue() }
 
 type rgbaValue struct{ r, g, b, a uint8 } // Straight (not premultiplied) alpha.
@@ -58,6 +62,8 @@ const (
 	gradientSyntax
 	shadowSyntax
 	cursorSyntax
+	fontFamilySyntax
+	backgroundImageSyntax
 )
 
 // lookupProperty checks names without requiring a value or variable scope.
@@ -98,6 +104,10 @@ func lookupProperty(name string) (propertySlot, propertySyntax, [4]propertySlot)
 		syntax = justifyContentSyntax
 	case cursorSlot:
 		syntax = cursorSyntax
+	case fontFamilySlot:
+		syntax = fontFamilySyntax
+	case backgroundImageSlot:
+		syntax = backgroundImageSyntax
 	default:
 		return "", 0, sides
 	}
@@ -113,8 +123,11 @@ func compileProperty(name string, value TokenRange) ([]assignment, error) {
 		return nil, &Diagnostic{value.Span(), fmt.Sprintf("unknown property %q", name)}
 	}
 
-	if syntax == gradientSyntax || syntax == shadowSyntax {
+	switch syntax {
+	case gradientSyntax, shadowSyntax:
 		return syntax.compileEffect(value)
+	case backgroundImageSyntax:
+		return compileBackgroundImage(value)
 	}
 
 	limit := 1
@@ -216,6 +229,10 @@ func (syntax propertySyntax) parse(kind Kind, raw string) propertyValue {
 			if syntax == justifyContentSyntax {
 				return keywordValue("space-evenly")
 			}
+		}
+	case fontFamilySyntax:
+		if name := parseResourceName(kind, raw); name != "" {
+			return name
 		}
 	case cursorSyntax:
 		if kind != Ident {
