@@ -152,8 +152,8 @@ type PaintCommand struct {
 	Image       *ImageDraw
 	Path        *PathDraw
 
-	imageCoverage
-	hardClip *Rect // Outermost allowed paint area for an expanding shadow clip.
+	imageCoverage `json:"-"`
+	hardClip      *Rect // Outermost allowed paint area for an expanding shadow clip.
 }
 
 // Bounds returns the layout bounds occupied by the command.
