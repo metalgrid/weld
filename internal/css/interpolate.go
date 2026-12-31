@@ -45,11 +45,34 @@ func (s Style) endpoint(slot propertySlot, d *PaintDefaults) propertyValue {
 type Sample struct {
 	Style  Style
 	tracks []paintTrack
+	active paintMask
 
 	runningAnimation bool
 	pendingAnimation bool
 	animationStart   time.Time
 	animationPaint   paintMask
+}
+
+// ActivelySamples reports whether this property is being interpolated or
+// supplied by a playing keyframe, even when its value matches the normal style.
+// A pending delay does not count as playback.
+func (s Sample) ActivelySamples(property string) bool {
+	for i, target := range transitionTargets {
+		if target == property {
+			return s.active.has(i)
+		}
+	}
+	return false
+}
+
+// WithoutBorderRadius returns a paint style that lets the caller supply the
+// radius, without modifying the original style.
+func (s Style) WithoutBorderRadius() Style {
+	if _, ok := s.Length("border-radius"); ok {
+		s.values = maps.Clone(s.values)
+		delete(s.values, "border-radius")
+	}
+	return s
 }
 
 type paintTrack struct {
@@ -130,6 +153,7 @@ func (s Style) sampleTransitions(now time.Time, previous Style, last Sample, def
 		next := t.start
 		value := t.from
 		if elapsed >= 0 {
+			out.active |= 1 << i
 			progress := float64(elapsed) / float64(t.timing.Duration)
 			value = mixPaint(t.from, target, eased(t.timing.Easing, progress))
 			next = now.Add(min(paintSampleInterval, t.timing.Duration-elapsed))

@@ -6,6 +6,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/motion"
+	"github.com/metalgrid/weld/internal/surface"
 )
 
 // Only in-flight parts need a sampled style. Binding remains comparable.
@@ -112,6 +113,26 @@ func (b Binding) WithSamples(layout Binding) Binding {
 		b.samples = layout.samples
 	}
 	return b
+}
+
+// HostPropertySampled reports whether a host property is actively sampled in
+// this binding. A scheduled animation or transition still in delay is not active.
+func (b Binding) HostPropertySampled(property string) bool {
+	return b.samples != nil && (*b.samples)[partNames[Host]].ActivelySamples(property)
+}
+
+// PlainSwitchSurface keeps the caller's capsule radius when motion introduces
+// layers but does not animate the radius itself.
+func (b Binding) PlainSwitchSurface() surface.Style {
+	layers := b.Surface()
+	host := b.Slots(Host).style
+	if _, ok := host.Length("border-radius"); !ok || !layers.HasLayers() || b.HostPropertySampled("border-radius") {
+		return layers
+	}
+	return surface.NewStyle(host.WithoutBorderRadius(), surface.Parts{
+		Top: b.Slots(Top).style, Highlight: b.Slots(Highlight).style,
+		Shadow: b.Slots(Shadow).style, Glow: b.Slots(Glow).style,
+	})
 }
 
 // partDefaults mirrors the paint sources used when a part omits a slot.

@@ -172,6 +172,7 @@ func (s Style) StageMotion(now time.Time, previous Style, last Sample, defaults,
 			out.Style.values = maps.Clone(s.values)
 		}
 		a.frames.sample(out.Style.values, a.timing.Easing, percent)
+		out.active |= keyframePaint
 	}
 	if activate {
 		return out, wake, animationWake.Sub(now)

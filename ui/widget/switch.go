@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -112,7 +113,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	var style Style
 	var interaction presentation.State
 	var paintBinding *hostCSSBinding
-	var sample presentation.Binding
+	var binding presentation.Binding
 	switch {
 	case resolved != nil:
 		style, err = resolved.resolvedCopy()
@@ -124,7 +125,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		interaction = s.interactionState()
 		state := interaction | checkedState(checked)
 		frame := host.frame()
-		binding, err := host.lookup(frame, state)
+		binding, err = host.lookup(frame, state)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: resolve switch style %.32q: %w", s.id, err)
 		}
@@ -146,7 +147,6 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 			return s.layoutCSS(context, constraints, style, binding, host, interaction, nil)
 		}
 		paintBinding = host
-		sample = host.animatePaint(context, binding, defaults.BorderRadius, true)
 	default:
 		style = s.defaultStyle.clone()
 		if err := style.validate(); err != nil {
@@ -171,7 +171,10 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	}
 	size, row := choiceRow(style, constraints, contentSize)
 	s.commitLayout(style, row, paintBinding, interaction)
-	s.transitionPaint = sample
+	s.transitionPaint = binding
+	if paintBinding != nil {
+		s.transitionPaint = paintBinding.animatePaint(context, binding, trackHeight/2, true)
+	}
 	s.textSize, s.track, s.cssPaint = textSize, track, nil
 	return size, nil
 }
@@ -198,13 +201,14 @@ func (s Style) validateSwitchTrackHeight(height float32) error {
 
 // Paint emits the track, thumb, and label after a successful layout. The
 // thumb position, colors, and gradient reflect the external checked state.
-// Compiled paint values use the interaction state of the last layout, and
-// shadow geometry does not change until the next successful layout.
+// Compiled paint values use the interaction state of the last layout. The
+// host shadow keeps its laid-out offset, blur, and spread.
 func (s *Switch) Paint(context *ui.PaintContext) {
 	if !s.laidOut {
 		return
 	}
-	contentContext := context.Child(s.style.contentOrigin())
+	origin := s.style.contentOrigin()
+	contentContext := context.Child(origin)
 	borderBox := ui.Rect{Width: s.width, Height: s.height}
 	contentContext.ReportAccessibilityBounds(s.id, borderBox)
 	if s.cssPaint != nil {
@@ -223,23 +227,39 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 	thumbColor, textColor := s.style.TextColor, s.style.TextColor
 	partStyle := s.style
 	partStyle.BorderRadius = track.Height / 2
+	trackRadius := partStyle.BorderRadius
+	var layers surface.Style
 	if b := s.paintBinding; b != nil {
 		// Layout checked both states, and the registry is fixed across publications.
-		binding, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
-		binding = binding.WithSamples(s.transitionPaint)
+		normal, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
+		binding := normal.WithSamples(s.transitionPaint)
 		host := binding.Slots(presentation.Host)
-		trackStyle, _ := binding.PartSlots("track")
-		thumb, _ := binding.PartSlots("thumb")
+		if binding != normal {
+			// Plain paint uses typed track fills and a capsule unless motion
+			// actively samples those properties.
+			if checked && binding.HostPropertySampled("selection-color") {
+				trackColor = host.RGBA("selection-color")
+			}
+			if binding.HostPropertySampled("background-color") {
+				trackColor = host.RGBA("background-color")
+			}
+			if binding.HostPropertySampled("border-radius") {
+				trackRadius = min(trackRadius, host.Pixels("border-radius", trackRadius))
+			}
+			layers = binding.PlainSwitchSurface()
+		}
+		trackSlots, _ := binding.PartSlots("track")
+		thumbSlots, _ := binding.PartSlots("thumb")
 		if color, ok := host.Color("color"); ok {
 			textColor = color
 		}
-		if color, ok := trackStyle.Color("background-color"); ok {
+		if color, ok := trackSlots.Color("background-color"); ok {
 			trackColor = color
 		}
 		if color, ok := binding.Slots(presentation.Mark).Color("background-color"); ok {
 			thumbColor = color
 		}
-		if color, ok := thumb.Color("background-color"); ok {
+		if color, ok := thumbSlots.Color("background-color"); ok {
 			thumbColor = color
 		}
 		if gradient, ok := host.Gradient(); ok {
@@ -249,7 +269,23 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 			partStyle.ShadowColor = color
 		}
 	}
-	partStyle.paintRect(trackContext, ui.Rect{Width: track.Width, Height: track.Height}, trackColor)
+	trackStyle := partStyle
+	trackStyle.BorderRadius = trackRadius
+	trackBox := ui.Rect{Width: track.Width, Height: track.Height}
+	if layers.HasLayers() {
+		trackStyle.paintRectShadow(trackContext, trackBox)
+		skin := layers.WithBackground(ui.Color{}, trackRadius, nil, nil)
+		painter := surface.Painter{Context: trackContext}
+		// Use the inherited viewport for CSS effects, not the plain row clip.
+		if clip, ok := context.LocalClip(); ok {
+			clip.X -= origin.X + track.X
+			clip.Y -= origin.Y + track.Y
+			painter.EffectsClip = &clip
+		}
+		painter.Surface(trackBox, skin.WithSwitchTrackPaint(layers, trackColor, trackStyle.Gradient, trackStyle.Background))
+	} else {
+		trackStyle.paintRect(trackContext, trackBox, trackColor)
+	}
 	contentContext.Append(trackContext.Commands())
 
 	thumbContext := contentContext.Child(ui.Point{X: thumb.X, Y: thumb.Y})
