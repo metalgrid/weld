@@ -41,7 +41,8 @@ or display scanout.
 GPU paint supports clipped solid and rounded rectangles, two-stop gradients,
 layered outward shadows, [paths](../../docs/drawing.md), [RGBA images](../../docs/images.md), and embedded Go Regular, Go Mono, and Font Awesome
 Free Solid icon text. Both backends support [registered fonts](../../docs/fonts.md).
-GPU paint does not support nine-slice commands. See T07d and T07m below for text budgets and effect limits.
+[Nine-slice skins](../../docs/images.md#nine-slice-skins) share one cached image across cells.
+GPU paint does not support legacy file-based `PaintNineTile` commands. See T07d and T07m below for text budgets and effect limits.
 
 On 2026-12-25 the legacy demo smoke test passed on Wayland/Vulkan with SDL
 3.4.22 and SDL_ttf 3.2.2 (Hyprland, Intel Iris Xe, Mesa 26.3.3), including a

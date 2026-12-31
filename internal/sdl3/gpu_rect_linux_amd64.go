@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
+	"github.com/metalgrid/weld/internal/imageasset"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -159,17 +160,20 @@ func prepareGPURect(index int, command ui.PaintCommand, width, height uint32) (g
 // preparePhysicalGPURect takes a rectangle with its kind and radius already
 // validated. Its pixel radius is limited only by the rectangle's own size.
 func preparePhysicalGPURect(index int, command ui.PaintCommand, width, height uint32) (gpuRectDraw, error) {
-	bounds := newGPURectBounds(command.Bounds())
+	bounds := newGPURectBounds(command.Rect)
 	if !bounds.finite() {
 		return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has non-finite rectangle bounds", index)
 	}
 	clipped := bounds
+	if cell := imageasset.TileOf(&command); cell != nil && command.Type == ui.PaintImage {
+		clipped = gpuRectBounds{cell.Left, cell.Top, cell.Right, cell.Bottom}
+	}
 	if clip := command.RenderClip(); clip != nil {
 		clipBounds := newGPURectBounds(*clip)
 		if !clipBounds.finite() {
 			return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has non-finite clip bounds", index)
 		}
-		clipped = bounds.intersect(clipBounds)
+		clipped = clipped.intersect(clipBounds)
 	}
 	u := gpuRectUniform{bounds: bounds, rgba: gpuStraightRGBA(command.Color)}
 	if command.Type == ui.PaintRoundedRect || command.Type == ui.PaintGradient {

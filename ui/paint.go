@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/caret"
+	"github.com/metalgrid/weld/internal/imageasset"
 	"github.com/metalgrid/weld/internal/overlaygeom"
 	"github.com/metalgrid/weld/internal/paintclip"
 )
@@ -41,7 +42,8 @@ const (
 	PaintPath
 )
 
-// NineTile describes a nine-slice background image.
+// NineTile describes a file-based background for the SDL renderer only.
+// Use NineSlice for sprite sheets or GPU rendering.
 type NineTile struct {
 	Path  string
 	Slice Edges
@@ -130,29 +132,37 @@ func (s Shadow) Bounds(rect Rect) Rect {
 	return rect.union(shadow)
 }
 
+type imageCoverage = imageasset.Coverage
+
 // PaintCommand describes one paint operation.
 //
 // Use keyed literals. Treat pointer payloads as immutable after submitting the command.
 type PaintCommand struct {
 	Type        PaintCommandType
-	Rect        Rect
+	Gradient    Gradient
 	Color       Color
+	Rect        Rect
 	Text        string
 	FontPath    string // Embedded or registered face name, not a file path.
 	FontSize    float32
+	RoundedRect RoundedRect
 	NineTile    *NineTile
 	Clip        *Rect
-	RoundedRect RoundedRect
-	Gradient    Gradient
 	Shadow      Shadow
 	Image       *ImageDraw
 	Path        *PathDraw
 
+	imageCoverage
 	hardClip *Rect // Outermost allowed paint area for an expanding shadow clip.
 }
 
 // Bounds returns the layout bounds occupied by the command.
 func (c PaintCommand) Bounds() Rect {
+	if c.Type == PaintImage {
+		if cell := imageasset.TileOf(&c); cell != nil {
+			return Rect{X: cell.Left, Y: cell.Top, Width: cell.Right - cell.Left, Height: cell.Bottom - cell.Top}
+		}
+	}
 	if c.Type != PaintShadow {
 		return c.Rect
 	}
@@ -402,6 +412,7 @@ func (c *PaintContext) constrainClip(clip *Rect) *Rect {
 
 // Add translates and appends one paint command.
 func (c *PaintContext) Add(command PaintCommand) {
+	command.moveImageCell(c.origin.X, c.origin.Y)
 	command.Rect.X += c.origin.X
 	command.Rect.Y += c.origin.Y
 	c.addAbsolute(command)
@@ -410,8 +421,10 @@ func (c *PaintContext) Add(command PaintCommand) {
 // AddPixelAligned is like Add but rounds the translated rectangle origin to
 // whole logical window pixels. The rectangle size and clip are not rounded.
 func (c *PaintContext) AddPixelAligned(command PaintCommand) {
-	command.Rect.X = float32(math.Round(float64(command.Rect.X + c.origin.X)))
-	command.Rect.Y = float32(math.Round(float64(command.Rect.Y + c.origin.Y)))
+	x := float32(math.Round(float64(command.Rect.X + c.origin.X)))
+	y := float32(math.Round(float64(command.Rect.Y + c.origin.Y)))
+	command.moveImageCell(x-command.Rect.X, y-command.Rect.Y)
+	command.Rect.X, command.Rect.Y = x, y
 	c.addAbsolute(command)
 }
 

@@ -19,7 +19,7 @@ const (
 	BackendRenderer Backend = "renderer"
 	// BackendGPU requires hardware Vulkan on Linux/amd64 with Wayland and SDL 3.4+.
 	// GPU frames support solid and rounded rectangles, two-stop gradients,
-	// outward shadows, and embedded text and icons. Nine-slice images are not supported.
+	// outward shadows, and embedded text and icons. Use NineSlice skins, not file-based NineTile commands.
 	BackendGPU Backend = "gpu"
 	// BackendAuto tries BackendGPU first and falls back only during startup.
 	BackendAuto Backend = "auto"

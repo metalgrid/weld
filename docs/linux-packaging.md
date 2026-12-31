@@ -75,7 +75,7 @@ then continue into interaction smoke when both flags are given.
   that backend. `--backend gpu` fails without a supported device;
   `--backend auto` can fall back to the SDL renderer at startup only (the
   default for Prism, OneWindow, and SplitBill). The GPU painter does not
-  support nine-slice images. The headless check does not exercise GPU,
+  support file-based `ui.NineTile` commands. Both backends support `ui.NineSlice`. The headless check does not exercise GPU,
   Wayland, native windows, or real accessibility buses.
 
 The smoke script checks both hashes, extracts into fresh scratch space, moves
