@@ -7,10 +7,28 @@ import (
 	"sync"
 )
 
-const capacity = 256
+const (
+	capacity           = 256
+	completionCapacity = 1
+	closeCapacity      = 2
+)
+
+type callbackKind uint8
+
+const (
+	ordinaryCallback callbackKind = iota
+	completionCallback
+	closeCallback
+	callbackKinds
+)
+
+type callback struct {
+	fn   func() error
+	kind callbackKind
+}
 
 var (
-	// ErrFull reports that all pending callback slots are occupied.
+	// ErrFull reports that all pending slots for the requested callback kind are occupied.
 	ErrFull = errors.New("mailbox: callback queue is full")
 	// ErrClosed reports that the mailbox no longer accepts callbacks.
 	ErrClosed = errors.New("mailbox: closed")
@@ -21,13 +39,12 @@ var (
 // Mailbox hands callbacks from concurrent producers to a single UI thread.
 // A Mailbox must not be copied. Its zero value is closed.
 type Mailbox struct {
-	mu       sync.Mutex
-	wake     func() error
-	open     bool
-	queue    [capacity + 1]func() error
-	head     int
-	size     int
-	reserved int // One plus the queued completion index, or zero.
+	mu         sync.Mutex
+	wake       func() error
+	open       bool
+	queue      [capacity + completionCapacity + closeCapacity]callback
+	head, size int
+	counts     [callbackKinds]int
 }
 
 // New makes an open mailbox. The wake function is a required platform hook,
@@ -43,15 +60,46 @@ func New(wake func() error) *Mailbox {
 // Post queues a callback and requests a wake. If waking fails, the callback
 // is not accepted. The limit counts callbacks that have not yet started.
 func (m *Mailbox) Post(fn func() error) error {
-	return m.post(fn, false)
+	return m.post(fn, ordinaryCallback)
 }
 
 // PostCompletion admits one picker result even when ordinary slots are full.
 func (m *Mailbox) PostCompletion(fn func() error) error {
-	return m.post(fn, true)
+	return m.post(fn, completionCallback)
 }
 
-func (m *Mailbox) post(fn func() error, completion bool) error {
+// PostClose queues a close action in FIFO order using one of two slots
+// reserved independently of ordinary callbacks and picker results.
+func (m *Mailbox) PostClose(fn func() error) error {
+	return m.post(fn, closeCallback)
+}
+
+// CancelClose removes superseded close actions without moving later work
+// ahead of earlier posts. Only the UI thread calls it, before a native
+// request or when discarding a reply queued during the current handler.
+func (m *Mailbox) CancelClose() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.counts[closeCallback] == 0 {
+		return
+	}
+	kept := 0
+	for i := range m.size {
+		pos := (m.head + i) % len(m.queue)
+		cb := m.queue[pos]
+		if cb.kind != closeCallback {
+			m.queue[(m.head+kept)%len(m.queue)] = cb
+			kept++
+		}
+	}
+	for i := kept; i < m.size; i++ {
+		m.queue[(m.head+i)%len(m.queue)] = callback{}
+	}
+	m.size = kept
+	m.counts[closeCallback] = 0
+}
+
+func (m *Mailbox) post(fn func() error, kind callbackKind) error {
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -61,7 +109,8 @@ func (m *Mailbox) post(fn func() error, completion bool) error {
 		m.mu.Unlock()
 		return ErrNilCallback
 	}
-	if completion && m.reserved != 0 || m.size == len(m.queue) || !completion && m.reserved == 0 && m.size == capacity {
+	limits := [callbackKinds]int{ordinaryCallback: capacity, completionCallback: completionCapacity, closeCallback: closeCapacity}
+	if m.counts[kind] == limits[kind] {
 		m.mu.Unlock()
 		return ErrFull
 	}
@@ -69,14 +118,14 @@ func (m *Mailbox) post(fn func() error, completion bool) error {
 	// Publish before waking, but keep the UI thread and other producers from
 	// observing the new entry until the wake succeeds.
 	tail := (m.head + m.size) % len(m.queue)
-	m.queue[tail] = fn
+	m.queue[tail] = callback{fn: fn, kind: kind}
 	m.size++
 	err := m.wake()
 	if err != nil {
 		m.size--
-		m.queue[tail] = nil
-	} else if completion {
-		m.reserved = tail + 1
+		m.queue[tail] = callback{}
+	} else {
+		m.counts[kind]++
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -132,16 +181,14 @@ func (m *Mailbox) Drain() (quit bool, err error) {
 		}
 		// Claiming the entry starts it for cancellation purposes. Leave all
 		// unclaimed entries in the ring so a concurrent close can clear them.
-		if m.head+1 == m.reserved {
-			m.reserved = 0
-		}
-		fn := m.queue[m.head]
-		m.queue[m.head] = nil
+		cb := m.queue[m.head]
+		m.counts[cb.kind]--
+		m.queue[m.head] = callback{}
 		m.head = (m.head + 1) % len(m.queue)
 		m.size--
 		m.mu.Unlock()
 
-		if err := fn(); err != nil {
+		if err := cb.fn(); err != nil {
 			m.Stop()
 			return false, fmt.Errorf("mailbox: callback failed: %w", err)
 		}
@@ -165,5 +212,6 @@ func (m *Mailbox) stopLocked() {
 	m.open = false
 	m.wake = nil
 	clear(m.queue[:])
-	m.head, m.size, m.reserved = 0, 0, 0
+	m.head, m.size = 0, 0
+	clear(m.counts[:])
 }
