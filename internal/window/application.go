@@ -10,6 +10,7 @@ import (
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
 	"github.com/metalgrid/weld/internal/shortcut"
+	"github.com/metalgrid/weld/internal/tray"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -58,6 +59,14 @@ type application struct {
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
+	hadWindow    bool
+	tray         *traySession
+	trayRevision uint32
+	trayLastID   int32
+	trayWorkers  sync.WaitGroup
+	startTray    func(*traySession, *tray.Config)
+	trayNow      func() time.Time
+
 	voting      bool
 	inTurn      bool
 	building    bool
@@ -277,6 +286,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 		return nil, errors.New("window: application is shutting down")
 	}
 	entry.committed = true
+	a.hadWindow = true
 	if a.sharedWake != nil {
 		a.targets[p] = entry
 		entry.slot = len(a.live)
@@ -381,6 +391,8 @@ func (a *application) shutdown() (err error) {
 	a.state = applicationStopped
 	a.mu.Unlock()
 	defer func() { err = a.reap() }()
+	a.removeTray()
+	a.trayWorkers.Wait()
 	a.accessibility.close()
 	return nil
 }
@@ -400,7 +412,7 @@ func (a *application) reap() (err error) {
 		detached = true
 		defer func() { err = errors.Join(err, entry.dispose()) }()
 	}
-	if a.state == applicationActive && len(a.windows) == 0 {
+	if a.state == applicationActive && !a.keepTray() && len(a.windows) == 0 {
 		a.state = applicationStopping
 	}
 	a.mu.Unlock()

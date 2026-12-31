@@ -6,6 +6,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
+	"github.com/metalgrid/weld/internal/tray"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -43,7 +44,11 @@ func newApplicationDispatcher(source applicationEventSource, open func(applicati
 	a := newApplication(open, shared.notify, onThread)
 	a.sharedWake = shared
 	a.targets = make(map[applicationPlatform]*applicationWindow)
-	return &applicationDispatcher{app: a, source: source, now: time.Now}
+	d := &applicationDispatcher{app: a, source: source, now: time.Now}
+	a.trayLastID = tray.QuitID
+	a.startTray = a.serveTray
+	a.trayNow = func() time.Time { return d.now() }
+	return d
 }
 
 // run gives setup, native routing, callbacks, frames, and cleanup the same
@@ -58,6 +63,14 @@ func (d *applicationDispatcher) loop() error {
 	var round []*applicationWindow
 	for d.app.running() {
 		var err error
+		if s := d.app.tray; s != nil && !s.deadline.IsZero() && !d.now().Before(s.deadline) {
+			if err := d.app.reap(); err != nil {
+				return err
+			}
+			if !d.app.running() {
+				return nil
+			}
+		}
 		// Finish the consumed wake in bounded window rounds before reading
 		// later native input or advancing to the next wake generation.
 		if !wakeReady {
@@ -130,6 +143,9 @@ func (d *applicationDispatcher) drainEvents(first applicationEvent, hasFirst boo
 				for _, entry := range d.app.live {
 					entry.captureAccessibility(generation)
 				}
+			}
+			if err := d.app.dispatchTray(); err != nil {
+				return false, false, err
 			}
 			// A control-only wake still settles requested closes. Yield to
 			// window work before consuming another wake generation.
@@ -210,6 +226,9 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 }
 
 func (d *applicationDispatcher) nextWork() (wakeReady, frameReady bool, deadline time.Time) {
+	if s := d.app.tray; s != nil {
+		deadline = s.deadline
+	}
 	// Use the current live set, not the snapshot. A turn may have closed a
 	// retrying window or opened one that has not had a first frame yet.
 	for _, entry := range d.app.live {
