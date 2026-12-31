@@ -58,7 +58,7 @@ func (o *TrayOptions) snapshot(id string) (*window.TrayOptions, error) {
 	if o.Activate == nil {
 		return nil, errors.New("weld: a tray requires Activate")
 	}
-	if !validTrayText(o.Title) {
+	if !validDesktopText(o.Title) {
 		return nil, errors.New("weld: invalid tray title")
 	}
 	if len(o.Menu) > 64 {
@@ -78,7 +78,7 @@ func (o *TrayOptions) snapshot(id string) (*window.TrayOptions, error) {
 				return nil, fmt.Errorf("weld: invalid tray separator at index %d", i)
 			}
 		} else {
-			if !validTrayText(item.Label) || labels[item.Label] || item.Execute == nil {
+			if !validDesktopText(item.Label) || labels[item.Label] || item.Execute == nil {
 				return nil, fmt.Errorf("weld: invalid tray command at index %d", i)
 			}
 			labels[item.Label] = true
@@ -105,6 +105,6 @@ func (o *TrayOptions) snapshot(id string) (*window.TrayOptions, error) {
 	return &window.TrayOptions{Config: config, KeepAlive: o.KeepAlive, Activate: o.Activate, Actions: actions}, nil
 }
 
-func validTrayText(s string) bool {
+func validDesktopText(s string) bool {
 	return len(s) <= 256 && utf8.ValidString(s) && strings.TrimSpace(s) != "" && !strings.ContainsAny(s, "\x00\r\n")
 }
