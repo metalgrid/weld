@@ -146,18 +146,18 @@ func (s *Slider) setValue(value float32) {
 // for painting and pointer conversion.
 func (s *Slider) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	if scoped, ok := presentation.TakeLayoutStyle(s, context); ok {
-		return s.layout(constraints, nil, &scoped)
+		return s.layout(context, constraints, nil, &scoped)
 	}
-	return s.layout(constraints, nil, nil)
+	return s.layout(context, constraints, nil, nil)
 }
 
 // LayoutResolved lays out the slider with a complete style, bypassing
 // the file theme without changing constructor defaults or selector metadata.
-func (s *Slider) LayoutResolved(_ *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return s.layout(constraints, &style, nil)
+func (s *Slider) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return s.layout(context, constraints, &style, nil)
 }
 
-func (s *Slider) layout(constraints ui.Constraints, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
+func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
 	if s.state == nil {
 		return ui.Size{}, errors.New("widget: slider state is required")
 	}
@@ -176,7 +176,7 @@ func (s *Slider) layout(constraints ui.Constraints, resolved *Style, scoped *pre
 	case resolved != nil:
 		style, err = resolved.resolvedCopy()
 	case s.hostBinding != nil:
-		style, binding, err = s.resolveHostAndParts(s, false)
+		style, binding, err = s.resolveHostAndParts(context, s, false)
 	default:
 		style, err = s.defaultStyle.resolvedCopy()
 	}

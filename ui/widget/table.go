@@ -102,7 +102,7 @@ func (t *DataTable) layout(context *ui.LayoutContext, constraints ui.Constraints
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = t.resolveStyleWithParts(t, &next.style)
+		binding, err = t.resolveStyleWithParts(context, t, &next.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

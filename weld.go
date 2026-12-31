@@ -41,6 +41,8 @@ type Options struct {
 	// Fullscreen requests desktop fullscreen at startup. Width and Height
 	// still specify the requested windowed size.
 	Fullscreen bool
+	// ReducedMotion applies CSS style changes without transitions.
+	ReducedMotion bool
 	// Windowed size hints use logical pixels. Zero leaves an axis unbounded.
 	// The compositor can assign a different size.
 	MinWidth, MinHeight int
@@ -149,7 +151,7 @@ func (o Options) windowOptions() window.WindowOptions {
 		Title: o.Title, AccessibilityName: o.AccessibilityName,
 		Width: int32(o.Width), Height: int32(o.Height), Backend: string(o.Backend),
 		Background: o.Background, Primary: o.Primary, ImageCacheBytes: o.ImageCacheBytes,
-		Fonts: o.Fonts, FontBytes: o.FontBytes,
+		Fonts: o.Fonts, FontBytes: o.FontBytes, ReducedMotion: o.ReducedMotion,
 	}
 }
 
@@ -210,8 +212,8 @@ func (o Options) validate(missingBuild bool) error {
 // A successful callback invalidates layout and paint; a callback error ends the
 // application and is returned by Run or RunApp. Use errors.Is to check for
 // ErrWindowClosed (including the zero Window) or ErrQueueFull. The queue holds
-// up to 256 unstarted items, including focus and fullscreen requests. If Post returns an error,
-// the callback was not accepted.
+// up to 256 unstarted items, including focus, fullscreen, and reduced-motion
+// requests. If Post returns an error, the callback was not accepted.
 // Close or failure discards unstarted callbacks, including callbacks posted
 // during build that never reach the loop.
 func (w *Window) Post(fn func() error) error {
@@ -240,6 +242,16 @@ func (w *Window) SetFullscreen(on bool) error {
 		return ErrWindowClosed
 	}
 	return w.handle.SetFullscreen(on)
+}
+
+// SetReducedMotion queues a window preference change. Enabling it finishes
+// CSS transitions and cancels animation deadlines. It shares Post's queue,
+// ordering, and admission errors and is safe to call from any goroutine.
+func (w *Window) SetReducedMotion(on bool) error {
+	if w.handle == nil {
+		return ErrWindowClosed
+	}
+	return w.handle.SetReducedMotion(on)
 }
 
 // Fullscreen reports the last native state observed by the window thread.

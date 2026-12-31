@@ -93,6 +93,9 @@ func TestZeroWindow(t *testing.T) {
 	if w.Fullscreen() || !errors.Is(w.SetFullscreen(true), weld.ErrWindowClosed) {
 		t.Fatal("zero window accepted fullscreen")
 	}
+	if err := w.SetReducedMotion(true); !errors.Is(err, weld.ErrWindowClosed) {
+		t.Fatalf("zero Window.SetReducedMotion = %v; want ErrWindowClosed", err)
+	}
 	if err := w.Post(func() error { return nil }); !errors.Is(err, weld.ErrWindowClosed) {
 		t.Fatalf("zero Window.Post = %v; want ErrWindowClosed", err)
 	}

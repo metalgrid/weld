@@ -23,12 +23,12 @@ func partColorsFromSlots(slots presentation.Slots) partColors {
 	return partColors{text: text, fill: fill, hasText: hasText, hasFill: hasFill}
 }
 
-func (m *styleMetadata) resolveStyleWithParts(element ui.Element, target *Style) (presentation.Binding, error) {
+func (m *styleMetadata) resolveStyleWithParts(ctx *ui.LayoutContext, element ui.Element, target *Style) (presentation.Binding, error) {
 	if m.hostBinding == nil {
 		*target = m.defaultStyle.clone()
 		return presentation.Binding{}, nil
 	}
-	style, binding, err := m.resolveHostAndParts(element, false)
+	style, binding, err := m.resolveHostAndParts(ctx, element, false)
 	if err != nil {
 		return presentation.Binding{}, err
 	}

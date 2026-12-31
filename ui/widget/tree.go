@@ -187,7 +187,7 @@ func (t *Tree) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = t.resolveStyleWithParts(t, &t.style)
+		binding, err = t.resolveStyleWithParts(context, t, &t.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

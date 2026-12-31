@@ -93,9 +93,9 @@ func (c *Container) measurePlacement(parent *LayoutContext) (*placementPass, err
 	s := c.styled
 	ctx := &LayoutContext{Children: make([]Element, len(s.children))}
 	if parent != nil {
-		ctx.localSizing = parent.localSizing
-		ctx.Measure = parent.Measure
-		ctx.Shape = parent.Shape
+		children := ctx.Children
+		*ctx = *parent
+		ctx.Children = children
 	}
 	for i, child := range s.children {
 		ctx.Children[i] = child.element

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/metalgrid/weld/internal/overlay"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/viewport"
 	"github.com/metalgrid/weld/ui"
 )
@@ -24,6 +25,7 @@ type localOverlay = overlay.Slot
 
 // OverlayHost retains a fixed set of window-root children and stacks open layers.
 type OverlayHost struct {
+	transitionPaint presentation.Binding
 	localOverlay
 	localViewport
 	styleMetadata
@@ -100,7 +102,7 @@ func (h *OverlayHost) ID() ui.ID { return h.id }
 func (h *OverlayHost) backdrop() ui.Color {
 	if b := h.hostBinding; b != nil {
 		binding, _ := b.frame().Lookup(b.key, h.interactionState())
-		part := newPartColors(binding, "backdrop")
+		part := newPartColors(binding.WithSamples(h.transitionPaint), "backdrop")
 		if part.hasFill {
 			return part.fill
 		}

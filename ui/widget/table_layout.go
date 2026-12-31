@@ -38,7 +38,7 @@ type tableLayoutCell struct {
 // Layout fits only the cells intersecting the allocated viewport.
 func (t *Table) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, error) {
 	var style Style
-	binding, err := t.resolveStyleWithParts(t, &style)
+	binding, err := t.resolveStyleWithParts(ctx, t, &style)
 	if err != nil {
 		return ui.Size{}, err
 	}

@@ -108,7 +108,7 @@ func (a *TextArea) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, err
 	if a.hostBinding == nil {
 		return a.LayoutResolved(ctx, c, a.defaultStyle)
 	}
-	style, binding, err := a.resolveHostAndParts(a, false)
+	style, binding, err := a.resolveHostAndParts(ctx, a, false)
 	if err != nil {
 		return ui.Size{}, err
 	}

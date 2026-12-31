@@ -373,7 +373,7 @@ func (d *Dropdown) layout(context *ui.LayoutContext, constraints ui.Constraints,
 	d.clearInactivePreedit()
 	var optionColors, selectedColors, searchColors partColors
 	if resolved == nil {
-		binding, err := d.resolveStyleWithParts(d, &d.style)
+		binding, err := d.resolveStyleWithParts(context, d, &d.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

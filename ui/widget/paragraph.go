@@ -54,7 +54,7 @@ func (p *Paragraph) SetMaxLines(n int) { p.maxLines = n }
 // lines, subject to the parent bounds and any explicit CSS dimensions.
 func (p *Paragraph) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	if p.hostBinding != nil {
-		style, binding, err := p.resolveHostAndParts(p, false)
+		style, binding, err := p.resolveHostAndParts(context, p, false)
 		if err != nil {
 			return ui.Size{}, err
 		}

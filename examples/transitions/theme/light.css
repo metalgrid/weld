@@ -1,0 +1,19 @@
+/* Tide */
+:root {
+  --accent: #85ecdc;
+  --edge: #6aa9ad;
+  --spectrum-ink: #e4faff;
+  --spectrum-hot-ink: #ffffff;
+  --spectrum-near: #174e67;
+  --spectrum-far: #235071;
+  --spectrum-hot-near: #006d64;
+  --spectrum-hot-far: #3156a0;
+  --spectrum-press-near: #153478;
+  --spectrum-press-far: #25314f;
+  --glow-base: #16353e;
+  --glow-hot: #1b585a;
+  --glow-press: #112a38;
+  --shadow-base: #32bead36;
+  --shadow-hot: #54ffcfbb;
+  --shadow-press: #54b7ee70;
+}

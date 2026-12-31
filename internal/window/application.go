@@ -27,6 +27,7 @@ type applicationWindowOptions struct {
 	icon              ui.Image
 	cursors           map[ui.Cursor]CursorImage
 	primary           bool
+	reducedMotion     bool
 	background        ui.Color
 	title             string
 	accessibilityName string
@@ -243,6 +244,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
+	entry.core.motion.reduced = options.reducedMotion
 	entry.core.notifications = &a.notifications
 	entry.core.drags = &a.drag
 	entry.core.appCommands = &a.commands
@@ -453,6 +455,7 @@ func (a *application) detachLocked(entry *applicationWindow) {
 
 func (entry *applicationWindow) dispose() (err error) {
 	w := entry.core
+	defer w.clearMotion()
 	w.picker.stop()
 	w.notifications.stop(w)
 	defer func() { err = errors.Join(err, entry.platform.Close()) }()

@@ -75,7 +75,7 @@ func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 		return b.layoutCSS(context, constraints, style, scoped.Binding, &scoped)
 	}
 	if b.hostBinding != nil {
-		style, binding, err := b.resolveHostAndParts(b, false)
+		style, binding, err := b.resolveHostAndParts(context, b, false)
 		if err != nil {
 			return ui.Size{}, err
 		}
@@ -117,7 +117,7 @@ func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, s
 	var icon buttonIcon
 	if b.iconText != "" {
 		var err error
-		icon, err = b.measureIcon(context, style, iconSlots, sizeIconFont)
+		icon, err = b.measureIcon(context, style, iconSlots, sizeIconFont, css != nil && css.reserveIcon)
 		if err != nil {
 			return ui.Size{}, err
 		}

@@ -172,7 +172,7 @@ func (p *picker) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		return ui.Size{}, errors.New("widget: selection state is required")
 	}
 	if resolved == nil {
-		if err := p.resolveStyle(p, &p.style); err != nil {
+		if _, err := p.resolveStyleWithParts(context, p, &p.style); err != nil {
 			return ui.Size{}, err
 		}
 		if err := p.style.validate(); err != nil {

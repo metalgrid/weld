@@ -59,6 +59,18 @@ func (h *Handle) SetFullscreen(on bool) error {
 	})
 }
 
+// SetReducedMotion queues the preference change on the owning thread.
+func (h *Handle) SetReducedMotion(on bool) error {
+	w := h.core.Load()
+	if w == nil {
+		return mailbox.ErrClosed
+	}
+	return w.mailbox.Post(func() error {
+		w.setReducedMotion(on)
+		return nil
+	})
+}
+
 // Fullscreen never accesses native window state from a worker thread.
 func (h *Handle) Fullscreen() bool {
 	w := h.core.Load()
@@ -101,7 +113,9 @@ func Run(options WindowOptions, build func(*Handle, string, error) (ui.Element, 
 	selected, reason := reportBackend(native)
 	accessibility := accessibilityOptions{name: options.AccessibilityName, title: options.Title, open: openAccessibilityTransport}
 	return runWindow(native, options.Background, accessibility, func(h *Handle) (ui.Element, error) {
-		h.core.Load().notifications.id = options.AppID
+		w := h.core.Load()
+		w.notifications.id = options.AppID
+		w.motion.reduced = options.ReducedMotion
 		return build(h, selected, reason)
 	})
 }
