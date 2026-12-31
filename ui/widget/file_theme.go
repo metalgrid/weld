@@ -42,10 +42,11 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 	return states
 }()
 
-// LoadFileTheme reads three trusted local CSS files, validates both palettes,
-// and attaches the light palette to elements. It snapshots selector identities
-// and widget style defaults. Only the listed elements are attached; tab panels keep
-// their own styles unless explicitly attached. Up to 4,096 elements can be
+// LoadFileTheme reads three trusted local CSS files and compiles base followed
+// by light and base followed by dark. After both palettes validate, it attaches
+// the light palette to elements. It snapshots selector identities (type, ID,
+// and classes) and widget style defaults. Only the listed elements are attached.
+// Tab panels keep their own styles unless explicitly attached. Up to 4,096 elements can be
 // registered, subject to the stylesheet compiler's resource limits. A Slider
 // reserves 11 optional part names in the 32,768-part aggregate budget. Rules
 // targeting those parts can also use more of the 1,024 representative slots,
@@ -70,7 +71,7 @@ func (o ThemeOptions) LoadFileTheme(base, light, dark string, elements ...ui.Ele
 	return o.loadTheme(css.ThemeFiles{Base: base, Light: light, Dark: dark}, elements)
 }
 
-// LoadThemeFS works like LoadFileTheme but reads relative names from a trusted
+// LoadThemeFS works like [LoadFileTheme] but reads relative names from a trusted
 // application file system, such as embed.FS. Use slash-separated file names
 // without a colon, backslash, NUL, empty component, "." or "..".
 // The theme retains assets for Reload. The caller owns the file system.
@@ -356,8 +357,10 @@ func (t *FileTheme) HostStyle(element ui.Element) (Style, error) {
 	return meta.resolveHostStyle(element, checked)
 }
 
-// Reload rereads all three paths and validates both palettes. It preserves the
-// active variant and leaves the previous palettes in place on failure.
+// Reload rereads all three stylesheets from the original source and validates
+// both palettes. It reuses the captured selector identities, defaults, and
+// resource registrations. It preserves the active variant and leaves the
+// previous palettes in place on failure.
 func (t *FileTheme) Reload() error {
 	if t == nil || t.bindings == nil {
 		return errors.New("widget: file theme is not loaded")
@@ -381,7 +384,8 @@ func (t *FileTheme) reload() error {
 	return t.bindings.Reload(sources[:1], sources[1:2], sources[2:])
 }
 
-// SetDark selects a previously compiled palette without rereading the files.
+// SetDark selects the dark palette if dark is true, or the light palette
+// otherwise. It does not reread files or lay out widgets.
 func (t *FileTheme) SetDark(dark bool) error {
 	if t == nil || t.bindings == nil {
 		return errors.New("widget: file theme is not loaded")

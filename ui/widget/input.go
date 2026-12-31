@@ -12,8 +12,10 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// TextState stores editable text and its selection outside an input element.
-// Its zero value is empty with the caret at byte offset zero.
+// TextState stores committed text and its selection for [InputBox] or
+// [PasswordBox]. Its zero value is empty with the caret at byte offset zero.
+// In-progress input method composition belongs to the widget, not this state.
+// Direct edits to TextState do not invoke the widget's change callback.
 type TextState struct {
 	text              string
 	anchor, active    int
@@ -138,6 +140,7 @@ func NewPasswordBox(id ui.ID, state *TextState, style Style, onChange func(strin
 	return &PasswordBox{id: id, state: state, style: style, onChange: onChange, mask: true, typeName: "password", defaultStyle: style}
 }
 
+// ID returns the stable element ID supplied to the constructor.
 func (b *textBox) ID() ui.ID {
 	return b.id
 }

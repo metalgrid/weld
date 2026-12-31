@@ -8,7 +8,8 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// CheckboxState stores whether a checkbox is checked.
+// CheckboxState stores the checked value independently of the widget. Its zero
+// value is unchecked. Multiple checkboxes can share a state on the UI thread.
 type CheckboxState struct {
 	checked bool
 }
@@ -23,14 +24,14 @@ func (s *CheckboxState) Checked() bool {
 	return s != nil && s.checked
 }
 
-// SetChecked changes the checked state.
+// SetChecked changes the value without invoking any checkbox callback.
 func (s *CheckboxState) SetChecked(checked bool) {
 	if s != nil {
 		s.checked = checked
 	}
 }
 
-// Toggle flips the checked state.
+// Toggle flips the value without invoking any checkbox callback.
 func (s *CheckboxState) Toggle() {
 	if s != nil {
 		s.checked = !s.checked

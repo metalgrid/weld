@@ -9,32 +9,45 @@ import (
 )
 
 // ThemeOptions registers custom subjects and named resources for both loaders.
-// Loaders snapshot the registrations. Supply the same Fonts to the window.
+// The loaders snapshot the registrations.
 type ThemeOptions struct {
+	// Subjects describes custom drawing targets queried through [FileTheme.Styles].
 	Subjects []StyleSubject
-	Fonts    map[string]ui.Font
-	Skins    map[string]ui.NineSlice
+	// Fonts maps CSS font-family names to application-provided faces. Register
+	// the same names and faces with the window that draws the themed widgets.
+	Fonts map[string]ui.Font
+	// Skins maps names used by CSS background-image to nine-slice images.
+	Skins map[string]ui.NineSlice
 }
 
-// StyleSubject describes one custom drawing target. Key identifies it to
-// StyleFrame, not to CSS. Key and Type are required. States admits every
-// combination of the listed flags, including zero.
+// StyleSubject describes one custom drawing target. Key and Type are required.
 type StyleSubject struct {
+	// Key is the lookup name in [StyleFrame], while Type and the optional ID
+	// are CSS selector names. Omit the # prefix from ID.
 	Key, Type, ID string
-	Classes       []string
-	States        StyleState
-	Parts         []string
+	// Classes lists CSS class names, without the dot prefix.
+	Classes []string
+	// States admits every combination of these flags, including zero.
+	States StyleState
+	// Parts lists names addressable with ::part(name).
+	Parts []string
 }
 
 // StyleState combines CSS pseudo-classes for a custom subject.
 type StyleState uint8
 
 const (
-	StyleHover    StyleState = StyleState(presentation.Hovered)
-	StyleFocus    StyleState = StyleState(presentation.Focused)
-	StyleActive   StyleState = StyleState(presentation.Pressed)
-	StyleChecked  StyleState = StyleState(presentation.Checked)
+	// StyleHover matches :hover.
+	StyleHover StyleState = StyleState(presentation.Hovered)
+	// StyleFocus matches :focus.
+	StyleFocus StyleState = StyleState(presentation.Focused)
+	// StyleActive matches :active (pressed).
+	StyleActive StyleState = StyleState(presentation.Pressed)
+	// StyleChecked matches :checked.
+	StyleChecked StyleState = StyleState(presentation.Checked)
+	// StyleDisabled matches :disabled.
 	StyleDisabled StyleState = StyleState(presentation.Disabled)
+	// StyleSelected matches :selected.
 	StyleSelected StyleState = StyleState(presentation.Selected)
 	styleFlags               = StyleHover | StyleFocus | StyleActive | StyleChecked | StyleDisabled | StyleSelected
 )
@@ -91,8 +104,9 @@ func (f StyleFrame) Lookup(key string, state StyleState) (ResolvedStyle, bool) {
 	return ResolvedStyle{b.Slots(presentation.Host), f.resources}, true
 }
 
-// Part resolves only the named part. A declared part without matching
-// rules returns an empty style and true. An unknown part returns false.
+// Part resolves only the named part, without merging host declarations. A
+// declared part without matching rules returns an empty style and true. An
+// unknown key or part, or an undeclared state, returns false.
 func (f StyleFrame) Part(key, name string, state StyleState) (ResolvedStyle, bool) {
 	if !f.admits(key) {
 		return ResolvedStyle{}, false
@@ -120,7 +134,8 @@ func (s ResolvedStyle) Skin() (ui.NineSlice, bool) {
 	return s.resources.skins[name], true
 }
 
-// StyleLength distinguishes automatic sizing from an explicit pixel length.
+// StyleLength distinguishes automatic sizing (Auto is true) from an explicit
+// pixel length (PX, which can be zero).
 type StyleLength struct {
 	PX   float32
 	Auto bool

@@ -137,6 +137,7 @@ func NewFontSizePickerWithOptions(id ui.ID, options []FontSizeOption, state *Sel
 	return p
 }
 
+// ID returns the stable element ID supplied to the constructor.
 func (p *picker) ID() ui.ID {
 	return p.id
 }

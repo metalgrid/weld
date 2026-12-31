@@ -35,7 +35,9 @@ type documentEdit struct {
 func (s *DocumentState) Text() string { return s.value.Text() }
 
 // SetText replaces the committed text, moves the caret to the end, and clears
-// undo and redo history without notifying the editor's change callback.
+// undo and redo history without notifying the editor's change callback. It
+// normalizes line endings to LF and replaces NUL and malformed UTF-8 bytes
+// with U+FFFD.
 func (s *DocumentState) SetText(text string) {
 	text = normalizeDocument(text)
 	if text != s.value.text {
@@ -63,7 +65,8 @@ func (s *DocumentState) CanUndo() bool { return s.applied > 0 }
 func (s *DocumentState) CanRedo() bool { return s.applied < len(s.history) }
 
 // Undo reverses the most recent applied edit and restores its prior selection.
-// It returns false when no edit is available to undo.
+// It calls the attached editor's change callback on success and returns false
+// when no edit is available to undo.
 func (s *DocumentState) Undo() bool {
 	if !s.CanUndo() {
 		return false
@@ -77,7 +80,8 @@ func (s *DocumentState) Undo() bool {
 }
 
 // Redo reapplies the next undone edit and restores its resulting selection.
-// It returns false when no edit is available to redo.
+// It calls the attached editor's change callback on success and returns false
+// when no edit is available to redo.
 func (s *DocumentState) Redo() bool {
 	if !s.CanRedo() {
 		return false

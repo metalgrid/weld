@@ -22,9 +22,12 @@ type localMotion = motion.Slot
 type LayoutContext struct {
 	localSizing
 	localMotion
+	// Children holds the current container's children for child layout.
 	Children []Element
-	Measure  TextMeasurer
-	Shape    TextShaper
+	// Measure supplies text metrics; nil selects the deterministic fallback.
+	Measure TextMeasurer
+	// Shape supplies text cluster geometry; nil leaves shaping unsupported.
+	Shape TextShaper
 }
 
 // MeasureText uses the configured measurer when available. A nil context or
