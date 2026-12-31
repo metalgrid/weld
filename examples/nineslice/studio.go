@@ -105,7 +105,7 @@ func (s *studio) Layout(ctx *ui.LayoutContext, bounds ui.Constraints) (ui.Size, 
 	for i := range s.children {
 		s.children[i].box = ui.Rect{}
 	}
-	if size.Width < minWidth || size.Height < minHeight {
+	if size.Width <= 0 || size.Height <= 0 {
 		return size, nil
 	}
 
@@ -144,6 +144,11 @@ func (s *studio) Layout(ctx *ui.LayoutContext, bounds ui.Constraints) (ui.Size, 
 }
 
 func (s *studio) compose(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Size) error {
+	// Window managers can tile below the requested minimum. The full
+	// board needs 517 units, including the legend, but not its usual margins.
+	if size.Width < minWidth || size.Height < 520 {
+		return s.compact(ctx, art, size)
+	}
 	width := min(size.Width-56, 900)
 	x, y := (size.Width-width)/2, (size.Height-514)/2
 	atlasWidth := min(float32(236), 208+(width-434)*0.12)
@@ -224,6 +229,28 @@ func (s *studio) compose(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Si
 		}
 	}
 	return nil
+}
+
+func (s *studio) compact(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Size) error {
+	if err := paintSurface(art, s.theme.Styles(), "canvas", s.bounds); err != nil {
+		return err
+	}
+	width := min(float32(540), size.Width-2*min(float32(24), size.Width/10))
+	height := min(float32(62), size.Height)
+	x, y := (size.Width-width)/2, (size.Height-height)/2
+	if err := s.place(ctx, s.button.ID(), ui.Rect{X: x, Y: y, Width: width, Height: height}); err != nil {
+		return err
+	}
+	if size.Height < 200 || width < 160 {
+		return nil
+	}
+	if err := s.place(ctx, "title", ui.Rect{X: x, Y: y - 60, Width: width, Height: 48}); err != nil {
+		return err
+	}
+	if err := s.place(ctx, "state", ui.Rect{X: x, Y: y + height + 10, Width: width, Height: 21}); err != nil {
+		return err
+	}
+	return s.place(ctx, "tally", ui.Rect{X: x, Y: y + height + 34, Width: width, Height: 20})
 }
 
 func (s *studio) place(ctx *ui.LayoutContext, id ui.ID, box ui.Rect) error {
