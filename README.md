@@ -53,6 +53,7 @@ go run ./examples/progress   # Report progress from a worker
 go run ./examples/drawing    # Draw a tide chart and a flow diagram
 go run ./examples/desktop    # Try nested dialogs and anchored help
 go run ./examples/branding   # Try window icons and custom cursors
+go run ./examples/tray       # Reopen a window from a Linux system tray
 ```
 
 In [Prism](cmd/prism/README.md), press **F6** to switch palettes.
