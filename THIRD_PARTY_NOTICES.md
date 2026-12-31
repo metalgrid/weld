@@ -31,8 +31,9 @@ the [MIT license](themes/catppuccin/LICENSE) with the theme files.
   depend on the embedding alone. The font remains under the OFL and may not be
   sold by itself. The notice also describes terms for other upstream formats;
   the bundled asset is the TTF.
-- **Go Regular and Go Mono** (`golang.org/x/image` v0.49.0): the demo uses both
-  font byte slices, and the SDL renderer uses Go Regular as the default. The
+- **Go Regular, Go Mono, Go Bold, and Go Italic** (`golang.org/x/image` v0.49.0):
+  Enamel uses all four faces. The demo uses Go Regular and Go Mono.
+  The SDL renderer uses Go Regular as the default. The
   source snapshot references these packages rather than vendoring the fonts.
   Include the following notice with binaries or other distributions that
   contain the fonts. It is reproduced verbatim from the pinned module's

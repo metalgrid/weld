@@ -10,6 +10,8 @@ import (
 
 	"github.com/metalgrid/weld"
 	"github.com/metalgrid/weld/ui"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
 )
@@ -45,7 +47,7 @@ func runStudio(backend weld.Backend, themeDir string) error {
 		}
 		if themeDir != "" {
 			if err := window.BindShortcut("F5", func() {
-				if err := view.theme.Reload(); err != nil {
+				if err := view.reload(); err != nil {
 					fmt.Fprintln(os.Stderr, "nineslice:", err)
 				}
 			}); err != nil {
@@ -61,9 +63,11 @@ func loadFonts() (map[string]ui.Font, error) {
 	assets := fstest.MapFS{
 		"caption": {Data: goregular.TTF},
 		"icon":    {Data: gomono.TTF},
+		"bold":    {Data: gobold.TTF},
+		"italic":  {Data: goitalic.TTF},
 	}
 	fonts := make(map[string]ui.Font, len(assets))
-	for _, name := range []string{"caption", "icon"} {
+	for name := range assets {
 		font, err := ui.LoadFontFS(assets, name)
 		if err != nil {
 			return nil, fmt.Errorf("nineslice: load %s face: %w", name, err)

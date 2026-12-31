@@ -113,6 +113,59 @@ var _ = Describe("Enamel", func() {
 		s = newStudioSpec("")
 	})
 
+	It("changes each face independently and restores the theme without moving the button", func() {
+		s.paint(832)
+		box := s.view.buttonBox()
+		choose := func(id ui.ID, key ui.Key, n int) {
+			Expect(s.router.Focus(id)).To(Succeed())
+			press := func(k ui.Key) { Expect(s.route(ui.Event{Type: ui.EventKeyDown, Key: k})).To(BeTrue()); s.paint(832) }
+			press("Enter")
+			for range n {
+				press(key)
+			}
+			press("Enter")
+		}
+		choose("caption-face", "ArrowDown", 3)
+		expectButtonFaces(s.paint(832), "bold", "icon")
+		choose("icon-face", "ArrowDown", 4)
+		expectButtonFaces(s.paint(832), "bold", "italic")
+		choose("caption-face", "ArrowUp", 3)
+		expectButtonFaces(s.paint(832), "caption", "italic")
+		choose("icon-face", "ArrowUp", 4)
+		expectButtonFaces(s.paint(832), "caption", "icon")
+		Expect(s.view.buttonBox()).To(Equal(box))
+		Expect(s.view.clicks).To(BeZero())
+	})
+
+	It("selects a row over the compact button without activating it", func() {
+		size := ui.Size{Width: 360, Height: 300}
+		draw := func() *ui.PaintContext {
+			Expect(s.view.Layout(nil, ui.Constraints{Min: size, Max: size})).To(Equal(size))
+			frame := ui.NewPaintContext(ui.Point{})
+			s.view.Paint(frame)
+			return frame
+		}
+		click := func(at ui.Point) {
+			s.pointer(ui.EventPointerMove, at)
+			Expect(s.pointer(ui.EventPointerDown, at)).To(BeTrue())
+			Expect(s.pointer(ui.EventPointerUp, at)).To(BeTrue())
+		}
+		draw()
+		box := s.view.children[s.view.index["icon-face"]].box
+		click(ui.Point{X: box.X + 20, Y: box.Y + box.Height/2})
+		var row ui.Rect
+		for _, cmd := range draw().Commands() {
+			if cmd.Text == "Go Italic" {
+				row = cmd.Rect
+			}
+		}
+		Expect(row.Width).To(BeNumerically(">", 0))
+		at := ui.Point{X: row.X + 5, Y: row.Y + row.Height/2}
+		Expect(s.view.buttonBox().Contains(at)).To(BeTrue())
+		click(at)
+		expectButtonFaces(draw(), "caption", "italic")
+		Expect(s.view.clicks).To(BeZero())
+	})
 	It("paints the retained control's hover and press images and activates on release", func() {
 		frame := s.paint(832)
 		s.expectButtonSkin(frame, rest)
@@ -235,6 +288,38 @@ var _ = Describe("Enamel", func() {
 })
 
 var _ = Describe("Enamel file theme", func() {
+	It("previews cached files and resets both selectors only after a valid F5 reload", func() {
+		dir := GinkgoT().TempDir()
+		base, err := styles.ReadFile("theme/studio.css")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(dir, "studio.css"), base, 0600)).To(Succeed())
+		overlay := filepath.Join(dir, "fixed.css")
+		Expect(os.WriteFile(overlay, nil, 0600)).To(Succeed())
+		s := newStudioSpec(dir)
+		s.paint(832)
+		invalid := []byte(`button::part(label){font-family:"missing";}`)
+		Expect(os.WriteFile(overlay, invalid, 0600)).To(Succeed())
+		for _, id := range []ui.ID{"caption-face", "icon-face"} {
+			Expect(s.router.Focus(id)).To(Succeed())
+			for _, key := range []ui.Key{"Enter", "ArrowUp", "Enter"} {
+				Expect(s.route(ui.Event{Type: ui.EventKeyDown, Key: key})).To(BeTrue())
+				s.paint(832)
+			}
+		}
+		expectButtonFaces(s.paint(832), "italic", "italic")
+		Expect(s.view.reload()).To(MatchError(ContainSubstring("missing")))
+		expectButtonFaces(s.paint(832), "italic", "italic")
+		Expect(os.ReadFile(overlay)).To(Equal(invalid))
+		Expect(s.route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		Expect(s.view.faces[1].state.Open()).To(BeTrue())
+		Expect(os.WriteFile(overlay, nil, 0600)).To(Succeed())
+		Expect(s.view.reload()).To(Succeed())
+		expectButtonFaces(s.paint(832), "caption", "icon")
+		for _, p := range s.view.faces {
+			Expect(p.state.Selected()).To(BeZero())
+			Expect(p.state.Open()).To(BeFalse())
+		}
+	})
 	It("reloads registered resources only on demand and keeps the last theme and control state on error", func() {
 		dir := GinkgoT().TempDir()
 		base, err := styles.ReadFile("theme/studio.css")
@@ -257,7 +342,7 @@ button::part(icon) { font-family: "caption"; }
 `)
 		Expect(os.WriteFile(overlay, changed, 0o600)).To(Succeed())
 		s.expectButtonSkin(s.paint(832), rest)
-		Expect(s.view.theme.Reload()).To(Succeed())
+		Expect(s.view.reload()).To(Succeed())
 		frame = s.paint(832)
 		s.expectButtonSkin(frame, hover)
 		expectButtonFaces(frame, "icon", "caption")
@@ -269,7 +354,7 @@ button::part(icon) { font-family: "caption"; }
 		s.pointer(ui.EventPointerMove, at)
 		Expect(s.pointer(ui.EventPointerDown, at)).To(BeTrue())
 		Expect(os.WriteFile(overlay, []byte(`button { background-image: skin("missing"); }`), 0o600)).To(Succeed())
-		Expect(s.view.theme.Reload()).To(MatchError(ContainSubstring("missing")))
+		Expect(s.view.reload()).To(MatchError(ContainSubstring("missing")))
 		frame = s.paint(832)
 		s.expectButtonSkin(frame, pressed)
 		expectButtonFaces(frame, "icon", "caption")
