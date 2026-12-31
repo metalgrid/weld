@@ -101,7 +101,7 @@ func (b *Button) paintCSS(context *ui.PaintContext, borderBox ui.Rect) {
 		if hasLayers {
 			b.style.paintRectShadow(background, borderBox)
 		} else {
-			b.style.paintBackground(background, borderBox)
+			b.paintBackground(background, borderBox)
 		}
 		context.Append(background.Commands())
 	}
@@ -110,7 +110,7 @@ func (b *Button) paintCSS(context *ui.PaintContext, borderBox ui.Rect) {
 		if clip, ok := context.LocalClip(); ok {
 			painter.EffectsClip = &clip
 		}
-		painter.Surface(borderBox, css.surface)
+		painter.SurfaceWithSkin(borderBox, css.surface, b.paintedSkin)
 	}
 	if b.iconPaint != nil {
 		b.iconPaint.paint(context, false)

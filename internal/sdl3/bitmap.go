@@ -31,6 +31,10 @@ func bitmapClip(c ui.PaintCommand, viewport sdl.Rect) sdl.Rect {
 	r := c.Rect
 	left, top := max(r.X, 0), max(r.Y, 0)
 	right, bottom := min(r.X+r.Width, float32(viewport.W)), min(r.Y+r.Height, float32(viewport.H))
+	if cell := imageasset.TileOf(&c); cell != nil {
+		left, top = max(cell.Left, 0), max(cell.Top, 0)
+		right, bottom = min(cell.Right, float32(viewport.W)), min(cell.Bottom, float32(viewport.H))
+	}
 	if clip := c.Clip; clip != nil {
 		left, top = max(left, clip.X), max(top, clip.Y)
 		right, bottom = min(right, clip.X+clip.Width), min(bottom, clip.Y+clip.Height)
@@ -109,8 +113,8 @@ func (p *Platform) renderBitmap(c ui.PaintCommand, viewport sdl.Rect) error {
 	if !sdl.SetTextureScaleMode(texture, mode) {
 		return fmt.Errorf("sdl3: set image filter: %s", sdl.GetError())
 	}
-	if mode == sdl.ScaleModeLinear && (source.Dx() != pixels.Width || source.Dy() != pixels.Height) && !software {
-		return p.renderLinearRegion(texture, src, dst)
+	if !software && (imageasset.TileOf(&c) != nil || mode == sdl.ScaleModeLinear && (source.Dx() != pixels.Width || source.Dy() != pixels.Height)) {
+		return p.renderClampedRegion(texture, src, dst, clip)
 	}
 	if !sdl.RenderTexture(p.renderer, texture, &src, &dst) {
 		return fmt.Errorf("sdl3: draw image: %s", sdl.GetError())
@@ -121,7 +125,7 @@ func (p *Platform) renderBitmap(c ui.PaintCommand, viewport sdl.Rect) error {
 // Hardware samplers clamp to the texture, not the source rectangle. Hold
 // the outer half-texel strips at the nearest center to exclude atlas neighbors.
 // SDL's software blitter already clamps to the source rectangle.
-func (p *Platform) renderLinearRegion(texture *sdl.Texture, src, dst sdl.FRect) error {
+func (p *Platform) renderClampedRegion(texture *sdl.Texture, src, dst sdl.FRect, clip sdl.Rect) error {
 	axis := func(start, length, origin, span, extent float32) ([4]float32, [4]float32) {
 		inset := span / (2 * length)
 		a, b := (start+0.5)/extent, (start+length-0.5)/extent
@@ -129,6 +133,10 @@ func (p *Platform) renderLinearRegion(texture *sdl.Texture, src, dst sdl.FRect) 
 	}
 	x, u := axis(src.X, src.W, dst.X, dst.W, float32(texture.W))
 	y, v := axis(src.Y, src.H, dst.Y, dst.H, float32(texture.H))
+	// The rasterizer can round a vertex onto a pixel center. Extend
+	// the constant UV strips to cover every center owned by the scissor.
+	x[0], x[3] = min(x[0], float32(clip.X)), max(x[3], float32(clip.X+clip.W))
+	y[0], y[3] = min(y[0], float32(clip.Y)), max(y[3], float32(clip.Y+clip.H))
 	var vertices [16]sdl.Vertex
 	var indices [54]int32
 	for row := range 4 {

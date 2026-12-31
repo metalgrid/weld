@@ -28,12 +28,9 @@ func (c *PaintContext) DrawImage(img Image, dst Rect, filter ...ImageFilter) err
 	if img == (Image{}) {
 		return errors.New("ui: missing image")
 	}
-	mode := FilterLinear
-	if len(filter) != 0 {
-		if len(filter) != 1 || filter[0] > FilterNearest {
-			return errors.New("ui: expected one linear or nearest image filter")
-		}
-		mode = filter[0]
+	mode, err := imageFilter(filter)
+	if err != nil {
+		return err
 	}
 	dst.X += c.origin.X
 	dst.Y += c.origin.Y
@@ -42,4 +39,14 @@ func (c *PaintContext) DrawImage(img Image, dst Rect, filter ...ImageFilter) err
 	}
 	c.addAbsolute(PaintCommand{Type: PaintImage, Rect: dst, Image: &ImageDraw{Image: img, Filter: mode}})
 	return nil
+}
+
+func imageFilter(filter []ImageFilter) (ImageFilter, error) {
+	if len(filter) == 0 {
+		return FilterLinear, nil
+	}
+	if len(filter) != 1 || filter[0] > FilterNearest {
+		return 0, errors.New("ui: expected one linear or nearest image filter")
+	}
+	return filter[0], nil
 }

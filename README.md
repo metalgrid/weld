@@ -51,6 +51,7 @@ go run ./examples/multiwindow # Open two independent counters
 go run ./examples/splitbill  # Try a complete bill splitter
 go run ./examples/progress   # Report progress from a worker
 go run ./examples/drawing    # Draw a tide chart and a flow diagram
+go run ./examples/nineslice   # Resize a button with three sprite skins
 go run ./examples/customstyles # Style custom drawing and widgets with one CSS theme
 go run ./examples/desktop    # Try nested dialogs and anchored help
 go run ./examples/branding   # Try window icons and custom cursors

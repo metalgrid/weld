@@ -6,6 +6,7 @@ import (
 	"image"
 	"math"
 
+	"github.com/metalgrid/weld/internal/imageasset"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -43,6 +44,18 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 			return errors.New("rectangle bounds cannot be scaled to finite pixel geometry")
 		}
 		c.Rect = pixel
+		if c.Type == ui.PaintImage {
+			if cell := imageasset.TileOf(c); cell != nil {
+				// Scale shared edges directly. Outward rounding of adjacent clips
+				// would blend the same translucent pixel twice.
+				lo, okLo := s.coordinates.ToPhysical(ui.Point{X: cell.Left, Y: cell.Top})
+				hi, okHi := s.coordinates.ToPhysical(ui.Point{X: cell.Right, Y: cell.Bottom})
+				if !okLo || !okHi {
+					return errors.New("image cell cannot be scaled to finite pixel geometry")
+				}
+				imageasset.SetTile(c, &imageasset.Tile{Left: lo.X, Top: lo.Y, Right: hi.X, Bottom: hi.Y})
+			}
+		}
 		if c.Type == ui.PaintRoundedRect || c.Type == ui.PaintGradient {
 			x := float64(c.RoundedRect.Radius) * float64(s.physical.X) / float64(s.logical.Width)
 			y := float64(c.RoundedRect.Radius) * float64(s.physical.Y) / float64(s.logical.Height)

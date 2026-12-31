@@ -28,7 +28,8 @@ interface.
 | Named colors such as `white`, `black`, `red`, `green`, or `blue` | Use `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `transparent`. `text-color` and `item-gap` remain aliases for `color` and `gap`. |
 
 Both backends now reject font file paths. Use `ui.LoadFontFS` and register the face in `weld.Options.Fonts`.
-For nine-slice paint, set `Backend: weld.BackendRenderer` in `weld.Options`. `BackendAuto` falls back
+Use [Button.SetSkin](images.md#nine-slice-skins) for nine-slice sprites on both backends.
+For legacy file-based `ui.NineTile` paint, set `Backend: weld.BackendRenderer` in `weld.Options`. `BackendAuto` falls back
 only on startup failure, not on unsupported paint.
 
 Start with `widget.DefaultStyle()` for typed defaults. Set assets before attaching

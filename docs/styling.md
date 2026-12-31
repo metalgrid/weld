@@ -240,7 +240,7 @@ width and height only as described below. Widget flex slots do not configure
 flex layout.
 For widgets that paint these effects, CSS supports
 [gradients and shadows](css-effects.md) on the host. Set font names and
-nine-slice images through typed styles, not CSS.
+nine-slice images in Go, not CSS. See [button skins](images.md#nine-slice-skins).
 Layout can still fail, for example if text measurement makes a Switch track
 too tall.
 
@@ -603,8 +603,8 @@ selector metadata.
 Start with `widget.DefaultStyle()`, modify the fields you need, and pass the
 style to the constructor. An unattached widget uses its typed defaults in
 ordinary layout. The default font is embedded Go Regular; use `Style.FontPath`
-for a [registered font name](fonts.md) and `Style.Background` for a nine-slice image.
-Both backends support registered fonts. For nine-slice paint, set
+for a [registered font name](fonts.md) and `Button.SetSkin` for [sprite skins](images.md#nine-slice-skins).
+Both backends support these resources. For legacy `Style.Background` file images, set
 `Backend: weld.BackendRenderer` in `weld.Options`. `BackendAuto` falls back only on startup failure, not on unsupported
 paint.
 

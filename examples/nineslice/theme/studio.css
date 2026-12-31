@@ -1,0 +1,36 @@
+:root {
+  --ink: #f3efff;
+  --quiet: #b6b4cb;
+  --lavender: #c9b9ff;
+  --focus: #efd29d;
+}
+
+canvas { gradient: linear-gradient(to bottom, #201b33, #10111f); }
+panel  { gradient: linear-gradient(to bottom, #2c2743, #211e33); border-radius: 16px; }
+well   { background-color: #141221; border-radius: 10px; }
+rule   { background-color: #534866; }
+accent { background-color: #c9b9ff; }
+
+label {
+  color: var(--ink);
+  padding: 0;
+  justify-content: start;
+  font-size: 15px;
+}
+label.title { font-size: 40px; }
+label.index { color: var(--lavender); font-size: 11px; }
+label.spec  { color: var(--quiet); font-size: 12px; }
+label.muted { color: var(--quiet); font-size: 14px; }
+
+button {
+  background-color: #363047;
+  color: var(--ink);
+  font-size: 17px;
+  padding: 9px 36px;
+  border-radius: 9px;
+  border-width: 2px;
+  border-color: transparent;
+  cursor: pointer;
+}
+button:focus { border-color: var(--focus); }
+button:disabled { color: #b6b4cb; cursor: default; }
