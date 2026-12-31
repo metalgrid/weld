@@ -12,9 +12,10 @@ import (
 // hostCSSBinding identifies a registered host across theme changes and reloads.
 // A nil binding leaves ordinary layout on the widget's constructor defaults.
 type hostCSSBinding struct {
-	bindings *presentation.Bindings
-	key      string
-	defaults *Style // File themes use the same frozen defaults for layout and validation.
+	bindings  *presentation.Bindings
+	resources *themeResources
+	key       string
+	defaults  *Style // File themes use the same frozen defaults for layout and validation.
 }
 
 func newHostCSSBinding(bindings *presentation.Bindings, key, typeName string) (*hostCSSBinding, error) {

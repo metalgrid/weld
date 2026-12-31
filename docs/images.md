@@ -96,7 +96,8 @@ The artwork maps to the full button. A visible CSS border clips the image to its
 The inner radius is the outer radius minus the border width, with a minimum of zero.
 The clip follows the button, not the individual cells or the viewport.
 Without a visible border, the artwork defines the corners.
-Select the skin from `button.StateMetadata()` before layout. Use `button.SetSkin(ui.NineSlice{})` to restore the normal background.
+Use [CSS state rules](styling.md#registered-fonts-and-skins) to select a registered skin, or set it in Go before layout.
+Use `button.SetSkin(ui.NineSlice{})` to remove the Go override. A CSS declaration takes precedence.
 
 ## Limits and ownership
 

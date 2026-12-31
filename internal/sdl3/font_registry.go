@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/metalgrid/weld/internal/fontasset"
 	"github.com/metalgrid/weld/ui"
@@ -26,7 +25,7 @@ func snapshotFonts(input map[string]ui.Font, budget int64) (fontRegistry, error)
 	out := make(fontRegistry, len(input))
 	unique := make(map[[32]byte]ui.Font)
 	for name, face := range input {
-		if !utf8.ValidString(name) || strings.TrimSpace(name) == "" || strings.ContainsAny(name, ":/\\\x00") || newFontSource(name).embeddedData() != nil {
+		if !fontasset.ValidName(name) {
 			return nil, fmt.Errorf("sdl3: invalid or reserved font name %q", name)
 		}
 		data := fontasset.Resolve(face)

@@ -18,8 +18,9 @@ import (
 // on the UI thread between frames, and lay out again after a successful change.
 // Create a FileTheme with LoadFileTheme or LoadThemeFS.
 type FileTheme struct {
-	bindings *presentation.Bindings
-	files    *css.ThemeFiles // Keep FileTheme comparable for map-backed sources.
+	bindings  *presentation.Bindings
+	resources *themeResources
+	files     *css.ThemeFiles // Keep FileTheme comparable for map-backed sources.
 }
 
 const (
@@ -235,11 +236,21 @@ func (o ThemeOptions) loadTheme(files css.ThemeFiles, elements []ui.Element) (*F
 		}
 		subjects = append(subjects, spec)
 	}
-	bindings, err := presentation.NewSparseSubjectsWithValidator(subjects, css.ThemeLight, hosts.validateRepresentatives)
+	resources, err := o.snapshotResources()
+	if err != nil {
+		return nil, err
+	}
+	validate := func(frame presentation.Frame) error {
+		if err := resources.validate(frame, hosts); err != nil {
+			return err
+		}
+		return hosts.validateRepresentatives(frame)
+	}
+	bindings, err := presentation.NewSparseSubjectsWithValidator(subjects, css.ThemeLight, validate)
 	if err != nil {
 		return nil, fmt.Errorf("widget: file theme registration: %w", err)
 	}
-	theme := &FileTheme{bindings: bindings, files: &files}
+	theme := &FileTheme{bindings: bindings, files: &files, resources: resources}
 	if err := theme.reload(); err != nil {
 		return nil, fmt.Errorf("widget: load file theme: %w", err)
 	}
@@ -254,6 +265,7 @@ func (o ThemeOptions) loadTheme(files css.ThemeFiles, elements []ui.Element) (*F
 			return nil, fmt.Errorf("widget: file theme attach element %d: %w", i+1, err)
 		}
 		binding.defaults = &host.defaults
+		binding.resources = resources
 		attachment.binding = binding
 	}
 	for i, attachment := range attachments {
