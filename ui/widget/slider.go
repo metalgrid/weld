@@ -260,7 +260,7 @@ func (s *Slider) thumbAt(travel float32) ui.Rect {
 }
 
 func (s *Slider) rangeAt(fraction, travel float32) ui.Rect {
-	if s.cssPaint.enabled {
+	if s.cssPaint.fitted {
 		fill := s.cssPaint.fillBox(s.track)
 		fill.Width *= fraction
 		return fill
@@ -278,8 +278,8 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 	if !s.cssPaint.fitted {
 		content.SetClip(ui.Rect{Width: s.width, Height: s.height})
 	}
-	if s.cssPaint.enabled {
-		s.paintCSS(content, thumb, fraction)
+	if s.cssPaint.enabled() {
+		s.paintCSS(content, thumb, s.rangeAt(fraction, travel))
 	} else {
 		s.paintPlain(content, thumb, travel)
 	}

@@ -13,11 +13,20 @@ type sliderCSS struct {
 }
 
 type sliderCSSPaint struct {
-	enabled, fitted, hasFill bool
-	track, thumb             surface.Style
-	fill                     surface.Fill
-	fillInset                ui.Edges
+	fitted       bool
+	decorations  sliderDecorations
+	track, thumb surface.Style
+	fill         surface.Fill
+	fillInset    ui.Edges
 }
+
+type sliderDecorations struct {
+	track, thumb, fill bool
+}
+
+func (d sliderDecorations) any() bool { return d.track || d.thumb || d.fill }
+
+func (p sliderCSSPaint) enabled() bool { return p.fitted || p.decorations.any() }
 
 func newSliderCSS(binding presentation.Binding, style Style) sliderCSS {
 	host := binding.Slots(presentation.Host)
@@ -30,23 +39,23 @@ func newSliderCSS(binding presentation.Binding, style Style) sliderCSS {
 	fillInset, hasInset := paddingFromSlots(track, ui.Edges{})
 	trackSurface, thumbSurface := binding.PartSurface("track"), binding.PartSurface("thumb")
 	sized := width >= 0 || height >= 0 || trackHeight >= 0 || thumbWidth >= 0 || thumbHeight >= 0 || hasInset
-	paint := sliderCSSPaint{
-		enabled: sized || sliderDecorations(track, thumb, rangeSlots, trackSurface, thumbSurface), fillInset: fillInset,
-	}
-	paint.fitted = paint.enabled
+	decorations := newSliderDecorations(track, thumb, rangeSlots, trackSurface, thumbSurface)
+	paint := sliderCSSPaint{fitted: sized || decorations.any(), decorations: decorations, fillInset: fillInset}
 	if normal := binding.Unsampled(); normal != binding && !sized {
 		// Transient rounding and layers are drawn into the same boxes as the base style.
 		normalTrack, _ := normal.PartSlots("track")
 		normalThumb, _ := normal.PartSlots("thumb")
 		normalRange, _ := normal.PartSlots("range")
-		paint.fitted = sliderDecorations(normalTrack, normalThumb, normalRange, normal.PartSurface("track"), normal.PartSurface("thumb"))
-		paint.enabled = paint.enabled || paint.fitted
+		paint.fitted = newSliderDecorations(normalTrack, normalThumb, normalRange, normal.PartSurface("track"), normal.PartSurface("thumb")).any()
 	}
-	if paint.enabled {
+	if paint.fitted || decorations.track {
 		paint.track = sliderPartSurface(track, trackSurface, style, style.BackgroundColor)
+	}
+	if paint.fitted || decorations.thumb {
 		paint.thumb = sliderPartSurface(thumb, thumbSurface, style, style.SelectionColor)
+	}
+	if paint.fitted || decorations.fill {
 		paint.fill = binding.PartFill("range")
-		paint.hasFill = paint.fill.HasStops()
 	}
 	if trackHeight < 0 {
 		trackHeight = min(style.IndicatorSize, 4)
@@ -67,13 +76,15 @@ func newSliderCSS(binding presentation.Binding, style Style) sliderCSS {
 		thumb: ui.Size{Width: thumbWidth, Height: thumbHeight}, trackHeight: trackHeight, paint: paint}
 }
 
-func sliderDecorations(track, thumb, fill presentation.Slots, trackSurface, thumbSurface surface.Style) bool {
+func newSliderDecorations(track, thumb, fill presentation.Slots, trackSurface, thumbSurface surface.Style) sliderDecorations {
 	_, hasTop := fill.Color("color")
 	_, hasBottom := fill.Color("background-color")
 	// Background-only named parts keep the plain path.
-	return trackSurface.HasLayers() || thumbSurface.HasLayers() ||
-		track.Pixels("border-radius", -1) >= 0 || thumb.Pixels("border-radius", -1) >= 0 ||
-		hasTop && hasBottom || (hasTop || hasBottom) && fill.Pixels("border-radius", -1) >= 0
+	return sliderDecorations{
+		track: trackSurface.HasLayers() || track.Pixels("border-radius", -1) >= 0,
+		thumb: thumbSurface.HasLayers() || thumb.Pixels("border-radius", -1) >= 0,
+		fill:  hasTop && hasBottom || (hasTop || hasBottom) && fill.Pixels("border-radius", -1) >= 0,
+	}
 }
 
 func sliderPartSurface(slots presentation.Slots, part surface.Style, style Style, fallback ui.Color) surface.Style {
@@ -92,7 +103,7 @@ func (p sliderCSSPaint) fillBox(track ui.Rect) ui.Rect {
 	}
 }
 
-func (s *Slider) paintCSS(context *ui.PaintContext, thumb ui.Rect, fraction float32) {
+func (s *Slider) paintCSS(context *ui.PaintContext, thumb, filled ui.Rect) {
 	paint := s.cssPaint
 	painter := surface.Painter{Context: context}
 	if clip, ok := context.LocalClip(); ok {
@@ -103,16 +114,24 @@ func (s *Slider) paintCSS(context *ui.PaintContext, thumb ui.Rect, fraction floa
 			painter.Shadow(r, s.style.ShadowColor, s.style.shadowForPaint(s.style.BorderRadius))
 		}
 	}
-	if s.track.Width > 0 && s.track.Height > 0 {
-		shadow(s.track)
-		painter.Surface(s.track, paint.track)
-		fill := paint.fillBox(s.track)
-		filled := fill
-		filled.Width *= fraction
-		if filled.Width > 0 && filled.Height > 0 {
+	// On plain geometry, only parts with decorations use CSS painting.
+	// Keep the typed radius, fill, and shadow rules on the other parts.
+	part := func(r ui.Rect, decorated bool, layer surface.Style, colors partColors, fallback ui.Color) {
+		if !paint.fitted && !decorated {
+			colors.paintFill(context, r, s.style, fallback)
+		} else if r.Width > 0 && r.Height > 0 {
+			shadow(r)
+			painter.Surface(r, layer)
+		}
+	}
+	part(s.track, paint.decorations.track, paint.track, s.trackColors, s.style.BackgroundColor)
+	if filled.Width > 0 {
+		if !paint.fitted && !paint.decorations.fill {
+			s.rangeColors.paintFill(context, filled, s.style, s.style.SelectionColor)
+		} else if filled.Height > 0 {
 			shadow(filled)
-			if paint.hasFill {
-				painter.Fill(fill, paint.fill, fraction)
+			if paint.fill.HasStops() {
+				painter.Fill(filled, paint.fill, 1)
 			} else {
 				style := s.style
 				style.Shadow = nil // Already handled against the inherited clip.
@@ -120,8 +139,5 @@ func (s *Slider) paintCSS(context *ui.PaintContext, thumb ui.Rect, fraction floa
 			}
 		}
 	}
-	if thumb.Width > 0 && thumb.Height > 0 {
-		shadow(thumb)
-		painter.Surface(thumb, paint.thumb)
-	}
+	part(thumb, paint.decorations.thumb, paint.thumb, s.thumbColors, s.style.SelectionColor)
 }

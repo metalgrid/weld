@@ -188,6 +188,22 @@ func (p *choiceCSSPaint) paint(context *ui.PaintContext, row ui.Rect, style Styl
 	}
 }
 
+// plainChoiceIndicator keeps the row clip for normal paint, but decorative
+// effects may extend beyond the row as long as they fit in the inherited clip.
+func plainChoiceIndicator(content *ui.PaintContext, row ui.Rect, origin ui.Point, layered bool) surface.Painter {
+	var painter surface.Painter
+	if layered {
+		if clip, ok := content.LocalClip(); ok {
+			clip.X -= origin.X
+			clip.Y -= origin.Y
+			painter.EffectsClip = &clip
+		}
+	}
+	content.SetClip(row)
+	painter.Context = content.Child(origin)
+	return painter
+}
+
 // choiceRow applies the parent constraints to the whole control, not just its
 // indicator. Margin and the typed host shadow sit outside the row border box.
 func choiceRow(style Style, constraints ui.Constraints, preferred ui.Size) (ui.Size, ui.Rect) {

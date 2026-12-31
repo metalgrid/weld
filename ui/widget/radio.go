@@ -195,12 +195,14 @@ func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
 		context.Append(content.Commands())
 		return
 	}
-	content.SetClip(row)
 	indicator := r.indicatorSize()
-	indicatorContext := content.Child(ui.Point{
+	layers := r.plainCSS.Surface()
+	layered := layers.HasLayers()
+	painter := plainChoiceIndicator(content, row, ui.Point{
 		X: r.style.Padding,
 		Y: (r.height - indicator) / 2,
-	})
+	}, layered)
+	indicatorContext := painter.Context
 	mark := "○"
 	color := r.style.TextColor
 	background := r.style.BackgroundColor
@@ -212,10 +214,10 @@ func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
 			color = sampled
 		}
 	}
-	if layers := r.plainCSS.Surface(); layers.HasLayers() {
+	if layered {
 		box := ui.Rect{Width: indicator, Height: indicator}
 		r.style.paintRectShadow(indicatorContext, box)
-		surface.Painter{Context: indicatorContext}.Surface(box, layers.WithBackground(background, r.style.BorderRadius, r.style.Gradient, r.style.Background))
+		painter.Surface(box, layers.WithBackground(background, r.style.BorderRadius, r.style.Gradient, r.style.Background))
 	}
 	indicatorContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,

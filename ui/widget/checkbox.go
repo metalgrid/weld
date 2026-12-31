@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/internal/presentation"
-	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -147,12 +146,14 @@ func (c *Checkbox) Paint(context *ui.PaintContext) {
 		context.Append(contentContext.Commands())
 		return
 	}
-	contentContext.SetClip(borderBox)
 	indicator := c.indicatorSize()
-	indicatorContext := contentContext.Child(ui.Point{
+	layers := c.plainCSS.Surface()
+	layered := layers.HasLayers()
+	painter := plainChoiceIndicator(contentContext, borderBox, ui.Point{
 		X: c.style.Padding,
 		Y: (c.height - indicator) / 2,
-	})
+	}, layered)
+	indicatorContext := painter.Context
 	color := c.style.BackgroundColor
 	mark := ""
 	if c.state.Checked() {
@@ -160,9 +161,9 @@ func (c *Checkbox) Paint(context *ui.PaintContext) {
 		mark = "x"
 	}
 	box := ui.Rect{Width: indicator, Height: indicator}
-	if layers := c.plainCSS.Surface(); layers.HasLayers() {
+	if layered {
 		c.style.paintRectShadow(indicatorContext, box)
-		surface.Painter{Context: indicatorContext}.Surface(box, layers.WithBackground(color, c.style.BorderRadius, c.style.Gradient, c.style.Background))
+		painter.Surface(box, layers.WithBackground(color, c.style.BorderRadius, c.style.Gradient, c.style.Background))
 	} else {
 		c.style.paintRect(indicatorContext, box, color)
 	}
