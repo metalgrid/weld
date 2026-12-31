@@ -330,17 +330,6 @@ var _ = Describe("Portal file chooser", func() {
 		Expect(err).To(MatchError(ErrUnavailable))
 	})
 
-	DescribeTable("parses only local Unix session bus socket addresses", func(address, want string) {
-		Expect(unixSocket(address)).To(Equal(want))
-	},
-		Entry("escaped socket path", "unix:path=/run/user/1000/bus%2Ctest,guid=abcd", "/run/user/1000/bus,test"),
-		Entry("abstract socket name", "unix:abstract=/tmp/bus+x", "@/tmp/bus+x"),
-		Entry("relative socket path", "unix:path=bus", ""),
-		Entry("ambiguous socket", "unix:path=/tmp/bus,abstract=other", ""),
-		Entry("autolaunch", "autolaunch:", ""),
-		Entry("nonlocal socket", "tcp:host=localhost,port=12345", ""),
-	)
-
 	DescribeTable("rejects an invalid selection", func(uris []string) {
 		r := portalRequest{}
 		path, err := r.result([]any{uint32(0), map[string]dbus.Variant{"uris": dbus.MakeVariant(uris)}})

@@ -206,7 +206,7 @@ children in a fixed order (including hidden children with `visible=false`) and
 stop when the visitor returns false. Composites still own hit testing and pointer
 forwarding. File theme registration is separate: list the widgets to style.
 
-No window is primary by default. Without a primary, `RunApp` exits when no
+No window is primary by default. Without a background tray, `RunApp` exits when no
 windows remain after setup or a callback. A callback can close the last
 ordinary window and open a replacement before it returns. Closing the
 explicit primary window, calling `Application.Quit`, accepting a native
@@ -491,6 +491,49 @@ after the update and can fail independently.
   Attach a theme explicitly to new controls or use their typed defaults.
   A window does not automatically add new widgets to a file theme.
 - Replacing the root does not recreate the native window or its siblings.
+
+## Linux system tray
+
+Start with `RunAppWithOptions` and set `AppOptions.ID`. Call
+`app.SetTray` during setup or a UI callback. Open an ordinary window
+during setup. See [the tray example](../examples/tray).
+
+```go
+err := app.SetTray(&weld.TrayOptions{
+    Title: "Workspace", Icon: icon, KeepAlive: true,
+    Activate: openWindow,
+    Menu: []weld.TrayItem{{Label: "Settings", Execute: openSettings}},
+})
+```
+
+Weld copies the configuration. An invalid replacement leaves the current
+item unchanged. A valid replacement updates the item in place. Old menu
+actions cannot invoke replacement callbacks. Pass nil to remove the item.
+
+- Supply a title, an icon of 1–512 pixels per axis and an activation function
+  that opens a window. The icon is independent of window icons.
+- The built-in **Open** command and primary activation call `Activate`.
+  The built-in **Quit** command calls `Application.Quit` without confirmation.
+  Some hosts show only the menu.
+- Supply up to 64 custom menu entries. Use unique labels other than Open
+  and Quit. Each command needs an `Execute` callback. Use
+  `TrayItem{Separator: true}` between commands only. Titles and labels must
+  be nonblank UTF-8 of at most 256 bytes without NUL, CR or LF.
+- Callbacks run on the UI thread. Use `Window.Post` to update an existing
+  window. Keep slow work off the UI thread.
+
+Registration uses the local session bus, KDE StatusNotifierItem and
+DBusMenu. It runs asynchronously. A nil return means Weld accepted the
+configuration. It cannot guarantee that a desktop shows the icon.
+Without a confirmed watcher registration and host, closing the last
+window exits normally. With `KeepAlive` and a confirmed host, the app
+can wait with no windows. It can open a new window from a tray callback.
+
+If the host disappears while no windows remain, Weld allows five seconds
+for recovery before exiting. With windows open, a missing host is not
+fatal. Removing the item or disabling `KeepAlive` with no windows ends
+the run after the callback unless it opens a window. Closing a primary
+window always exits.
 
 ## Handle close requests
 

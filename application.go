@@ -19,7 +19,8 @@ type Application struct {
 // Run. Do not initialize SDL separately. Run and RunApp cannot overlap.
 //
 // Setup runs once before the event loop. After setup or a callback returns,
-// RunApp exits if there are no windows. Closing an explicit primary window,
+// RunApp exits if there are no windows. RunAppWithOptions also supports
+// background lifetime with SetTray. Closing an explicit primary window,
 // Quit, an accepted native Quit, or a terminal runtime error ends RunApp
 // even if other windows remain. Panics propagate after teardown.
 func RunApp(setup func(*Application) error) error {

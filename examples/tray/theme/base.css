@@ -1,0 +1,27 @@
+label {
+  color: #e7f2f4;
+  font-size: 15px;
+  padding: 0;
+  justify-content: start;
+}
+
+#title {
+  color: #52e9cf;
+  font-size: 28px;
+  margin-bottom: 10px;
+}
+
+button {
+  height: 40px;
+  margin-top: 12px;
+  border-width: 1px;
+  border-radius: 6px;
+  border-color: var(--edge);
+  color: var(--ink);
+  background-color: var(--surface);
+  font-size: 15px;
+}
+
+button:hover, button:focus {
+  border-color: #52e9cf;
+}

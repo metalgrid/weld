@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/metalgrid/weld/internal/sessionbus"
 )
 
 var errFailed = errors.New("picker: selection failed")
@@ -34,7 +35,7 @@ const (
 // Pick blocks until the portal responds or ctx is cancelled. Call it on a
 // dedicated off-UI goroutine and keep the verified parent valid while it runs.
 func Pick(ctx context.Context, parent string, directory bool) (string, error) {
-	p := portal{dial: dialSessionBus, startupTimeout: startupTimeout, closeTimeout: closeTimeout}
+	p := portal{dial: sessionbus.Dial, startupTimeout: startupTimeout, closeTimeout: closeTimeout}
 	return p.pick(ctx, parent, directory)
 }
 
