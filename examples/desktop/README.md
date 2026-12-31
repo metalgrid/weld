@@ -14,7 +14,15 @@ embedded file themes. There is no storage or service setup.
   focus is **Keep editing**; choosing it returns focus to **Discard…**.
   **Discard changes** closes both layers without saving. Reopen the editor to
   see the saved title. **Save draft** saves the title for this run and closes
-  the editor. Titles accept up to 64 Unicode code points. Escape can close the editor when there are no unsaved changes.
+  the editor. Titles accept up to 64 Unicode code points. Escape can close the
+  editor when there are no unsaved changes.
+- To try deferred window close, change the draft title and select **Close
+  window** in the editor or use your window manager's close control. The
+  **Close without saving?** dialog starts on **Keep editing**. Choose it (or
+  press Escape) to veto the close and return to your unsaved text. Request
+  close again and choose **Discard and close** to exit without saving. With
+  no unsaved edits, the window closes without a prompt. Unlike **Discard…**,
+  this confirmation is about closing the window, not just the editor.
 - **Quick help** opens a layer anchored to its button without dimming the
   workspace. Close it with **Close help**, Escape, or a click outside. Focus
   returns to the opener and the outside click does not activate anything behind
@@ -30,6 +38,15 @@ embedded file themes. There is no storage or service setup.
 - **Use dark theme** changes the palette, including the dialog backdrop. Open
   the editor again to see the new dim color. **Use light theme** restores the
   original palette.
+
+The **Close window** button uses `Window.RequestClose`, so it goes through the
+same `Options.OnCloseRequest` callback as a native close. The callback returns
+`CloseAccept` for a clean draft and `CloseDefer` after opening the confirmation.
+If the confirmation cannot open, the callback returns `CloseVeto`. The overlay
+replies with `CloseRequest.Resolve(false)` to keep editing or `Resolve(true)`
+to close. `Resolve` is safe from any goroutine; this example replies on the UI
+thread, where it also updates the overlay. A stale reply returns
+`ErrCloseRequestExpired` and cannot close the window.
 
 The layers are declared once on the window-root `OverlayHost`. Event callbacks
 show or close them without replacing the tree; `OnDismiss` clears the handles

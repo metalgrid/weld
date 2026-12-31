@@ -27,6 +27,7 @@ const (
 	windowHeight  = 360
 	editLayer     = "edit-draft"
 	confirmLayer  = "confirm-discard"
+	closeLayer    = "confirm-close"
 	helpLayer     = "quick-help"
 )
 
@@ -34,10 +35,7 @@ func init() { runtime.LockOSThread() }
 
 func main() {
 	d := &desktop{savedTitle: "Field notes"}
-	if err := weld.Run(weld.Options{
-		Title: workspaceName, AccessibilityName: workspaceName,
-		Width: windowWidth, Height: windowHeight,
-	}, d.build); err != nil {
+	if err := weld.Run(d.options(), d.build); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -46,12 +44,22 @@ func main() {
 type desktop struct {
 	host                   *widget.OverlayHost
 	edit, confirm, help    *widget.OverlayHandle
+	closePrompt            *widget.OverlayHandle
+	pendingClose           *weld.CloseRequest
 	theme                  *widget.FileTheme
 	dark                   bool
 	palette                *widget.Button
 	draft                  widget.TextState
 	savedTitle             string
 	title, status, caption *widget.Label
+}
+
+func (d *desktop) options() weld.Options {
+	return weld.Options{
+		Title: workspaceName, AccessibilityName: workspaceName,
+		Width: windowWidth, Height: windowHeight,
+		OnCloseRequest: d.onCloseRequest,
+	}
 }
 
 func (d *desktop) build(w *weld.Window) (ui.Element, error) {
@@ -111,13 +119,25 @@ func (d *desktop) build(w *weld.Window) (ui.Element, error) {
 		d.caption, field,
 		ui.NewRow("edit-actions",
 			button("save", "Save draft", d.saveDraft),
-			button("review-discard", "Discard…", func() { d.show(confirmLayer, &d.confirm) })),
+			button("review-discard", "Discard…", func() { d.show(confirmLayer, &d.confirm) }),
+			button("request-close", "Close window", func() {
+				if err := w.RequestClose(); err != nil {
+					d.report(fmt.Errorf("desktop: request close: %w", err))
+				}
+			})),
 	)
 	keep := button("keep-editing", "Keep editing", func() { d.confirm.Close() })
 	confirmation := panel("confirmation",
 		label("confirm-title", "Discard changes?"),
 		label("confirm-message", "The saved title will stay as it is."),
 		ui.NewRow("confirm-actions", keep, button("discard", "Discard changes", d.discardDraft)),
+	)
+	keepWindow := button("keep-window", "Keep editing", func() { d.answerClose(false) })
+	closeConfirmation := panel("close-confirmation",
+		label("close-title", "Close without saving?"),
+		label("close-message", "Unsaved changes to this draft will be lost."),
+		ui.NewRow("close-actions", keepWindow,
+			button("discard-and-close", "Discard and close", func() { d.answerClose(true) })),
 	)
 	closeHelp := button("close-help", "Close help", func() { d.help.Close() })
 	help := widget.NewPopover("help", ui.NewColumn("help-body",
@@ -132,10 +152,13 @@ func (d *desktop) build(w *weld.Window) (ui.Element, error) {
 	d.host = widget.NewOverlayHost("desktop", base,
 		widget.Overlay{ID: "actions", Content: actions, Anchor: more, Context: true},
 		widget.Overlay{ID: editLayer, Content: dialog, InitialFocus: field.ID(),
-			CanDismiss: func() bool { return d.draft.Text() == d.savedTitle },
+			CanDismiss: func() bool { return !d.dirtyDraft() },
 			OnDismiss:  func() { d.edit = nil }},
 		widget.Overlay{ID: confirmLayer, Content: confirmation, InitialFocus: keep.ID(),
 			OnDismiss: func() { d.confirm = nil }},
+		widget.Overlay{ID: closeLayer, Content: closeConfirmation, InitialFocus: keepWindow.ID(),
+			CanDismiss: func() bool { return d.resolveClose(false) },
+			OnDismiss:  func() { d.closePrompt = nil }},
 		widget.Overlay{ID: helpLayer, Content: help, InitialFocus: closeHelp.ID(), Anchor: anchor,
 			OnDismiss: func() { d.help = nil }},
 	)
@@ -162,6 +185,42 @@ func (d *desktop) editDraft() {
 		d.draft.SetText(d.savedTitle)
 		d.setCaption("Draft title")
 	}
+}
+
+func (d *desktop) dirtyDraft() bool {
+	return d.edit.Open() && d.draft.Text() != d.savedTitle
+}
+
+func (d *desktop) onCloseRequest(request *weld.CloseRequest) weld.CloseDecision {
+	if !d.dirtyDraft() {
+		return weld.CloseAccept
+	}
+	if d.pendingClose != nil || !d.show(closeLayer, &d.closePrompt) {
+		return weld.CloseVeto
+	}
+	d.pendingClose = request
+	return weld.CloseDefer
+}
+
+func (d *desktop) answerClose(accept bool) {
+	if d.resolveClose(accept) {
+		d.closePrompt.Close()
+	}
+}
+
+func (d *desktop) resolveClose(accept bool) bool {
+	if d.pendingClose == nil {
+		return true
+	}
+	// Only Resolve is goroutine-safe. The buttons and dismissal guard keep
+	// the overlay and its pending request on the UI thread.
+	if err := d.pendingClose.Resolve(accept); err != nil && !errors.Is(err, weld.ErrCloseRequestExpired) {
+		d.report(fmt.Errorf("desktop: resolve close: %w", err))
+		return false
+	}
+	// A stale request cannot close the window; its prompt is no longer useful.
+	d.pendingClose = nil
+	return true
 }
 
 func (d *desktop) setCaption(text string) {
