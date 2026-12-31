@@ -13,6 +13,7 @@ import (
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
 	"github.com/metalgrid/weld/internal/mailbox"
+	"github.com/metalgrid/weld/internal/motion"
 	"github.com/metalgrid/weld/internal/runloop"
 	"github.com/metalgrid/weld/internal/sdl3"
 	"github.com/metalgrid/weld/internal/semantics"
@@ -85,6 +86,7 @@ type window struct {
 	revealedFocus editor.FocusRevision
 
 	deadlines      runloop.Deadlines
+	motion         motionState
 	blink          runloop.Blink
 	tableDraft     uint64
 	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
@@ -268,6 +270,7 @@ func (w *window) run() (err error) {
 		return errors.New("window: loop already run")
 	}
 	w.ran = true
+	defer w.clearMotion()
 	defer func() {
 		w.cancelDrag()
 		w.pointerDown = false
@@ -766,13 +769,16 @@ func (w *window) layout(size ui.Size) error {
 	if !w.layoutDirty && w.viewport == size {
 		return nil
 	}
+	w.motion.begin()
 	if err := sdl3.WithLayoutText(w.platform, func(measure ui.TextMeasurer, shape ui.TextShaper) error {
 		ctx := &ui.LayoutContext{Measure: measure, Shape: shape}
+		motion.Bind(ctx, &w.motion.frame)
 		_, err := w.root.Layout(ctx, ui.Constraints{Min: size, Max: size})
 		return err
 	}); err != nil {
 		return fmt.Errorf("window: layout: %w", err)
 	}
+	w.motion.pending = true
 	w.viewport, w.layoutDirty = size, false
 	return w.reconcileInput()
 }
@@ -784,6 +790,11 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	var owner string
 	var revision uint64
 	if size != (ui.Size{}) {
+		// Input can prepare layout before draw, and the platform can retry
+		// presentation later. Do not reuse a candidate past its next sample.
+		if at := w.motion.frame.Deadline(); w.motion.pending && !at.IsZero() && !at.After(w.motion.time()) {
+			w.invalidate()
+		}
 		var ctx *ui.PaintContext
 		var err error
 		ctx, owner, revision, err = w.prepareFrame(size, collectBounds)
@@ -795,6 +806,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 			return false, fmt.Errorf("window: draw frame: %w", err)
 		}
 		if result.Presented {
+			w.commitMotion()
 			frame = ctx
 			if w.mailbox.Claim() {
 				w.syncCursor(sdl3.EventResult{})

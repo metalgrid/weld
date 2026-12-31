@@ -6,6 +6,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/editor"
 	"github.com/metalgrid/weld/internal/ime"
+	"github.com/metalgrid/weld/internal/motion"
 	"github.com/metalgrid/weld/internal/viewport"
 )
 
@@ -13,12 +14,14 @@ import (
 type TextMeasurer func(text, fontPath string, fontSize float32) (Size, error)
 
 type localSizing = viewport.Sizing
+type localMotion = motion.Slot
 
 // LayoutContext carries child elements and text services. Use keyed literals
 // or copy the parent context before replacing Children. A nil context uses
 // deterministic metrics for tests without a platform text service.
 type LayoutContext struct {
 	localSizing
+	localMotion
 	Children []Element
 	Measure  TextMeasurer
 	Shape    TextShaper

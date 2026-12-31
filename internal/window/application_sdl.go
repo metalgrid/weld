@@ -35,6 +35,7 @@ type WindowOptions struct {
 	Backend                  string
 	Background               ui.Color
 	Primary                  bool
+	ReducedMotion            bool
 	ImageCacheBytes          int64
 	Fonts                    map[string]ui.Font
 	FontBytes                int64
@@ -86,7 +87,7 @@ func (app *Application) NewWindow(options WindowOptions, build func(*Handle, str
 		title: options.Title, accessibilityName: options.AccessibilityName,
 		width: options.Width, height: options.Height, backend: sdl3.Backend(options.Backend),
 		background: options.Background, primary: options.Primary, imageCacheBytes: options.ImageCacheBytes,
-		fonts: options.Fonts, fontBytes: options.FontBytes,
+		fonts: options.Fonts, fontBytes: options.FontBytes, reducedMotion: options.ReducedMotion,
 	}, func(h *Handle) (ui.Element, error) {
 		// The SDL dispatcher only opens *sdl3.Platform windows.
 		selected, fallback := reportBackend(h.core.Load().platform.(*sdl3.Platform))

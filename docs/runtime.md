@@ -638,6 +638,17 @@ The example assumes an application confirmation dialog. See
   errors also bypass confirmation. The application chooses its exit status
   after `Run` or `RunApp` returns.
 
+## Reduced motion
+
+Set `weld.Options.ReducedMotion` to start a window without [CSS transitions](styling.md#paint-transitions).
+Call `window.SetReducedMotion(true)` from any goroutine to queue a change for that window.
+Check the returned error as you would for `Post`. Enabling reduced motion cancels the transition deadline.
+The next presented layout uses the destination values. Disabling it affects only future changes.
+
+Weld uses one deadline per window for transitions. A sample can run layout again without changing widget geometry.
+Hidden windows stop requesting samples. On return, Weld samples the current time without replaying missed frames.
+When motion ends, it requests no more frames. Other work, such as a blinking caret, can still wake the window.
+
 ## Update widgets
 
 Change widgets in build, widget callbacks, or callbacks passed to `Window.Post`.
