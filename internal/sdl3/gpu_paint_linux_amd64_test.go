@@ -173,6 +173,7 @@ func TestGPUOffscreenPaint(t *testing.T) {
 	t.Logf("%d additional size/cache frames (including a 512 px clock) and %d text measurements matched independent CPU results", r.fontFrames, r.fontMeasurements)
 	t.Logf("%d effect frames, %d pixels matched (max delta %d); gradient, shadow and text order at 1×, unequal axes and 2×",
 		r.effectFrames, r.effectFrames*r.width*r.height, r.effectMaxDelta)
+	t.Log("8 button skin frames: rectangular, rounded, clipped and transparent borders at 1× and 1.25×")
 	t.Log("96 nine-slice frames: 921600 pixels matched across three sprites at 1× and 1.25×")
 	t.Log("3 image frames: 24576 pixels matched; one 80-byte texture upload across crops, scaling and replay")
 	t.Logf("%d visible repeated-font runs with interleaved rectangles; over-budget fonts and vertices rejected", r.repeatedRuns)
@@ -309,6 +310,9 @@ func (r *gpuPaintTestResult) check(abi *gpuABI, device *sdl.GPUDevice) error {
 	err = checkSlicePixels(slicesRenderer, nil)
 	slicesRenderer.close()
 	if err != nil {
+		return err
+	}
+	if err := checkSkinCorners(abi, device); err != nil {
 		return err
 	}
 	if err := checkGPUPaths(renderer); err != nil {

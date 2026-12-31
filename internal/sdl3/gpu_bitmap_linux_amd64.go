@@ -14,15 +14,17 @@ import (
 //go:embed shaders/bitmap.frag.spv
 var gpuBitmapFragment []byte
 
-// gpuBitmapUniform matches the fragment shader's two std140 vec4s.
+// gpuBitmapUniform matches the fragment shader's four std140 vec4s.
 type gpuBitmapUniform struct {
 	bounds gpuRectBounds
 	source [4]float32
+	mask   [4]float32
+	shape  [4]float32
 }
 
-func newGPUBitmapUniform(bounds gpuRectBounds, source image.Rectangle) gpuBitmapUniform {
+func newGPUBitmapUniform(rect gpuRectUniform, source image.Rectangle) gpuBitmapUniform {
 	return gpuBitmapUniform{
-		bounds: bounds,
+		bounds: rect.bounds, mask: rect.stop, shape: rect.shape,
 		source: [4]float32{float32(source.Min.X), float32(source.Min.Y), float32(source.Max.X), float32(source.Max.Y)},
 	}
 }
@@ -98,7 +100,7 @@ func (p *gpuBitmapPipeline) bind(pass *sdl.GPURenderPass) {
 // draw records a prevalidated bitmap draw. Bounds are the original physical
 // destination edges; scissor is the visible part and source is a nonempty
 // half-open rectangle in root texture coordinates.
-func (p *gpuBitmapPipeline) draw(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass, texture *sdl.GPUTexture, bounds gpuRectBounds, scissor sdl.Rect, source image.Rectangle, nearest bool) {
+func (p *gpuBitmapPipeline) draw(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass, texture *sdl.GPUTexture, rect gpuRectUniform, scissor sdl.Rect, source image.Rectangle, nearest bool) {
 	if scissor.W <= 0 || scissor.H <= 0 {
 		return
 	}
@@ -106,7 +108,7 @@ func (p *gpuBitmapPipeline) draw(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderP
 	if nearest {
 		sampler = p.nearest
 	}
-	uniform := newGPUBitmapUniform(bounds, source)
+	uniform := newGPUBitmapUniform(rect, source)
 	sdl.SetGPUScissor(pass, &scissor)
 	sdl.PushGPUFragmentUniformData(cmd, 0, unsafe.Pointer(&uniform), uint32(unsafe.Sizeof(uniform)))
 	sdl.BindGPUFragmentSamplers(pass, 0, new(sdl.GPUTextureSamplerBinding{Texture: texture, Sampler: sampler}), 1)

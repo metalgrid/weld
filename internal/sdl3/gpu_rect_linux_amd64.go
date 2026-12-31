@@ -164,9 +164,15 @@ func preparePhysicalGPURect(index int, command ui.PaintCommand, width, height ui
 	if !bounds.finite() {
 		return gpuRectDraw{}, fmt.Errorf("sdl3 gpu: command %d has non-finite rectangle bounds", index)
 	}
+	u := gpuRectUniform{bounds: bounds, rgba: gpuStraightRGBA(command.Color)}
 	clipped := bounds
 	if cell := imageasset.TileOf(&command); cell != nil && command.Type == ui.PaintImage {
 		clipped = gpuRectBounds{cell.Left, cell.Top, cell.Right, cell.Bottom}
+		// Bitmap draws reuse the rectangle record. They have no gradient stop.
+		if m := cell.Mask; m != nil {
+			u.stop = [4]float32{m.Left, m.Top, m.Right, m.Bottom}
+			u.shape[0] = m.Radius
+		}
 	}
 	if clip := command.RenderClip(); clip != nil {
 		clipBounds := newGPURectBounds(*clip)
@@ -175,7 +181,6 @@ func preparePhysicalGPURect(index int, command ui.PaintCommand, width, height ui
 		}
 		clipped = clipped.intersect(clipBounds)
 	}
-	u := gpuRectUniform{bounds: bounds, rgba: gpuStraightRGBA(command.Color)}
 	if command.Type == ui.PaintRoundedRect || command.Type == ui.PaintGradient {
 		u.shape[0] = min(command.RoundedRect.Radius, command.Rect.Width/2, command.Rect.Height/2)
 	}

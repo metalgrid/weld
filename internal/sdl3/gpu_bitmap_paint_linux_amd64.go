@@ -55,5 +55,5 @@ func (r *gpuPaintRenderer) prepareBitmaps(frame bitmapFrame) error {
 
 func (r *gpuPaintRenderer) drawBitmap(cmd *sdl.GPUCommandBuffer, pass *sdl.GPURenderPass, d *gpuPaintDraw) {
 	pixels, source := imageasset.Resolve(d.bitmap.Image)
-	r.bitmapPipeline.draw(cmd, pass, r.bitmaps.texture(pixels.ID), d.rect.uniform.bounds, d.rect.scissor, source, d.bitmap.Filter == ui.FilterNearest)
+	r.bitmapPipeline.draw(cmd, pass, r.bitmaps.texture(pixels.ID), d.rect.uniform, d.rect.scissor, source, d.bitmap.Filter == ui.FilterNearest)
 }

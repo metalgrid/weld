@@ -82,17 +82,16 @@ func (p *Platform) Render(commands []ui.PaintCommand) error {
 	return nil
 }
 
+func rendererClip(clip ui.Rect) sdl.Rect {
+	return sdl.Rect{X: int32(clip.X), Y: int32(clip.Y), W: int32(clip.Width), H: int32(clip.Height)}
+}
+
 func (p *Platform) applyClip(clip *ui.Rect) error {
 	if clip == nil {
 		sdl.SetRenderClipRect(p.renderer, nil)
 		return nil
 	}
-	rect := sdl.Rect{
-		X: int32(clip.X),
-		Y: int32(clip.Y),
-		W: int32(clip.Width),
-		H: int32(clip.Height),
-	}
+	rect := rendererClip(*clip)
 	if !sdl.SetRenderClipRect(p.renderer, &rect) {
 		return fmt.Errorf("sdl3: set clip rectangle: %w", errors.New(sdl.GetError()))
 	}

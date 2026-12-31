@@ -36,8 +36,16 @@ func bitmapClip(c ui.PaintCommand, viewport sdl.Rect) sdl.Rect {
 		right, bottom = min(cell.Right, float32(viewport.W)), min(cell.Bottom, float32(viewport.H))
 	}
 	if clip := c.Clip; clip != nil {
-		left, top = max(left, clip.X), max(top, clip.Y)
-		right, bottom = min(right, clip.X+clip.Width), min(bottom, clip.Y+clip.Height)
+		x, y, x2, y2 := clip.X, clip.Y, clip.X+clip.Width, clip.Y+clip.Height
+		if cell := imageasset.TileOf(&c); cell != nil && cell.Mask != nil {
+			// Match the border viewport at fractional cuts. The cell itself
+			// already limits the draw to the exact border interior.
+			box := rendererClip(*clip)
+			x, y = float32(box.X), float32(box.Y)
+			x2, y2 = x+float32(box.W), y+float32(box.H)
+		}
+		left, top = max(left, x), max(top, y)
+		right, bottom = min(right, x2), min(bottom, y2)
 	}
 	if !(right > left && bottom > top) {
 		return sdl.Rect{}
@@ -95,6 +103,13 @@ func (p *Platform) renderBitmap(c ui.PaintCommand, viewport sdl.Rect) error {
 	if clip.W <= 0 || clip.H <= 0 {
 		return nil
 	}
+	if cell := imageasset.TileOf(&c); cell != nil && cell.Mask != nil {
+		return p.renderMaskedBitmap(c, clip, *cell.Mask)
+	}
+	return p.renderBitmapRegion(c, clip, nil)
+}
+
+func (p *Platform) renderBitmapRegion(c ui.PaintCommand, clip sdl.Rect, mask *bitmapCorners) error {
 	if !sdl.SetRenderClipRect(p.renderer, &clip) {
 		return fmt.Errorf("sdl3: set image clip: %s", sdl.GetError())
 	}
@@ -107,8 +122,8 @@ func (p *Platform) renderBitmap(c ui.PaintCommand, viewport sdl.Rect) error {
 	src := sdl.FRect{X: float32(source.Min.X), Y: float32(source.Min.Y), W: float32(source.Dx()), H: float32(source.Dy())}
 	dst := sdl.FRect{X: c.Rect.X, Y: c.Rect.Y, W: c.Rect.Width, H: c.Rect.Height}
 	software := sdl.GetRendererName(p.renderer) == "software"
-	if software && needsSoftwareSampling(dst, src) {
-		return p.sampleBitmap(c, pixels, source, clip)
+	if mask != nil || software && needsSoftwareSampling(dst, src) {
+		return p.sampleBitmap(c, pixels, source, clip, mask)
 	}
 	if !sdl.SetTextureScaleMode(texture, mode) {
 		return fmt.Errorf("sdl3: set image filter: %s", sdl.GetError())

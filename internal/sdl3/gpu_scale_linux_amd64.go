@@ -53,7 +53,17 @@ func (s gpuPaintScale) command(c *ui.PaintCommand) error {
 				if !okLo || !okHi {
 					return errors.New("image cell cannot be scaled to finite pixel geometry")
 				}
-				imageasset.SetTile(c, &imageasset.Tile{Left: lo.X, Top: lo.Y, Right: hi.X, Bottom: hi.Y})
+				scaled := imageasset.Tile{Left: lo.X, Top: lo.Y, Right: hi.X, Bottom: hi.Y}
+				if mask := cell.Mask; mask != nil {
+					start, okStart := s.coordinates.ToPhysical(ui.Point{X: mask.Left, Y: mask.Top})
+					end, okEnd := s.coordinates.ToPhysical(ui.Point{X: mask.Right, Y: mask.Bottom})
+					radius, okRadius := s.coordinates.ToPhysical(ui.Point{X: mask.Radius, Y: mask.Radius})
+					if !okStart || !okEnd || !okRadius {
+						return errors.New("image mask cannot be scaled to finite pixel geometry")
+					}
+					scaled.Mask = &imageasset.RoundedMask{Left: start.X, Top: start.Y, Right: end.X, Bottom: end.Y, Radius: min(radius.X, radius.Y)}
+				}
+				imageasset.SetTile(c, &scaled)
 			}
 		}
 		if c.Type == ui.PaintRoundedRect || c.Type == ui.PaintGradient {

@@ -92,9 +92,10 @@ Use `PaintCommand.Bounds()` for the cell extent before viewport clipping.
 
 `Button.SetSkin` replaces the fill, gradient or file background on the next successful layout.
 It preserves the caption, icon, border, shadows, decorative layers, size and input area.
-The artwork maps to the full button. A visible border limits the image to its rectangular interior.
-The artwork defines the corners. Use transparent corners that match a rounded border.
-Weld does not apply a second radius mask to the image.
+The artwork maps to the full button. A visible CSS border clips the image to its interior.
+The inner radius is the outer radius minus the border width, with a minimum of zero.
+The clip follows the button, not the individual cells or the viewport.
+Without a visible border, the artwork defines the corners.
 Select the skin from `button.StateMetadata()` before layout. Use `button.SetSkin(ui.NineSlice{})` to restore the normal background.
 
 ## Limits and ownership
