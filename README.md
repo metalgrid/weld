@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="docs/api/README.md">API reference</a> ·
   <a href="docs/runtime.md">Application guide</a> ·
   <a href="docs/styling.md">Widget styles</a> ·
   <a href="examples/splitbill/README.md">Sample app</a>
@@ -52,6 +53,7 @@ go run ./examples/splitbill  # Try a complete bill splitter
 go run ./examples/progress   # Report progress from a worker
 go run ./examples/drawing    # Draw a tide chart and a flow diagram
 go run ./examples/transitions # Try paint transitions and reduced motion
+go run ./examples/keyframes  # Try CSS keyframe sequences
 go run ./examples/nineslice   # Resize a button with three sprite skins
 go run ./examples/customstyles # Style custom drawing and widgets with one CSS theme
 go run ./examples/desktop    # Try nested dialogs and anchored help
@@ -70,6 +72,7 @@ uses the SDL renderer. Run `go run ./cmd/prism --backend gpu` to require Vulkan.
 
 ## Documentation
 
+- **[Public API](docs/api/README.md):** [weld](docs/api/weld.md) · [ui](docs/api/ui.md) · [widget](docs/api/widget.md)
 - **Applications:** [Window lifecycle and input](docs/runtime.md) · [Linux accessibility](docs/accessibility.md)
 - **Design:** [Layout](docs/layout.md) · [Drawing](docs/drawing.md) · [Images](docs/images.md) · [Fonts](docs/fonts.md) · [CSS and widget parts](docs/styling.md) · [Gradients and shadows](docs/css-effects.md)
 - **Examples:** [OneWindow source](examples/onewindow/main.go) · [Multiwindow](examples/multiwindow/README.md) · [SplitBill](examples/splitbill/README.md) · [Progress](examples/progress/README.md) · [Harbor Signal](examples/drawing/README.md) · [Demo](cmd/demo/README.md)
