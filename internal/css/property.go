@@ -16,13 +16,14 @@ const (
 	fontFamilySlot      propertySlot = "font-family"
 	backgroundImageSlot propertySlot = "background-image"
 	transitionSlot      propertySlot = "transition"
+	animationSlot       propertySlot = "animation"
 )
 
 // affectsGeometry reports whether a change to the slot affects layout.
 // A geometry change may also require repainting.
 func (s propertySlot) affectsGeometry() bool {
 	switch s {
-	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color", cursorSlot, backgroundImageSlot, transitionSlot:
+	case "color", "background-color", "selection-color", "border-color", "border-radius", "gradient", "shadow-color", cursorSlot, backgroundImageSlot, transitionSlot, animationSlot:
 		return false
 	default:
 		return true
@@ -66,6 +67,7 @@ const (
 	fontFamilySyntax
 	backgroundImageSyntax
 	transitionSyntax
+	animationSyntax
 )
 
 // lookupProperty checks names without requiring a value or variable scope.
@@ -112,6 +114,8 @@ func lookupProperty(name string) (propertySlot, propertySyntax, [4]propertySlot)
 		syntax = backgroundImageSyntax
 	case transitionSlot:
 		syntax = transitionSyntax
+	case animationSlot:
+		syntax = animationSyntax
 	default:
 		return "", 0, sides
 	}
@@ -134,6 +138,8 @@ func compileProperty(name string, value TokenRange) ([]assignment, error) {
 		return compileBackgroundImage(value)
 	case transitionSyntax:
 		return value.compileTransition()
+	case animationSyntax:
+		return value.compileAnimation()
 	}
 
 	limit := 1

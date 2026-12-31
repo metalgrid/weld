@@ -46,6 +46,7 @@ const (
 	Comma
 	Open  // A standalone opening delimiter.
 	Close // A closing delimiter, including a function's closing parenthesis.
+	atKeyframes
 )
 
 // Token identifies one lexeme in the original source.
@@ -136,7 +137,12 @@ func Lex(source string) (Document, error) {
 			return Document{}, &Diagnostic{span, "malformed URL token"}
 		case lexer.URLToken:
 			return Document{}, &Diagnostic{span, "URL tokens are not supported"}
-		case lexer.AtKeywordToken, lexer.CDOToken, lexer.CDCToken:
+		case lexer.AtKeywordToken:
+			if propertyLowerASCII(text) != "@keyframes" {
+				return Document{}, &Diagnostic{span, "unsupported rule syntax"}
+			}
+			kind = atKeyframes
+		case lexer.CDOToken, lexer.CDCToken:
 			return Document{}, &Diagnostic{span, "unsupported rule syntax"}
 		case lexer.DelimToken:
 			if text == `\` {

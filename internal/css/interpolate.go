@@ -45,6 +45,10 @@ func (s Style) endpoint(slot propertySlot, d *PaintDefaults) propertyValue {
 type Sample struct {
 	Style  Style
 	tracks []paintTrack
+
+	runningAnimation bool
+	animationStart   time.Time
+	animationPaint   paintMask
 }
 
 type paintTrack struct {
@@ -71,6 +75,12 @@ func (s Style) Sample(now time.Time, previous Style, last Sample, defaults *Pain
 
 // SampleFrom allows a part to inherit different paint in each state.
 func (s Style) SampleFrom(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults) (Sample, time.Time) {
+	return s.sampleTransitions(now, previous, last, defaults, before, 0)
+}
+
+const paintSampleInterval = time.Second / 60
+
+func (s Style) sampleTransitions(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults, blocked paintMask) (Sample, time.Time) {
 	out := Sample{Style: s}
 	var wake time.Time
 	list := s.Transitions()
@@ -79,7 +89,7 @@ func (s Style) SampleFrom(now time.Time, previous Style, last Sample, defaults, 
 	}
 	for i, timing := range list.entries {
 		slot := propertySlot(transitionTargets[i])
-		if timing.Easing == "" {
+		if timing.Easing == "" || blocked.has(i) {
 			continue
 		}
 		target := s.endpoint(slot, defaults)
@@ -121,7 +131,7 @@ func (s Style) SampleFrom(now time.Time, previous Style, last Sample, defaults, 
 		if elapsed >= 0 {
 			progress := float64(elapsed) / float64(t.timing.Duration)
 			value = mixPaint(t.from, target, eased(t.timing.Easing, progress))
-			next = now.Add(min(time.Second/60, t.timing.Duration-elapsed))
+			next = now.Add(min(paintSampleInterval, t.timing.Duration-elapsed))
 		}
 		if wake.IsZero() || next.Before(wake) {
 			wake = next
