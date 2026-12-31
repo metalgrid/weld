@@ -1,0 +1,98 @@
+/* The scene uses the same cascade as the labels and palette button. All colors
+   live in the two palettes; geometry and selector relationships live here. */
+wallpaper {
+  gradient: linear-gradient(to bottom, var(--sky-top), var(--sky-bottom));
+}
+wallpaper::part(orb)        { background-color: var(--orb); }
+wallpaper::part(halo)       { background-color: var(--halo); }
+wallpaper::part(specks)     { background-color: var(--specks); }
+wallpaper::part(far-ridge)  { background-color: var(--far-ridge); }
+wallpaper::part(near-ridge) { background-color: var(--near-ridge); }
+wallpaper::part(snow)       { background-color: var(--snow); }
+wallpaper::part(lake)       { gradient: linear-gradient(to bottom, var(--lake-top), var(--lake-bottom)); }
+wallpaper::part(ripples)    { background-color: var(--ripples); }
+wallpaper::part(shore)      { background-color: var(--shore); }
+wallpaper::part(trees)      { background-color: var(--trees); }
+wallpaper::part(veil)       { gradient: linear-gradient(to right, var(--veil-left), var(--veil-right)); }
+wallpaper::part(masthead)   { color: var(--masthead); font-size: 66px; }
+wallpaper::part(index)      { color: var(--coordinates); font-size: 12px; }
+wallpaper::part(legend)     { color: var(--legend); font-size: 12px; }
+
+/* The example draws the rim as a stroke so it doesn't flatten the alpha fill. */
+glass-panel {
+  width: 468px;
+  height: 494px;
+  padding: 29px;
+  border-radius: 27px;
+  border-width: 1.5px;
+  border-color: var(--rim);
+  gradient: linear-gradient(to bottom, var(--glass-top), var(--glass-bottom));
+  shadow: 0 16px 38px 1px var(--shadow);
+}
+glass-panel::part(divider) { gradient: linear-gradient(to right, var(--divider), transparent); }
+glass-panel::part(mode-badge), glass-panel::part(status-badge) { border-radius: 14px; }
+glass-panel::part(mode-badge)   { background-color: var(--mode); }
+glass-panel::part(status-badge) { background-color: var(--status); }
+glass-panel::part(signal)       { background-color: var(--status-ink); border-radius: 3px; }
+glass-panel::part(folio)        { color: var(--muted); font-size: 11px; }
+
+portrait {
+  color: var(--ink);
+  font-size: 15px;
+  border-radius: 15px;
+  border-width: 1px;
+  border-color: var(--tile-edge);
+  background-color: var(--tile);
+}
+portrait:hover { background-color: var(--tile-hover); }
+portrait:active { background-color: var(--tile-down); }
+portrait:selected { border-width: 2px; border-color: var(--selected); }
+portrait::part(ring) { border-radius: 19px; border-width: 2px; border-color: transparent; }
+portrait:focus::part(ring) { border-color: var(--focus); }
+portrait:selected:focus::part(ring) { border-color: var(--selected-focus); }
+portrait::part(tick) { border-radius: 9px; color: transparent; }
+portrait:selected::part(tick) { color: var(--on-selected); background-color: var(--selected); }
+portrait.crew::part(well) { border-radius: 28px; }
+#mara::part(well) { background-color: var(--mara-well); }
+#mara::part(jacket) { background-color: var(--mara-jacket); }
+#mara::part(skin) { background-color: var(--mara-skin); }
+#mara::part(hair) { background-color: var(--mara-hair); }
+#mara::part(detail) { background-color: var(--mara-detail); }
+#sol::part(well) { background-color: var(--sol-well); }
+#sol::part(jacket) { background-color: var(--sol-jacket); }
+#sol::part(skin) { background-color: var(--sol-skin); }
+#sol::part(hair) { background-color: var(--sol-hair); }
+#sol::part(detail) { background-color: var(--sol-detail); }
+#ika::part(well) { background-color: var(--ika-well); }
+#ika::part(jacket) { background-color: var(--ika-jacket); }
+#ika::part(skin) { background-color: var(--ika-skin); }
+#ika::part(hair) { background-color: var(--ika-hair); }
+#ika::part(detail) { background-color: var(--ika-detail); }
+
+label {
+  color: var(--ink);
+  font-size: 15px;
+  padding: 0;
+  justify-content: start;
+}
+#station-kicker { color: var(--accent); font-size: 12px; }
+#clock { font-size: 64px; }
+#date, #hint { color: var(--muted); }
+#heading { font-size: 26px; }
+#mode { color: var(--mode-ink); font-size: 11px; justify-content: center; }
+#status { color: var(--status-ink); font-size: 13px; }
+#enlarge { color: var(--masthead); }
+
+button {
+  color: var(--button-ink);
+  background-color: var(--button);
+  border-radius: 12px;
+  border-width: 2px;
+  border-color: transparent;
+  font-size: 14px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover { background-color: var(--button-hover); }
+button:active { background-color: var(--button-down); }
+button:focus { border-color: var(--button-ring); }
