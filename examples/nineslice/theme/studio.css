@@ -18,6 +18,18 @@ label {
   justify-content: start;
   font-size: 15px;
 }
+dropdown {
+  font-size: 13px;
+  padding: 5px;
+  gap: 3px;
+  color: var(--ink);
+  background-color: #363047;
+  selection-color: #625589;
+  border-radius: 6px;
+}
+dropdown:focus { background-color: #504466; }
+dropdown:hover { background-color: #473c60; }
+
 label.title { font-size: 40px; }
 label.index { color: var(--lavender); font-size: 11px; }
 label.spec  { color: var(--quiet); font-size: 12px; }

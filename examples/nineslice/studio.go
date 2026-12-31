@@ -3,7 +3,8 @@ package main
 import (
 	"embed"
 	"fmt"
-	"path/filepath"
+	"io/fs"
+	"os"
 
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -26,6 +27,9 @@ type studio struct {
 	tally   *widget.Label
 	theme   *widget.FileTheme
 	clicks  int
+	faces   [2]facePicker
+	source  fs.FS
+	css     themeFiles
 
 	children []placement
 	index    map[ui.ID]int
@@ -78,6 +82,20 @@ func newStudio(fonts map[string]ui.Font, themeDir string) (*studio, error) {
 	label("note", "Outer edges stay fixed; undersize crops inward.", "muted")
 	label("legend", "44 / 29 / 44 / 29 px insets     ·     22 × 14.5 logical corner", "spec")
 
+	for i, part := range []string{"label", "icon"} {
+		id := []string{"caption", "icon"}[i]
+		label(ui.ID(id+"-title"), []string{"CAPTION", "ICON"}[i], "index")
+		p := &s.faces[i]
+		p.part = part
+		p.state = widget.NewDropdownState()
+		p.state.Select(0)
+		p.menu = widget.NewDropdown(ui.ID(id+"-face"), faceLabels, p.state, style, func(index int) {
+			if err := s.selectFace(p, index); err != nil {
+				fmt.Fprintln(os.Stderr, "nineslice:", err)
+			}
+		})
+		add(p.menu)
+	}
 	opts := widget.ThemeOptions{
 		Fonts: fonts,
 		Skins: map[string]ui.NineSlice{
@@ -89,18 +107,21 @@ func newStudio(fonts map[string]ui.Font, themeDir string) (*studio, error) {
 	for _, key := range surfaceNames {
 		opts.Subjects = append(opts.Subjects, widget.StyleSubject{Key: key, Type: key})
 	}
-	// This study has one palette. Use the same overlay for both variants.
-	if themeDir == "" {
-		s.theme, err = opts.LoadThemeFS(styles, "theme/studio.css", "theme/fixed.css", "theme/fixed.css", elements...)
-		if err != nil {
-			return nil, fmt.Errorf("nineslice: load embedded theme: %w", err)
-		}
-	} else {
-		overlay := filepath.Join(themeDir, "fixed.css")
-		s.theme, err = opts.LoadFileTheme(filepath.Join(themeDir, "studio.css"), overlay, overlay, elements...)
-		if err != nil {
-			return nil, fmt.Errorf("nineslice: load theme from %q: %w", themeDir, err)
-		}
+	s.source, err = fs.Sub(styles, "theme")
+	if err != nil {
+		return nil, err
+	}
+	if themeDir != "" {
+		s.source = os.DirFS(themeDir)
+	}
+	files, err := readTheme(s.source)
+	if err != nil {
+		return nil, err
+	}
+	s.css = files
+	s.theme, err = opts.LoadThemeFS(s.css, "studio.css", "fixed.css", "fixed.css", elements...)
+	if err != nil {
+		return nil, fmt.Errorf("nineslice: load theme: %w", err)
 	}
 	return s, nil
 }
@@ -164,7 +185,17 @@ func (s *studio) compose(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Si
 	// Window managers can tile below the requested minimum. The full
 	// board needs 517 units, including the legend, but not its usual margins.
 	if size.Width < minWidth || size.Height < 520 {
-		return s.compact(ctx, art, size)
+		if err := s.compact(ctx, art, size); err != nil {
+			return err
+		}
+		if size.Height >= 270 && size.Width >= 280 {
+			width := min(size.Width-24, 300)
+			return s.placeFaces(ctx, (size.Width-width)/2, 8, width)
+		}
+		for _, p := range s.faces {
+			p.state.SetOpen(false)
+		}
+		return nil
 	}
 	width := min(size.Width-56, 900)
 	x, y := (size.Width-width)/2, (size.Height-514)/2
@@ -228,7 +259,7 @@ func (s *studio) compose(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Si
 		box ui.Rect
 	}{
 		{"folio", ui.Rect{X: x + 20, Y: y, Width: width - 20, Height: 20}},
-		{"title", ui.Rect{X: x, Y: y + 19, Width: width, Height: 48}},
+		{"title", ui.Rect{X: x, Y: y + 19, Width: width - 284, Height: 48}},
 		{"intro", ui.Rect{X: x, Y: y + 67, Width: width, Height: 19}},
 		{"live", ui.Rect{X: lx, Y: y + 121, Width: liveWidth - 36, Height: 20}},
 		{"prompt", ui.Rect{X: lx, Y: y + 149, Width: liveWidth - 36, Height: 20}},
@@ -245,7 +276,7 @@ func (s *studio) compose(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Si
 			return err
 		}
 	}
-	return nil
+	return s.placeFaces(ctx, x+width-276, y+6, 276)
 }
 
 func (s *studio) compact(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Size) error {
@@ -259,6 +290,9 @@ func (s *studio) compact(ctx *ui.LayoutContext, art *ui.PaintContext, size ui.Si
 		return err
 	}
 	if size.Height < 200 || width < 160 {
+		return nil
+	}
+	if size.Height >= 270 && size.Height < 320 && size.Width >= 280 {
 		return nil
 	}
 	if err := s.place(ctx, "title", ui.Rect{X: x, Y: y - 60, Width: width, Height: 48}); err != nil {
@@ -322,6 +356,9 @@ func (s *studio) Paint(ctx *ui.PaintContext) {
 func (s *studio) buttonBox() ui.Rect { return s.children[s.index[s.button.ID()]].box }
 
 func (s *studio) CursorAt(at ui.Point) ui.Cursor {
+	if s.faceAt(at) != nil {
+		return ui.CursorPointer
+	}
 	if s.buttonBox().Contains(at) && !s.button.StateMetadata().Disabled {
 		return ui.CursorPointer
 	}
@@ -331,6 +368,20 @@ func (s *studio) CursorAt(at ui.Point) ui.Cursor {
 func (s *studio) HandleEvent(ctx *ui.EventContext, event ui.Event) bool {
 	switch event.Type {
 	case ui.EventPointerMove, ui.EventPointerDown, ui.EventPointerUp:
+		slot := s.faceAt(event.Pointer)
+		if event.Type == ui.EventPointerDown {
+			for _, p := range s.faces {
+				if slot == nil || slot.child != p.menu {
+					p.state.SetOpen(false)
+				}
+			}
+		}
+		if slot != nil {
+			event.Target = slot.child.ID()
+			event.Pointer.X -= slot.box.X
+			event.Pointer.Y -= slot.box.Y
+			return ctx.HandleEvent(slot.child, event)
+		}
 		box := s.buttonBox()
 		if box.Width > 0 && box.Contains(event.Pointer) {
 			event.Target = s.button.ID()
