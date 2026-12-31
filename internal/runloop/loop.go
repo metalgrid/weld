@@ -34,6 +34,11 @@ type Frame struct {
 	Size      func() (ui.Size, error)
 	Draw      func(ui.Size) (presented bool, err error)
 	Deadlines *Deadlines
+
+	// OnQuit handles quit events instead of stopping the loop automatically.
+	// Native global quits pass true; window close requests pass false.
+	// A nil return continues the loop; a non-nil error stops it unchanged.
+	OnQuit func(nativeQuit bool) error
 }
 
 // Loop routes events and schedules frames synchronously on the calling thread.
@@ -56,7 +61,7 @@ func BoundedWait(remaining time.Duration) time.Duration {
 
 // Run processes events until quit or error. Each turn drains native events,
 // runs one due callback batch, then attempts a frame if needed. Name prefixes
-// wait errors; routing, callback, and frame errors are returned unchanged.
+// wait errors; routing, quit handler, callback, and frame errors are returned unchanged.
 func (l Loop) Run(name string, frame Frame) error {
 	if frame.Deadlines != nil {
 		defer frame.Deadlines.Close()
@@ -64,7 +69,7 @@ func (l Loop) Run(name string, frame Frame) error {
 	var first *sdl3.EventResult
 	var retryAt time.Time
 	for {
-		full, quit, err := l.Drain(first)
+		full, quit, err := l.drain(first, frame.OnQuit)
 		if quit || err != nil {
 			return err
 		}
@@ -148,6 +153,10 @@ func (l Loop) runFrame(frame Frame, retryAt time.Time) (time.Time, error) {
 // Drain routes one bounded batch without waiting. An event already read by a
 // wait counts toward the bound. Quit stops the batch without being routed.
 func (l Loop) Drain(first *sdl3.EventResult) (full, quit bool, err error) {
+	return l.drain(first, nil)
+}
+
+func (l Loop) drain(first *sdl3.EventResult, onQuit func(bool) error) (full, quit bool, err error) {
 	for range maxEventBatch {
 		var result sdl3.EventResult
 		if first != nil {
@@ -160,7 +169,13 @@ func (l Loop) Drain(first *sdl3.EventResult) (full, quit bool, err error) {
 			}
 		}
 		if result.Event.Type == ui.EventQuit {
-			return false, true, nil
+			if onQuit == nil {
+				return false, true, nil
+			}
+			if err := onQuit(result.NativeQuit); err != nil {
+				return false, false, err
+			}
+			continue
 		}
 		if err := l.route(result); err != nil {
 			return false, false, err

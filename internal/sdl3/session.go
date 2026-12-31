@@ -60,9 +60,9 @@ func OpenSession() (*Session, error) { return OpenSessionWithID("") }
 
 // OpenSessionWithID opens a shared SDL session with the given compositor app ID.
 // An empty ID leaves SDL's existing identity behavior unchanged.
-func OpenSessionWithID(id string) (*Session, error) { return openSession(id, false) }
+func OpenSessionWithID(id string) (*Session, error) { return openSession(id, false, false) }
 
-func openSession(id string, standalone bool) (_ *Session, err error) {
+func openSession(id string, standalone, interceptNativeClose bool) (_ *Session, err error) {
 	if !sessionInUse.CompareAndSwap(false, true) {
 		return nil, errors.New("sdl3: a Session already owns SDL")
 	}
@@ -91,9 +91,9 @@ func openSession(id string, standalone bool) (_ *Session, err error) {
 		transfer.Close()
 		transfer = nil
 	}
-	// SDL would otherwise post a global quit for a native close request on
-	// the last window, bypassing the shared session caller's close policy.
-	if !standalone && !sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "0", sdl.HintOverride) {
+	// The synthesized global quit would bypass the caller's window close
+	// policy. SDL_Quit clears this override when the session ends.
+	if (!standalone || interceptNativeClose) && !sdl.SetHintWithPriority(sdl.HintQuitOnLastWindowClose, "0", sdl.HintOverride) {
 		return nil, errors.New("sdl3: disable automatic quit on last window close")
 	}
 	wakeEvent := registerWakeEvent()

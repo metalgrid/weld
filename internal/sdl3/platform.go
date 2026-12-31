@@ -71,6 +71,10 @@ type PlatformOptions struct {
 
 	// AppID configures the SDL identity of a standalone session. Shared windows ignore it.
 	AppID string
+
+	// InterceptNativeClose keeps SDL from posting a global quit when the last
+	// standalone window requests close. Shared windows ignore this option.
+	InterceptNativeClose bool
 }
 
 func (o PlatformOptions) validate() error {
@@ -130,7 +134,7 @@ func NewPlatformWithOptions(options PlatformOptions) (*Platform, error) {
 		return nil, err
 	}
 	options.Fonts = fonts
-	s, err := openSession(options.AppID, true)
+	s, err := openSession(options.AppID, true, options.InterceptNativeClose)
 	if err != nil {
 		return nil, err
 	}
