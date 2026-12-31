@@ -79,6 +79,13 @@ var _ = Describe("Sparse presentation bindings", func() {
 			binding, _ := frame.Lookup("key", 0)
 			_, ok := binding.PartSlots("row")
 			Expect(ok).To(BeFalse())
+			// Custom drawing distinguishes a legal empty part from an unknown name.
+			empty, registered := frame.LookupPart("key", "row", 0)
+			Expect(registered).To(BeTrue())
+			_, present := empty.Color("color")
+			Expect(present).To(BeFalse())
+			_, registered = frame.LookupPart("key", "changed", 0)
+			Expect(registered).To(BeFalse())
 			_, ok = binding.PartSlots("fixed")
 			Expect(ok).To(BeTrue())
 			Expect(bindings.Reload(sparseSource(prefix+row), nil, nil)).To(Succeed())

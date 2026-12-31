@@ -495,6 +495,21 @@ func (f Frame) Lookup(key string, state State) (Binding, bool) {
 	return Binding{data: f.data, host: host}, true
 }
 
+// LookupPart distinguishes an unknown part from a declared part with no rules.
+func (f Frame) LookupPart(key, name string, state State) (Slots, bool) {
+	b, ok := f.Lookup(key, state)
+	if !ok || name == "" {
+		return Slots{}, false
+	}
+	slots, found := b.PartSlots(name)
+	p := f.data.palettes
+	if !found && p.sparse != nil {
+		host := p.sparse.indices[key]
+		found = slices.Contains(p.sparse.hosts[host].OptionalParts, name)
+	}
+	return slots, found
+}
+
 // HostStates returns the states to validate for a registered key. Bit n is
 // set for presentation State(n). Dense frames include every registered state;
 // sparse frames include the lowest reachable state for each distinct compiled
