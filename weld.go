@@ -1,4 +1,18 @@
-// Package weld runs retained UI trees in desktop windows.
+// Package weld runs retained UI trees in desktop windows. Construct elements
+// with package ui, then use [Run] for one window or [RunApp] to manage multiple
+// windows. Both entry points block until shutdown and must be called on the
+// process startup thread; lock that thread in the application's init function.
+//
+// Build and widget callbacks run on the window thread. Keep UI state on that
+// thread and use [Window.Post] to hand work back from other goroutines. Trees
+// need stable, unique, nonempty IDs; replace a tree with [Window.SetRoot] from
+// a Post callback. Window and Application handles do not keep the runtime
+// alive after shutdown.
+//
+// Operations that enqueue work report admission errors separately from later
+// runtime errors. Use errors.Is for exported sentinel errors. Desktop services
+// such as pickers, notifications, accessibility, and the Linux tray depend on
+// platform availability; successful admission does not guarantee presentation.
 package weld
 
 import (
@@ -41,7 +55,7 @@ type Options struct {
 	// Fullscreen requests desktop fullscreen at startup. Width and Height
 	// still specify the requested windowed size.
 	Fullscreen bool
-	// ReducedMotion applies CSS style changes without transitions.
+	// ReducedMotion disables CSS transitions and keyframe playback.
 	ReducedMotion bool
 	// Windowed size hints use logical pixels. Zero leaves an axis unbounded.
 	// The compositor can assign a different size.
@@ -245,7 +259,8 @@ func (w *Window) SetFullscreen(on bool) error {
 }
 
 // SetReducedMotion queues a window preference change. Enabling it finishes
-// CSS transitions and cancels animation deadlines. It shares Post's queue,
+// CSS transitions and stops keyframe playback. Disabling it does not restart
+// a cancelled animation. The request shares [Window.Post]'s queue,
 // ordering, and admission errors and is safe to call from any goroutine.
 func (w *Window) SetReducedMotion(on bool) error {
 	if w.handle == nil {

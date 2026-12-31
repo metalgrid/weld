@@ -57,6 +57,7 @@ type ShortcutConflictError struct {
 	CommandID string // ID of the previous owner, or empty for an anonymous binding.
 }
 
+// Error describes the occupied shortcut and its previous owner.
 func (e *ShortcutConflictError) Error() string {
 	if e.CommandID == "" {
 		return fmt.Sprintf("weld: shortcut %q is already bound to an anonymous action", e.Shortcut)

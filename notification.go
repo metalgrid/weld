@@ -12,31 +12,43 @@ import (
 // Notification describes a plain-text desktop notification. Only Title is
 // required. Callbacks run on the owner's UI thread, not on the service worker.
 type Notification struct {
-	Title, Message string
-	Actions        []NotificationAction
-	OnEvent        func(NotificationEvent)
+	// Title is nonblank UTF-8 text of at most 256 bytes without NUL or newlines.
+	Title string
+	// Message is optional UTF-8 text of at most 16384 bytes without NUL.
+	Message string
+	// Actions contains at most eight labeled actions.
+	Actions []NotificationAction
+	// OnEvent receives acceptance and terminal service results when non-nil.
+	OnEvent func(NotificationEvent)
 }
 
 // NotificationAction adds a labeled button. Weld runs at most one action
 // per accepted version of a notification.
 type NotificationAction struct {
-	Label   string
+	// Label follows the same text rules as Notification.Title.
+	Label string
+	// Execute is required and runs on the owner's UI thread.
 	Execute func()
 }
 
 // NotificationEvent reports service acceptance or a terminal result.
 // Err is non-nil only for NotificationFailed.
 type NotificationEvent struct {
+	// Status identifies the service response.
 	Status NotificationStatus
-	Err    error
+	// Err describes a failure; it is nil for other statuses.
+	Err error
 }
 
 // NotificationStatus describes the service response, not screen visibility.
 type NotificationStatus uint8
 
 const (
+	// NotificationAccepted means the service accepted the notification.
 	NotificationAccepted NotificationStatus = iota
+	// NotificationClosed means the service closed the notification.
 	NotificationClosed
+	// NotificationFailed means the service request failed; see NotificationEvent.Err.
 	NotificationFailed
 )
 

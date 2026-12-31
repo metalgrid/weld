@@ -15,8 +15,11 @@ import (
 // TrayOptions configures one application tray item. Title, Icon and Activate
 // are required. Activate must provide a way to open a window.
 type TrayOptions struct {
-	Title    string
-	Icon     ui.Image
+	// Title is nonblank UTF-8 text of at most 256 bytes without NUL or newlines.
+	Title string
+	// Icon is required and must be 1 to 512 pixels on each axis.
+	Icon ui.Image
+	// Activate opens a window and runs on the application thread.
 	Activate func()
 	// Menu adds actions between the built-in Open and Quit commands.
 	Menu []TrayItem
@@ -28,8 +31,11 @@ type TrayOptions struct {
 // TrayItem is a labeled command or a separator. Leave Label and Execute
 // empty on separators. Callbacks run on the application thread.
 type TrayItem struct {
-	Label     string
-	Execute   func()
+	// Label names a command and must be unique, including against Open and Quit.
+	Label string
+	// Execute runs the command and is required for non-separators.
+	Execute func()
+	// Separator inserts a divider between commands, not at either end.
 	Separator bool
 }
 
