@@ -8,8 +8,10 @@ import (
 )
 
 const (
-	applicationMailboxCapacity = 256
-	applicationCallbackBatch   = 16
+	applicationMailboxCapacity    = 256
+	applicationCompletionCapacity = 1
+	applicationCloseCapacity      = 2
+	applicationCallbackBatch      = 16
 )
 
 // applicationWake publishes one native notification for a group of callbacks
@@ -53,40 +55,86 @@ func (w *applicationWake) consume() uint64 {
 	return w.served
 }
 
+type callbackKind uint8
+
+const (
+	ordinaryCallback callbackKind = iota
+	completionCallback
+	closeCallback
+	callbackKinds
+)
+
 type applicationCallback struct {
 	fn         func() error
 	generation uint64
+	kind       callbackKind
 }
 
 // applicationMailbox preserves the standalone mailbox's admission and close
 // contract. It additionally limits a drain and honors the shared wake cutoff.
 type applicationMailbox struct {
 	wake       *applicationWake
-	queue      [applicationMailboxCapacity + 1]applicationCallback
+	queue      [applicationMailboxCapacity + applicationCompletionCapacity + applicationCloseCapacity]applicationCallback
 	head, size int
-	reserved   int // One plus the queued completion index, or zero.
+	counts     [callbackKinds]int
 	closed     bool
 }
 
 func (m *applicationMailbox) Post(fn func() error) error {
-	return m.post(fn, false)
+	return m.post(fn, ordinaryCallback)
 }
 
 // PostCompletion reserves one slot for the window's pending picker.
 // Keep the result in FIFO order even when all ordinary slots are full.
 func (m *applicationMailbox) PostCompletion(fn func() error) error {
-	return m.post(fn, true)
+	return m.post(fn, completionCallback)
 }
 
-func (m *applicationMailbox) post(fn func() error, completion bool) error {
+// PostClose queues a close action in FIFO order using one of two slots
+// reserved independently of ordinary callbacks and picker results.
+func (m *applicationMailbox) PostClose(fn func() error) error {
+	return m.post(fn, closeCallback)
+}
+
+// CancelClose removes superseded close actions without moving later work
+// ahead of earlier posts. Only the UI thread calls it, before a native
+// request or when discarding a reply queued during the current handler.
+func (m *applicationMailbox) CancelClose() {
 	m.wake.mu.Lock()
 	defer m.wake.mu.Unlock()
+	if m.counts[closeCallback] == 0 {
+		return
+	}
+	kept := 0
+	for i := range m.size {
+		pos := (m.head + i) % len(m.queue)
+		cb := m.queue[pos]
+		if cb.kind != closeCallback {
+			m.queue[(m.head+kept)%len(m.queue)] = cb
+			kept++
+		}
+	}
+	for i := kept; i < m.size; i++ {
+		m.queue[(m.head+i)%len(m.queue)] = applicationCallback{}
+	}
+	m.size = kept
+	m.counts[closeCallback] = 0
+}
+
+func (m *applicationMailbox) post(fn func() error, kind callbackKind) error {
+	m.wake.mu.Lock()
+	defer m.wake.mu.Unlock()
+	limits := [callbackKinds]int{
+		ordinaryCallback:   applicationMailboxCapacity,
+		completionCallback: applicationCompletionCapacity,
+		closeCallback:      applicationCloseCapacity,
+	}
 	switch {
 	case m.closed:
 		return mailbox.ErrClosed
 	case fn == nil:
 		return mailbox.ErrNilCallback
-	case completion && m.reserved != 0 || m.size == len(m.queue) || !completion && m.reserved == 0 && m.size == applicationMailboxCapacity:
+	case m.counts[kind] == limits[kind]:
 		return mailbox.ErrFull
 	}
 	if err := m.wake.notifyLocked(); err != nil {
@@ -95,11 +143,9 @@ func (m *applicationMailbox) post(fn func() error, completion bool) error {
 	// The mutex prevents consume from advancing the generation until the
 	// callback has been published, even if the notification arrives first.
 	tail := (m.head + m.size) % len(m.queue)
-	if completion {
-		m.reserved = tail + 1
-	}
-	m.queue[tail] = applicationCallback{fn: fn, generation: m.wake.served + 1}
+	m.queue[tail] = applicationCallback{fn: fn, generation: m.wake.served + 1, kind: kind}
 	m.size++
+	m.counts[kind]++
 	return nil
 }
 
@@ -131,7 +177,8 @@ func (m *applicationMailbox) Stop() {
 func (m *applicationMailbox) stopLocked() {
 	m.closed = true
 	clear(m.queue[:])
-	m.head, m.size, m.reserved = 0, 0, 0
+	m.head, m.size = 0, 0
+	clear(m.counts[:])
 }
 
 func (m *applicationMailbox) ready() bool {
@@ -160,15 +207,13 @@ func (m *applicationMailbox) Drain() (quit bool, err error) {
 			return closed, nil
 		}
 		// Claiming this callback starts it for cancellation purposes.
-		if m.head+1 == m.reserved {
-			m.reserved = 0
-		}
-		fn := m.queue[m.head].fn
+		cb := m.queue[m.head]
+		m.counts[cb.kind]--
 		m.queue[m.head] = applicationCallback{}
 		m.head = (m.head + 1) % len(m.queue)
 		m.size--
 		m.wake.mu.Unlock()
-		if err := fn(); err != nil {
+		if err := cb.fn(); err != nil {
 			m.Stop()
 			return false, fmt.Errorf("mailbox: callback failed: %w", err)
 		}

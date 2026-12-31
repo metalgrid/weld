@@ -93,6 +93,61 @@ var _ = Describe("Mailbox", func() {
 		Expect(m.queue).To(BeZero())
 	})
 
+	It("keeps two close slots independent and FIFO across queue wrap", func() {
+		// Advance the head so the last close action lands across the wrap.
+		Expect(m.Post(noop)).To(Succeed())
+		Expect(notify).To(Receive())
+		Expect(m.Drain()).To(BeFalse())
+
+		var ran, want []int
+		record := func(id int) func() error {
+			want = append(want, id)
+			return func() error { ran = append(ran, id); return nil }
+		}
+
+		Expect(m.Post(record(0))).To(Succeed())
+		first := record(1)
+		Expect(m.PostClose(func() error {
+			Expect(first()).To(Succeed())
+			Expect(m.PostClose(func() error { ran = append(ran, 259); return nil })).To(Succeed())
+			Expect(m.PostClose(unexpected)).To(MatchError(ErrFull))
+			return nil
+		})).To(Succeed())
+		for i := range 255 {
+			Expect(m.Post(record(i + 2))).To(Succeed())
+		}
+		Expect(m.Post(unexpected)).To(MatchError(ErrFull))
+		Expect(m.PostCompletion(record(257))).To(Succeed())
+		Expect(m.PostCompletion(unexpected)).To(MatchError(ErrFull))
+		Expect(m.PostClose(record(258))).To(Succeed())
+		Expect(m.PostClose(unexpected)).To(MatchError(ErrFull))
+
+		Expect(notify).To(Receive())
+		Expect(m.Drain()).To(BeFalse())
+		Expect(ran).To(Equal(want))
+		Expect(notify).To(Receive())
+		Expect(m.Drain()).To(BeFalse())
+		Expect(ran).To(Equal(append(want, 259)))
+		Expect(m.queue).To(BeZero())
+	})
+
+	It("does not reserve a close slot when its wake fails", func() {
+		Expect(m.PostClose(nil)).To(MatchError(ErrNilCallback))
+		Expect(wakeCall).To(BeZero())
+		var ran []int
+		Expect(m.PostClose(func() error { ran = append(ran, 1); return nil })).To(Succeed())
+		wakeErr = errors.New("platform wake failed")
+		Expect(m.PostClose(unexpected)).To(MatchError(wakeErr))
+		wakeErr = nil
+		Expect(m.PostClose(func() error { ran = append(ran, 2); return nil })).To(Succeed())
+		Expect(m.PostClose(unexpected)).To(MatchError(ErrFull))
+		Expect(notify).To(Receive())
+		Expect(m.Drain()).To(BeFalse())
+		Expect(ran).To(Equal([]int{1, 2}))
+		m.Stop()
+		Expect(m.PostClose(unexpected)).To(MatchError(ErrClosed))
+	})
+
 	It("rolls back only the failed post and releases its reference", func() {
 		var ran []int
 		Expect(m.Post(func() error { ran = append(ran, 1); return nil })).To(Succeed())

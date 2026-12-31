@@ -9,8 +9,8 @@ scroll-view, popover {
   border-radius: 0;
   background-color: var(--canvas);
 }
-#editor { width: 404px; height: 207px; }
-#confirmation { width: 368px; height: 152px; }
+#editor { width: 488px; height: 207px; }
+#confirmation, #close-confirmation { width: 368px; height: 152px; }
 #help { width: 278px; height: 164px; }
 
 menu {
@@ -37,9 +37,9 @@ label {
 #intro { color: var(--muted); margin-bottom: 32px; }
 #draft-title { font-size: 24px; margin: 4px 0 8px; }
 #status { color: var(--muted); margin-top: 12px; }
-#editor-title, #confirm-title, #help-title { font-size: 23px; margin-bottom: 7px; }
+#editor-title, #confirm-title, #close-title, #help-title { font-size: 23px; margin-bottom: 7px; }
 #input-caption { color: var(--muted); margin-bottom: 5px; }
-#confirm-message, #help-tab, #help-escape { color: var(--muted); }
+#confirm-message, #close-message, #help-tab, #help-escape { color: var(--muted); }
 
 button, input {
   border-radius: 7px;
@@ -55,7 +55,7 @@ button {
   margin: 12px 10px 0 0;
   font-size: 14px;
 }
-#discard { width: 152px; }
+#discard, #discard-and-close { width: 152px; }
 #open-editor, #save {
   background-color: var(--primary);
   color: var(--on-primary);

@@ -341,7 +341,7 @@ var _ = Describe("SDL event window targeting", func() {
 		var raw sdl.Event
 		common := (*sdl.CommonEvent)(unsafe.Pointer(&raw))
 		common.Type = sdl.EventQuit
-		Expect(p.processEvent(&raw)).To(Equal(EventResult{Event: ui.Event{Type: ui.EventQuit}}))
+		Expect(p.processEvent(&raw)).To(Equal(EventResult{Event: ui.Event{Type: ui.EventQuit}, NativeQuit: true}))
 		common.Type = p.session.wakeEvent
 		Expect(p.processEvent(&raw)).To(Equal(EventResult{Wake: true}))
 	})

@@ -209,7 +209,7 @@ forwarding. File theme registration is separate: list the widgets to style.
 No window is primary by default. Without a primary, `RunApp` exits when no
 windows remain after setup or a callback. A callback can close the last
 ordinary window and open a replacement before it returns. Closing the
-explicit primary window, calling `Application.Quit`, receiving a native
+explicit primary window, calling `Application.Quit`, accepting a native
 application quit, or encountering a terminal runtime error ends the whole
 application even if other windows remain. At most one window may be primary;
 `Run` always exits when its sole window closes. Application and window handles
@@ -491,6 +491,54 @@ after the update and can fail independently.
   Attach a theme explicitly to new controls or use their typed defaults.
   A window does not automatically add new widgets to a file theme.
 - Replacing the root does not recreate the native window or its siblings.
+
+## Handle close requests
+
+By default, a native close closes the window immediately. To confirm a
+change first, install a handler before `Run` or `Application.NewWindow`:
+
+```go
+options.OnCloseRequest = func(r *weld.CloseRequest) weld.CloseDecision {
+    if !dirty {
+        return weld.CloseAccept
+    }
+    showConfirmation(func(discard bool) {
+        if err := r.Resolve(discard); err != nil &&
+            !errors.Is(err, weld.ErrCloseRequestExpired) {
+            reportError(err)
+        }
+    })
+    return weld.CloseDefer
+}
+```
+
+The example assumes an application confirmation dialog. See
+[`examples/desktop`](../examples/desktop) for a working example.
+
+- `r.Window` identifies the window. `r.Source` distinguishes a native window
+  close (`CloseNative`), `Window.RequestClose()` (`CloseExplicit`) and a native
+  application quit (`CloseQuit`).
+- The handler runs on the UI thread. Return `CloseAccept` to approve,
+  `CloseVeto` to refuse, or `CloseDefer` to reply later. Do not wait for
+  cleanup on the UI thread. An invalid decision ends the run with an error.
+- While waiting, Weld continues input, drawing and posted work. Use a modal
+  overlay to prevent changes during confirmation. Repeated requests join the
+  pending request. There is no automatic timeout.
+- Call `Resolve(true)` to approve or `Resolve(false)` to veto from any goroutine.
+  A worker can reply before the handler returns. Only `CloseDefer` uses that
+  reply. A duplicate or expired reply returns `ErrCloseRequestExpired`.
+- `RequestClose` and `Resolve` queue work without waiting for a decision.
+  Each has reserved capacity independent of ordinary posts and picker results.
+  Retry a failed wake. A request during build runs only after a successful
+  build. Acceptance discards unstarted work when shutdown starts.
+- Native Quit asks each live window once. It reuses pending requests without
+  changing their original source. During the vote, `NewWindow` returns an
+  error. A veto cancels the vote and expires its outstanding requests.
+  No window closes on behalf of the vote until all remaining windows agree.
+- `Window.Close` and `Application.Quit` always bypass confirmation, even
+  during a vote. Closing a primary window ends the application. Terminal
+  errors also bypass confirmation. The application chooses its exit status
+  after `Run` or `RunApp` returns.
 
 ## Update widgets
 

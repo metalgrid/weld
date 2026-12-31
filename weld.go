@@ -29,6 +29,11 @@ const (
 
 // Options configures one window.
 type Options struct {
+	// OnCloseRequest runs on the UI thread for native close, native Quit
+	// and RequestClose. A nil handler accepts immediately. Close, Quit
+	// and terminal failures bypass this handler.
+	OnCloseRequest func(*CloseRequest) CloseDecision
+
 	// Frameless requests a window without native decorations.
 	Frameless bool
 	// FixedSize disables user resizing. Do not combine it with size bounds.
@@ -115,7 +120,7 @@ func Run(options Options, build func(*Window) (ui.Element, error)) error {
 	return withRuntime(func() error {
 		return window.Run(options.windowOptions(),
 			func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
-				return build(&Window{handle: h, backend: Backend(backend), fallback: fallback})
+				return build(options.bindWindow(h, backend, fallback))
 			})
 	})
 }
@@ -134,6 +139,7 @@ func withRuntime(run func() error) error {
 func (o Options) windowOptions() window.WindowOptions {
 	o = o.withDefaults()
 	return window.WindowOptions{
+		InterceptNativeClose: o.OnCloseRequest != nil,
 		Style: window.WindowStyle{
 			Frameless: o.Frameless, FixedSize: o.FixedSize, Fullscreen: o.Fullscreen,
 			MinWidth: int32(o.MinWidth), MinHeight: int32(o.MinHeight),

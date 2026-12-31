@@ -177,6 +177,34 @@ var _ = Describe("SDL session ownership", func() {
 		Expect(sdl.GetHint(hint)).To(Equal("1"))
 	})
 
+	It("suppresses automatic global quit only for an opted-in standalone session", func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		const hint = sdl.HintQuitOnLastWindowClose
+		GinkgoT().Setenv(hint, "1")
+		Expect(sdl.GetHint(hint)).To(Equal("1"), "SDL must see the environment baseline")
+
+		p, err := NewPlatformWithOptions(PlatformOptions{
+			Title: "intercept close", Width: 64, Height: 48, Backend: BackendRenderer,
+			InterceptNativeClose: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { Expect(p.Close()).To(Succeed()) }()
+		Expect(sdl.GetHint(hint)).To(Equal("0"))
+
+		sdl.FlushEvents(sdl.EventFirst, sdl.EventLast)
+		pushSessionWindowEvent(sdl.EventWindowCloseRequested, p.windowID)
+		pushSessionGlobalEvent(sdl.EventQuit)
+		for _, nativeQuit := range []bool{false, true} {
+			event, ok := p.PollEventResult()
+			Expect(ok).To(BeTrue())
+			Expect(event).To(Equal(EventResult{Event: ui.Event{Type: ui.EventQuit}, NativeQuit: nativeQuit}))
+		}
+
+		Expect(p.Close()).To(Succeed())
+		Expect(sdl.GetHint(hint)).To(Equal("1"), "standalone shutdown must clear the override")
+	})
+
 	It("closes all windows and releases the session even when text input cleanup fails", withSDLSession(func(session *Session) {
 		baseline := ttf.WasInit()
 		first, err := session.NewPlatform("first", 64, 48, BackendRenderer)

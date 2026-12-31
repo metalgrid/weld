@@ -316,6 +316,52 @@ func TestDeadlineAndRetryWakeIndependently(t *testing.T) {
 	}
 }
 
+func TestLoopInterceptsQuitBeforeRouting(t *testing.T) {
+	stop := errors.New("stop after global quit")
+	quit := sdl3.EventResult{Event: ui.Event{Type: ui.EventQuit}}
+	polled := []sdl3.EventResult{quit, {Wake: true}}
+	var trace []string
+	source := idleSource{
+		poll: func() (sdl3.EventResult, bool) {
+			if len(polled) == 0 {
+				return sdl3.EventResult{}, false
+			}
+			result := polled[0]
+			polled = polled[1:]
+			return result, true
+		},
+		wait: func() (sdl3.EventResult, error) {
+			trace = append(trace, "wait")
+			quit.NativeQuit = true
+			return quit, nil
+		},
+	}
+	loop := New(source, func(event sdl3.EventResult) error {
+		if !event.Wake {
+			t.Fatalf("unexpected routed event: %+v", event)
+		}
+		trace = append(trace, "wake")
+		return nil
+	})
+	err := loop.Run("test", Frame{
+		Dirty: new(false),
+		OnQuit: func(nativeQuit bool) error {
+			if nativeQuit {
+				trace = append(trace, "global quit")
+				return stop
+			}
+			trace = append(trace, "window close")
+			return nil
+		},
+	})
+	if err != stop {
+		t.Fatalf("Run returned %v, want the unchanged handler error %v", err, stop)
+	}
+	if want := []string{"window close", "wake", "wait", "global quit"}; !slices.Equal(trace, want) {
+		t.Fatalf("got trace %v, want %v", trace, want)
+	}
+}
+
 func TestLoopClosesDeadlinesOnExit(t *testing.T) {
 	cause := errors.New("test loop failure")
 	at := time.Unix(1, 0)

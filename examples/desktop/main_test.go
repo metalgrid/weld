@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/metalgrid/weld"
@@ -12,6 +17,132 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+const closeTestChild = "weld-desktop-close-test-child"
+
+func TestMain(m *testing.M) {
+	if os.Args[0] != closeTestChild {
+		os.Exit(m.Run())
+	}
+	// Weld runs on the startup thread, which the example locks in init.
+	if err := checkDeferredClose(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func TestDeferredCloseDummy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Args[0] = closeTestChild
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEO_DRIVER", "SDL_VIDEODRIVER",
+			"SDL_RENDER_DRIVER", "AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS":
+		default:
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	private := t.TempDir()
+	cmd.Env = append(cmd.Env, "SDL_VIDEODRIVER=dummy", "SDL_RENDER_DRIVER=software",
+		"AT_SPI_BUS_ADDRESS=unix:path="+filepath.Join(private, "absent-atspi"),
+		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(private, "absent-session"),
+		"DBUS_SYSTEM_BUS_ADDRESS=unix:path="+filepath.Join(private, "absent-system"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("dummy close child: %v (context: %v)\n%s", err, ctx.Err(), out)
+	}
+}
+
+func checkDeferredClose() error {
+	d := &desktop{savedTitle: "Field notes"}
+	options := d.options()
+	options.Backend = weld.BackendRenderer
+	options.AccessibilityName = ""
+	onClose := options.OnCloseRequest
+	var w *weld.Window
+	var vetoed *weld.CloseRequest
+	accepted := false
+	options.OnCloseRequest = func(request *weld.CloseRequest) weld.CloseDecision {
+		decision := onClose(request)
+		// Respond only after the close callback returns CloseDefer.
+		if err := w.Post(func() error {
+			if decision != weld.CloseDefer || d.pendingClose != request || !d.closePrompt.Open() {
+				return fmt.Errorf("dirty close did not open a pending prompt: decision %v", decision)
+			}
+			if vetoed == nil {
+				if !activateVisible(d.host, "keep-window") {
+					return errors.New("could not activate Keep editing")
+				}
+				if d.closePrompt.Open() || d.pendingClose != nil || !d.dirtyDraft() || d.draft.Text() != "Unsaved notes" {
+					return errors.New("veto did not restore the dirty editor")
+				}
+				vetoed = request
+				// Resolve queues the veto. Wait for its turn before requesting again.
+				return w.Post(func() error {
+					if !activateVisible(d.host, "request-close") {
+						return errors.New("could not request close again after veto")
+					}
+					return nil
+				})
+			}
+			if err := vetoed.Resolve(true); !errors.Is(err, weld.ErrCloseRequestExpired) {
+				return fmt.Errorf("stale close reply: got %v, want ErrCloseRequestExpired", err)
+			}
+			accepted = activateVisible(d.host, "discard-and-close") && d.pendingClose == nil
+			if !accepted || d.savedTitle != "Field notes" {
+				return errors.New("Discard and close did not accept the request without saving")
+			}
+			return nil
+		}); err != nil {
+			// Test failure: exit the window instead of leaving the child waiting.
+			fmt.Fprintln(os.Stderr, err)
+			return weld.CloseAccept
+		}
+		return decision
+	}
+	if err := weld.Run(options, func(window *weld.Window) (ui.Element, error) {
+		w = window
+		root, err := d.build(w)
+		if err != nil {
+			return nil, err
+		}
+		return root, w.Post(func() error {
+			d.editDraft()
+			d.draft.SetText("Unsaved notes")
+			if !activateVisible(root, "request-close") {
+				return errors.New("could not activate Close window")
+			}
+			return nil
+		})
+	}); err != nil {
+		return err
+	}
+	if !accepted {
+		return errors.New("window exited before a deferred close was accepted")
+	}
+	return nil
+}
+
+func activateVisible(e ui.Element, id ui.ID) bool {
+	if e.ID() == id {
+		return e.HandleEvent(nil, ui.Event{Type: ui.EventKeyDown, Key: "Enter", Target: id})
+	}
+	activated := false
+	if children, ok := e.(ui.InputChildrenProvider); ok {
+		children.InputChildren(func(child ui.Element, shown bool) bool {
+			activated = shown && activateVisible(child, id)
+			return !activated
+		})
+	}
+	return activated
+}
 
 func TestDesktopWorkspace(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -36,6 +167,9 @@ var _ = Describe("Desktop workspace", func() {
 		Expect(tree["open-help"]).To(Equal(workspaceControl{"Quick help", true}))
 		Expect(tree["draft-input"]).To(Equal(workspaceControl{"Draft title", false}))
 		Expect(tree["keep-editing"]).To(Equal(workspaceControl{"Keep editing", false}))
+		Expect(tree["request-close"]).To(Equal(workspaceControl{"Close window", false}))
+		Expect(tree["keep-window"]).To(Equal(workspaceControl{"Keep editing", false}))
+		Expect(tree["discard-and-close"]).To(Equal(workspaceControl{"Discard and close", false}))
 		Expect(tree["close-help"]).To(Equal(workspaceControl{"Close help", false}))
 	})
 
@@ -55,6 +189,35 @@ var _ = Describe("Desktop workspace", func() {
 		}
 		_, visible := frame.AccessibilityBounds("draft-input")
 		Expect(visible).To(BeFalse())
+	})
+
+	DescribeTable("keeps close controls within the default window",
+		func(layer ui.ID, ids ...ui.ID) {
+			_, err := d.host.Show(layer)
+			Expect(err).NotTo(HaveOccurred())
+			size := ui.Size{Width: windowWidth, Height: windowHeight}
+			_, err = root.Layout(nil, ui.Constraints{Min: size, Max: size})
+			Expect(err).NotTo(HaveOccurred())
+			frame := ui.NewPaintContext(ui.Point{})
+			frame.SetClip(ui.Rect{Width: size.Width, Height: size.Height})
+			frame.EnableAccessibilityBounds()
+			root.Paint(frame)
+			for _, id := range ids {
+				bounds, ok := frame.AccessibilityBounds(id)
+				Expect(ok).To(BeTrue(), "%s has no accessible bounds", id)
+				Expect(bounds.Width).To(BeNumerically(">=", 120), "%s was clipped", id)
+				Expect(bounds.Height).To(BeNumerically(">=", 32), "%s was clipped", id)
+			}
+		},
+		Entry("editor", ui.ID(editLayer), ui.ID("request-close")),
+		Entry("confirmation", ui.ID(closeLayer), ui.ID("keep-window"), ui.ID("discard-and-close")),
+	)
+
+	It("accepts a close without prompting when there are no unsaved changes", func() {
+		Expect(d.options().OnCloseRequest(nil)).To(Equal(weld.CloseAccept))
+		d.editDraft()
+		Expect(d.options().OnCloseRequest(nil)).To(Equal(weld.CloseAccept))
+		Expect(d.closePrompt).To(BeNil())
 	})
 
 	It("shows both picker actions in the existing More menu", func() {

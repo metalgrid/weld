@@ -120,7 +120,10 @@ func (d *applicationDispatcher) drainEvents(first applicationEvent, hasFirst boo
 		}
 		hasFirst = false
 		if first.quit {
-			return false, true, nil
+			if err := d.app.nativeQuit(); err != nil {
+				return false, false, err
+			}
+			continue
 		}
 		if first.result.Wake {
 			if generation := d.app.sharedWake.consume(); generation != 0 {

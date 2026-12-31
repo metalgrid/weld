@@ -41,6 +41,7 @@ type EventResult struct {
 	PointerButton           PointerButton
 	MouseEntered, MouseLeft bool // Mouse focus changes do not imply a redraw.
 	Event                   ui.Event
+	NativeQuit              bool // SDL posted a global quit, not a window close request.
 	Redraw                  bool
 	GeometryChanged         bool // Recheck the logical viewport and drawable dimensions.
 	FullscreenChanged       bool // Recheck the native fullscreen state.
@@ -277,7 +278,7 @@ func (p *Platform) processEvent(raw *sdl.Event) EventResult {
 	}
 	// The native session owner can span multiple UI focus targets.
 	// Leave targeting to the router, as with other keyboard events.
-	result := EventResult{Event: p.translateEvent(raw)}
+	result := EventResult{Event: p.translateEvent(raw), NativeQuit: typ == sdl.EventQuit}
 	if typ == sdl.EventMouseMotion {
 		result.PointerButton.Device = raw.Motion().Which
 	}

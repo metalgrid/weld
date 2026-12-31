@@ -44,6 +44,8 @@ var errCloseRequested = errors.New("window: close requested")
 const maxInputCleanupPasses = 32
 
 type windowMailbox interface {
+	PostClose(func() error) error
+	CancelClose()
 	PostCompletion(func() error) error
 	Post(func() error) error
 	Close() error
@@ -53,6 +55,7 @@ type windowMailbox interface {
 }
 
 type window struct {
+	guard       closeState
 	fullscreen  atomic.Bool
 	picker      pickerState
 	platform    platform
@@ -288,8 +291,9 @@ func (w *window) run() (err error) {
 		return err
 	}
 	err = runloop.New(w.platform, w.routeNative).Run("window", runloop.Frame{
-		Dirty: &w.dirty,
-		Size:  w.frameSize,
+		OnQuit: w.nativeQuit,
+		Dirty:  &w.dirty,
+		Size:   w.frameSize,
 		Draw: func(size ui.Size) (bool, error) {
 			if !w.mailbox.Claim() {
 				return false, errCloseRequested
