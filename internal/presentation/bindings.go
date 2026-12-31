@@ -554,10 +554,11 @@ func (f Frame) HostStates(key string) (uint64, bool) {
 // Binding is the resolved paint and style of one control in one frame.
 // Its zero value has no paint or slots.
 type Binding struct {
-	data    *publication
-	host    int
-	state   css.State // Only used by sparse bindings.
-	samples *partSamples
+	data        *publication
+	host        int
+	state       css.State // Only used by sparse bindings.
+	withoutIcon bool      // The presented Button had no icon glyph.
+	samples     *partSamples
 }
 
 func (b Binding) Surface() surface.Style {

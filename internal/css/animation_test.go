@@ -10,6 +10,18 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+// SampleMotion runs a layout that presents immediately on the same clock tick.
+func (s Style) SampleMotion(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults, fresh bool) (Sample, time.Time) {
+	sample, wake, first := s.StageMotion(now, previous, last, defaults, before, fresh)
+	if first != 0 {
+		sample = sample.PresentAnimation(now)
+		if at := now.Add(first); wake.IsZero() || at.Before(wake) {
+			wake = at
+		}
+	}
+	return sample, wake
+}
+
 var _ = Describe("CSS keyframe compilation", func() {
 	const pulse = `@keyframes pulse { from { color: #000; } to { color: #fff; } }`
 	var registry *Registry

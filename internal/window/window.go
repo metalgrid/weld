@@ -790,13 +790,10 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	var owner string
 	var revision uint64
 	if size != (ui.Size{}) {
-		// An unpresented motion sample may contain a new activation. Refresh
-		// it even before its deadline so input layout or a skipped draw does
-		// not consume the delay. Layout still samples from the last presentation.
-		if at := w.motion.frame.Deadline(); w.motion.pending && !at.IsZero() {
-			if now := w.motion.time(); now.After(w.motion.frame.Now) || !now.Before(at) {
-				w.invalidate()
-			}
+		// Reuse pending layout until established motion is due for a sample.
+		// New activations anchor on commit, not on the layout clock.
+		if at := w.motion.frame.AbsoluteDeadline(); w.motion.pending && !at.IsZero() && !w.motion.time().Before(at) {
+			w.invalidate()
 		}
 		var ctx *ui.PaintContext
 		var err error

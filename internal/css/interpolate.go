@@ -47,6 +47,7 @@ type Sample struct {
 	tracks []paintTrack
 
 	runningAnimation bool
+	pendingAnimation bool
 	animationStart   time.Time
 	animationPaint   paintMask
 }

@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"image/color"
+	"time"
 
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/motion"
@@ -161,6 +162,12 @@ func (b Binding) partDefaults(name string, d css.PaintDefaults, plainSwitch bool
 	return d
 }
 
+// WithoutIcon excludes absent Button icon motion without changing style lookup.
+func (b Binding) WithoutIcon() Binding {
+	b.withoutIcon = true
+	return b
+}
+
 // Animate records this layout's candidate. Only a presented frame becomes
 // the next starting point. The key identifies a widget, not a shared CSS slot.
 func (b Binding) Animate(frame *motion.Frame, key any, defaults css.PaintDefaults, plainSwitch bool) Binding {
@@ -179,25 +186,33 @@ func (b Binding) Animate(frame *motion.Frame, key any, defaults css.PaintDefault
 	fresh := !ok || last.data.palettes != b.data.palettes
 	prev := last.Unsampled()
 	var active partSamples
+	var firstWake time.Duration
 	sample := func(part string, current, old css.Style, d, before *css.PaintDefaults) {
 		if !current.HasMotion() {
 			return
 		}
+		partFresh := fresh || part == "icon" && last.withoutIcon
 		var prior css.Sample
-		if !fresh && last.samples != nil {
+		if !partFresh && last.samples != nil {
 			prior = (*last.samples)[part]
 		}
-		value, wake := current.SampleMotion(frame.Now, old, prior, d, before, fresh)
-		if !wake.IsZero() {
+		value, wake, activationWake := current.StageMotion(frame.Now, old, prior, d, before, partFresh)
+		if !wake.IsZero() || activationWake != 0 {
 			if active == nil {
 				active = make(partSamples)
 			}
 			active[part] = value
 			frame.Wake(wake)
+			if activationWake != 0 && (firstWake == 0 || activationWake < firstWake) {
+				firstWake = activationWake
+			}
 		}
 	}
 	sample("", b.Slots(Host).style, prev.Slots(Host).style, &defaults, &defaults)
 	visit := func(name string) {
+		if name == "icon" && b.withoutIcon {
+			return
+		}
 		current, ok := b.PartSlots(name)
 		if !ok || !current.style.HasMotion() {
 			return
@@ -226,6 +241,14 @@ func (b Binding) Animate(frame *motion.Frame, key any, defaults css.PaintDefault
 	if active != nil {
 		b.samples = &active
 	}
-	frame.Store(key, b)
+	if firstWake != 0 {
+		frame.StoreActivation(key, b, firstWake, func(at time.Time) {
+			for part, sample := range active {
+				active[part] = sample.PresentAnimation(at)
+			}
+		})
+	} else {
+		frame.Store(key, b)
+	}
 	return b
 }

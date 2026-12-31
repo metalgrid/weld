@@ -45,8 +45,7 @@ func (w *window) commitMotion() {
 	if !m.pending {
 		return
 	}
-	at := m.frame.Deadline()
-	m.frame.Commit()
+	at := m.frame.CommitAt(m.time)
 	m.pending, m.snap = false, false
 	if m.frame.Reduced || at.IsZero() {
 		w.deadlines.Cancel(motionDeadline)

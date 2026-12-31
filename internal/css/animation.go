@@ -128,17 +128,17 @@ func (s Style) AnimatesColor() bool {
 	return s.TransitionsColor() || a.frames != nil && a.frames.mask.has(0)
 }
 
-// SampleMotion combines transitions with a keyframe animation. Only a fresh
-// activation starts playback. Absence of a live sample for the same animation
-// means it already completed or was canceled. Fresh publications snap
-// transitions while starting keyframes at the first presented frame.
-func (s Style) SampleMotion(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults, fresh bool) (Sample, time.Time) {
+// StageMotion samples transitions and keyframes for layout. A new animation
+// produces its phase-zero paint (normal paint during delay) and a wake relative
+// to presentation. Existing motion keeps its absolute timing.
+func (s Style) StageMotion(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults, fresh bool) (Sample, time.Time, time.Duration) {
 	a := s.animation()
 	var start, animationWake time.Time
+	var activate bool
 	var keyframePaint paintMask
 	var percent float64
 	if a.frames != nil {
-		activate := fresh || a != previous.animation()
+		activate = fresh || a != previous.animation()
 		if activate || last.runningAnimation {
 			start = last.animationStart
 			if activate {
@@ -162,6 +162,7 @@ func (s Style) SampleMotion(now time.Time, previous Style, last Sample, defaults
 		out, wake = s.sampleTransitions(now, previous, last, defaults, before, blocked)
 	}
 	out.runningAnimation = !animationWake.IsZero()
+	out.pendingAnimation = activate
 	out.animationStart = start
 	if out.runningAnimation {
 		out.animationPaint = a.frames.mask
@@ -172,10 +173,23 @@ func (s Style) SampleMotion(now time.Time, previous Style, last Sample, defaults
 		}
 		a.frames.sample(out.Style.values, a.timing.Easing, percent)
 	}
+	if activate {
+		return out, wake, animationWake.Sub(now)
+	}
 	if !animationWake.IsZero() && (wake.IsZero() || animationWake.Before(wake)) {
 		wake = animationWake
 	}
-	return out, wake
+	return out, wake, 0
+}
+
+// PresentAnimation anchors a staged activation without changing its paint or
+// touching its transition tracks. An established animation keeps its start.
+func (s Sample) PresentAnimation(at time.Time) Sample {
+	if s.pendingAnimation {
+		s.pendingAnimation = false
+		s.animationStart = at.Add(s.Style.animation().timing.Delay)
+	}
+	return s
 }
 
 func (a animation) sampleTime(now, start time.Time) (time.Time, float64, paintMask) {

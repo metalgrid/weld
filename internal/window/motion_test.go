@@ -63,15 +63,22 @@ var _ = Describe("Window motion", func() {
 		Expect(w.deadlines.Next()).To(Equal(start.Add(tick)))
 	})
 
-	It("reuses a motionless input layout even after time advances", func() {
+	DescribeTable("reuses input layout when no resample is due", func(moving bool) {
 		calls := 0
-		runLayout = func(*motion.Frame) { calls++ }
+		var wake time.Time
+		if moving {
+			wake = start.Add(2 * tick)
+		}
+		runLayout = func(frame *motion.Frame) {
+			calls++
+			frame.Wake(wake)
+		}
 		Expect(w.layoutForInput()).To(BeTrue())
 		now = now.Add(tick)
 		Expect(w.draw(p.size)).To(BeTrue())
 		Expect(calls).To(Equal(1))
-		Expect(w.deadlines.Next()).To(BeZero())
-	})
+		Expect(w.deadlines.Next()).To(Equal(wake))
+	}, Entry("at rest", false), Entry("with an established wake in the future", true))
 
 	It("drops speculative passes and resamples expired input layout and skipped frames", func() {
 		const transient = "transient"
@@ -181,7 +188,98 @@ var _ = Describe("Window motion", func() {
 	})
 })
 
+// slowDrawPlatform models time spent inside a successful DrawFrame.
+type slowDrawPlatform struct {
+	fakePlatform
+	afterPresent func()
+}
+
+func (p *slowDrawPlatform) DrawFrame(clear ui.Color, commands []ui.PaintCommand, capture bool) (sdl3.FrameResult, error) {
+	result, err := p.fakePlatform.DrawFrame(clear, commands, capture)
+	if result.Presented {
+		p.afterPresent()
+	}
+	return result, err
+}
+
 var _ = Describe("Window CSS animation", func() {
+	DescribeTable("anchors new playback after a slow successful draw", func(delayCSS string, delay, firstWake time.Duration, firstInk uint8) {
+		const duration = 100 * time.Millisecond
+		theme := `
+			@keyframes pulse { from { color: #000; } to { color: #fff; } }
+			button { color: #333; animation: pulse 100ms linear ` + delayCSS + `; }
+		`
+		start := time.Unix(1, 0)
+		now := start
+		p := &slowDrawPlatform{fakePlatform: fakePlatform{size: testViewport}}
+		p.afterPresent = func() {
+			if p.frames == 1 || p.frames == 2 {
+				now = now.Add(250 * time.Millisecond)
+			}
+		}
+		button := widget.NewButton("save", "Save", widget.DefaultStyle(), nil)
+		_, err := widget.LoadThemeFS(fstest.MapFS{"base": {Data: []byte(theme)}, "light": {}, "dark": {}}, "base", "light", "dark", button)
+		Expect(err).NotTo(HaveOccurred())
+		w, err := newWindow(p, button)
+		Expect(err).NotTo(HaveOccurred())
+		w.motion.now = func() time.Time { return now }
+		expectInk := func(gray uint8) {
+			GinkgoHelper()
+			Expect(p.commands).To(ContainElement(And(HaveField("Type", ui.PaintText), HaveField("Text", "Save"),
+				HaveField("Color", ui.Color{R: gray, G: gray, B: gray, A: 255}))))
+		}
+		Expect(w.draw(p.size)).To(BeTrue())
+		expectInk(firstInk)
+		presented := now
+		Expect(w.deadlines.Next()).To(Equal(presented.Add(firstWake)))
+
+		now = presented.Add(delay + duration/2)
+		Expect(w.deadlines.RunDue(now)).To(Succeed())
+		Expect(w.draw(p.size)).To(BeTrue())
+		expectInk(128)
+		Expect(w.deadlines.Next()).To(BeTemporally("<", now), "an established wake is not moved by a slow draw")
+		Expect(w.deadlines.RunDue(now)).To(Succeed())
+		Expect(w.draw(p.size)).To(BeTrue())
+		expectInk(51)
+		Expect(w.deadlines.Next()).To(BeZero())
+	},
+		Entry("with a delay", "100ms", 100*time.Millisecond, 100*time.Millisecond, uint8(51)),
+		Entry("without a delay", "0ms", time.Duration(0), time.Second/60, uint8(0)),
+	)
+
+	It("keeps the absolute transition wake when a new keyframe presents late", func() {
+		const theme = `
+			@keyframes pulse { from { background-color: #000; } to { background-color: #fff; } }
+			button { color: #000; transition: color 400ms linear 40ms; }
+			button:hover { color: #fff; animation: pulse 100ms linear; }
+		`
+		start := time.Unix(1, 0)
+		now := start
+		p := &slowDrawPlatform{fakePlatform: fakePlatform{size: testViewport}}
+		p.afterPresent = func() {
+			if p.frames == 2 {
+				now = now.Add(250 * time.Millisecond)
+			}
+		}
+		button := widget.NewButton("save", "Save", widget.DefaultStyle(), nil)
+		_, err := widget.LoadThemeFS(fstest.MapFS{"base": {Data: []byte(theme)}, "light": {}, "dark": {}}, "base", "light", "dark", button)
+		Expect(err).NotTo(HaveOccurred())
+		w, err := newWindow(p, button)
+		Expect(err).NotTo(HaveOccurred())
+		w.motion.now = func() time.Time { return now }
+		Expect(w.draw(p.size)).To(BeTrue())
+
+		button.SetStateMetadata(ui.StateMetadata{Hover: true})
+		w.invalidate()
+		Expect(w.draw(p.size)).To(BeTrue())
+		Expect(w.deadlines.Next()).To(Equal(start.Add(40 * time.Millisecond)))
+		Expect(w.deadlines.RunDue(now)).To(Succeed())
+		Expect(w.draw(p.size)).To(BeTrue())
+		Expect(p.commands).To(ContainElement(And(HaveField("Type", ui.PaintText), HaveField("Text", "Save"),
+			HaveField("Color", ui.Color{R: 134, G: 134, B: 134, A: 255}))))
+		Expect(w.deadlines.Next()).To(Equal(now.Add(time.Second / 60)))
+	})
+
 	DescribeTable("starts the full delay at first presentation", func(skip bool) {
 		const theme = `
 			@keyframes pulse { from { color: #000; } to { color: #fff; } }
@@ -234,7 +332,8 @@ var _ = Describe("Window CSS animation", func() {
 		Expect(w.layoutForInput()).To(BeTrue())
 		now = now.Add(time.Millisecond)
 		Expect(w.draw(p.size)).To(BeTrue())
-		expectInk(130) // An established animation keeps its initial presentation time.
+		expectInk(128) // The half-way input sample is still valid at draw time.
+		Expect(w.deadlines.Next()).To(Equal(wake.Add(50*time.Millisecond + time.Second/60)))
 
 		now = wake.Add(100 * time.Millisecond)
 		Expect(w.deadlines.RunDue(now)).To(Succeed())
