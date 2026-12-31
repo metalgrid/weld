@@ -1,0 +1,182 @@
+package main
+
+import (
+	"image"
+	"image/color"
+	"slices"
+	"testing"
+
+	"github.com/metalgrid/weld/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func TestEnamel(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Enamel Nine-Slice Study")
+}
+
+type studioSpec struct {
+	view   *studio
+	router ui.Router
+}
+
+func (s *studioSpec) paint(width float32) *ui.PaintContext {
+	GinkgoHelper()
+	size := ui.Size{Width: width, Height: minHeight}
+	Expect(s.view.Layout(nil, ui.Constraints{Min: size, Max: size})).To(Equal(size))
+	p := ui.NewPaintContext(ui.Point{})
+	p.EnableAccessibilityBounds()
+	s.view.Paint(p)
+	return p
+}
+
+func (s *studioSpec) route(event ui.Event) bool {
+	GinkgoHelper()
+	handled, err := s.router.Route(event)
+	Expect(err).NotTo(HaveOccurred())
+	return handled
+}
+
+func (s *studioSpec) pointer(kind ui.EventType, at ui.Point) bool {
+	return s.route(ui.Event{Type: kind, Target: s.view.ID(), Pointer: at})
+}
+
+func (s *studioSpec) expectButtonSkin(frame *ui.PaintContext, f finish) {
+	GinkgoHelper()
+	bounds, ok := frame.AccessibilityBounds(s.view.button.ID())
+	Expect(ok).To(BeTrue())
+	images := imagesIn(frame, bounds)
+	Expect(images).To(HaveLen(9))
+	corner, err := s.view.samples[f].image.Region(image.Rect(0, 0, 44, 29))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(images[0].Image.Image).To(Equal(corner))
+	Expect(images[0].Image.Filter).To(Equal(ui.FilterLinear))
+	Expect(frame.Commands()).To(ContainElement(HaveField("Text", "Test finish")))
+}
+
+func imagesIn(frame *ui.PaintContext, bounds ui.Rect) []ui.PaintCommand {
+	return slices.Collect(func(yield func(ui.PaintCommand) bool) {
+		for _, cmd := range frame.Commands() {
+			if cmd.Type == ui.PaintImage && cmd.Rect.X >= bounds.X && cmd.Rect.Y >= bounds.Y &&
+				cmd.Rect.X+cmd.Rect.Width <= bounds.X+bounds.Width && cmd.Rect.Y+cmd.Rect.Height <= bounds.Y+bounds.Height {
+				if !yield(cmd) {
+					return
+				}
+			}
+		}
+	})
+}
+
+var _ = Describe("Enamel", func() {
+	It("generates three distinct transparent-corner rows in one 2× sheet", func() {
+		sheet := drawSheet()
+		Expect(sheet.Bounds()).To(Equal(image.Rect(0, 0, 211, 177)))
+		var centers [finishCount]color.RGBA
+		for i := range centers {
+			top := i * 59
+			Expect(sheet.RGBAAt(0, top).A).To(BeZero())
+			Expect(sheet.RGBAAt(210, top+58).A).To(BeZero())
+			centers[i] = sheet.RGBAAt(105, top+29)
+			Expect(centers[i].A).To(Equal(uint8(255)))
+		}
+		Expect(map[color.RGBA]bool{centers[0]: true, centers[1]: true, centers[2]: true}).To(HaveLen(3))
+	})
+
+	var s *studioSpec
+	BeforeEach(func() {
+		view, err := newStudio()
+		Expect(err).NotTo(HaveOccurred())
+		s = &studioSpec{view: view}
+		Expect(s.router.Register(view)).To(Succeed())
+		view.InputChildren(func(child ui.Element, _ bool) bool {
+			Expect(s.router.Register(child)).To(Succeed())
+			return true
+		})
+	})
+
+	It("paints the retained control's hover and press images and activates on release", func() {
+		frame := s.paint(832)
+		s.expectButtonSkin(frame, rest)
+		box := s.view.buttonBox()
+		pointer := ui.Point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
+		Expect(s.view.CursorAt(pointer)).To(Equal(ui.CursorPointer))
+		s.pointer(ui.EventPointerMove, pointer)
+		Expect(s.view.button.StateMetadata().Hover).To(BeTrue())
+		s.expectButtonSkin(s.paint(832), hover)
+		Expect(s.pointer(ui.EventPointerDown, pointer)).To(BeTrue())
+		Expect(s.view.button.StateMetadata().Active).To(BeTrue())
+		s.expectButtonSkin(s.paint(832), pressed)
+		Expect(s.view.clicks).To(BeZero())
+		Expect(s.pointer(ui.EventPointerUp, pointer)).To(BeTrue())
+		Expect(s.view.button.StateMetadata().Active).To(BeFalse())
+		frame = s.paint(832)
+		s.expectButtonSkin(frame, hover)
+		Expect(frame.Commands()).To(ContainElement(HaveField("Text", "1 activation")))
+		s.pointer(ui.EventPointerMove, ui.Point{})
+		s.expectButtonSkin(s.paint(832), rest)
+	})
+
+	It("cancels a press released outside the button without activating it", func() {
+		s.paint(832)
+		box := s.view.buttonBox()
+		inside := ui.Point{X: box.X + 8, Y: box.Y + 8}
+		Expect(s.pointer(ui.EventPointerDown, inside)).To(BeTrue())
+		s.pointer(ui.EventPointerMove, ui.Point{})
+		s.expectButtonSkin(s.paint(832), pressed)
+		Expect(s.pointer(ui.EventPointerUp, ui.Point{})).To(BeFalse())
+		s.expectButtonSkin(s.paint(832), rest)
+		Expect(s.view.clicks).To(BeZero())
+	})
+
+	It("keeps keyboard activation, focus paint, and disabled behavior with a skin", func() {
+		button := s.view.button
+		before := s.paint(832)
+		bounds, ok := before.AccessibilityBounds(button.ID())
+		Expect(ok).To(BeTrue())
+		Expect(button.Accessibility().Role).To(Equal(ui.RoleButton))
+		Expect(button.Accessibility().Name).To(Equal("Test finish"))
+		Expect(button.TabStop()).To(BeTrue())
+		Expect(s.router.Focus(button.ID())).To(Succeed())
+		Expect(button.StateMetadata().Focus).To(BeTrue())
+		Expect(s.route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		focused := s.paint(832)
+		s.expectButtonSkin(focused, rest)
+		Expect(focused.Commands()).To(ContainElement(HaveField("Text", "1 activation")))
+		focusPaint := And(HaveField("Type", ui.PaintRoundedRect), HaveField("Rect", bounds),
+			HaveField("Color", ui.Color{R: 239, G: 210, B: 157, A: 255}))
+		Expect(before.Commands()).NotTo(ContainElement(focusPaint))
+		Expect(focused.Commands()).To(ContainElement(focusPaint))
+		Expect(s.router.SetDisabled(button.ID(), true)).To(Succeed())
+		Expect(s.route(ui.Event{Type: ui.EventKeyDown, Target: button.ID(), Key: "Enter"})).To(BeFalse())
+		disabled := s.paint(832)
+		Expect(imagesIn(disabled, bounds)).To(BeEmpty())
+		Expect(disabled.Commands()).To(ContainElement(HaveField("Text", "Disabled")))
+		Expect(s.view.clicks).To(Equal(1))
+	})
+
+	It("stretches the center on resize and shows four uncompressed corners below both minima", func() {
+		var centers [2]float32
+		for i, width := range []float32{minWidth, 832} {
+			frame := s.paint(width)
+			bounds := func(id ui.ID) ui.Rect { return s.view.children[s.view.index[id]].box }
+			wide, crop := bounds("stretch"), bounds("crop")
+			stretched := imagesIn(frame, ui.Rect{X: wide.X, Y: wide.Y + 22, Width: width - 244 - 56, Height: 48})
+			Expect(stretched).To(HaveLen(9))
+			Expect(stretched[0].Rect.Width).To(Equal(float32(22)))
+			Expect(stretched[0].Rect.Height).To(Equal(float32(14.5)))
+			centers[i] = stretched[4].Rect.Width
+			four := imagesIn(frame, ui.Rect{X: crop.X, Y: crop.Y + 35, Width: 34, Height: 22})
+			Expect(four).To(HaveLen(4))
+			for _, cmd := range four {
+				Expect(cmd.Rect.Width).To(Equal(float32(22)))
+				Expect(cmd.Rect.Height).To(Equal(float32(14.5)))
+			}
+			// The underlying draw boxes overlap. The nine-slice clips the inner
+			// edges, rather than reducing the dimensions of the corner images.
+			Expect(four[1].Rect.X - four[0].Rect.X).To(Equal(float32(34 - 22)))
+			Expect(four[2].Rect.Y - four[0].Rect.Y).To(Equal(float32(22 - 14.5)))
+		}
+		Expect(centers[1] - centers[0]).To(Equal(float32(832 - minWidth)))
+	})
+})
