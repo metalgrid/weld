@@ -162,7 +162,7 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	}
 	size, row := choiceRow(style, constraints, natural)
 	track, labelBox := choiceBoxes(row, preferred, style.Padding, style.ItemGap)
-	if binding != nil && active.HasTransitions() {
+	if binding != nil && active.HasMotion() {
 		// A missing switch radius means a capsule, not the constructor radius.
 		active = binding.animatePaint(context, active, min(track.Width, track.Height)/2, false)
 		slots = switchSlots(active)

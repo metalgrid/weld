@@ -352,13 +352,17 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	boxWidth, boxHeight := max(0, size.Width-insets.Horizontal()), max(0, size.Height-insets.Vertical())
 	layers := binding.Surface()
 	hasLayers := layers.HasLayers()
+	normalLayers := hasLayers
+	if normal := binding.Unsampled(); normal != binding {
+		normalLayers = normal.Surface().HasLayers()
+	}
 	selection := style.SelectionColor
 	if mark, ok := binding.Slots(presentation.Mark).Color("background-color"); ok {
 		selection = mark
 	}
 	left := min(style.Padding, boxWidth/2)
 	view := ui.Rect{X: left, Y: style.Padding, Width: boxWidth - 2*left, Height: max(0, boxHeight-2*style.Padding)}
-	if padding != uniform || width >= 0 || height >= 0 || hasLayers {
+	if padding != uniform || width >= 0 || height >= 0 || normalLayers {
 		view = ui.Rect{
 			X: min(padding.Left, boxWidth), Y: min(padding.Top, boxHeight),
 			Width: max(0, boxWidth-padding.Horizontal()), Height: max(0, boxHeight-padding.Vertical()),

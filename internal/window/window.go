@@ -790,9 +790,9 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	var owner string
 	var revision uint64
 	if size != (ui.Size{}) {
-		// Input can prepare layout before draw, and the platform can retry
-		// presentation later. Do not reuse a candidate past its next sample.
-		if at := w.motion.frame.Deadline(); w.motion.pending && !at.IsZero() && !at.After(w.motion.time()) {
+		// Reuse pending layout until established motion is due for a sample.
+		// New activations anchor on commit, not on the layout clock.
+		if at := w.motion.frame.AbsoluteDeadline(); w.motion.pending && !at.IsZero() && !w.motion.time().Before(at) {
 			w.invalidate()
 		}
 		var ctx *ui.PaintContext

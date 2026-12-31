@@ -13,6 +13,8 @@ const maxTransitionTime = 60 * time.Second
 // Easing is a canonical CSS timing keyword.
 type Easing string
 
+var supportedEasings = [...]Easing{"linear", "ease", "ease-in", "ease-out", "ease-in-out"}
+
 // Transition describes the timing for one paint property.
 type Transition struct {
 	Duration, Delay time.Duration
@@ -127,12 +129,11 @@ func (v TokenRange) parseTransitionEntry(fields []Token) (int, Transition, error
 	fields = fields[2:]
 	if len(fields) > 0 && fields[0].Kind == Ident {
 		token := fields[0]
-		supported := [...]Easing{"linear", "ease", "ease-in", "ease-out", "ease-in-out"}
-		i := slices.Index(supported[:], Easing(v.transitionText(token)))
-		if i < 0 {
+		curve := Easing(v.transitionText(token))
+		if !slices.Contains(supportedEasings[:], curve) {
 			return 0, Transition{}, &Diagnostic{token.Span, "unsupported transition easing"}
 		}
-		entry.Easing = supported[i]
+		entry.Easing = curve
 		fields = fields[1:]
 	}
 	if len(fields) > 0 {

@@ -23,7 +23,11 @@ func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constrain
 	}
 	style := layout.styles[layout.active]
 	if !decorated {
-		return c.layoutPlain(context, constraints, style)
+		size, err := c.layoutPlain(context, constraints, style)
+		if err == nil {
+			c.plainCSS = layout.sample
+		}
+		return size, err
 	}
 	size, row, paint, err := layout.layout(context, constraints, choiceCaption(c.label, scoped))
 	if err != nil {
@@ -60,6 +64,7 @@ func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constrain
 		c.cssPaint = new(checkboxCSSPaint)
 	}
 	*c.cssPaint = checkboxCSSPaint{choiceCSSPaint: paint, mark: icon}
+	c.plainCSS = presentation.Binding{}
 	c.style, c.width, c.height = style, row.Width, row.Height
 	return size, nil
 }

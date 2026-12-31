@@ -105,6 +105,9 @@ func (m *styleMetadata) resolveHostAndParts(ctx *ui.LayoutContext, element ui.El
 	if err != nil {
 		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 	}
+	if button, ok := element.(*Button); ok && button.iconText == "" {
+		binding = binding.WithoutIcon()
+	}
 	binding = b.animate(ctx, binding)
 	style, err := b.defaultStyle(m.defaultStyle).withHostSlotsFor(binding.Slots(presentation.Host), m.typeName)
 	if err != nil {

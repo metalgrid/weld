@@ -158,12 +158,9 @@ func CompileSparse(hosts []SparseHost, base, light, dark []Source) (*SparsePlan,
 	if err != nil {
 		return nil, err
 	}
-	for theme, variant := range [2][]Source{light, dark} {
-		styles, err := Compile(registry, base, variant)
-		if err != nil {
-			return nil, fmt.Errorf("css: reload %s: %w", [...]string{"light", "dark"}[theme], err)
-		}
-		plan.styles[theme] = styles
+	plan.styles, err = CompilePalettes(registry, base, light, dark)
+	if err != nil {
+		return nil, err
 	}
 	return plan, nil
 }

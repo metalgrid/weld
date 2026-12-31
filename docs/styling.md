@@ -290,6 +290,48 @@ Interaction and `SetDark` changes can start transitions. The first frame and a s
 `Styles()`, `HostStyle()` and `LayoutResolved` do not sample transitions.
 See [reduced motion](runtime.md#reduced-motion) and [Signal Studio](../examples/transitions).
 
+## Paint keyframes
+
+Use one `animation` on a retained widget host or part that paints the selected
+properties. Keyframes do not animate custom drawing snapshots or layout.
+
+```css
+@keyframes pulse {
+  from { background-color: #24465a; }
+  50% { background-color: #45bba5; }
+  to { background-color: #24465a; }
+}
+button:hover { animation: pulse 800ms ease-in-out 0ms infinite; }
+button:active { animation: none; }
+```
+
+Both endpoints (`from` and `to`, or 0% and 100%) are required. Each stop
+must declare the same paint properties, chosen from the transition properties
+above. Percentages describe time only, not dimensions; layout properties are
+rejected. Keyframe stops resolve variables from the palette's `:root`.
+The `animation` declaration can also use local variables.
+
+Curves, colors and compatible gradients follow the transition rules.
+If the gradient direction changes or one endpoint is `none`, the gradient
+switches when the eased segment reaches 50%.
+
+The shorthand takes a name and a positive duration up to 60 seconds, followed
+optionally, in order, by a curve (default `ease`), delay (zero to 60 seconds,
+default zero), and a positive integer count (default one) or `infinite`.
+Easing applies to each segment; the delay applies only once. Normal paint shows
+during the delay. While playing, keyframes override transitions on the same
+properties; other transitions continue. On completion, `animation: none`, or
+loss of the rule, current normal paint returns immediately.
+
+Playback starts on first presentation or when the effective animation changes.
+An unchanged completed rule does not restart. A successful theme reload starts
+fresh; a failed reload preserves playback. `Styles()`, `HostStyle()` and
+`LayoutResolved` remain immediate, not animation samples. Hidden windows do
+not request samples; on return they use elapsed time without replay. Reduced
+motion cancels playback until a new activation, and shutdown clears motion.
+See [runtime motion](runtime.md#reduced-motion) and the
+[Motion Observatory example](../examples/keyframes).
+
 ## Supported properties
 
 All supported widgets use `margin` and `padding` (including side longhands).

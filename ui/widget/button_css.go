@@ -9,14 +9,14 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// buttonCSSPaint is only needed when the theme uses the richer Button slots.
-// A successful plain or resolved layout discards it.
+// buttonCSSPaint holds CSS layers and, when needed, a fitted caption.
 type buttonCSSPaint struct {
-	surface   surface.Style
-	label     string
-	labelBox  ui.Rect
-	labelSize ui.Size
-	labelLeft bool
+	surface    surface.Style
+	label      string
+	labelBox   ui.Rect
+	labelSize  ui.Size
+	labelLeft  bool
+	plainLabel bool
 }
 
 type buttonCSSBox struct {
@@ -52,8 +52,25 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	// Negative sentinels denote absent/auto preferences; CSS lengths are nonnegative.
 	width, height := slots.Pixels("width", -1), slots.Pixels("height", -1)
 	layers := binding.Surface()
-	if b.iconText == "" && scoped == nil && padding == uniform && !hasLabelPadding && width < 0 && height < 0 && !layers.HasLayers() {
-		return b.layout(context, constraints, style, nil, skin)
+	normalLayers := layers
+	if normal := binding.Unsampled(); normal != binding {
+		normalLayers = normal.Surface()
+	}
+	if b.iconText == "" && scoped == nil && padding == uniform && !hasLabelPadding && width < 0 && height < 0 && !normalLayers.HasLayers() {
+		paint := b.cssPaint
+		size, err := b.layout(context, constraints, style, nil, skin)
+		if err == nil && layers.HasLayers() {
+			// Motion can add visible layers, but cannot opt the caption into fitting.
+			if paint == nil {
+				paint = new(buttonCSSPaint)
+			}
+			*paint = buttonCSSPaint{
+				surface:    layers.WithBackground(style.BackgroundColor, style.BorderRadius, style.Gradient, style.Background),
+				plainLabel: true,
+			}
+			b.cssPaint = paint
+		}
+		return size, err
 	}
 	box := buttonCSSBox{padding: padding, labelPadding: labelPadding, width: width, height: height, surface: layers}
 	if b.iconText != "" {
@@ -123,6 +140,9 @@ func (b *Button) paintCSS(context *ui.PaintContext, borderBox ui.Rect) {
 			painter.EffectsClip = &clip
 		}
 		painter.SurfaceWithSkin(borderBox, css.surface, b.paintedSkin)
+	}
+	if css.plainLabel {
+		return
 	}
 	if b.iconPaint != nil {
 		b.iconPaint.paint(context, false)

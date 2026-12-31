@@ -45,6 +45,34 @@ func (s Style) endpoint(slot propertySlot, d *PaintDefaults) propertyValue {
 type Sample struct {
 	Style  Style
 	tracks []paintTrack
+	active paintMask
+
+	runningAnimation bool
+	pendingAnimation bool
+	animationStart   time.Time
+	animationPaint   paintMask
+}
+
+// ActivelySamples reports whether motion supplies this property's paint, even
+// when it matches the normal style. It includes a displayed transition sample
+// held through a retarget delay, but not a delay before motion has supplied paint.
+func (s Sample) ActivelySamples(property string) bool {
+	for i, target := range transitionTargets {
+		if target == property {
+			return s.active.has(i)
+		}
+	}
+	return false
+}
+
+// WithoutBorderRadius returns a paint style that lets the caller supply the
+// radius, without modifying the original style.
+func (s Style) WithoutBorderRadius() Style {
+	if _, ok := s.Length("border-radius"); ok {
+		s.values = maps.Clone(s.values)
+		delete(s.values, "border-radius")
+	}
+	return s
 }
 
 type paintTrack struct {
@@ -71,6 +99,12 @@ func (s Style) Sample(now time.Time, previous Style, last Sample, defaults *Pain
 
 // SampleFrom allows a part to inherit different paint in each state.
 func (s Style) SampleFrom(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults) (Sample, time.Time) {
+	return s.sampleTransitions(now, previous, last, defaults, before, 0)
+}
+
+const paintSampleInterval = time.Second / 60
+
+func (s Style) sampleTransitions(now time.Time, previous Style, last Sample, defaults, before *PaintDefaults, blocked paintMask) (Sample, time.Time) {
 	out := Sample{Style: s}
 	var wake time.Time
 	list := s.Transitions()
@@ -79,7 +113,7 @@ func (s Style) SampleFrom(now time.Time, previous Style, last Sample, defaults, 
 	}
 	for i, timing := range list.entries {
 		slot := propertySlot(transitionTargets[i])
-		if timing.Easing == "" {
+		if timing.Easing == "" || blocked.has(i) {
 			continue
 		}
 		target := s.endpoint(slot, defaults)
@@ -119,9 +153,13 @@ func (s Style) SampleFrom(now time.Time, previous Style, last Sample, defaults, 
 		next := t.start
 		value := t.from
 		if elapsed >= 0 {
+			out.active |= 1 << i
 			progress := float64(elapsed) / float64(t.timing.Duration)
 			value = mixPaint(t.from, target, eased(t.timing.Easing, progress))
-			next = now.Add(min(time.Second/60, t.timing.Duration-elapsed))
+			next = now.Add(min(paintSampleInterval, t.timing.Duration-elapsed))
+		} else if running && last.active.has(i) {
+			// Keep the displayed sample in use while the retargeted track waits.
+			out.active |= 1 << i
 		}
 		if wake.IsZero() || next.Before(wake) {
 			wake = next

@@ -166,6 +166,24 @@ func (s *Styles) Style(index int) (Style, bool) {
 // matches no registered subject, since there is no scope to validate its value.
 // A failed compile returns no styles.
 func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
+	return compile(registry, base, theme, nil)
+}
+
+// CompilePalettes prepares both variants before either can be published.
+func CompilePalettes(registry *Registry, base, light, dark []Source) ([2]*Styles, error) {
+	var palettes [2]*Styles
+	shared := make(map[string]*keyframes)
+	for theme, variant := range [...][]Source{light, dark} {
+		styles, err := compile(registry, base, variant, shared)
+		if err != nil {
+			return [2]*Styles{}, fmt.Errorf("css: reload %s: %w", [...]string{"light", "dark"}[theme], err)
+		}
+		palettes[theme] = styles
+	}
+	return palettes, nil
+}
+
+func compile(registry *Registry, base, theme []Source, shared map[string]*keyframes) (*Styles, error) {
 	if registry == nil || len(registry.order) == 0 {
 		return nil, errors.New("css: compile requires a valid registry")
 	}
@@ -187,13 +205,19 @@ func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
 	out := &Styles{styles: make([]Style, len(registry.targets))}
 	for _, i := range registry.order {
 		var scope variableScope
-		if parent := registry.targets[i].parent; parent >= 0 {
+		parent := registry.targets[i].parent
+		if parent >= 0 {
 			scope = scopes[parent]
 		}
 		var err error
 		scopes[i], err = c.resolveScope(c.rules[i], scope)
 		if err != nil {
 			return nil, err
+		}
+		if parent < 0 {
+			if err := c.compileKeyframes(scopes[i], shared); err != nil {
+				return nil, err
+			}
 		}
 		out.styles[i], err = c.resolveStyle(c.rules[i], scopes[i])
 		if err != nil {
@@ -204,13 +228,16 @@ func Compile(registry *Registry, base, theme []Source) (*Styles, error) {
 }
 
 type cascadeCompiler struct {
-	registry    *Registry
-	rules       [][]matchedRule
-	ranks       []ruleRank // Scratch space indexed by target; only matched entries are touched.
-	matched     []int
-	sourceBytes int
-	work        int
-	expansion   expansionBudget
+	registry      *Registry
+	rules         [][]matchedRule
+	ranks         []ruleRank // Scratch space indexed by target; only matched entries are touched.
+	matched       []int
+	sourceBytes   int
+	work          int
+	expansion     expansionBudget
+	rawKeyframes  []sourcedKeyframes
+	keyframes     map[string]*keyframes
+	animationRefs []animationReference
 }
 
 type matchedRule struct {
@@ -278,6 +305,9 @@ func (c *cascadeCompiler) addSource(source Source) error {
 	sheet, err := Parse(source.Name, source.Text)
 	if err != nil {
 		return err
+	}
+	for _, definition := range sheet.keyframes {
+		c.rawKeyframes = append(c.rawKeyframes, sourcedKeyframes{source, definition})
 	}
 	for _, rule := range sheet.rules {
 		if err := c.addRule(source, rule); err != nil {
@@ -368,6 +398,9 @@ func (c *cascadeCompiler) addRule(source Source, rule Rule) error {
 				d.literal, err = compileProperty(name, d.value)
 				if err != nil {
 					return source.locate(err, nil)
+				}
+				if d.literal[0].slot == animationSlot {
+					c.animationRefs = append(c.animationRefs, animationReference{&d.literal[0], source, d.value.Span()})
 				}
 			}
 		}
@@ -475,6 +508,11 @@ func (c *cascadeCompiler) resolveStyle(rules []matchedRule, scope variableScope)
 				assignments, err = compileProperty(d.name, expanded)
 				if err != nil {
 					return Style{}, rule.source.locate(err, new(d.value.Span()))
+				}
+				if assignments[0].slot == animationSlot {
+					if err := c.linkAnimation(&assignments[0], rule.source, d.value.Span()); err != nil {
+						return Style{}, err
+					}
 				}
 			}
 			if style.values == nil {

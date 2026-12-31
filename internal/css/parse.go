@@ -13,10 +13,11 @@ const (
 	MaxSelectorsPerRule = 64
 )
 
-// Stylesheet retains the source and its ordered rules without exposing mutable storage.
+// Stylesheet retains source, selector rules and keyframe definitions without exposing mutable storage.
 type Stylesheet struct {
-	input TokenRange
-	rules []Rule
+	input     TokenRange
+	rules     []Rule
+	keyframes []keyframeRule
 }
 
 func (s *Stylesheet) Source() string     { return s.input.source }
@@ -88,7 +89,7 @@ func (d *ParseDiagnostic) Error() string {
 
 func (d *ParseDiagnostic) Unwrap() error { return d.cause }
 
-// Parse reads an ordered stylesheet of flat rules. It does not interpret
+// Parse reads selector rules and top-level keyframe definitions. It does not interpret
 // selector semantics, property values, or variable references. Errors never
 // return a partial stylesheet.
 func Parse(name, source string) (*Stylesheet, error) {
@@ -109,8 +110,16 @@ func Parse(name, source string) (*Stylesheet, error) {
 
 	sheet := &Stylesheet{input: p.input}
 	for p.skipTrivia(); p.pos < p.input.Len(); p.skipTrivia() {
-		if len(sheet.rules) == MaxRules {
-			return nil, p.fail("rule limit exceeded")
+		if err := p.countRule(); err != nil {
+			return nil, err
+		}
+		if p.kind() == atKeyframes {
+			rule, err := p.keyframeRule()
+			if err != nil {
+				return nil, err
+			}
+			sheet.keyframes = append(sheet.keyframes, rule)
+			continue
 		}
 		rule, err := p.rule()
 		if err != nil {
@@ -125,7 +134,16 @@ type parser struct {
 	name         string
 	input        TokenRange
 	pos          int
+	rules        int
 	declarations int
+}
+
+func (p *parser) countRule() error {
+	if p.rules == MaxRules {
+		return p.fail("rule limit exceeded")
+	}
+	p.rules++
+	return nil
 }
 
 func (p *parser) rule() (Rule, error) {
@@ -147,23 +165,31 @@ func (p *parser) rule() (Rule, error) {
 		}
 	}
 
+	declarations, end, err := p.declarationBlock()
+	r.declarations, r.span.End = declarations, end
+	return r, err
+}
+
+// declarationBlock reads an already open block through its closing brace.
+func (p *parser) declarationBlock() ([]Declaration, int, error) {
+	var declarations []Declaration
 	for p.skipTrivia(); p.raw() != "}"; p.skipTrivia() {
 		if p.declarations == MaxDeclarations {
-			return Rule{}, p.fail("declaration limit exceeded")
+			return nil, 0, p.fail("declaration limit exceeded")
 		}
 		d, err := p.declaration()
 		if err != nil {
-			return Rule{}, err
+			return nil, 0, err
 		}
-		r.declarations = append(r.declarations, d)
+		declarations = append(declarations, d)
 		p.declarations++
 		if p.raw() == ";" {
 			p.pos++
 		}
 	}
-	r.span.End = p.span().End
+	end := p.span().End
 	p.pos++
-	return r, nil
+	return declarations, end, nil
 }
 
 func (p *parser) declaration() (Declaration, error) {
@@ -203,6 +229,9 @@ func (p *parser) components(context componentContext) (TokenRange, error) {
 	for p.pos < p.input.Len() {
 		kind := p.kind()
 		raw := p.raw()
+		if kind == atKeyframes {
+			return TokenRange{}, p.fail("@keyframes is only supported at the top level")
+		}
 		if depth == 0 {
 			if context == selectorComponents && (raw == "," || raw == "{") {
 				if start == end {

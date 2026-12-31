@@ -4,10 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 	"unicode/utf8"
 
+	"github.com/metalgrid/weld/internal/motion"
 	"github.com/metalgrid/weld/ui"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -307,6 +311,222 @@ var _ = ginkgo.Describe("Decorated file-themed Switch", func() {
 		Expect(control.Layout(measure, limits)).Error().NotTo(HaveOccurred())
 		Expect(switchPaintCommands(control)[0].NineTile.Path).To(Equal("switch.png"))
 	})
+})
+
+var _ = ginkgo.Describe("Plain file-themed Switch paint motion", func() {
+	var frame motion.Frame
+	var context *ui.LayoutContext
+	var control *Switch
+	var style Style
+	limits := ui.Constraints{Max: ui.Size{Width: 42, Height: 12}}
+	start := time.Unix(100, 0)
+
+	ginkgo.BeforeEach(func() {
+		frame = motion.Frame{}
+		context = &ui.LayoutContext{Measure: func(text, _ string, _ float32) (ui.Size, error) {
+			return ui.Size{Width: 7 * float32(utf8.RuneCountInString(text)), Height: 10}, nil
+		}}
+		motion.Bind(context, &frame)
+		style = DefaultStyle()
+	})
+
+	load := func(source string, checked bool) {
+		ginkgo.GinkgoHelper()
+		state := NewSwitchState()
+		state.SetChecked(checked)
+		control = NewSwitch("switch", "Sync files", state, style, nil)
+		_, err := LoadThemeFS(fstest.MapFS{"base": {Data: []byte(source)}, "light": {}, "dark": {}}, "base", "light", "dark", control)
+		Expect(err).NotTo(HaveOccurred())
+	}
+	paint := func(ms int) ([]ui.PaintCommand, time.Time) {
+		ginkgo.GinkgoHelper()
+		frame.Begin(start.Add(time.Duration(ms)*time.Millisecond), false)
+		Expect(control.Layout(context, limits)).To(Equal(limits.Max))
+		Expect(control.cssPaint).To(BeNil())
+		commands := switchPaintCommands(control)
+		Expect(commands[len(commands)-1].Text).To(Equal("Sync files"))
+		wake := frame.Deadline()
+		frame.Commit()
+		return commands, wake
+	}
+	midpoint := ui.Color{R: 128, B: 128, A: 255}
+
+	ginkgo.It("draws an infinite top-stop animation over the unchanged plain track", func() {
+		load(`@keyframes pulse { from { background-color: #f00; } to { background-color: #00f; } }
+			switch { border-radius: 1px; }
+			switch::part(track) { background-color: #246; }
+			switch::part(top) { animation: pulse 100ms linear 20ms infinite; }`, false)
+		normal, wake := paint(0)
+		Expect(normal).To(HaveLen(3))
+		Expect(wake).To(Equal(start.Add(20 * time.Millisecond)))
+		for _, ms := range []int{70, 170} {
+			commands, wake := paint(ms)
+			Expect(wake).NotTo(BeZero())
+			Expect(commands).To(HaveLen(3))
+			Expect(commands[0].Type).To(Equal(ui.PaintGradient))
+			Expect(commands[0].Gradient).To(Equal(ui.Gradient{From: midpoint, To: normal[0].Color, Direction: ui.GradientToBottom}))
+			Expect(commands[0].Rect).To(Equal(normal[0].Rect))
+			Expect(commands[0].Clip).To(Equal(normal[0].Clip))
+			Expect(commands[0].RoundedRect).To(Equal(normal[0].RoundedRect))
+			Expect(commands[1:]).To(Equal(normal[1:]))
+		}
+	})
+
+	ginkgo.It("animates the track radius and shadow paint without changing the thumb radius", func() {
+		style.Shadow = &ui.Shadow{Offset: ui.Point{X: 2}, Blur: 3, Spread: 1}
+		style.ShadowColor = ui.Color{A: 90}
+		load(`@keyframes round {
+				from { border-radius: 0px; shadow-color: #f00; }
+				to { border-radius: 8px; shadow-color: #00f; }
+			}
+			switch { border-radius: 4px; animation: round 100ms linear 20ms; }`, false)
+		normal, _ := paint(0)
+		Expect(normal).To(HaveLen(5))
+		capsule := normal[1].Rect.Height / 2
+		Expect(normal[1].RoundedRect.Radius).To(Equal(capsule))
+		Expect(normal[0].Shadow.Radius).To(Equal(capsule))
+		commands, wake := paint(70)
+		Expect(wake).NotTo(BeZero())
+		want := append([]ui.PaintCommand(nil), normal...)
+		want[0].Shadow.Radius = 4
+		want[1].RoundedRect.Radius = 4
+		want[0].Color, want[2].Color = midpoint, midpoint
+		Expect(commands).To(Equal(want))
+		commands, wake = paint(120)
+		Expect(commands).To(Equal(normal))
+		Expect(wake).To(BeZero())
+	})
+
+	ginkgo.DescribeTable("holds the displayed track paint through a transition reversal delay",
+		func(property, from, to string, checked bool) {
+			load(`switch { `+property+`: `+from+`; transition: `+property+` 100ms linear 20ms; }
+				switch:hover { `+property+`: `+to+`; }`, checked)
+			normal, wake := paint(0)
+			Expect(wake).To(BeZero())
+			control.SetStateMetadata(ui.StateMetadata{Hover: true})
+			commands, wake := paint(10)
+			Expect(commands).To(Equal(normal))
+			Expect(wake).To(Equal(start.Add(30 * time.Millisecond)))
+			commands, wake = paint(80)
+			want := slices.Clone(normal)
+			if property == "border-radius" {
+				want[0].RoundedRect.Radius = 4
+			} else {
+				want[0].Color = midpoint
+			}
+			Expect(commands).To(Equal(want))
+			Expect(wake).NotTo(BeZero())
+
+			control.SetStateMetadata(ui.StateMetadata{})
+			for _, ms := range []int{90, 100} {
+				commands, wake = paint(ms)
+				Expect(commands).To(Equal(want), "paint at %dms", ms)
+				Expect(wake).To(Equal(start.Add(110 * time.Millisecond)))
+			}
+			commands, wake = paint(110)
+			Expect(commands).To(Equal(want))
+			Expect(wake).NotTo(BeZero())
+			commands, wake = paint(160)
+			if property == "border-radius" {
+				want[0].RoundedRect.Radius = 3
+			} else {
+				want[0].Color = ui.Color{R: 192, B: 64, A: 255}
+			}
+			Expect(commands).To(Equal(want))
+			Expect(wake).NotTo(BeZero())
+			commands, wake = paint(210)
+			Expect(commands).To(Equal(normal))
+			Expect(wake).To(BeZero())
+		},
+		ginkgo.Entry("radius", "border-radius", "2px", "6px", false),
+		ginkgo.Entry("background", "background-color", "#f00", "#00f", false),
+		ginkgo.Entry("selection", "selection-color", "#f00", "#00f", true),
+	)
+
+	ginkgo.It("keeps the capsule when a radius transition retargets before it starts", func() {
+		load(`switch { border-radius: 2px; transition: border-radius 100ms linear 20ms; }
+			switch:hover { border-radius: 6px; }
+			switch:focus { border-radius: 8px; }`, false)
+		normal, _ := paint(0)
+		control.SetStateMetadata(ui.StateMetadata{Hover: true})
+		commands, wake := paint(10)
+		Expect(commands).To(Equal(normal))
+		Expect(wake).To(Equal(start.Add(30 * time.Millisecond)))
+		control.SetStateMetadata(ui.StateMetadata{Focus: true})
+		commands, wake = paint(20)
+		Expect(commands).To(Equal(normal))
+		Expect(wake).To(Equal(start.Add(40 * time.Millisecond)))
+		commands, wake = paint(40)
+		want := slices.Clone(normal)
+		want[0].RoundedRect.Radius = 2
+		Expect(commands).To(Equal(want))
+		Expect(wake).NotTo(BeZero())
+	})
+
+	ginkgo.DescribeTable("paints sampled layers only during playback",
+		func(css, properties string, kind ui.PaintCommandType, layer int) {
+			load(`@keyframes pulse { from { `+properties+`: #f00; } to { `+properties+`: #00f; } }`+css, false)
+			normal, _ := paint(0)
+			Expect(normal).To(HaveLen(3))
+			commands, wake := paint(70)
+			Expect(wake).NotTo(BeZero())
+			Expect(commands).To(HaveLen(4))
+			Expect(commands[layer].Type).To(Equal(kind))
+			Expect(commands[layer].Color).To(Equal(midpoint))
+			Expect(commands[2:]).To(Equal(normal[1:]))
+			commands, wake = paint(120)
+			Expect(commands).To(Equal(normal))
+			Expect(wake).To(BeZero())
+		},
+		ginkgo.Entry("border", `switch { border-width: 1px; animation: pulse 100ms linear 20ms; }`, "border-color", ui.PaintRoundedRect, 0),
+		ginkgo.Entry("highlight", `switch::part(highlight) { animation: pulse 100ms linear 20ms; }`, "background-color", ui.PaintRoundedRect, 1),
+		ginkgo.Entry("glow", `switch::part(glow) { animation: pulse 100ms linear 20ms; }`, "background-color", ui.PaintShadow, 0),
+	)
+
+	ginkgo.It("paints sampled host gradients on both plain parts", func() {
+		load(`@keyframes shade {
+				from { gradient: linear-gradient(to right, #f00, #fff); }
+				to { gradient: linear-gradient(to right, #00f, #fff); }
+			}
+			switch { animation: shade 100ms linear 20ms; }`, false)
+		normal, _ := paint(0)
+		commands, wake := paint(70)
+		Expect(wake).NotTo(BeZero())
+		Expect(commands).To(HaveLen(5))
+		Expect([]ui.PaintCommand{commands[0], commands[2], commands[4]}).To(Equal(normal))
+		for _, i := range []int{1, 3} {
+			want := commands[i-1]
+			want.Type = ui.PaintGradient
+			want.Gradient = ui.Gradient{From: midpoint, To: ui.Color{R: 255, G: 255, B: 255, A: 255}, Direction: ui.GradientToRight}
+			Expect(commands[i]).To(Equal(want))
+		}
+		commands, wake = paint(120)
+		Expect(commands).To(Equal(normal))
+		Expect(wake).To(BeZero())
+	})
+
+	ginkgo.DescribeTable("paints sampled colors without changing plain geometry",
+		func(target, property string, checked bool, command int) {
+			load(`@keyframes pulse { from { `+property+`: #f00; } to { `+property+`: #00f; } }
+				switch { background-color: #800080; selection-color: #800080; }
+				`+target+` { animation: pulse 100ms linear 20ms; }`, checked)
+			normal, _ := paint(0)
+			commands, wake := paint(70)
+			Expect(wake).NotTo(BeZero())
+			want := append([]ui.PaintCommand(nil), normal...)
+			want[command].Color = midpoint
+			Expect(commands).To(Equal(want))
+			commands, wake = paint(120)
+			Expect(commands).To(Equal(normal))
+			Expect(wake).To(BeZero())
+		},
+		ginkgo.Entry("host background", "switch", "background-color", false, 0),
+		ginkgo.Entry("host selection", "switch:checked", "selection-color", true, 0),
+		ginkgo.Entry("caption", "switch", "color", false, 2),
+		ginkgo.Entry("track", "switch::part(track)", "background-color", false, 0),
+		ginkgo.Entry("mark", "switch::part(mark)", "background-color", false, 1),
+		ginkgo.Entry("thumb", "switch::part(thumb)", "background-color", true, 1),
+	)
 })
 
 func BenchmarkSwitchFileThemeLayout(b *testing.B) {

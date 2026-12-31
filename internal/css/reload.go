@@ -110,20 +110,16 @@ func (r *Reloader) Reload(base, light, dark []Source) error {
 
 // reloadLocked requires the writer lock.
 func (r *Reloader) reloadLocked(base, light, dark []Source) error {
-	lightStyles, err := Compile(r.registry, base, light)
+	styles, err := CompilePalettes(r.registry, base, light, dark)
 	if err != nil {
-		return fmt.Errorf("css: reload light: %w", err)
-	}
-	darkStyles, err := Compile(r.registry, base, dark)
-	if err != nil {
-		return fmt.Errorf("css: reload dark: %w", err)
+		return err
 	}
 	prev := r.current.Load()
 	active := r.initial
 	if prev != nil {
 		active = prev.active
 	}
-	return r.publish(prev, [2]*Styles{lightStyles, darkStyles}, active)
+	return r.publish(prev, styles, active)
 }
 
 // SwitchTheme selects an already compiled variant without parsing sources. It

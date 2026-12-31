@@ -196,7 +196,7 @@ func (s *Slider) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		return ui.Size{}, errors.New("widget: slider layout size must be finite")
 	}
 	var track, thumb ui.Rect
-	if css.paint.enabled {
+	if css.paint.fitted {
 		padX := min(style.Padding, width/2)
 		innerWidth := width - 2*padX
 		thumbHeight := min(css.thumb.Height, height)
@@ -247,7 +247,7 @@ func (s *Slider) position() (fraction, travel float32) {
 }
 
 func (s *Slider) thumbAt(travel float32) ui.Rect {
-	if s.cssPaint.enabled {
+	if s.cssPaint.fitted {
 		thumb := s.thumb
 		thumb.X += travel
 		return thumb
@@ -260,7 +260,7 @@ func (s *Slider) thumbAt(travel float32) ui.Rect {
 }
 
 func (s *Slider) rangeAt(fraction, travel float32) ui.Rect {
-	if s.cssPaint.enabled {
+	if s.cssPaint.fitted {
 		fill := s.cssPaint.fillBox(s.track)
 		fill.Width *= fraction
 		return fill
@@ -275,10 +275,17 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 	fraction, travel := s.position()
 	thumb := s.thumbAt(travel)
 	content := context.Child(s.style.contentOrigin())
-	if s.cssPaint.enabled {
-		s.paintCSS(content, thumb, fraction)
-	} else {
+	// Surface effects may extend beyond the row, but not the inherited viewport.
+	var effectsClip *ui.Rect
+	if clip, ok := content.LocalClip(); ok {
+		effectsClip = &clip
+	}
+	if !s.cssPaint.fitted {
 		content.SetClip(ui.Rect{Width: s.width, Height: s.height})
+	}
+	if s.cssPaint.enabled() {
+		s.paintCSS(content, thumb, s.rangeAt(fraction, travel), effectsClip)
+	} else {
 		s.paintPlain(content, thumb, travel)
 	}
 	context.Append(content.Commands())

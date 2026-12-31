@@ -1,0 +1,37 @@
+scroll-view { background-color: #0d1420; padding: 0; }
+scroll-view::part(track) { width: 8px; background-color: #202f42; }
+scroll-view::part(thumb) { height: 24px; border-radius: 4px; background-color: #7e9bad; }
+label { color: #b8cadd; font-size: 14px; padding: 0; justify-content: start; }
+#kicker { color: #6de1c7; font-size: 12px; margin-bottom: 5px; }
+#title { color: #f0f8ff; font-size: 34px; margin-bottom: 8px; }
+#intro { margin-bottom: 16px; }
+#hint { margin-top: 6px; margin-bottom: 14px; }
+#status { color: #6de1c7; font-size: 13px; margin-top: 9px; }
+button {
+  color: #f1fbff;
+  background-color: #1a3444;
+  border-color: #608d9a;
+  border-width: 2px;
+  border-radius: 10px;
+  height: 52px;
+  width: 650px;
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+button:focus { border-color: #fff0a8; }
+#motion { width: 160px; height: 38px; font-size: 14px; }
+#motion:hover { background-color: #315168; }
+
+@keyframes signal {
+  from { background-color: #1a3444; color: #f1fbff; }
+  50% { background-color: #4774a6; color: #ffffff; }
+  to { background-color: #1a3444; color: #f1fbff; }
+}
+@keyframes beacon {
+  from { background-color: #1a3444; border-radius: 10px; }
+  50% { background-color: #147d78; border-radius: 24px; }
+  to { background-color: #1a3444; border-radius: 10px; }
+}
+#finite:hover, #finite:focus { animation: signal 900ms ease-in-out 200ms 2; }
+#loop:hover, #loop:focus { animation: beacon 1400ms ease-in-out 0ms infinite; }
+#finite:active, #loop:active { animation: none; }

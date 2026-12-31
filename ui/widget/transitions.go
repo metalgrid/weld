@@ -10,7 +10,7 @@ import (
 )
 
 func (b *hostCSSBinding) animate(ctx *ui.LayoutContext, binding presentation.Binding) presentation.Binding {
-	if ctx == nil || !binding.HasTransitions() || b.defaults == nil {
+	if ctx == nil || !binding.HasMotion() || b.defaults == nil {
 		return binding
 	}
 	return b.animatePaint(ctx, binding, b.defaults.BorderRadius, false)
