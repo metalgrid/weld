@@ -25,6 +25,7 @@ type WindowStyle = sdl3.WindowStyle
 
 // WindowOptions is the validated configuration of one application window.
 type WindowOptions struct {
+	InterceptNativeClose     bool
 	Style                    WindowStyle
 	AppID                    string
 	Icon                     ui.Image
@@ -41,7 +42,8 @@ type WindowOptions struct {
 
 func (o WindowOptions) platformOptions() sdl3.PlatformOptions {
 	return sdl3.PlatformOptions{
-		Style: o.Style, AppID: o.AppID, Icon: o.Icon, Cursors: o.Cursors,
+		InterceptNativeClose: o.InterceptNativeClose,
+		Style:                o.Style, AppID: o.AppID, Icon: o.Icon, Cursors: o.Cursors,
 		Title: o.Title, Width: o.Width, Height: o.Height,
 		Backend: sdl3.Backend(o.Backend), ImageCacheBytes: o.ImageCacheBytes,
 		Fonts: o.Fonts, FontBytes: o.FontBytes,

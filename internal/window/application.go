@@ -58,6 +58,7 @@ type application struct {
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
+	voting      bool
 	inTurn      bool
 	building    bool
 	dispatching *window
@@ -180,6 +181,9 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if !onThread {
 		return nil, errors.New("window: new window must be called on the UI thread")
 	}
+	if a.voting {
+		return nil, errors.New("window: native quit decision pending")
+	}
 	if a.building {
 		return nil, errors.New("window: recursive window build")
 	}
@@ -231,6 +235,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	entry.core.drags = &a.drag
 	entry.core.appCommands = &a.commands
 	entry.core.closeRequest = entry.requestClose
+	entry.core.guard.entry = entry
 	entry.prepareAccessibility(options)
 	entry.handle.core.Store(entry.core)
 	defer func() {
@@ -328,20 +333,7 @@ func (entry *applicationWindow) requestClose() error {
 // nativeClose handles a dispatcher-owned close event without another wake.
 // Unknown, provisional, and detached handles cannot affect the application.
 func (a *application) nativeClose(handle *Handle) error {
-	return a.turn(func() error {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		entry := a.windows[handle]
-		if entry == nil || !entry.committed || entry.closing {
-			return nil
-		}
-		a.enqueueCloseLocked(entry)
-		entry.core.mailbox.Stop()
-		if a.primary == entry {
-			a.stopLocked()
-		}
-		return nil
-	})
+	return a.dispatchWindow(handle, func(w *window) error { return w.askClose(CloseNative) })
 }
 
 // dispatchWindow routes one targeted input, frame or wake turn to a live
@@ -402,6 +394,7 @@ func (a *application) reap() (err error) {
 	defer func() { a.reaping = false }()
 	var detached bool
 	a.mu.Lock()
+	a.settleQuit()
 	for entry := range a.closing {
 		a.detachLocked(entry)
 		detached = true
