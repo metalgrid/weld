@@ -35,7 +35,7 @@ Use trusted directories only. `os.DirFS` follows symbolic links. Use `os.Root.FS
 - Names are case-sensitive UTF-8. Blank names, slashes, backslashes, colons and NUL are invalid.
 - Use the same names in `widget.Style.FontPath`, `ui.PaintCommand.FontPath`, `MeasureText`, `ShapeText` and `Button.SetIcon`.
 - Unknown names cause errors. A missing glyph uses the selected face's missing-glyph behavior. Weld does not search for another face.
-- CSS can set supported font sizes. It cannot load fonts or select a font family.
+- CSS can select [one registered face](styling.md#registered-fonts-and-skins) and set supported font sizes. It cannot load a font.
 
 ## Limits and ownership
 

@@ -3,6 +3,8 @@ package main
 import (
 	"image"
 	"image/color"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -19,6 +21,22 @@ func TestEnamel(t *testing.T) {
 type studioSpec struct {
 	view   *studio
 	router ui.Router
+}
+
+func newStudioSpec(themeDir string) *studioSpec {
+	GinkgoHelper()
+	fonts, err := loadFonts()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(fonts["caption"]).NotTo(Equal(fonts["icon"]))
+	view, err := newStudio(fonts, themeDir)
+	Expect(err).NotTo(HaveOccurred())
+	s := &studioSpec{view: view}
+	Expect(s.router.Register(view)).To(Succeed())
+	view.InputChildren(func(child ui.Element, _ bool) bool {
+		Expect(s.router.Register(child)).To(Succeed())
+		return true
+	})
+	return s
 }
 
 func (s *studioSpec) paint(width float32) *ui.PaintContext {
@@ -52,7 +70,14 @@ func (s *studioSpec) expectButtonSkin(frame *ui.PaintContext, f finish) {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(images[0].Image.Image).To(Equal(corner))
 	Expect(images[0].Image.Filter).To(Equal(ui.FilterLinear))
-	Expect(frame.Commands()).To(ContainElement(HaveField("Text", "Test finish")))
+}
+
+func expectButtonFaces(frame *ui.PaintContext, caption, icon string) {
+	GinkgoHelper()
+	Expect(frame.Commands()).To(ContainElement(And(HaveField("Type", ui.PaintText),
+		HaveField("Text", "Test finish"), HaveField("FontPath", caption))))
+	Expect(frame.Commands()).To(ContainElement(And(HaveField("Type", ui.PaintText),
+		HaveField("Text", string(stampGlyph)), HaveField("FontPath", icon))))
 }
 
 func imagesIn(frame *ui.PaintContext, bounds ui.Rect) []ui.PaintCommand {
@@ -85,19 +110,13 @@ var _ = Describe("Enamel", func() {
 
 	var s *studioSpec
 	BeforeEach(func() {
-		view, err := newStudio()
-		Expect(err).NotTo(HaveOccurred())
-		s = &studioSpec{view: view}
-		Expect(s.router.Register(view)).To(Succeed())
-		view.InputChildren(func(child ui.Element, _ bool) bool {
-			Expect(s.router.Register(child)).To(Succeed())
-			return true
-		})
+		s = newStudioSpec("")
 	})
 
 	It("paints the retained control's hover and press images and activates on release", func() {
 		frame := s.paint(832)
 		s.expectButtonSkin(frame, rest)
+		expectButtonFaces(frame, "caption", "icon")
 		box := s.view.buttonBox()
 		pointer := ui.Point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
 		Expect(s.view.CursorAt(pointer)).To(Equal(ui.CursorPointer))
@@ -106,7 +125,9 @@ var _ = Describe("Enamel", func() {
 		s.expectButtonSkin(s.paint(832), hover)
 		Expect(s.pointer(ui.EventPointerDown, pointer)).To(BeTrue())
 		Expect(s.view.button.StateMetadata().Active).To(BeTrue())
-		s.expectButtonSkin(s.paint(832), pressed)
+		frame = s.paint(832)
+		s.expectButtonSkin(frame, pressed)
+		expectButtonFaces(frame, "caption", "icon")
 		Expect(s.view.clicks).To(BeZero())
 		Expect(s.pointer(ui.EventPointerUp, pointer)).To(BeTrue())
 		Expect(s.view.button.StateMetadata().Active).To(BeFalse())
@@ -156,7 +177,7 @@ var _ = Describe("Enamel", func() {
 	})
 
 	It("keeps the live button usable when a compositor ignores the minimum size", func() {
-		for _, size := range []ui.Size{{Width: 1024, Height: 576}, {Width: 982, Height: 534}, {Width: 314, Height: 420}, {Width: 640, Height: 150}, {Width: 96, Height: 42}, {Width: 1, Height: 1}, {Width: 832, Height: 580}} {
+		for _, size := range []ui.Size{{Width: 1024, Height: 576}, {Width: 982, Height: 534}, {Width: minWidth, Height: minHeight}, {Width: 314, Height: 420}, {Width: 640, Height: 150}, {Width: 96, Height: 42}, {Width: 1, Height: 1}, {Width: 832, Height: 580}} {
 			Expect(s.view.Layout(nil, ui.Constraints{Min: size, Max: size})).To(Equal(size))
 			frame := ui.NewPaintContext(ui.Point{})
 			frame.EnableAccessibilityBounds()
@@ -174,6 +195,7 @@ var _ = Describe("Enamel", func() {
 			}
 			if size.Width >= 250 {
 				s.expectButtonSkin(frame, rest)
+				expectButtonFaces(frame, "caption", "icon")
 			}
 		}
 	})
@@ -209,5 +231,54 @@ var _ = Describe("Enamel", func() {
 			Expect(four[2].Rect.Y - four[0].Rect.Y).To(Equal(float32(22 - 14.5)))
 		}
 		Expect(centers[1] - centers[0]).To(Equal(float32(832 - minWidth)))
+	})
+})
+
+var _ = Describe("Enamel file theme", func() {
+	It("reloads registered resources only on demand and keeps the last theme and control state on error", func() {
+		dir := GinkgoT().TempDir()
+		base, err := styles.ReadFile("theme/studio.css")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(dir, "studio.css"), base, 0o600)).To(Succeed())
+		overlay := filepath.Join(dir, "fixed.css")
+		Expect(os.WriteFile(overlay, nil, 0o600)).To(Succeed())
+		s := newStudioSpec(dir)
+		buttonID := s.view.button.ID()
+		Expect(s.router.Focus(buttonID)).To(Succeed())
+		Expect(s.route(ui.Event{Type: ui.EventKeyDown, Key: "Enter"})).To(BeTrue())
+		frame := s.paint(832)
+		s.expectButtonSkin(frame, rest)
+		expectButtonFaces(frame, "caption", "icon")
+
+		changed := []byte(`
+button { background-image: skin("hover"); }
+button::part(label) { font-family: "icon"; }
+button::part(icon) { font-family: "caption"; }
+`)
+		Expect(os.WriteFile(overlay, changed, 0o600)).To(Succeed())
+		s.expectButtonSkin(s.paint(832), rest)
+		Expect(s.view.theme.Reload()).To(Succeed())
+		frame = s.paint(832)
+		s.expectButtonSkin(frame, hover)
+		expectButtonFaces(frame, "icon", "caption")
+		Expect(s.router.Focused()).To(Equal(buttonID))
+		Expect(frame.Commands()).To(ContainElement(HaveField("Text", "1 activation")))
+
+		box := s.view.buttonBox()
+		at := ui.Point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
+		s.pointer(ui.EventPointerMove, at)
+		Expect(s.pointer(ui.EventPointerDown, at)).To(BeTrue())
+		Expect(os.WriteFile(overlay, []byte(`button { background-image: skin("missing"); }`), 0o600)).To(Succeed())
+		Expect(s.view.theme.Reload()).To(MatchError(ContainSubstring("missing")))
+		frame = s.paint(832)
+		s.expectButtonSkin(frame, pressed)
+		expectButtonFaces(frame, "icon", "caption")
+		Expect(s.router.Focused()).To(Equal(buttonID))
+		Expect(s.view.button.StateMetadata().Active).To(BeTrue())
+		Expect(frame.Commands()).To(ContainElement(HaveField("Text", "1 activation")))
+		Expect(s.pointer(ui.EventPointerUp, at)).To(BeTrue())
+		Expect(s.paint(832).Commands()).To(ContainElement(HaveField("Text", "2 activations")))
+		s.pointer(ui.EventPointerMove, ui.Point{})
+		s.expectButtonSkin(s.paint(832), hover)
 	})
 })

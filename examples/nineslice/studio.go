@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"fmt"
+	"path/filepath"
 
 	"github.com/metalgrid/weld/ui"
 	"github.com/metalgrid/weld/ui/widget"
@@ -32,7 +33,9 @@ type studio struct {
 	art      []ui.PaintCommand
 }
 
-func newStudio() (*studio, error) {
+const stampGlyph = '◊'
+
+func newStudio(fonts map[string]ui.Font, themeDir string) (*studio, error) {
 	samples, err := newSpecimens()
 	if err != nil {
 		return nil, err
@@ -40,6 +43,7 @@ func newStudio() (*studio, error) {
 	s := &studio{samples: samples, index: make(map[ui.ID]int)}
 	style := widget.DefaultStyle()
 	s.button = widget.NewButton("test-finish", "Test finish", style, s.activate)
+	s.button.SetIcon("", stampGlyph)
 	var elements []ui.Element
 	add := func(child ui.Element) {
 		s.index[child.ID()] = len(s.children)
@@ -74,14 +78,29 @@ func newStudio() (*studio, error) {
 	label("note", "Outer edges stay fixed; undersize crops inward.", "muted")
 	label("legend", "44 / 29 / 44 / 29 px insets     ·     22 × 14.5 logical corner", "spec")
 
-	opts := widget.ThemeOptions{}
+	opts := widget.ThemeOptions{
+		Fonts: fonts,
+		Skins: map[string]ui.NineSlice{
+			"rest":    samples[rest].skin,
+			"hover":   samples[hover].skin,
+			"pressed": samples[pressed].skin,
+		},
+	}
 	for _, key := range surfaceNames {
 		opts.Subjects = append(opts.Subjects, widget.StyleSubject{Key: key, Type: key})
 	}
-	// This study has one palette. Use the same empty overlay for both variants.
-	s.theme, err = opts.LoadThemeFS(styles, "theme/studio.css", "theme/fixed.css", "theme/fixed.css", elements...)
-	if err != nil {
-		return nil, fmt.Errorf("nineslice: load embedded styles: %w", err)
+	// This study has one palette. Use the same overlay for both variants.
+	if themeDir == "" {
+		s.theme, err = opts.LoadThemeFS(styles, "theme/studio.css", "theme/fixed.css", "theme/fixed.css", elements...)
+		if err != nil {
+			return nil, fmt.Errorf("nineslice: load embedded theme: %w", err)
+		}
+	} else {
+		overlay := filepath.Join(themeDir, "fixed.css")
+		s.theme, err = opts.LoadFileTheme(filepath.Join(themeDir, "studio.css"), overlay, overlay, elements...)
+		if err != nil {
+			return nil, fmt.Errorf("nineslice: load theme from %q: %w", themeDir, err)
+		}
 	}
 	return s, nil
 }
@@ -109,21 +128,19 @@ func (s *studio) Layout(ctx *ui.LayoutContext, bounds ui.Constraints) (ui.Size, 
 		return size, nil
 	}
 
+	// Report interaction state without choosing the button's appearance in Go.
 	state := s.button.StateMetadata()
-	sample := s.samples[rest]
+	name := s.samples[rest].name
 	switch {
 	case state.Disabled:
-		sample = specimen{name: "Disabled"}
+		name = "Disabled"
 	case state.Active:
-		sample = s.samples[pressed]
+		name = s.samples[pressed].name
 	case state.Hover:
-		sample = s.samples[hover]
+		name = s.samples[hover].name
 	}
-	// Apply before the real button's layout. Focus stays with the CSS border;
-	// it is independent of the three artwork variants.
-	s.button.SetSkin(sample.skin)
-	s.state.SetText(sample.name)
-	s.state.SetAccessibleName(sample.name)
+	s.state.SetText(name)
+	s.state.SetAccessibleName(name)
 	tally := fmt.Sprintf("%d activations", s.clicks)
 	if s.clicks == 1 {
 		tally = "1 activation"

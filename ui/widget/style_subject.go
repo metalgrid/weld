@@ -8,9 +8,13 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// ThemeOptions adds non-widget selector targets to a file theme.
-// Both loaders snapshot Subjects. No widget is required.
-type ThemeOptions struct{ Subjects []StyleSubject }
+// ThemeOptions registers custom subjects and named resources for both loaders.
+// Loaders snapshot the registrations. Supply the same Fonts to the window.
+type ThemeOptions struct {
+	Subjects []StyleSubject
+	Fonts    map[string]ui.Font
+	Skins    map[string]ui.NineSlice
+}
 
 // StyleSubject describes one custom drawing target. Key identifies it to
 // StyleFrame, not to CSS. Key and Type are required. States admits every
@@ -56,7 +60,10 @@ func (s StyleSubject) spec() (presentation.SubjectSpec, error) {
 }
 
 // StyleFrame holds one immutable palette. Take a new frame after a theme change.
-type StyleFrame struct{ frame presentation.Frame }
+type StyleFrame struct {
+	frame     presentation.Frame
+	resources *themeResources
+}
 
 // Styles returns the current palette for custom drawing. It does not read files.
 func (t *FileTheme) Styles() StyleFrame {
@@ -64,7 +71,7 @@ func (t *FileTheme) Styles() StyleFrame {
 		return StyleFrame{}
 	}
 	frame, _ := t.bindings.Snapshot()
-	return StyleFrame{frame}
+	return StyleFrame{frame, t.resources}
 }
 
 func (f StyleFrame) admits(key string) bool {
@@ -81,7 +88,7 @@ func (f StyleFrame) Lookup(key string, state StyleState) (ResolvedStyle, bool) {
 	if !ok {
 		return ResolvedStyle{}, false
 	}
-	return ResolvedStyle{b.Slots(presentation.Host)}, true
+	return ResolvedStyle{b.Slots(presentation.Host), f.resources}, true
 }
 
 // Part resolves only the named part. A declared part without matching
@@ -91,12 +98,27 @@ func (f StyleFrame) Part(key, name string, state StyleState) (ResolvedStyle, boo
 		return ResolvedStyle{}, false
 	}
 	slots, ok := f.frame.LookupPart(key, name, presentation.State(state))
-	return ResolvedStyle{slots}, ok
+	return ResolvedStyle{slots, f.resources}, ok
 }
 
 // ResolvedStyle exposes compiled CSS declarations without widget defaults.
 // Each getter reports presence separately from zero and transparent values.
-type ResolvedStyle struct{ slots presentation.Slots }
+type ResolvedStyle struct {
+	slots     presentation.Slots
+	resources *themeResources
+}
+
+// FontFamily returns the face name selected by font-family.
+func (s ResolvedStyle) FontFamily() (string, bool) { return s.slots.FontFamily() }
+
+// Skin returns the registered background-image. Explicit none returns a zero skin and true.
+func (s ResolvedStyle) Skin() (ui.NineSlice, bool) {
+	name, ok := s.slots.SkinName()
+	if !ok || name == "" {
+		return ui.NineSlice{}, ok
+	}
+	return s.resources.skins[name], true
+}
 
 // StyleLength distinguishes automatic sizing from an explicit pixel length.
 type StyleLength struct {

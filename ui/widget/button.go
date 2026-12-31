@@ -85,7 +85,7 @@ func (b *Button) Layout(context *ui.LayoutContext, constraints ui.Constraints) (
 	if err := style.validate(); err != nil {
 		return ui.Size{}, err
 	}
-	return b.layout(context, constraints, style, nil)
+	return b.layout(context, constraints, style, nil, b.skin)
 }
 
 // LayoutResolved lays out the button with a complete style for this call.
@@ -95,10 +95,10 @@ func (b *Button) LayoutResolved(context *ui.LayoutContext, constraints ui.Constr
 	if err != nil {
 		return ui.Size{}, err
 	}
-	return b.layout(context, constraints, resolved, nil)
+	return b.layout(context, constraints, resolved, nil, b.skin)
 }
 
-func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style, css *buttonCSSBox) (ui.Size, error) {
+func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, style Style, css *buttonCSSBox, skin ui.NineSlice) (ui.Size, error) {
 	var textSize ui.Size
 	// Keep the empty caption's line metrics unless a glyph replaces it.
 	if b.text != "" || b.iconText == "" {
@@ -153,7 +153,7 @@ func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, s
 		return ui.Size{}, err
 	}
 	b.style, b.paintedText, b.textSize, b.width, b.height = style, b.text, textSize, width, height
-	b.paintedSkin = b.skin
+	b.paintedSkin = skin
 	return size, nil
 }
 

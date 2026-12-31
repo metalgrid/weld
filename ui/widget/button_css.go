@@ -34,6 +34,16 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	uniform := uniformPadding(style.Padding)
 	padding, _ := paddingFromSlots(slots, uniform)
 	labelSlots, _ := binding.PartSlots("label")
+	if name, ok := labelSlots.FontFamily(); ok {
+		style.FontPath = name
+	}
+	skin := b.skin
+	if scoped == nil && b.hostBinding != nil {
+		resolved := ResolvedStyle{slots, b.hostBinding.resources}
+		if override, ok := resolved.Skin(); ok {
+			skin = override
+		}
+	}
 	labelPadding, hasLabelPadding := paddingFromSlots(labelSlots, padding)
 	if scoped != nil && scoped.IconOnlyUsesHostPadding && b.text == "" && b.iconText != "" {
 		labelPadding = padding
@@ -42,7 +52,7 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	width, height := slots.Pixels("width", -1), slots.Pixels("height", -1)
 	layers := binding.Surface()
 	if b.iconText == "" && scoped == nil && padding == uniform && !hasLabelPadding && width < 0 && height < 0 && !layers.HasLayers() {
-		return b.layout(context, constraints, style, nil)
+		return b.layout(context, constraints, style, nil, skin)
 	}
 	box := buttonCSSBox{padding: padding, labelPadding: labelPadding, width: width, height: height, surface: layers}
 	if b.iconText != "" {
@@ -51,7 +61,7 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 			box.sizeIconFont = scoped.SizeIconFont
 		}
 	}
-	return b.layout(context, constraints, style, &box)
+	return b.layout(context, constraints, style, &box, skin)
 }
 
 func (b *Button) fitLabel(context *ui.LayoutContext, style Style, css *buttonCSSBox, width, height float32, textSize ui.Size, icon buttonIcon) error {

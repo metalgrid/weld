@@ -30,6 +30,10 @@ type buttonIcon struct {
 }
 
 func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots presentation.Slots, sizeFont func(string, float32) float32) (buttonIcon, error) {
+	font, ok := slots.FontFamily()
+	if !ok {
+		font = b.iconFont
+	}
 	fontSize := slots.Pixels("font-size", style.FontSize)
 	color, hasColor := slots.Color("color")
 	if !hasColor {
@@ -40,9 +44,9 @@ func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots prese
 		return buttonIcon{}, nil
 	}
 	if sizeFont != nil {
-		fontSize = sizeFont(b.iconFont, fontSize)
+		fontSize = sizeFont(font, fontSize)
 	}
-	size, err := context.MeasureText(b.iconText, b.iconFont, fontSize)
+	size, err := context.MeasureText(b.iconText, font, fontSize)
 	if err != nil {
 		return buttonIcon{}, fmt.Errorf("widget: measure button %q icon: %w", b.id, err)
 	}
@@ -50,7 +54,7 @@ func (b *Button) measureIcon(context *ui.LayoutContext, style Style, slots prese
 		width = size.Width
 	}
 	return buttonIcon{
-		buttonRun: buttonRun{text: b.iconText, font: b.iconFont, fontSize: fontSize, color: color, size: size},
+		buttonRun: buttonRun{text: b.iconText, font: font, fontSize: fontSize, color: color, size: size},
 		width:     width, left: slots.Pixels("padding-left", 0), right: slots.Pixels("padding-right", 0), gap: slots.Pixels("gap", 0),
 	}, nil
 }

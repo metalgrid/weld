@@ -7,6 +7,7 @@ import (
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
 	"github.com/jupiterrider/purego-sdl3/ttf"
+	"github.com/metalgrid/weld/internal/fontasset"
 	"github.com/metalgrid/weld/internal/icons"
 	"github.com/metalgrid/weld/ui"
 	"golang.org/x/image/font/gofont/gomono"
@@ -15,9 +16,9 @@ import (
 
 const (
 	// GoRegularFontIdentifier selects the embedded Go Regular face, also used for an empty font path.
-	GoRegularFontIdentifier = "go-regular"
+	GoRegularFontIdentifier = fontasset.Regular
 	// GoMonoFontIdentifier selects the embedded Go Mono face.
-	GoMonoFontIdentifier = "go-mono"
+	GoMonoFontIdentifier = fontasset.Mono
 )
 
 type fontSource string

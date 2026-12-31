@@ -656,9 +656,28 @@ func (b Binding) sparseSlots(part string) (Slots, bool) {
 	return Slots{style}, true
 }
 
+// CompiledSlots visits the active palette's distinct registry entries,
+// including targeted parts. Sparse plans share entries across exact states.
+func (f Frame) CompiledSlots(yield func(Slots) bool) {
+	p := f.data.palettes
+	styles := p.styles[f.data.active]
+	if p.plan != nil {
+		styles = p.plan.Styles(f.data.active)
+	}
+	for i := range styles.Len() {
+		style, _ := styles.Style(i)
+		if !yield(Slots{style}) {
+			return
+		}
+	}
+}
+
 // Slots is an immutable view of typed CSS values, with no default values
 // applied. Its getters distinguish absent values from explicit zeroes or none.
 type Slots struct{ style css.Style }
+
+func (s Slots) FontFamily() (string, bool) { return s.style.FontFamily() }
+func (s Slots) SkinName() (string, bool)   { return s.style.SkinName() }
 
 func (s Slots) Color(slot string) (ui.Color, bool) {
 	v, ok := s.style.Color(slot)

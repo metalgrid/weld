@@ -84,6 +84,66 @@ attachments intact, and a failed reload keeps both palettes, even if only the
 inactive one is invalid. Load, switch, and reload on the UI thread between
 frames, and run ordinary `Layout` again after a successful change.
 
+## Registered fonts and skins
+
+Register assets in Go. Select them by name in CSS. The theme does not open asset paths, fetch URLs or search system fonts.
+For example, load a [font](fonts.md) and three [skins](images.md#nine-slice-skins) before starting the window.
+
+```go
+faces := map[string]ui.Font{"body": body, "symbols": symbols}
+options.Fonts = faces // Pass options to weld.Run or app.NewWindow.
+resources := widget.ThemeOptions{
+    Fonts: faces,
+    Skins: map[string]ui.NineSlice{
+        "rest": rest, "hover": hover, "pressed": pressed,
+    },
+}
+button.SetIcon("symbols", '+')
+theme, err := resources.LoadThemeFS(assets, "base.css", "light.css", "dark.css", button)
+// Check err before using theme.
+```
+
+```css
+button {
+  font-family: "body";
+  background-image: skin("rest");
+  border-width: 2px;
+  border-color: transparent;
+  border-radius: 9px;
+}
+button::part(icon) { font-family: "symbols"; }
+button:hover { background-image: skin("hover"); }
+button:active { background-image: skin("pressed"); }
+button:focus { border-color: #efd29d; }
+button:disabled { background-image: none; }
+```
+
+Use one quoted, case-sensitive face name. Built-ins are `"go-regular"`, `"go-mono"` and `"prism-icons"`.
+Use the same application font map for the theme and each window that draws it.
+The theme validates names, not the contents of a separate window registry.
+Both theme loaders snapshot registrations. Reload changes CSS, not the asset registry.
+Use a new theme to change registrations. The limit is 4,096 combined registrations and 4 MiB of name bytes.
+Each name can contain up to 4,096 bytes. Blank names, paths, NUL and zero handles are invalid.
+
+Text-bearing widgets use the host face for measurement and paint.
+A button's `::part(label)` can override the host face. Its icon keeps the `SetIcon` face unless `::part(icon)` overrides it.
+Buttons still need a glyph from Go. Widget face selections must stay the same across all interaction states within each palette.
+A palette switch or reload can change them. Run layout again after either operation.
+
+Only buttons use `background-image` as a widget skin. A missing declaration preserves the Go skin or file background.
+Explicit `none` suppresses both and exposes the gradient or solid fill. A skin never sets the size or hit area.
+Keep geometry declarations constant across states if you need stable bounds.
+Normal selector precedence applies. Put the active rule after hover for equal specificity.
+`LayoutResolved` bypasses CSS and uses the Go skin. `HostStyle` does not return a skin or part styles.
+
+Custom drawing subjects and their parts support both properties, including state-specific faces.
+`ResolvedStyle.FontFamily()` returns the face name. `ResolvedStyle.Skin()` returns the ready-to-draw skin.
+The second return value reports presence. Explicit `none` returns a zero skin and true.
+Do not pass a zero skin to `DrawNineSlice`.
+
+Both palettes must resolve every selected resource before publication. Unknown names reject the entire load or reload.
+See [Enamel](../examples/nineslice/README.md) for embedded and editable themes.
+
 ## Selectors and limits
 
 Widget IDs, types, and classes remain selector metadata (`ui.StyleMetadata` and
@@ -209,7 +269,7 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 
 | Widget (type selector) | Other fields used |
 | --- | --- |
-| Button (`button`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
+| Button (`button`) | `color`, `font-size`, `font-family`, `background-image`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
 | TextArea (`text-area`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width`, `height`, `cursor` and `::part(selection)` background color. |\n| Paragraph (`paragraph`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width` and `height`. See [wrapped display text](layout.md#wrapped-display-text). |\n| Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default selection fill) |
@@ -239,8 +299,7 @@ Slider uses host width and height, but draws borders on its parts. Label uses
 width and height only as described below. Widget flex slots do not configure
 flex layout.
 For widgets that paint these effects, CSS supports
-[gradients and shadows](css-effects.md) on the host. Set font names and
-nine-slice images in Go, not CSS. See [button skins](images.md#nine-slice-skins).
+[gradients and shadows](css-effects.md) on the host. Text-bearing hosts also support `font-family`. See [registered fonts and skins](#registered-fonts-and-skins).
 Layout can still fail, for example if text measurement makes a Switch track
 too tall.
 
@@ -300,7 +359,7 @@ Button does not use CSS `min-*`, `max-*`, or `:checked`.
 
 Use `button::part(label) { padding: 0 3px; }` to set the label's fitting and
 alignment inset without changing its natural button size. Absent sides use the
-host padding; text color and font still come from the host. With a fixed CSS
+host padding. The host supplies the text color and default face. With a fixed CSS
 dimension, unequal host padding, label padding, or visible surface decorations,
 the label is centered in this inset, clipped, and aligned to whole window
 pixels. Fitting adds an ellipsis for the default font; an overlong custom-font
@@ -330,8 +389,7 @@ and the glyph is omitted. An icon-only button centers the glyph in the full
 label inset, ignoring positive width and spacing values. The caption fits as
 above; the glyph is never ellipsized or scaled
 to fit. Both runs keep their own clips and align to whole window pixels.
-CSS cannot select the font name or glyph, and the icon part does not paint
-its own surface.
+CSS can select the icon face but not the glyph. The icon part does not paint its own surface.
 
 ### Text and password inputs
 

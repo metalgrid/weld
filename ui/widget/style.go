@@ -205,6 +205,14 @@ func (s Style) withHostSlotsForBox(slots presentation.Slots, typeName string, fi
 	if color, ok := slots.Color("shadow-color"); ok {
 		s.ShadowColor = color
 	}
+	if name, ok := slots.FontFamily(); ok {
+		s.FontPath = name
+	}
+	if typeName == "button" {
+		if _, ok := slots.SkinName(); ok {
+			s.Background = nil
+		}
+	}
 	s.FontSize = slots.Pixels("font-size", s.FontSize)
 	s.ItemGap = slots.Pixels("gap", s.ItemGap)
 	s.IndicatorSize = slots.Pixels("indicator-size", s.IndicatorSize)

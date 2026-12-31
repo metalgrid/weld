@@ -40,3 +40,16 @@ func (s Style) Alignment(slot string) (string, bool) {
 	v, ok := s.values[propertySlot(slot)].(keywordValue)
 	return string(v), ok
 }
+
+// FontFamily returns the case-sensitive font name, or false if undeclared.
+func (s Style) FontFamily() (string, bool) {
+	v, ok := s.values[fontFamilySlot].(resourceNameValue)
+	return string(v), ok
+}
+
+// SkinName returns the case-sensitive skin name. An explicit none returns an
+// empty name and true; an undeclared background image returns false.
+func (s Style) SkinName() (string, bool) {
+	v, ok := s.values[backgroundImageSlot].(resourceNameValue)
+	return string(v), ok
+}
