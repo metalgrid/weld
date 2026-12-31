@@ -640,14 +640,16 @@ The example assumes an application confirmation dialog. See
 
 ## Reduced motion
 
-Set `weld.Options.ReducedMotion` to start a window without [CSS transitions](styling.md#paint-transitions).
-Call `window.SetReducedMotion(true)` from any goroutine to queue a change for that window.
-Check the returned error as you would for `Post`. Enabling reduced motion cancels the transition deadline.
-The next presented layout uses the destination values. Disabling it affects only future changes.
+Set `weld.Options.ReducedMotion` to start a window without [CSS transitions](styling.md#paint-transitions)
+or [keyframe playback](styling.md#paint-keyframes). Call `window.SetReducedMotion(true)`
+from any goroutine to queue a change for that window. Check the returned error as you would for `Post`.
+Enabling reduced motion finishes transitions and cancels keyframes. The next presented layout uses normal
+paint. Disabling it does not restart cancelled playback; a new activation is required.
 
-Weld uses one deadline per window for transitions. A sample can run layout again without changing widget geometry.
+Weld uses one shared motion deadline per window. A sample can run layout again without changing widget geometry.
 Hidden windows stop requesting samples. On return, Weld samples the current time without replaying missed frames.
-When motion ends, it requests no more frames. Other work, such as a blinking caret, can still wake the window.
+When motion ends, it requests no more frames. Shutdown clears motion. Other work, such as a blinking caret,
+can still wake the window.
 
 ## Update widgets
 
