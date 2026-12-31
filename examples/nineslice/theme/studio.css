@@ -13,6 +13,7 @@ accent { background-color: #c9b9ff; }
 
 label {
   color: var(--ink);
+  font-family: "caption";
   padding: 0;
   justify-content: start;
   font-size: 15px;
@@ -24,13 +25,18 @@ label.muted { color: var(--quiet); font-size: 14px; }
 
 button {
   background-color: #363047;
+  background-image: skin("rest");
   color: var(--ink);
   font-size: 17px;
-  padding: 9px 36px;
+  padding: 9px 22px;
   border-radius: 9px;
   border-width: 2px;
   border-color: transparent;
   cursor: pointer;
 }
+button:hover { background-image: skin("hover"); }
+button:active { background-image: skin("pressed"); }
 button:focus { border-color: var(--focus); }
-button:disabled { color: #b6b4cb; cursor: default; }
+button:disabled { background-image: none; color: #b6b4cb; cursor: default; }
+button::part(label) { font-family: "caption"; }
+button::part(icon) { font-family: "icon"; gap: 6px; }
