@@ -61,7 +61,12 @@ var fileThemeStates = func() [2*fileThemeInteractionCount - 1]presentation.State
 // their host's resolved style without its margin. They are not separate
 // selector targets.
 func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
-	return loadTheme(css.ThemeFiles{Base: base, Light: light, Dark: dark}, elements)
+	return ThemeOptions{}.LoadFileTheme(base, light, dark, elements...)
+}
+
+// LoadFileTheme loads custom subjects and widgets in the same file theme.
+func (o ThemeOptions) LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
+	return o.loadTheme(css.ThemeFiles{Base: base, Light: light, Dark: dark}, elements)
 }
 
 // LoadThemeFS works like LoadFileTheme but reads relative names from a trusted
@@ -70,18 +75,26 @@ func LoadFileTheme(base, light, dark string, elements ...ui.Element) (*FileTheme
 // The theme retains assets for Reload. The caller owns the file system.
 // Weld closes each file after reading it and never falls back to local paths.
 func LoadThemeFS(assets fs.FS, base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
+	return ThemeOptions{}.LoadThemeFS(assets, base, light, dark, elements...)
+}
+
+// LoadThemeFS loads custom subjects and widgets from a trusted file system.
+func (o ThemeOptions) LoadThemeFS(assets fs.FS, base, light, dark string, elements ...ui.Element) (*FileTheme, error) {
 	value := reflect.ValueOf(assets)
 	if assets == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
 		return nil, fmt.Errorf("widget: missing theme file system: %w", fs.ErrInvalid)
 	}
-	return loadTheme(css.ThemeFiles{FS: assets, Base: base, Light: light, Dark: dark}, elements)
+	return o.loadTheme(css.ThemeFiles{FS: assets, Base: base, Light: light, Dark: dark}, elements)
 }
 
-func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) {
-	if len(elements) == 0 || len(elements) > css.MaxSparseHosts {
+func (o ThemeOptions) loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) {
+	if (len(elements) == 0 && len(o.Subjects) == 0) || len(elements) > css.MaxSparseHosts {
 		return nil, fmt.Errorf("widget: file theme requires 1 to %d elements, got %d", css.MaxSparseHosts, len(elements))
 	}
 
+	if len(o.Subjects) > css.MaxSparseHosts-len(elements) {
+		return nil, fmt.Errorf("widget: file theme exceeds %d total subjects", css.MaxSparseHosts)
+	}
 	type attachment struct {
 		metadata  *styleMetadata
 		binding   *hostCSSBinding
@@ -90,7 +103,7 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 	}
 	attachments := make([]attachment, len(elements))
 	var builtinCount int
-	subjects := make([]presentation.SubjectSpec, len(elements))
+	subjects := make([]presentation.SubjectSpec, len(elements), len(elements)+len(o.Subjects))
 	ids := make(map[ui.ID]int, len(elements))
 	switchParts := []string{"track", "thumb"}
 	rowParts := []string{"row", "selection"}
@@ -191,7 +204,7 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 			optionalParts, decorations = progressParts, true
 		}
 		subjects[i] = presentation.SubjectSpec{
-			Key: strconv.Itoa(i), Type: identity.Type, ID: string(id), Classes: identity.Classes,
+			Key: "\x00" + strconv.Itoa(i), Type: identity.Type, ID: string(id), Classes: identity.Classes,
 			States: states, Parts: parts, OptionalParts: optionalParts, OmitDecorations: true, OptionalDecorations: decorations,
 		}
 	}
@@ -214,6 +227,13 @@ func loadTheme(files css.ThemeFiles, elements []ui.Element) (*FileTheme, error) 
 			subject:  presentation.SubjectSpec{Key: subject.Key, Type: subject.Type},
 			defaults: defaults,
 		})
+	}
+	for i, s := range o.Subjects {
+		spec, err := s.spec()
+		if err != nil {
+			return nil, fmt.Errorf("widget: custom subject %d: %w", i+1, err)
+		}
+		subjects = append(subjects, spec)
 	}
 	bindings, err := presentation.NewSparseSubjectsWithValidator(subjects, css.ThemeLight, hosts.validateRepresentatives)
 	if err != nil {
