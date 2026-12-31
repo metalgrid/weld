@@ -621,6 +621,68 @@ constructor's scalar padding when the sides are unequal. It does not report
 width, height, alignment, border width/color, or any part; `LayoutResolved`
 will not reproduce those CSS declarations.
 
+## Style custom drawing
+
+Use `widget.ThemeOptions` to register custom drawing targets alongside widgets.
+The two loaders accept the same paths and elements as the package functions.
+You can also omit the elements if you supply at least one custom subject.
+
+```go
+opts := widget.ThemeOptions{Subjects: []widget.StyleSubject{{
+    Key: "portrait", Type: "avatar", ID: "current",
+    Classes: []string{"large"}, Parts: []string{"ring"},
+    States: widget.StyleFocus | widget.StyleSelected,
+}}}
+theme, err := opts.LoadThemeFS(assets, "base.css", "light.css", "dark.css", button)
+```
+
+Check the load error before using the theme. The key identifies a lookup,
+not a CSS selector. The type, ID and classes form the selector identity.
+
+```css
+avatar.large { border-radius: 32px; }
+avatar#current:selected::part(ring) { border-width: 2px; }
+avatar:focus::part(ring) { border-color: var(--focus); }
+```
+
+Declare `--focus` in both palettes. Take one snapshot per layout or paint
+pass. Supply the actual state flags for that pass.
+
+```go
+frame := theme.Styles()
+state := widget.StyleSelected | widget.StyleFocus
+host, hostOK := frame.Lookup("portrait", state)
+ring, ringOK := frame.Part("portrait", "ring", state)
+radius, hasRadius := host.Radius()
+ink, hasInk := ring.BorderColor()
+```
+
+- A snapshot keeps its original values after `SetDark` or `Reload`. Take a
+  fresh snapshot to see changes. Discard old frames to release their palettes.
+  Reload validates both palettes before changing any attachment or custom style.
+- The flags are `StyleHover`, `StyleFocus`, `StyleActive`, `StyleSelected`,
+  `StyleChecked` and `StyleDisabled`. Register the flags you use. Any subset
+  works, including zero. Unknown keys, undeclared states and unknown parts
+  return false. A registered part with no matching declarations returns true.
+- Getters return the compiled declaration and a presence flag. Missing is
+  different from zero or transparent. Parts do not inherit ordinary host
+  declarations. Custom drawings have no widget defaults.
+- `Foreground` reads `color`. `Fill` reads `background-color`.
+  `Gradient` and `Shadow` return independent copies, or nil and true for
+  explicit `none`. Use `ShadowColor` for the ink and `Radius` for corners.
+  Sizing getters return a `StyleLength` with `PX` and `Auto`.
+- Use a unique key and a selector type. Neither can be blank or contain NUL.
+  Each subject needs a
+  distinct combination of type, ID and classes. The loaders copy the lists.
+  Widgets and custom subjects share the 4,096-host and 32,768-part limits.
+  Declare at most 64 distinct parts per custom subject. Weld reserves
+  `top`, `highlight`, `shadow`, `glow`, `fill` and `mark`.
+  The existing CSS compiler limits still apply.
+
+See [the custom drawing example](../examples/customstyles/).
+Registration supplies styling only. Your application still owns layout,
+input, focus and accessibility for custom drawing.
+
 Runnable examples using only public packages:
 
 ```sh

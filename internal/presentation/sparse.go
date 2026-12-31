@@ -222,6 +222,9 @@ func (c *sparseCatalog) prepare(base, light, dark []css.Source) (*palettes, erro
 	if fallbackErr != nil {
 		return nil, errors.Join(err, fmt.Errorf("presentation: dense fallback: %w", fallbackErr))
 	}
+	// Keep optional part membership even when the dense fallback omits
+	// parts that no selector targets.
+	prepared.sparse = c
 	return prepared, nil
 }
 
