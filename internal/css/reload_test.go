@@ -111,6 +111,13 @@ var _ = Describe("CSS reload", func() {
 		Entry("indicator size change", `knob { indicator-size: 4px; }`, `knob { indicator-size: 5px; }`, DirtyAll),
 		Entry("indicator size addition", ``, `knob { indicator-size: 0; }`, DirtyAll),
 		Entry("indicator size removal", `knob { indicator-size: 0px; }`, ``, DirtyAll),
+		Entry("transition typed equivalents", `knob { transition: color 160ms 10ms, gradient 250ms linear; }`, `knob { transition: GRADIENT .25s LINEAR, color .16s ease .01s; }`, DirtyFlags(0)),
+		Entry("transition duration change", `knob { transition: color 10ms; }`, `knob { transition: color 20ms; }`, DirtyPaint),
+		Entry("transition delay change", `knob { transition: color 10ms; }`, `knob { transition: color 10ms 5ms; }`, DirtyPaint),
+		Entry("transition easing change", `knob { transition: color 10ms; }`, `knob { transition: color 10ms linear; }`, DirtyPaint),
+		Entry("transition list removal", `knob { transition: color 10ms; }`, `knob { transition: none; }`, DirtyPaint),
+		Entry("transition none addition", ``, `knob { transition: none; }`, DirtyPaint),
+		Entry("transition none removal", `knob { transition: none; }`, ``, DirtyPaint),
 	)
 
 	It("ignores inactive changes until selection and compares against the previously active values", func() {
