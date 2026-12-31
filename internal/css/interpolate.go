@@ -53,9 +53,9 @@ type Sample struct {
 	animationPaint   paintMask
 }
 
-// ActivelySamples reports whether this property is being interpolated or
-// supplied by a playing keyframe, even when its value matches the normal style.
-// A pending delay does not count as playback.
+// ActivelySamples reports whether motion supplies this property's paint, even
+// when it matches the normal style. It includes a displayed transition sample
+// held through a retarget delay, but not a delay before motion has supplied paint.
 func (s Sample) ActivelySamples(property string) bool {
 	for i, target := range transitionTargets {
 		if target == property {
@@ -157,6 +157,9 @@ func (s Style) sampleTransitions(now time.Time, previous Style, last Sample, def
 			progress := float64(elapsed) / float64(t.timing.Duration)
 			value = mixPaint(t.from, target, eased(t.timing.Easing, progress))
 			next = now.Add(min(paintSampleInterval, t.timing.Duration-elapsed))
+		} else if running && last.active.has(i) {
+			// Keep the displayed sample in use while the retargeted track waits.
+			out.active |= 1 << i
 		}
 		if wake.IsZero() || next.Before(wake) {
 			wake = next

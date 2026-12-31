@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -396,23 +397,70 @@ var _ = ginkgo.Describe("Plain file-themed Switch paint motion", func() {
 		Expect(wake).To(BeZero())
 	})
 
-	ginkgo.It("uses a host radius transition only after its delay and until it completes", func() {
+	ginkgo.DescribeTable("holds the displayed track paint through a transition reversal delay",
+		func(property, from, to string, checked bool) {
+			load(`switch { `+property+`: `+from+`; transition: `+property+` 100ms linear 20ms; }
+				switch:hover { `+property+`: `+to+`; }`, checked)
+			normal, wake := paint(0)
+			Expect(wake).To(BeZero())
+			control.SetStateMetadata(ui.StateMetadata{Hover: true})
+			commands, wake := paint(10)
+			Expect(commands).To(Equal(normal))
+			Expect(wake).To(Equal(start.Add(30 * time.Millisecond)))
+			commands, wake = paint(80)
+			want := slices.Clone(normal)
+			if property == "border-radius" {
+				want[0].RoundedRect.Radius = 4
+			} else {
+				want[0].Color = midpoint
+			}
+			Expect(commands).To(Equal(want))
+			Expect(wake).NotTo(BeZero())
+
+			control.SetStateMetadata(ui.StateMetadata{})
+			for _, ms := range []int{90, 100} {
+				commands, wake = paint(ms)
+				Expect(commands).To(Equal(want), "paint at %dms", ms)
+				Expect(wake).To(Equal(start.Add(110 * time.Millisecond)))
+			}
+			commands, wake = paint(110)
+			Expect(commands).To(Equal(want))
+			Expect(wake).NotTo(BeZero())
+			commands, wake = paint(160)
+			if property == "border-radius" {
+				want[0].RoundedRect.Radius = 3
+			} else {
+				want[0].Color = ui.Color{R: 192, B: 64, A: 255}
+			}
+			Expect(commands).To(Equal(want))
+			Expect(wake).NotTo(BeZero())
+			commands, wake = paint(210)
+			Expect(commands).To(Equal(normal))
+			Expect(wake).To(BeZero())
+		},
+		ginkgo.Entry("radius", "border-radius", "2px", "6px", false),
+		ginkgo.Entry("background", "background-color", "#f00", "#00f", false),
+		ginkgo.Entry("selection", "selection-color", "#f00", "#00f", true),
+	)
+
+	ginkgo.It("keeps the capsule when a radius transition retargets before it starts", func() {
 		load(`switch { border-radius: 2px; transition: border-radius 100ms linear 20ms; }
-			switch:hover { border-radius: 6px; }`, false)
-		normal, wake := paint(0)
-		Expect(wake).To(BeZero())
+			switch:hover { border-radius: 6px; }
+			switch:focus { border-radius: 8px; }`, false)
+		normal, _ := paint(0)
 		control.SetStateMetadata(ui.StateMetadata{Hover: true})
 		commands, wake := paint(10)
 		Expect(commands).To(Equal(normal))
 		Expect(wake).To(Equal(start.Add(30 * time.Millisecond)))
-		commands, wake = paint(80)
-		want := append([]ui.PaintCommand(nil), normal...)
-		want[0].RoundedRect.Radius = 4
+		control.SetStateMetadata(ui.StateMetadata{Focus: true})
+		commands, wake = paint(20)
+		Expect(commands).To(Equal(normal))
+		Expect(wake).To(Equal(start.Add(40 * time.Millisecond)))
+		commands, wake = paint(40)
+		want := slices.Clone(normal)
+		want[0].RoundedRect.Radius = 2
 		Expect(commands).To(Equal(want))
 		Expect(wake).NotTo(BeZero())
-		commands, wake = paint(130)
-		Expect(commands).To(Equal(normal))
-		Expect(wake).To(BeZero())
 	})
 
 	ginkgo.DescribeTable("paints sampled layers only during playback",

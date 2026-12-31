@@ -115,14 +115,14 @@ func (b Binding) WithSamples(layout Binding) Binding {
 	return b
 }
 
-// HostPropertySampled reports whether a host property is actively sampled in
-// this binding. A scheduled animation or transition still in delay is not active.
+// HostPropertySampled reports whether motion supplies a host property's paint,
+// including a displayed transition sample held through a retarget delay.
 func (b Binding) HostPropertySampled(property string) bool {
 	return b.samples != nil && (*b.samples)[partNames[Host]].ActivelySamples(property)
 }
 
 // PlainSwitchSurface keeps the caller's capsule radius when motion introduces
-// layers but does not animate the radius itself.
+// layers but does not supply a sampled radius.
 func (b Binding) PlainSwitchSurface() surface.Style {
 	layers := b.Surface()
 	host := b.Slots(Host).style
