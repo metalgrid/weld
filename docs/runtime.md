@@ -535,6 +535,61 @@ fatal. Removing the item or disabling `KeepAlive` with no windows ends
 the run after the callback unless it opens a window. Closing a primary
 window always exits.
 
+## Linux desktop notifications
+
+Use `Window.Notify` for work that belongs to a window. Use
+`Application.Notify` for work that can continue after that window closes.
+Neither requires a tray or keeps the application alive.
+
+```go
+handle, err := w.Notify(weld.Notification{
+    Title:   "Export complete",
+    Message: "The report is ready.",
+    Actions: []weld.NotificationAction{
+        {Label: "View report", Execute: showReport},
+    },
+    OnEvent: func(e weld.NotificationEvent) {
+        if e.Status == weld.NotificationFailed {
+            showStatus("Desktop notification failed")
+        }
+    },
+})
+```
+
+Check the immediate error before using the handle. Call these methods from
+any goroutine. Weld copies the action list. Callbacks run on the UI thread.
+Window callbacks invalidate their window. Use `Window.Post` to update a
+window from an application callback.
+
+- Use plain UTF-8 without NUL. The title and each action label must contain
+  nonblank text without CR or LF, up to 256 bytes. The message is optional
+  and can contain up to 16,384 bytes. Specify up to eight labeled actions
+  with non-nil callbacks. Weld admits up to 32 live handles per runtime.
+- `NotificationAccepted` means the service acknowledged the request.
+  The desktop controls visibility, expiration and action presentation.
+  Weld runs at most one action per version.
+- After acceptance, call `handle.Replace(next)`. Wait for the next acceptance
+  before replacing again. An immediate error preserves the current version.
+  Successful admission replaces all callbacks and suppresses pending old actions.
+- Call `handle.Dismiss()` even while a send is pending. A dismissal cancels
+  pending work and requests withdrawal of a known ID. If the desktop receives
+  a send but never returns its ID, Weld cannot withdraw it.
+- `NotificationClosed` and `NotificationFailed` end the handle. Closing the
+  owner cancels outstanding work and suppresses future callbacks. Weld attempts
+  withdrawal for up to 500 ms per known ID. It never replays requests on restart.
+
+Weld uses the current [freedesktop notification service](https://specifications.freedesktop.org/notification/latest/protocol.html)
+on a local Unix session bus. It does not start a service. Set the application
+ID to identify the sender. Otherwise Weld uses “Weld”. Startup and each send
+have separate two-second limits. Check `NotificationEvent.Err` for
+`ErrNotificationUnavailable`, `ErrNotificationUnsupported`,
+`ErrNotificationTimeout` or another service failure. Weld rejects unsupported
+message bodies or actions instead of dropping them. Keep private information
+out of notifications. Desktop history or a lock screen can expose it.
+
+Run [Dispatch Desk](../examples/notifications/) to try the controls.
+The example sends nothing until you select **Send**.
+
 ## Handle close requests
 
 By default, a native close closes the window immediately. To confirm a

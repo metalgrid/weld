@@ -101,6 +101,7 @@ func Run(options WindowOptions, build func(*Handle, string, error) (ui.Element, 
 	selected, reason := reportBackend(native)
 	accessibility := accessibilityOptions{name: options.AccessibilityName, title: options.Title, open: openAccessibilityTransport}
 	return runWindow(native, options.Background, accessibility, func(h *Handle) (ui.Element, error) {
+		h.core.Load().notifications.id = options.AppID
 		return build(h, selected, reason)
 	})
 }
@@ -124,6 +125,7 @@ func reportBackend(p *sdl3.Platform) (selected string, fallback error) {
 
 func runWindow(p platform, background ui.Color, accessibility accessibilityOptions, build func(*Handle) (ui.Element, error)) error {
 	core := newWindowCore(p)
+	core.notifications = &notificationGroup{}
 	core.background = background
 	if accessibility.name != "" {
 		core.a11y = &windowAccessibility{options: accessibility, handoff: semantics.NewActionHandoff(p.Wake)}
@@ -137,6 +139,8 @@ func runWindow(p platform, background ui.Color, accessibility accessibilityOptio
 		// either sees nil or finds a stopped mailbox.
 		core.mailbox.Stop()
 		core.picker.stop()
+		core.notifications.stop(nil)
+		core.notifications.workers.Wait()
 		core.deadlines.Close()
 		if core.a11y != nil && !core.ran {
 			core.a11y.stopActions()

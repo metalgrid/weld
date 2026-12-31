@@ -43,6 +43,7 @@ func newApplicationDispatcher(source applicationEventSource, open func(applicati
 	shared := &applicationWake{signal: wake}
 	a := newApplication(open, shared.notify, onThread)
 	a.sharedWake = shared
+	a.notificationQueue = &applicationMailbox{wake: shared}
 	a.targets = make(map[applicationPlatform]*applicationWindow)
 	d := &applicationDispatcher{app: a, source: source, now: time.Now}
 	a.trayLastID = tray.QuitID
@@ -82,6 +83,14 @@ func (d *applicationDispatcher) loop() error {
 			first, hasFirst = applicationEvent{}, false
 		}
 
+		if q := d.app.notificationQueue; q.ready() {
+			if err := d.app.turn(func() error { _, err := q.Drain(); return err }); err != nil {
+				return err
+			}
+			if !d.app.running() {
+				return nil
+			}
+		}
 		// Close and open can mutate the live list from any turn. Visit the
 		// windows that were live at the start of this round at most once.
 		round = append(round[:0], d.app.live...)
@@ -228,6 +237,9 @@ func (d *applicationDispatcher) service(entry *applicationWindow) error {
 func (d *applicationDispatcher) nextWork() (wakeReady, frameReady bool, deadline time.Time) {
 	if s := d.app.tray; s != nil {
 		deadline = s.deadline
+	}
+	if d.app.notificationQueue.ready() {
+		return true, false, time.Time{}
 	}
 	// Use the current live set, not the snapshot. A turn may have closed a
 	// retrying window or opened one that has not had a first frame yet.
