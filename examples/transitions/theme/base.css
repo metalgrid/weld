@@ -1,0 +1,80 @@
+scroll-view {
+  background-color: #121722;
+  padding: 0;
+}
+scroll-view::part(track) { width: 8px; background-color: #252e40; }
+scroll-view::part(thumb) { height: 24px; border-radius: 4px; background-color: #8593b0; }
+
+label {
+  color: #b7c5dd;
+  font-size: 14px;
+  padding: 0;
+  justify-content: start;
+}
+#kicker { color: var(--accent); font-size: 12px; margin-bottom: 4px; }
+#title { color: #f0f5ff; font-size: 34px; margin-bottom: 8px; }
+#help { margin-bottom: 2px; }
+#reverse { margin-bottom: 14px; }
+#status { color: var(--accent); font-size: 13px; margin-top: 9px; }
+
+button {
+  color: #f4f7ff;
+  background-color: #263248;
+  border-color: #6a7d9e;
+  border-width: 2px;
+  border-radius: 8px;
+  padding: 0 6px;
+  height: 38px;
+  font-size: 14px;
+}
+#palette { width: 128px; margin-right: 8px; }
+#motion { width: 132px; }
+#palette:hover, #motion:hover { background-color: #384b68; }
+#palette:active, #motion:active { background-color: #192437; }
+button:focus { border-color: #fff0a8; }
+
+button.specimen {
+  width: 650px;
+  height: 54px;
+  font-size: 18px;
+  margin-bottom: 8px;
+  border-color: var(--edge);
+}
+button.specimen:focus { border-color: #fff0a8; }
+
+/* The same list applies on the way in and out, including on palette changes. */
+#spectrum {
+  margin-left: 6px;
+  margin-right: 6px;
+  color: var(--spectrum-ink);
+  gradient: linear-gradient(to right, var(--spectrum-near), var(--spectrum-far));
+  border-radius: 10px;
+  transition: gradient 520ms ease-out, border-radius 320ms ease-out, color 240ms linear, border-color 120ms linear;
+}
+#spectrum:hover {
+  color: var(--spectrum-hot-ink);
+  gradient: linear-gradient(to right, var(--spectrum-hot-near), var(--spectrum-hot-far));
+  border-radius: 26px;
+}
+#spectrum:active {
+  color: var(--spectrum-ink);
+  gradient: linear-gradient(to right, var(--spectrum-press-near), var(--spectrum-press-far));
+  border-radius: 5px;
+}
+
+/* Shadow geometry and this button's corner radius never change. */
+#afterglow {
+  height: 46px;
+  margin-bottom: 10px;
+  background-color: var(--glow-base);
+  shadow: 0 2 6 0 var(--shadow-base);
+  transition: background-color 280ms ease-out, shadow-color 480ms ease-out, border-color 120ms linear;
+}
+#afterglow:hover {
+  background-color: var(--glow-hot);
+  shadow-color: var(--shadow-hot);
+}
+#afterglow:active {
+  background-color: var(--glow-press);
+  shadow-color: var(--shadow-press);
+}

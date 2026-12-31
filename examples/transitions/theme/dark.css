@@ -1,0 +1,19 @@
+/* Ember */
+:root {
+  --accent: #ffc696;
+  --edge: #c78874;
+  --spectrum-ink: #fff0df;
+  --spectrum-hot-ink: #ffffff;
+  --spectrum-near: #713745;
+  --spectrum-far: #69402a;
+  --spectrum-hot-near: #9e364b;
+  --spectrum-hot-far: #875016;
+  --spectrum-press-near: #54274d;
+  --spectrum-press-far: #492c27;
+  --glow-base: #472b36;
+  --glow-hot: #723745;
+  --glow-press: #36222e;
+  --shadow-base: #d971563b;
+  --shadow-hot: #ffa46abb;
+  --shadow-press: #e96ca878;
+}
