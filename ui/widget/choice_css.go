@@ -28,6 +28,7 @@ type choiceCSSLayout struct {
 	active int
 	slots  [2]choiceCSSSlots
 	styles [2]Style
+	sample presentation.Binding
 }
 
 func choiceCaption(fallback string, scoped presentation.LayoutStyle) string {
@@ -57,9 +58,6 @@ func (l *choiceCSSLayout) resolve(ctx *ui.LayoutContext, m *styleMetadata, check
 		}
 	}
 
-	if scoped.Choice == nil {
-		bindings[l.active] = b.animate(ctx, bindings[l.active])
-	}
 	var hosts [2]presentation.Slots
 	for i, binding := range bindings {
 		host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)
@@ -80,12 +78,25 @@ func (l *choiceCSSLayout) resolve(ctx *ui.LayoutContext, m *styleMetadata, check
 		}
 		return true, nil
 	}
+	// Select layout using normal slots; visibility of sampled paint must
+	// not switch between the plain and fitted geometry.
+	decorated = l.slots[0].hasDecoration() || l.slots[1].hasDecoration()
+	active := b.animate(ctx, bindings[l.active])
+	if active != bindings[l.active] {
+		hosts[l.active] = active.Slots(presentation.Host)
+		if decorated {
+			l.slots[l.active].surface = active.Surface()
+			l.slots[l.active].markColor, _ = active.Slots(presentation.Mark).Color("background-color")
+		} else {
+			l.sample = active
+		}
+	}
 	defaults := b.defaultStyle(m.defaultStyle)
 	l.styles[l.active], err = defaults.withHostSlotsFor(hosts[l.active], l.kind)
 	if err != nil {
 		return false, fmt.Errorf("widget: resolve %s %q: %w", l.kind, l.id, err)
 	}
-	if !l.slots[0].hasDecoration() && !l.slots[1].hasDecoration() {
+	if !decorated {
 		return false, nil
 	}
 	other := 1 - l.active

@@ -353,7 +353,7 @@ func (b *Bindings) reloadLocked(base, light, dark []css.Source) error {
 	if err != nil {
 		return err
 	}
-	prepared.prepareTransitions()
+	prepared.prepareMotion()
 	if b.validate != nil {
 		var errs []error
 		for theme, name := range [...]string{"light", "dark"} {
@@ -371,14 +371,11 @@ func (b *Bindings) reloadLocked(base, light, dark []css.Source) error {
 }
 
 func prepareDense(registry *css.Registry, c *catalog, base, light, dark []css.Source) (*palettes, error) {
-	prepared := &palettes{catalog: c}
-	for theme, variant := range [...][]css.Source{light, dark} {
-		styles, err := css.Compile(registry, base, variant)
-		if err != nil {
-			return nil, fmt.Errorf("css: reload %s: %w", [...]string{"light", "dark"}[theme], err)
-		}
-		prepared.styles[theme] = styles
+	styles, err := css.CompilePalettes(registry, base, light, dark)
+	if err != nil {
+		return nil, err
 	}
+	prepared := &palettes{catalog: c, styles: styles}
 	for _, theme := range [...]css.Theme{css.ThemeLight, css.ThemeDark} {
 		paints := make([]paint, len(c.hosts))
 		for host, target := range c.hosts {
@@ -427,12 +424,12 @@ type paint struct {
 }
 
 type palettes struct {
-	transitions []transitionFlags
-	sparse      *sparseCatalog
-	plan        *css.SparsePlan
-	catalog     *catalog
-	styles      [2]*css.Styles
-	paint       [2][]paint
+	motion  []motionFlags
+	sparse  *sparseCatalog
+	plan    *css.SparsePlan
+	catalog *catalog
+	styles  [2]*css.Styles
+	paint   [2][]paint
 }
 
 func (p *palettes) style(theme css.Theme, index int) css.Style {

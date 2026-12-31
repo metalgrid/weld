@@ -51,6 +51,7 @@ type Radio struct {
 	height   float32
 	textSize ui.Size
 	cssPaint *radioCSSPaint
+	plainCSS presentation.Binding
 }
 
 // NewRadio creates a radio option with shared group state.
@@ -127,6 +128,7 @@ func (r *Radio) layoutPlain(context *ui.LayoutContext, constraints ui.Constraint
 	})
 	r.style, r.textSize, r.width, r.height = style, textSize, row.Width, row.Height
 	r.cssPaint = nil
+	r.plainCSS = presentation.Binding{}
 	return size, nil
 }
 
@@ -144,7 +146,11 @@ func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 	}
 	style := layout.styles[layout.active]
 	if !decorated {
-		return r.layoutPlain(context, constraints, style)
+		size, err := r.layoutPlain(context, constraints, style)
+		if err == nil {
+			r.plainCSS = layout.sample
+		}
+		return size, err
 	}
 	size, row, paint, err := layout.layout(context, constraints, choiceCaption(r.label, scoped))
 	if err != nil {
@@ -168,6 +174,7 @@ func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints,
 		r.cssPaint = new(radioCSSPaint)
 	}
 	*r.cssPaint = radioCSSPaint{choiceCSSPaint: paint, dot: dot, dotColor: mark.markColor}
+	r.plainCSS = presentation.Binding{}
 	r.style, r.width, r.height = style, row.Width, row.Height
 	return size, nil
 }
@@ -196,9 +203,19 @@ func (r *Radio) paint(context *ui.PaintContext, labelColor ui.Color) {
 	})
 	mark := "○"
 	color := r.style.TextColor
+	background := r.style.BackgroundColor
 	if r.group.Selected() == r.id {
 		mark = "●"
 		color = r.style.SelectionColor
+		background = r.style.SelectionColor
+		if sampled, ok := r.plainCSS.Slots(presentation.Mark).Color("background-color"); ok {
+			color = sampled
+		}
+	}
+	if layers := r.plainCSS.Surface(); layers.HasLayers() {
+		box := ui.Rect{Width: indicator, Height: indicator}
+		r.style.paintRectShadow(indicatorContext, box)
+		surface.Painter{Context: indicatorContext}.Surface(box, layers.WithBackground(background, r.style.BorderRadius, r.style.Gradient, r.style.Background))
 	}
 	indicatorContext.Add(ui.PaintCommand{
 		Type:     ui.PaintText,

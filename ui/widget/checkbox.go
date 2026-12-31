@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/metalgrid/weld/internal/presentation"
+	"github.com/metalgrid/weld/internal/surface"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -56,6 +57,7 @@ type Checkbox struct {
 	height   float32
 	textSize ui.Size
 	cssPaint *checkboxCSSPaint
+	plainCSS presentation.Binding
 }
 
 // NewCheckbox retains shared state so multiple elements can observe the same
@@ -130,6 +132,7 @@ func (c *Checkbox) layoutPlain(context *ui.LayoutContext, constraints ui.Constra
 	size, row := choiceRow(style, constraints, preferred)
 	c.style, c.textSize, c.width, c.height = style, textSize, row.Width, row.Height
 	c.cssPaint = nil
+	c.plainCSS = presentation.Binding{}
 	return size, nil
 }
 
@@ -156,12 +159,22 @@ func (c *Checkbox) Paint(context *ui.PaintContext) {
 		color = c.style.SelectionColor
 		mark = "x"
 	}
-	c.style.paintRect(indicatorContext, ui.Rect{Width: indicator, Height: indicator}, color)
+	box := ui.Rect{Width: indicator, Height: indicator}
+	if layers := c.plainCSS.Surface(); layers.HasLayers() {
+		c.style.paintRectShadow(indicatorContext, box)
+		surface.Painter{Context: indicatorContext}.Surface(box, layers.WithBackground(color, c.style.BorderRadius, c.style.Gradient, c.style.Background))
+	} else {
+		c.style.paintRect(indicatorContext, box, color)
+	}
 	if mark != "" {
+		markColor := c.style.TextColor
+		if color, ok := c.plainCSS.Slots(presentation.Mark).Color("background-color"); ok {
+			markColor = color
+		}
 		indicatorContext.Add(ui.PaintCommand{
 			Type:     ui.PaintText,
 			Rect:     ui.Rect{Width: indicator, Height: indicator},
-			Color:    c.style.TextColor,
+			Color:    markColor,
 			Text:     mark,
 			FontPath: c.style.FontPath,
 			FontSize: c.style.FontSize,

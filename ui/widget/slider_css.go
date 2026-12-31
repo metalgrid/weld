@@ -13,10 +13,10 @@ type sliderCSS struct {
 }
 
 type sliderCSSPaint struct {
-	enabled, hasFill bool
-	track, thumb     surface.Style
-	fill             surface.Fill
-	fillInset        ui.Edges
+	enabled, fitted, hasFill bool
+	track, thumb             surface.Style
+	fill                     surface.Fill
+	fillInset                ui.Edges
 }
 
 func newSliderCSS(binding presentation.Binding, style Style) sliderCSS {
@@ -28,21 +28,25 @@ func newSliderCSS(binding presentation.Binding, style Style) sliderCSS {
 	thumbWidth, thumbHeight := thumb.Pixels("width", -1), thumb.Pixels("height", -1)
 	width, height := host.Pixels("width", -1), host.Pixels("height", -1)
 	fillInset, hasInset := paddingFromSlots(track, ui.Edges{})
-	_, hasTop := rangeSlots.Color("color")
-	_, hasBottom := rangeSlots.Color("background-color")
 	trackSurface, thumbSurface := binding.PartSurface("track"), binding.PartSurface("thumb")
 	sized := width >= 0 || height >= 0 || trackHeight >= 0 || thumbWidth >= 0 || thumbHeight >= 0 || hasInset
-	decorated := trackSurface.HasLayers() || thumbSurface.HasLayers() ||
-		track.Pixels("border-radius", -1) >= 0 || thumb.Pixels("border-radius", -1) >= 0
-	hasFill := hasTop || hasBottom
-	styledFill := hasTop && hasBottom || hasFill && rangeSlots.Pixels("border-radius", -1) >= 0
-	// Background-only named parts keep the plain path, where range color
-	// is not a gradient stop and range padding is ignored.
-	paint := sliderCSSPaint{enabled: sized || decorated || styledFill, hasFill: hasFill, fillInset: fillInset}
+	paint := sliderCSSPaint{
+		enabled: sized || sliderDecorations(track, thumb, rangeSlots, trackSurface, thumbSurface), fillInset: fillInset,
+	}
+	paint.fitted = paint.enabled
+	if normal := binding.Unsampled(); normal != binding && !sized {
+		// Transient rounding and layers are drawn into the same boxes as the base style.
+		normalTrack, _ := normal.PartSlots("track")
+		normalThumb, _ := normal.PartSlots("thumb")
+		normalRange, _ := normal.PartSlots("range")
+		paint.fitted = sliderDecorations(normalTrack, normalThumb, normalRange, normal.PartSurface("track"), normal.PartSurface("thumb"))
+		paint.enabled = paint.enabled || paint.fitted
+	}
 	if paint.enabled {
 		paint.track = sliderPartSurface(track, trackSurface, style, style.BackgroundColor)
 		paint.thumb = sliderPartSurface(thumb, thumbSurface, style, style.SelectionColor)
 		paint.fill = binding.PartFill("range")
+		paint.hasFill = paint.fill.HasStops()
 	}
 	if trackHeight < 0 {
 		trackHeight = min(style.IndicatorSize, 4)
@@ -61,6 +65,15 @@ func newSliderCSS(binding presentation.Binding, style Style) sliderCSS {
 	}
 	return sliderCSS{preferred: ui.Size{Width: width, Height: height},
 		thumb: ui.Size{Width: thumbWidth, Height: thumbHeight}, trackHeight: trackHeight, paint: paint}
+}
+
+func sliderDecorations(track, thumb, fill presentation.Slots, trackSurface, thumbSurface surface.Style) bool {
+	_, hasTop := fill.Color("color")
+	_, hasBottom := fill.Color("background-color")
+	// Background-only named parts keep the plain path.
+	return trackSurface.HasLayers() || thumbSurface.HasLayers() ||
+		track.Pixels("border-radius", -1) >= 0 || thumb.Pixels("border-radius", -1) >= 0 ||
+		hasTop && hasBottom || (hasTop || hasBottom) && fill.Pixels("border-radius", -1) >= 0
 }
 
 func sliderPartSurface(slots presentation.Slots, part surface.Style, style Style, fallback ui.Color) surface.Style {

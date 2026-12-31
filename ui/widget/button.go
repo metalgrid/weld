@@ -165,11 +165,15 @@ func (b *Button) Paint(context *ui.PaintContext) {
 	contentContext.ReportAccessibilityBounds(b.id, borderBox)
 	if b.cssPaint != nil {
 		b.paintCSS(contentContext, borderBox)
-		context.Append(contentContext.Commands())
-		return
+		if !b.cssPaint.plainLabel {
+			context.Append(contentContext.Commands())
+			return
+		}
 	}
 	contentContext.SetClip(borderBox)
-	b.paintBackground(contentContext, borderBox)
+	if b.cssPaint == nil {
+		b.paintBackground(contentContext, borderBox)
+	}
 	label := b.plainLabelBox()
 	textContext := contentContext.Child(ui.Point{X: label.X, Y: label.Y})
 	textContext.Add(ui.PaintCommand{

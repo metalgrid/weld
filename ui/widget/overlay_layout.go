@@ -8,6 +8,7 @@ import (
 
 	"github.com/metalgrid/weld/internal/overlaygeom"
 	"github.com/metalgrid/weld/internal/paintclip"
+	"github.com/metalgrid/weld/internal/presentation"
 	"github.com/metalgrid/weld/internal/viewport"
 	"github.com/metalgrid/weld/ui"
 )
@@ -37,8 +38,10 @@ func (h *OverlayHost) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, 
 		size.Height = base.Height
 	}
 	limits := ui.Constraints{Max: size}
+	var hasBackdrop bool
 	for _, entry := range h.stack {
 		layer := h.layers[entry.layerIndex]
+		hasBackdrop = hasBackdrop || (entry.point == nil && layer.Anchor == nil && !entry.anchorMissing)
 		measured, err := layer.Content.Layout(&child, limits)
 		if err != nil {
 			return ui.Size{}, fmt.Errorf("widget: layout overlay %q: %w", layer.ID, err)
@@ -49,9 +52,13 @@ func (h *OverlayHost) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, 
 		}
 		entry.size = measured
 	}
-	if b := h.hostBinding; b != nil {
+	// Only centered overlays consume backdrop paint. Do not retain or wake
+	// motion for an invisible backdrop.
+	if b := h.hostBinding; b != nil && hasBackdrop && size.Width > 0 && size.Height > 0 {
 		binding, _ := b.frame().Lookup(b.key, h.interactionState())
 		h.transitionPaint = b.animate(ctx, binding)
+	} else {
+		h.transitionPaint = presentation.Binding{}
 	}
 	h.size, h.baseSize = size, base
 	return size, nil

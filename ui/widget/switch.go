@@ -236,6 +236,9 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 		if color, ok := trackStyle.Color("background-color"); ok {
 			trackColor = color
 		}
+		if color, ok := binding.Slots(presentation.Mark).Color("background-color"); ok {
+			thumbColor = color
+		}
 		if color, ok := thumb.Color("background-color"); ok {
 			thumbColor = color
 		}
