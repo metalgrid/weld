@@ -81,7 +81,11 @@ func (c *PaintCommand) moveImageCell(x, y float32) {
 		return
 	}
 	if cell := imageasset.TileOf(c); cell != nil {
-		imageasset.SetTile(c, &imageasset.Tile{Left: cell.Left + x, Top: cell.Top + y, Right: cell.Right + x, Bottom: cell.Bottom + y})
+		moved := imageasset.Tile{Left: cell.Left + x, Top: cell.Top + y, Right: cell.Right + x, Bottom: cell.Bottom + y}
+		if cell.Mask != nil {
+			moved.Mask = cell.Mask.Translate(x, y)
+		}
+		imageasset.SetTile(c, &moved)
 	}
 }
 

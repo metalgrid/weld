@@ -5,6 +5,7 @@ package surface
 import (
 	"github.com/metalgrid/weld/internal/css"
 	"github.com/metalgrid/weld/internal/imageasset"
+	"github.com/metalgrid/weld/internal/overlaygeom"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -172,18 +173,28 @@ func (p Painter) SurfaceWithSkin(r ui.Rect, s Style, skin ui.NineSlice) {
 			break
 		}
 		background := p.Context.Child(ui.Point{})
-		background.SetClip(r)
+		// A rounded mask carries the complete interior. Keep its viewport
+		// clip separate so the border and the image round it identically.
+		if radius == 0 {
+			background.SetClip(r)
+		}
 		_ = background.DrawNineSlice(skin, bounds)
 		commands := background.Commands()
+		origin, _, _ := overlaygeom.Geometry(background)
+		inner := imageasset.RoundedMask{Left: origin.X + r.X, Top: origin.Y + r.Y, Radius: radius}
+		inner.Right, inner.Bottom = inner.Left+r.Width, inner.Top+r.Height
+		var mask *imageasset.RoundedMask
+		if radius > 0 {
+			mask = &inner
+		}
 		// The GPU rounds viewport clips outward. Restrict cell coverage as
 		// well so a fractional inset cannot paint over a border pixel.
 		for i := range commands {
 			cmd := &commands[i]
 			cell := imageasset.TileOf(cmd)
-			clip := cmd.Clip
-			left, top := max(cell.Left, clip.X), max(cell.Top, clip.Y)
-			right, bottom := min(cell.Right, clip.X+clip.Width), min(cell.Bottom, clip.Y+clip.Height)
-			imageasset.SetTile(cmd, &imageasset.Tile{Left: left, Top: top, Right: max(left, right), Bottom: max(top, bottom)})
+			left, top := max(cell.Left, inner.Left), max(cell.Top, inner.Top)
+			right, bottom := min(cell.Right, inner.Right), min(cell.Bottom, inner.Bottom)
+			imageasset.SetTile(cmd, &imageasset.Tile{Left: left, Top: top, Right: max(left, right), Bottom: max(top, bottom), Mask: mask})
 		}
 		p.Context.Append(commands)
 	case s.image != nil && s.image.Path != "":

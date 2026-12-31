@@ -64,6 +64,23 @@ var _ = Describe("Nine-slice images", func() {
 		Expect(replay.Commands()[1].Bounds()).To(Equal(Rect{X: 19, Y: 9, Width: 10, Height: 16}))
 		Expect(original.Bounds()).To(Equal(Rect{X: 13, Y: 7, Width: 10, Height: 16}))
 	})
+	It("moves a shared rounded mask with a replayed cell without changing its siblings", func() {
+		skin, err := NewNineSlice(sheet, SliceInsets{Left: 44, Right: 44}, 2)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ctx.DrawNineSlice(skin, Rect{Width: 20, Height: 16})).To(Succeed())
+		original := ctx.Commands()
+		mask := &imageasset.RoundedMask{Left: 5, Top: 9, Right: 21, Bottom: 21, Radius: 6}
+		for i := range original {
+			imageasset.TileOf(&original[i]).Mask = mask
+		}
+		replay := NewPaintContext(Point{X: 5.75, Y: 2.25})
+		replay.Add(original[0])
+		replay.AddPixelAligned(original[1])
+		commands := replay.Commands()
+		Expect(imageasset.TileOf(&commands[0]).Mask).To(Equal(&imageasset.RoundedMask{Left: 10.75, Top: 11.25, Right: 26.75, Bottom: 23.25, Radius: 6}))
+		Expect(imageasset.TileOf(&commands[1]).Mask).To(Equal(&imageasset.RoundedMask{Left: 11, Top: 11, Right: 27, Bottom: 23, Radius: 6}))
+		Expect(mask).To(Equal(&imageasset.RoundedMask{Left: 5, Top: 9, Right: 21, Bottom: 21, Radius: 6}))
+	})
 	It("supports zero insets and one-axis collapse", func() {
 		for _, tc := range []struct {
 			in    SliceInsets

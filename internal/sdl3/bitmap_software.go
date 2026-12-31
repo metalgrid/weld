@@ -22,7 +22,7 @@ func needsSoftwareSampling(dst, src sdl.FRect) bool {
 
 // sampleBitmap limits temporary storage to a single 256 KiB tile. Only the
 // visible pixels need sampling, even when the image covers a much larger box.
-func (p *Platform) sampleBitmap(c ui.PaintCommand, pixels *imageasset.Pixels, src image.Rectangle, clip sdl.Rect) error {
+func (p *Platform) sampleBitmap(c ui.PaintCommand, pixels *imageasset.Pixels, src image.Rectangle, clip sdl.Rect, mask *bitmapCorners) error {
 	w, h := min(256, clip.W), min(256, clip.H)
 	tile := sdl.CreateTexture(p.renderer, sdl.PixelFormatRGBA32, sdl.TextureAccessStreaming, w, h)
 	if tile == nil {
@@ -50,10 +50,14 @@ func (p *Platform) sampleBitmap(c ui.PaintCommand, pixels *imageasset.Pixels, sr
 					x0, x1, fx := bitmapSampleAxis(x+i, c.Rect.X, c.Rect.Width, src.Min.X, src.Max.X, linear)
 					a, b := (y0*pixels.Width+x0)*4, (y0*pixels.Width+x1)*4
 					offset := (y1 - y0) * pixels.Width * 4
+					coverage := 1.0
+					if mask != nil {
+						coverage = mask.coverage(x+i, y+j)
+					}
 					for k := range 4 {
 						top := float64(pixels.RGBA[a+k])*(1-fx) + float64(pixels.RGBA[b+k])*fx
 						bottom := float64(pixels.RGBA[a+offset+k])*(1-fx) + float64(pixels.RGBA[b+offset+k])*fx
-						row[int(i)*4+k] = byte(top*(1-fy) + bottom*fy + 0.5)
+						row[int(i)*4+k] = byte((top*(1-fy)+bottom*fy)*coverage + 0.5)
 					}
 				}
 			}

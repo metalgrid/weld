@@ -11,14 +11,19 @@ import (
 )
 
 var _ = Describe("GPU bitmap primitives", func() {
-	It("keeps unclipped physical bounds and absolute source edges in two std140 vectors", func() {
+	It("keeps unclipped physical bounds and absolute source edges and a rounded mask in four std140 vectors", func() {
 		bounds := gpuRectBounds{-2.25, 4.5, 16.25, 20.5}
-		u := newGPUBitmapUniform(bounds, image.Rect(2, 5, 11, 6))
+		rect := gpuRectUniform{bounds: bounds, stop: [4]float32{1, 2, 31, 42}, shape: [4]float32{7}}
+		u := newGPUBitmapUniform(rect, image.Rect(2, 5, 11, 6))
 		Expect(u.bounds).To(Equal(bounds))
 		Expect(u.source).To(Equal([4]float32{2, 5, 11, 6}))
 		Expect(unsafe.Offsetof(u.bounds)).To(BeZero())
 		Expect(unsafe.Offsetof(u.source)).To(Equal(uintptr(16)))
-		Expect(unsafe.Sizeof(u)).To(Equal(uintptr(32)))
+		Expect(u.mask).To(Equal(rect.stop))
+		Expect(u.shape).To(Equal(rect.shape))
+		Expect(unsafe.Offsetof(u.mask)).To(Equal(uintptr(32)))
+		Expect(unsafe.Offsetof(u.shape)).To(Equal(uintptr(48)))
+		Expect(unsafe.Sizeof(u)).To(Equal(uintptr(64)))
 	})
 
 	It("blends premultiplied samples without multiplying RGB by alpha again", func() {

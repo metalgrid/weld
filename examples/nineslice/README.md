@@ -8,7 +8,7 @@ From the repository root:
 go run ./examples/nineslice
 ```
 
-Hover over **Test finish**, hold it down, then release to count one activation. Release outside to cancel instead. Tab to the button and press Enter to activate it from the keyboard. The gold CSS focus border is independent of the image. Resize the window to watch the live control and the stretch specimen grow while their corners stay the same size.
+Hover over **Test finish**, hold it down, then release to count one activation. Release outside to cancel instead. Tab to the button and press Enter to activate it from the keyboard. The gold CSS focus border clips the skin to a 7-unit inner radius. Without focus, the artwork defines the corners. Resize the window to watch the live control and the stretch specimen grow while their corners stay the same size.
 
 - **Live control.** The app reads the retained `widget.Button`'s `StateMetadata` during layout and calls `SetSkin` before laying it out. Active takes precedence over hover; otherwise the button uses the rest skin. The button still handles pointer input, keyboard activation, and its own caption.
 - **Source rows.** `sheet.go` rasterizes a single **211 × 177 px** RGBA sheet in memory. Three **211 × 59 px** `ui.Image.Region` views share the sheet. Each uses **44 left / 29 top / 44 right / 29 bottom** source-pixel insets and density **2**, so the logical borders are **22 horizontal / 14.5 vertical** per side.

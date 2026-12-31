@@ -39,9 +39,11 @@ Each eight-row band header gives the relative first edge, edge count and half-op
 A directed edge stores both physical endpoints. The shader counts covered samples on an 8×8 lattice.
 
 The bitmap fragment shader uses the same fullscreen triangle. It binds a sampled
-RGBA texture at set 2, binding 0. Its two `vec4` uniforms at set 3, binding 0
-hold the original destination and half-open source bounds. The source pixels
-already include alpha, so its pipeline uses a source color factor of one.
+RGBA texture at set 2, binding 0. Its four `vec4` values at set 3, binding 0
+hold the original destination, half-open source bounds, border interior and shape.
+A positive shape.x selects the inner radius. Both rectangle and bitmap shaders
+use `corner.glsl`. Rebuild both after changes. Bitmap samples already include
+alpha, so coverage scales all four channels. The source color factor is one.
 
 The T07c atlas vertex input is a 32-byte interleaved record with position,
 UV and straight tint at locations 0, 1 and 2 (byte offsets 0, 8 and 16).
