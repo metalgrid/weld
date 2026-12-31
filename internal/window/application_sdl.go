@@ -68,6 +68,7 @@ func RunAppWithID(id string, setup func(*Application) error) (err error) {
 
 	source := sdlApplicationSource{session}
 	dispatcher := newApplicationDispatcher(source, source.open, session.Wake, sdl.IsMainThread)
+	dispatcher.app.notifications.id = id
 	app := &Application{}
 	app.active.Store(dispatcher.app)
 	defer app.active.Store(nil)

@@ -59,13 +59,15 @@ type application struct {
 
 	// These flags belong to the UI thread. The shared wake can be called from
 	// any thread and must not wait for, or call back into, the application.
-	hadWindow    bool
-	tray         *traySession
-	trayRevision uint32
-	trayLastID   int32
-	trayWorkers  sync.WaitGroup
-	startTray    func(*traySession, *tray.Config)
-	trayNow      func() time.Time
+	hadWindow         bool
+	tray              *traySession
+	trayRevision      uint32
+	trayLastID        int32
+	trayWorkers       sync.WaitGroup
+	notifications     notificationGroup
+	notificationQueue *applicationMailbox
+	startTray         func(*traySession, *tray.Config)
+	trayNow           func() time.Time
 
 	voting      bool
 	inTurn      bool
@@ -241,6 +243,7 @@ func (a *application) newWindow(options applicationWindowOptions, build func(*Ha
 	if options.background != (ui.Color{}) {
 		entry.core.background = options.background
 	}
+	entry.core.notifications = &a.notifications
 	entry.core.drags = &a.drag
 	entry.core.appCommands = &a.commands
 	entry.core.closeRequest = entry.requestClose
@@ -377,6 +380,9 @@ func (a *application) enqueueCloseLocked(entry *applicationWindow) {
 
 func (a *application) stopLocked() {
 	a.state = applicationStopping
+	if a.notificationQueue != nil {
+		a.notificationQueue.Stop()
+	}
 	for _, entry := range a.windows {
 		if !entry.closing {
 			a.enqueueCloseLocked(entry)
@@ -391,6 +397,8 @@ func (a *application) shutdown() (err error) {
 	a.state = applicationStopped
 	a.mu.Unlock()
 	defer func() { err = a.reap() }()
+	a.notifications.stop(nil)
+	a.notifications.workers.Wait()
 	a.removeTray()
 	a.trayWorkers.Wait()
 	a.accessibility.close()
@@ -446,6 +454,7 @@ func (a *application) detachLocked(entry *applicationWindow) {
 func (entry *applicationWindow) dispose() (err error) {
 	w := entry.core
 	w.picker.stop()
+	w.notifications.stop(w)
 	defer func() { err = errors.Join(err, entry.platform.Close()) }()
 	defer func() {
 		err = errors.Join(err, w.setTextInput(ui.TextInputIntent{}), w.syncTextInputArea(nil))
