@@ -19,6 +19,8 @@ type Button struct {
 	iconText    string
 	iconFont    string
 	style       Style
+	skin        ui.NineSlice
+	paintedSkin ui.NineSlice
 	onClick     func()
 	width       float32
 	height      float32
@@ -53,6 +55,10 @@ func (b *Button) SetIcon(fontPath string, glyph rune) {
 	}
 	b.iconFont, b.iconText = fontPath, string(glyph)
 }
+
+// SetSkin sets a nine-slice background for the next successful layout.
+// A zero skin restores the normal background; the skin does not affect size.
+func (b *Button) SetSkin(skin ui.NineSlice) { b.skin = skin }
 
 // TabStop reports that this control participates in keyboard focus traversal.
 func (*Button) TabStop() bool { return true }
@@ -147,6 +153,7 @@ func (b *Button) layout(context *ui.LayoutContext, constraints ui.Constraints, s
 		return ui.Size{}, err
 	}
 	b.style, b.paintedText, b.textSize, b.width, b.height = style, b.text, textSize, width, height
+	b.paintedSkin = b.skin
 	return size, nil
 }
 
@@ -162,7 +169,7 @@ func (b *Button) Paint(context *ui.PaintContext) {
 		return
 	}
 	contentContext.SetClip(borderBox)
-	b.style.paintBackground(contentContext, borderBox)
+	b.paintBackground(contentContext, borderBox)
 	label := b.plainLabelBox()
 	textContext := contentContext.Child(ui.Point{X: label.X, Y: label.Y})
 	textContext.Add(ui.PaintCommand{
@@ -175,6 +182,18 @@ func (b *Button) Paint(context *ui.PaintContext) {
 	})
 	contentContext.Append(textContext.Commands())
 	context.Append(contentContext.Commands())
+}
+
+func (b *Button) paintBackground(context *ui.PaintContext, borderBox ui.Rect) {
+	if b.paintedSkin == (ui.NineSlice{}) {
+		b.style.paintBackground(context, borderBox)
+		return
+	}
+	b.style.paintRectShadow(context, borderBox)
+	// Paint has no error return, and an empty box needs no skin commands.
+	if borderBox.Width > 0 && borderBox.Height > 0 {
+		_ = context.DrawNineSlice(b.paintedSkin, borderBox)
+	}
 }
 
 func (b *Button) plainLabelBox() ui.Rect {

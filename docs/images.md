@@ -54,6 +54,49 @@ The clip limits visibility without changing the mapping. Linear filtering does n
 The method returns an error for an invalid source, destination or filter without adding a command.
 Use keyed `ui.PaintCommand` literals. The new `Image` field changes the size of positional literals.
 
+## Nine-slice skins
+
+Use [Enamel](../examples/nineslice/README.md) to compare three button states on one sprite sheet.
+Both backends support `ui.NineSlice`. Construct the skins once, outside layout and paint.
+
+```go
+// Select the second row of a 211 × 177 sheet.
+row, err := sheet.Region(image.Rect(0, 59, 211, 118))
+if err != nil {
+    return err
+}
+skin, err := ui.NewNineSlice(row, ui.SliceInsets{
+    Left: 44, Top: 29, Right: 44, Bottom: 29,
+}, 2)
+if err != nil {
+    return err
+}
+button.SetSkin(skin)
+```
+
+Insets count source pixels from the edges of the selected view.
+They must be nonnegative and leave at least one center pixel on each axis.
+Density must be finite and positive. It specifies source pixels per logical unit, independent of display scale.
+Here the center is 123 × 1 source pixels. Each corner occupies 22 × 14.5 logical units.
+Weld stretches the edges along one axis and the center along both. It does not repeat the pixels.
+
+When opposite borders cannot fit, Weld omits the middle on that axis.
+It keeps the original sampling scale and crops the inner edges in proportion to the border widths.
+For example, a 20-unit box shows the outer 15 and 5 units of 30-unit and 10-unit borders.
+A viewport clip never changes the mapping.
+
+For custom paint, use `ctx.DrawNineSlice(skin, dst)` or pass `ui.FilterNearest` as the third argument.
+The default is linear. As with `DrawImage`, an invalid draw returns an error without adding commands.
+Each visible cell uses a region of the same cached image. The full sampling rectangle can exceed the cell.
+Use `PaintCommand.Bounds()` for the cell extent before viewport clipping.
+
+`Button.SetSkin` replaces the fill, gradient or file background on the next successful layout.
+It preserves the caption, icon, border, shadows, decorative layers, size and input area.
+The artwork maps to the full button. A visible border limits the image to its rectangular interior.
+The artwork defines the corners. Use transparent corners that match a rounded border.
+Weld does not apply a second radius mask to the image.
+Select the skin from `button.StateMetadata()` before layout. Use `button.SetSkin(ui.NineSlice{})` to restore the normal background.
+
 ## Limits and ownership
 
 The default encoded limit is 16 MiB per file. The default decoded limit is 64 MiB per root image.
@@ -85,4 +128,4 @@ The cache protects the visible roots for the frame. It evicts unused textures wh
 A frame that needs more than the budget returns an error. Releasing Go image handles does not immediately evict native textures.
 Window teardown releases the cache. The GPU waits for the upload fence before it uses a new texture.
 The SDL software renderer uses temporary tiles of at most 256 KiB for scaling or fractional placement.
-These tiles do not count as resident source textures. Driver memory and existing nine-slice resources are separate.
+These tiles do not count as resident source textures. Driver memory and legacy file-based `ui.NineTile` resources are separate.

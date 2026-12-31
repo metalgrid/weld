@@ -4,6 +4,7 @@ package surface
 
 import (
 	"github.com/metalgrid/weld/internal/css"
+	"github.com/metalgrid/weld/internal/imageasset"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -140,9 +141,17 @@ type Painter struct {
 
 // Surface draws the shadow, glow, border, background, and highlight in order.
 func (p Painter) Surface(r ui.Rect, s Style) {
+	p.SurfaceWithSkin(r, s, ui.NineSlice{})
+}
+
+// SurfaceWithSkin replaces the background with skin without changing the other
+// surface layers. The skin maps to the full bounds but paints inside the border.
+// A zero skin uses the normal background.
+func (p Painter) SurfaceWithSkin(r ui.Rect, s Style, skin ui.NineSlice) {
 	if !drawable(r) {
 		return
 	}
+	bounds := r
 	radius := min(s.radius, r.Width/2, r.Height/2)
 	for _, e := range s.effects {
 		e.shadow.Radius = radius
@@ -157,6 +166,26 @@ func (p Painter) Surface(r ui.Rect, s Style) {
 		return
 	}
 	switch {
+	case skin != (ui.NineSlice{}):
+		if r == bounds {
+			_ = p.Context.DrawNineSlice(skin, bounds)
+			break
+		}
+		background := p.Context.Child(ui.Point{})
+		background.SetClip(r)
+		_ = background.DrawNineSlice(skin, bounds)
+		commands := background.Commands()
+		// The GPU rounds viewport clips outward. Restrict cell coverage as
+		// well so a fractional inset cannot paint over a border pixel.
+		for i := range commands {
+			cmd := &commands[i]
+			cell := imageasset.TileOf(cmd)
+			clip := cmd.Clip
+			left, top := max(cell.Left, clip.X), max(cell.Top, clip.Y)
+			right, bottom := min(cell.Right, clip.X+clip.Width), min(cell.Bottom, clip.Y+clip.Height)
+			imageasset.SetTile(cmd, &imageasset.Tile{Left: left, Top: top, Right: max(left, right), Bottom: max(top, bottom)})
+		}
+		p.Context.Append(commands)
 	case s.image != nil && s.image.Path != "":
 		p.Context.Add(ui.PaintCommand{Type: ui.PaintNineTile, Rect: r, NineTile: new(*s.image)})
 	case s.hasTop:
