@@ -33,7 +33,8 @@ func TestMain(m *testing.M) {
 	}
 	// TestMain, unlike a test function, runs on the startup goroutine.
 	checkDummyRuntime()
-	checkDummyApplication()
+ checkCloseRequests()
+ checkDummyApplication()
 	checkDummyCommands()
 	fmt.Println("WELD_RUNTIME_OK")
 	os.Exit(0)

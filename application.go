@@ -20,7 +20,7 @@ type Application struct {
 //
 // Setup runs once before the event loop. After setup or a callback returns,
 // RunApp exits if there are no windows. Closing an explicit primary window,
-// Quit, a native application quit, or a terminal runtime error ends RunApp
+// Quit, an accepted native Quit, or a terminal runtime error ends RunApp
 // even if other windows remain. Panics propagate after teardown.
 func RunApp(setup func(*Application) error) error {
 	return RunAppWithOptions(AppOptions{}, setup)
@@ -44,7 +44,7 @@ func RunAppWithOptions(options AppOptions, setup func(*Application) error) error
 
 // NewWindow opens a window and builds its tree synchronously. Call it only on
 // the application thread during setup or a UI callback, not from another
-// window's build or while the application is shutting down. Build follows the
+// window's build, during a native Quit vote, or during shutdown. Build follows the
 // same tree rules as Run. On success it receives the same handle that NewWindow
 // returns. Close during build takes effect only after a successful build. A
 // failed build closes the provisional window and discards its work without
@@ -61,7 +61,7 @@ func (app *Application) NewWindow(options Options, build func(*Window) (ui.Eleme
 	}
 	var w *Window
 	_, err := app.handle.NewWindow(options.windowOptions(), func(h *window.Handle, backend string, fallback error) (ui.Element, error) {
-		w = &Window{handle: h, backend: Backend(backend), fallback: fallback}
+		w = options.bindWindow(h, backend, fallback)
 		return build(w)
 	})
 	if err != nil {
