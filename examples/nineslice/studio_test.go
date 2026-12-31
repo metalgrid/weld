@@ -155,6 +155,37 @@ var _ = Describe("Enamel", func() {
 		Expect(s.view.clicks).To(Equal(1))
 	})
 
+	It("keeps the live button usable when a compositor ignores the minimum size", func() {
+		for _, size := range []ui.Size{{Width: 1024, Height: 576}, {Width: 982, Height: 534}, {Width: 314, Height: 420}, {Width: 640, Height: 150}, {Width: 96, Height: 42}, {Width: 1, Height: 1}, {Width: 832, Height: 580}} {
+			Expect(s.view.Layout(nil, ui.Constraints{Min: size, Max: size})).To(Equal(size))
+			frame := ui.NewPaintContext(ui.Point{})
+			frame.EnableAccessibilityBounds()
+			s.view.Paint(frame)
+			Expect(frame.Commands()).NotTo(BeEmpty(), "at %v", size)
+			box := s.view.buttonBox()
+			Expect(box.Width).To(BeNumerically(">", 0))
+			Expect(box.Height).To(BeNumerically(">", 0))
+			Expect(box.X + box.Width).To(BeNumerically("<=", size.Width))
+			Expect(box.Y + box.Height).To(BeNumerically("<=", size.Height))
+			if size.Width >= 490 && size.Height >= 520 {
+				Expect(frame.Commands()).To(ContainElement(HaveField("Text", "STRETCH")))
+			} else {
+				Expect(frame.Commands()).NotTo(ContainElement(HaveField("Text", "STRETCH")))
+			}
+			if size.Width >= 250 {
+				s.expectButtonSkin(frame, rest)
+			}
+		}
+	})
+	It("routes a click at the compact button position", func() {
+		size := ui.Size{Width: 360, Height: 300}
+		Expect(s.view.Layout(nil, ui.Constraints{Min: size, Max: size})).To(Equal(size))
+		box := s.view.buttonBox()
+		at := ui.Point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
+		Expect(s.pointer(ui.EventPointerDown, at)).To(BeTrue())
+		Expect(s.pointer(ui.EventPointerUp, at)).To(BeTrue())
+		Expect(s.view.clicks).To(Equal(1))
+	})
 	It("stretches the center on resize and shows four uncompressed corners below both minima", func() {
 		var centers [2]float32
 		for i, width := range []float32{minWidth, 832} {
