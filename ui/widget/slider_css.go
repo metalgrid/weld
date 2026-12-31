@@ -103,12 +103,9 @@ func (p sliderCSSPaint) fillBox(track ui.Rect) ui.Rect {
 	}
 }
 
-func (s *Slider) paintCSS(context *ui.PaintContext, thumb, filled ui.Rect) {
+func (s *Slider) paintCSS(context *ui.PaintContext, thumb, filled ui.Rect, effectsClip *ui.Rect) {
 	paint := s.cssPaint
-	painter := surface.Painter{Context: context}
-	if clip, ok := context.LocalClip(); ok {
-		painter.EffectsClip = &clip
-	}
+	painter := surface.Painter{Context: context, EffectsClip: effectsClip}
 	shadow := func(r ui.Rect) {
 		if s.style.Shadow != nil {
 			painter.Shadow(r, s.style.ShadowColor, s.style.shadowForPaint(s.style.BorderRadius))

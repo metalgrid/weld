@@ -104,6 +104,42 @@ var _ = ginkgo.Describe("Keyframe part paint", func() {
 		Expect(draw()).To(Equal(want))
 	})
 
+	ginkgo.It("lets an animated Slider thumb glow extend past the row but not past the inherited viewport", func() {
+		style := widget.DefaultStyle()
+		style.Margin = ui.Edges{Top: 2}
+		state := widget.NewSliderState()
+		state.SetValue(50)
+		slider := widget.NewSlider("level", state, 0, 100, 1, style, nil)
+		layout := load(slider, `
+			@keyframes glow { from { background-color: #f00 } to { background-color: #00f } }
+			slider::part(thumb-glow) { height: 10px; animation: glow 100ms linear infinite }
+		`)
+		draw := func(viewport ui.Rect) []ui.PaintCommand {
+			root := ui.NewPaintContext(ui.Point{})
+			root.SetClip(viewport)
+			child := root.Child(ui.Point{X: 24, Y: 30})
+			slider.Paint(child)
+			return child.Commands()
+		}
+		size := layout(0)
+		Expect(size).To(Equal(ui.Size{Width: 160, Height: 34}))
+		Expect(layout(50 * time.Millisecond)).To(Equal(size))
+
+		row := ui.Rect{X: 24, Y: 32, Width: 160, Height: 32}
+		full := draw(ui.Rect{Width: 200, Height: 100})
+		var glow ui.PaintCommand
+		Expect(full).To(ContainElement(And(HaveField("Type", ui.PaintShadow),
+			HaveField("Color", ui.Color{R: 128, B: 128, A: 255})), &glow))
+		Expect(glow.Bounds()).To(Equal(ui.Rect{X: 86, Y: 30, Width: 36, Height: 36}))
+		Expect(glow.RenderClip()).To(Equal(new(ui.Rect{X: 24, Y: 30, Width: 160, Height: 36})))
+
+		// The entire row still fits, but the viewport cuts through the glow.
+		edge := draw(ui.Rect{Y: 31, Width: 200, Height: 69})
+		Expect(edge).To(HaveLen(3))
+		Expect(edge).To(HaveEach(And(HaveField("Type", ui.PaintRect), HaveField("Clip", new(row)))))
+		Expect(edge).To(Equal(slices.DeleteFunc(full, func(cmd ui.PaintCommand) bool { return cmd.Type == ui.PaintShadow })))
+	})
+
 	ginkgo.DescribeTable("omits an animated choice glow only when it crosses the inherited viewport",
 		func(kind string, construct func(widget.Style) ui.Element) {
 			style := widget.DefaultStyle()

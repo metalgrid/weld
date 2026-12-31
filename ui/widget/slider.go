@@ -275,11 +275,16 @@ func (s *Slider) Paint(context *ui.PaintContext) {
 	fraction, travel := s.position()
 	thumb := s.thumbAt(travel)
 	content := context.Child(s.style.contentOrigin())
+	// Surface effects may extend beyond the row, but not the inherited viewport.
+	var effectsClip *ui.Rect
+	if clip, ok := content.LocalClip(); ok {
+		effectsClip = &clip
+	}
 	if !s.cssPaint.fitted {
 		content.SetClip(ui.Rect{Width: s.width, Height: s.height})
 	}
 	if s.cssPaint.enabled() {
-		s.paintCSS(content, thumb, s.rangeAt(fraction, travel))
+		s.paintCSS(content, thumb, s.rangeAt(fraction, travel), effectsClip)
 	} else {
 		s.paintPlain(content, thumb, travel)
 	}
