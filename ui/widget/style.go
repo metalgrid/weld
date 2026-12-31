@@ -1,4 +1,3 @@
-// Package widget provides reusable desktop UI controls.
 package widget
 
 import (
@@ -11,8 +10,9 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// Style describes the visual and text properties of a widget. Padding is
-// uniform; see FileTheme.HostStyle for the projection of unequal CSS padding.
+// Style supplies the visual and text defaults for a widget. Use [DefaultStyle]
+// as a starting point. Padding is uniform; see [FileTheme.HostStyle] for how
+// unequal CSS padding is projected into Style.
 type Style struct {
 	TextColor       ui.Color
 	BackgroundColor ui.Color
@@ -39,7 +39,8 @@ type styleMetadata struct {
 	hostBinding  *hostCSSBinding
 }
 
-// StyleMetadata returns the widget's selector metadata.
+// StyleMetadata returns the widget's selector type and a copy of its current
+// class list. File themes use the metadata captured when they were attached.
 func (m *styleMetadata) StyleMetadata() ui.StyleMetadata {
 	return ui.StyleMetadata{Type: m.typeName, Classes: slices.Clone(m.classes)}
 }
@@ -49,12 +50,15 @@ func (m *styleMetadata) StateMetadata() ui.StateMetadata {
 	return m.state
 }
 
-// SetStateMetadata updates the widget's interaction state.
+// SetStateMetadata updates transient interaction state, normally supplied by
+// the UI router. It does not update the widget's application-owned value.
 func (m *styleMetadata) SetStateMetadata(state ui.StateMetadata) {
 	m.state = state
 }
 
-// SetStyleClasses replaces the widget's selector classes.
+// SetStyleClasses replaces the widget's selector classes. Set classes before
+// attaching a file theme. To pick up later changes, attach a new file theme;
+// [FileTheme.Reload] rereads CSS but does not resnapshot selector identities.
 func (m *styleMetadata) SetStyleClasses(classes ...string) {
 	m.classes = slices.Clone(classes)
 }

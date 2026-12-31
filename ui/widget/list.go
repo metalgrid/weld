@@ -9,7 +9,8 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// ListState stores selection and scroll state.
+// ListState stores selection and scroll state. Use [NewListState] to start
+// without a selection; the zero value holds index zero.
 type ListState struct {
 	selected int
 	ui.ScrollState
@@ -28,7 +29,8 @@ func (s *ListState) Selected() int {
 	return s.selected
 }
 
-// Select changes the selected list index.
+// Select stores a zero-based list index, or -1 to clear selection. It does not
+// validate the index against a list or invoke a selection callback.
 func (s *ListState) Select(index int) {
 	if s != nil {
 		s.selected = index

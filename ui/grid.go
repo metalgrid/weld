@@ -8,7 +8,9 @@ import (
 	"github.com/metalgrid/weld/internal/viewport"
 )
 
-// GridCell places an element in a grid cell.
+// GridCell places an element in a grid. Row and Column are zero-based track
+// indices; RowSpan and ColumnSpan count tracks and default to one when zero.
+// Layout reports invalid positions, spans, or a nil Element as errors.
 type GridCell struct {
 	Element    Element
 	Row        int
@@ -29,7 +31,9 @@ type Grid struct {
 	fill       bool
 }
 
-// NewGrid creates a grid with explicit cell placement.
+// NewGrid creates a grid with explicit cell placement. Rows and columns must
+// be positive; Layout validates the grid. By default equal-sized tracks fill
+// the available maximum size. Call FitContent to size tracks to their contents.
 // Zero row and column spans default to one.
 func NewGrid(id ID, rows, columns int, cells ...GridCell) *Grid {
 	cells = slices.Clone(cells)

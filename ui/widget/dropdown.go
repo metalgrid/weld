@@ -11,7 +11,9 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-// DropdownState stores selection, open, highlight, and search state outside a dropdown element.
+// DropdownState stores selection, open, highlight, and search state outside a
+// dropdown element. Use [NewDropdownState] to start closed with no selection
+// or highlight; the zero value holds index zero for both.
 type DropdownState struct {
 	selected     int
 	active       int
@@ -33,7 +35,9 @@ func (s *DropdownState) Selected() int {
 	return s.selected
 }
 
-// Select changes the selected option index.
+// Select stores a zero-based index into the original options, not the filtered
+// menu, or -1 to clear selection. It does not validate the index, close the
+// menu, or invoke a selection callback.
 func (s *DropdownState) Select(index int) {
 	if s != nil {
 		s.selected = index

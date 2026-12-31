@@ -32,7 +32,9 @@ var ErrCloseRequestExpired = window.ErrCloseRequestExpired
 // CloseRequest identifies one opening of the close handler. Treat its fields
 // as read-only. A later native Quit can reuse an existing request.
 type CloseRequest struct {
-	Window  *Window
+	// Window is the window whose close was requested.
+	Window *Window
+	// Source identifies the original event, even if a later quit joins it.
 	Source  CloseSource
 	request *window.CloseRequest
 }
