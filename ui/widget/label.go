@@ -56,7 +56,7 @@ func (l *Label) Layout(context *ui.LayoutContext, constraints ui.Constraints) (u
 		return l.layoutCSS(context, constraints, style, scoped.Binding.Slots(presentation.Host), scoped.FixedBorderBox)
 	}
 	if l.hostBinding != nil {
-		style, binding, err := l.resolveHostAndParts(l, false)
+		style, binding, err := l.resolveHostAndParts(context, l, false)
 		if err != nil {
 			return ui.Size{}, err
 		}

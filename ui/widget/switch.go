@@ -63,6 +63,7 @@ type Switch struct {
 	// even if a different host is now attached.
 	paintBinding     *hostCSSBinding
 	paintInteraction presentation.State
+	transitionPaint  presentation.Binding
 }
 
 // NewSwitch retains shared state so reconstructed switches observe the same
@@ -111,6 +112,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	var style Style
 	var interaction presentation.State
 	var paintBinding *hostCSSBinding
+	var sample presentation.Binding
 	switch {
 	case resolved != nil:
 		style, err = resolved.resolvedCopy()
@@ -141,9 +143,10 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 		style = style.withSwitchPaintDefaults(defaults)
 		slots := switchSlots(binding)
 		if slots.decorated() || switchSlots(other).decorated() {
-			return s.layoutCSS(context, constraints, style, slots, host, interaction, nil)
+			return s.layoutCSS(context, constraints, style, binding, host, interaction, nil)
 		}
 		paintBinding = host
+		sample = host.animatePaint(context, binding, defaults.BorderRadius, true)
 	default:
 		style = s.defaultStyle.clone()
 		if err := style.validate(); err != nil {
@@ -168,6 +171,7 @@ func (s *Switch) layout(context *ui.LayoutContext, constraints ui.Constraints, r
 	}
 	size, row := choiceRow(style, constraints, contentSize)
 	s.commitLayout(style, row, paintBinding, interaction)
+	s.transitionPaint = sample
 	s.textSize, s.track, s.cssPaint = textSize, track, nil
 	return size, nil
 }
@@ -222,6 +226,7 @@ func (s *Switch) Paint(context *ui.PaintContext) {
 	if b := s.paintBinding; b != nil {
 		// Layout checked both states, and the registry is fixed across publications.
 		binding, _ := b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
+		binding = binding.WithSamples(s.transitionPaint)
 		host := binding.Slots(presentation.Host)
 		trackStyle, _ := binding.PartSlots("track")
 		thumb, _ := binding.PartSlots("thumb")

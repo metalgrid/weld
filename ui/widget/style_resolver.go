@@ -91,24 +91,21 @@ func checkedState(checked bool) presentation.State {
 	return 0
 }
 
-func (m *styleMetadata) resolveStyle(element ui.Element, target *Style) error {
-	return m.resolveStyleWithChecked(element, target, false)
-}
-
 // resolveHostStyle projects the current compiled host fields for an attachment.
 func (m *styleMetadata) resolveHostStyle(element ui.Element, checked bool) (Style, error) {
-	style, _, err := m.resolveHostAndParts(element, checked)
+	style, _, err := m.resolveHostAndParts(nil, element, checked)
 	return style, err
 }
 
 // resolveHostAndParts returns the same state and publication used to resolve
 // the host so callers can project named parts without taking another snapshot.
-func (m *styleMetadata) resolveHostAndParts(element ui.Element, checked bool) (Style, presentation.Binding, error) {
+func (m *styleMetadata) resolveHostAndParts(ctx *ui.LayoutContext, element ui.Element, checked bool) (Style, presentation.Binding, error) {
 	b := m.hostBinding
 	binding, err := b.lookup(b.frame(), m.interactionState()|checkedState(checked))
 	if err != nil {
 		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
 	}
+	binding = b.animate(ctx, binding)
 	style, err := b.defaultStyle(m.defaultStyle).withHostSlotsFor(binding.Slots(presentation.Host), m.typeName)
 	if err != nil {
 		return Style{}, presentation.Binding{}, fmt.Errorf("widget: resolve style %.32q: %w", element.ID(), err)
@@ -134,20 +131,6 @@ func (m *styleMetadata) resolveScopedHostStyle(id ui.ID, scoped presentation.Lay
 		style.FontSize = scoped.FontSize
 	}
 	return style, nil
-}
-
-func (m *styleMetadata) resolveStyleWithChecked(element ui.Element, target *Style, checked bool) error {
-	if m.hostBinding != nil {
-		style, err := m.resolveHostStyle(element, checked)
-		if err != nil {
-			return err
-		}
-		*target = style
-		return nil
-	}
-
-	*target = m.defaultStyle.clone()
-	return nil
 }
 
 func (s Style) clone() Style {

@@ -24,6 +24,7 @@ type buttonCSSBox struct {
 	width, height         float32
 	surface               surface.Style
 	icon                  presentation.Slots
+	reserveIcon           bool
 	sizeIconFont          func(string, float32) float32
 }
 
@@ -57,6 +58,7 @@ func (b *Button) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	box := buttonCSSBox{padding: padding, labelPadding: labelPadding, width: width, height: height, surface: layers}
 	if b.iconText != "" {
 		box.icon, _ = binding.PartSlots("icon")
+		box.reserveIcon = binding.ReserveIcon()
 		if scoped != nil {
 			box.sizeIconFont = scoped.SizeIconFont
 		}

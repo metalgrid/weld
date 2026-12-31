@@ -135,7 +135,7 @@ func (l *List) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 	var binding presentation.Binding
 	if resolved == nil {
 		var err error
-		binding, err = l.resolveStyleWithParts(l, &l.style)
+		binding, err = l.resolveStyleWithParts(context, l, &l.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

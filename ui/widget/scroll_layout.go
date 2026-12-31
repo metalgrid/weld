@@ -31,7 +31,7 @@ func (v *ScrollView) layout(ctx *ui.LayoutContext, c ui.Constraints, fit bool) (
 		return ui.Size{}, errors.New("widget: scroll view requires a child")
 	}
 	var f scrollFrame
-	binding, err := v.resolveStyleWithParts(v, &f.style)
+	binding, err := v.resolveStyleWithParts(ctx, v, &f.style)
 	if err != nil {
 		return ui.Size{}, err
 	}

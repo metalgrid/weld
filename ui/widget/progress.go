@@ -109,18 +109,18 @@ func (p *ProgressBar) ID() ui.ID {
 // Auto uses the typed defaults: 120 units by the indicator size, plus padding.
 func (p *ProgressBar) Layout(context *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	if scoped, ok := presentation.TakeLayoutStyle(p, context); ok {
-		return p.layout(constraints, nil, &scoped)
+		return p.layout(context, constraints, nil, &scoped)
 	}
-	return p.layout(constraints, nil, nil)
+	return p.layout(context, constraints, nil, nil)
 }
 
 // LayoutResolved lays out the progress bar with a complete style, bypassing
 // the file theme without changing constructor defaults or selector metadata.
-func (p *ProgressBar) LayoutResolved(_ *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
-	return p.layout(constraints, &style, nil)
+func (p *ProgressBar) LayoutResolved(context *ui.LayoutContext, constraints ui.Constraints, style Style) (ui.Size, error) {
+	return p.layout(context, constraints, &style, nil)
 }
 
-func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
+func (p *ProgressBar) layout(context *ui.LayoutContext, constraints ui.Constraints, resolved *Style, scoped *presentation.LayoutStyle) (ui.Size, error) {
 	if err := p.validateConstraints(constraints); err != nil {
 		return ui.Size{}, err
 	}
@@ -135,7 +135,7 @@ func (p *ProgressBar) layout(constraints ui.Constraints, resolved *Style, scoped
 	case resolved != nil:
 		paint.style, err = resolved.resolvedCopy()
 	default:
-		binding, err = p.resolveStyleWithParts(p, &paint.style)
+		binding, err = p.resolveStyleWithParts(context, p, &paint.style)
 	}
 	if err != nil {
 		return ui.Size{}, err

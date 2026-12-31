@@ -138,7 +138,7 @@ type radioCSSPaint struct {
 
 func (r *Radio) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool, scoped presentation.LayoutStyle) (ui.Size, error) {
 	layout := choiceCSSLayout{id: r.id, kind: r.typeName}
-	decorated, err := layout.resolve(&r.styleMetadata, checked, "indicator-size", scoped)
+	decorated, err := layout.resolve(context, &r.styleMetadata, checked, "indicator-size", scoped)
 	if err != nil {
 		return ui.Size{}, err
 	}

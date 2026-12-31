@@ -37,7 +37,7 @@ func choiceCaption(fallback string, scoped presentation.LayoutStyle) string {
 	return fallback
 }
 
-func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProperty string, scoped presentation.LayoutStyle) (decorated bool, err error) {
+func (l *choiceCSSLayout) resolve(ctx *ui.LayoutContext, m *styleMetadata, checked bool, markSizeProperty string, scoped presentation.LayoutStyle) (decorated bool, err error) {
 	if checked {
 		l.active = 1
 	}
@@ -57,6 +57,9 @@ func (l *choiceCSSLayout) resolve(m *styleMetadata, checked bool, markSizeProper
 		}
 	}
 
+	if scoped.Choice == nil {
+		bindings[l.active] = b.animate(ctx, bindings[l.active])
+	}
 	var hosts [2]presentation.Slots
 	for i, binding := range bindings {
 		host, mark := binding.Slots(presentation.Host), binding.Slots(presentation.Mark)

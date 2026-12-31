@@ -49,6 +49,10 @@ func (h *OverlayHost) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, 
 		}
 		entry.size = measured
 	}
+	if b := h.hostBinding; b != nil {
+		binding, _ := b.frame().Lookup(b.key, h.interactionState())
+		h.transitionPaint = b.animate(ctx, binding)
+	}
 	h.size, h.baseSize = size, base
 	return size, nil
 }

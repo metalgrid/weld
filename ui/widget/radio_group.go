@@ -85,7 +85,7 @@ func (g *RadioGroup) layout(context *ui.LayoutContext, constraints ui.Constraint
 	}
 	var optionColors partColors
 	if resolved == nil {
-		binding, err := g.resolveStyleWithParts(g, &g.style)
+		binding, err := g.resolveStyleWithParts(context, g, &g.style)
 		if err != nil {
 			return ui.Size{}, err
 		}

@@ -261,7 +261,7 @@ func (b *textBox) layoutWithStyle(context *ui.LayoutContext, constraints ui.Cons
 	case resolved != nil:
 		style, err = resolved.resolvedCopy()
 	case b.hostBinding != nil:
-		style, binding, err = b.resolveHostAndParts(b, false)
+		style, binding, err = b.resolveHostAndParts(context, b, false)
 	default:
 		style = b.defaultStyle.clone()
 		err = style.validate()

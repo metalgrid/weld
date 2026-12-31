@@ -135,7 +135,7 @@ func (t *Tabs) layout(context *ui.LayoutContext, constraints ui.Constraints, res
 	var style Style
 	var err error
 	if resolved == nil {
-		binding, err = t.resolveStyleWithParts(t, &style)
+		binding, err = t.resolveStyleWithParts(context, t, &style)
 		if err == nil {
 			err = style.validate()
 		}

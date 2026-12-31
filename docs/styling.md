@@ -258,6 +258,38 @@ routing in custom containers. Keep `CursorAt` free of side effects.
 Weld can call it after layout without a mouse event. A stack tests the
 last painted child first for both cursor selection and pointer events.
 
+## Paint transitions
+
+Use `transition` on a retained widget or a part that paints the property.
+Put the list on the base rule to animate both directions.
+
+```css
+button {
+  background-color: #363047;
+  border-radius: 6px;
+  transition: background-color 160ms ease-out, border-radius 120ms linear;
+}
+button:hover { background-color: #625589; border-radius: 12px; }
+```
+
+Each entry specifies a property, a duration, an optional curve and an optional delay, in that order.
+Use `ms` or `s` for times from zero through 60 seconds each.
+The default curve is `ease`. Other curves are `linear`, `ease-in`, `ease-out` and `ease-in-out`.
+A zero duration with a delay switches the value when the delay ends.
+
+List each property once: `color`, `background-color`, `selection-color`,
+`border-color`, `shadow-color`, `border-radius` or `gradient`.
+Use `transition: none` to cancel the list. Weld rejects `all` and layout properties.
+The destination rule controls each change. An interruption starts from the last presented sample.
+Weld mixes colors in premultiplied sRGB. Gradients need two stops and the same direction at both ends.
+Other gradient changes and image skins switch immediately.
+Shadow color includes alpha. The shadow follows the surface corners, but Weld does not interpolate offset, blur or spread.
+Transitions do not change layout or hit bounds. Separate size or font changes still apply immediately.
+
+Interaction and `SetDark` changes can start transitions. The first frame and a successful reload apply immediately.
+`Styles()`, `HostStyle()` and `LayoutResolved` do not sample transitions.
+See [reduced motion](runtime.md#reduced-motion) and [Signal Studio](../examples/transitions).
+
 ## Supported properties
 
 All supported widgets use `margin` and `padding` (including side longhands).
@@ -378,8 +410,9 @@ an explicit name across caption changes.
 
 The optional `button::part(icon)` styles a glyph, not a child or a separate
 hit target. `font-size` and `color` default to the host text style. An explicit
-zero font size or width, or a transparent color, hides the glyph without
-reserving space. With a caption, `width` defaults to the measured glyph
+zero font size or width hides the glyph without reserving space.
+A transparent glyph normally takes no space. When its own or inherited color can animate,
+the button reserves the glyph advance even at zero alpha. With a caption, `width` defaults to the measured glyph
 width. `padding-left`, `padding-right`, and `gap` default to zero and add to
 the mixed icon's advance before the left-aligned caption. The mixed icon
 is suppressed unless the label inset has room beyond that advance plus

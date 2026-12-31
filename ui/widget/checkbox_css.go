@@ -17,7 +17,7 @@ type checkboxCSSPaint struct {
 
 func (c *Checkbox) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, checked bool, scoped presentation.LayoutStyle) (ui.Size, error) {
 	layout := choiceCSSLayout{id: c.id, kind: c.typeName}
-	decorated, err := layout.resolve(&c.styleMetadata, checked, "font-size", scoped)
+	decorated, err := layout.resolve(context, &c.styleMetadata, checked, "font-size", scoped)
 	if err != nil {
 		return ui.Size{}, err
 	}

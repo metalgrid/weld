@@ -33,7 +33,7 @@ type virtualBand struct {
 // Layout fits only the rows intersecting the allocated body.
 func (v *VirtualView) Layout(ctx *ui.LayoutContext, c ui.Constraints) (ui.Size, error) {
 	var style Style
-	binding, err := v.resolveStyleWithParts(v, &style)
+	binding, err := v.resolveStyleWithParts(ctx, v, &style)
 	if err != nil {
 		return ui.Size{}, err
 	}

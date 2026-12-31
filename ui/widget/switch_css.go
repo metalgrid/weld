@@ -118,7 +118,7 @@ func (s *Switch) layoutScopedCSS(context *ui.LayoutContext, constraints ui.Const
 	if err != nil {
 		return ui.Size{}, err
 	}
-	slots := switchSlots(scoped.Binding)
+	activeBinding := scoped.Binding
 	scoped.Binding = scoped.Choice.Bindings[1-active]
 	if _, err := s.resolveScopedHostStyle(s.id, scoped); err != nil {
 		return ui.Size{}, err
@@ -126,7 +126,7 @@ func (s *Switch) layoutScopedCSS(context *ui.LayoutContext, constraints ui.Const
 	defaults := s.defaultStyle
 	defaults.TextColor = scoped.TextColorFallback
 	style = style.withSwitchPaintDefaults(defaults)
-	return s.layoutCSS(context, constraints, style, slots, nil, 0, scoped.Choice)
+	return s.layoutCSS(context, constraints, style, activeBinding, nil, 0, scoped.Choice)
 }
 
 func (s Style) withSwitchPaintDefaults(defaults Style) Style {
@@ -142,7 +142,7 @@ func (s Style) withSwitchPaintDefaults(defaults Style) Style {
 }
 
 func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints, style Style,
-	slots switchCSSSlots, binding *hostCSSBinding, interaction presentation.State, scoped *presentation.ChoiceLayoutStyle) (ui.Size, error) {
+	active presentation.Binding, binding *hostCSSBinding, interaction presentation.State, scoped *presentation.ChoiceLayoutStyle) (ui.Size, error) {
 	caption := s.label
 	if scoped != nil {
 		caption = scoped.Caption
@@ -151,6 +151,7 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	if err != nil {
 		return ui.Size{}, fmt.Errorf("widget: measure switch %q: %w", s.id, err)
 	}
+	slots := switchSlots(active)
 	preferred := slots.preferredTrack(max(style.IndicatorSize, textSize.Height))
 	natural := ui.Size{
 		Width:  2*style.Padding + preferred.Width + style.ItemGap + textSize.Width,
@@ -161,6 +162,11 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	}
 	size, row := choiceRow(style, constraints, natural)
 	track, labelBox := choiceBoxes(row, preferred, style.Padding, style.ItemGap)
+	if binding != nil && active.HasTransitions() {
+		// A missing switch radius means a capsule, not the constructor radius.
+		active = binding.animatePaint(context, active, min(track.Width, track.Height)/2, false)
+		slots = switchSlots(active)
+	}
 	thumb := slots.thumb(track, false)
 	if err := slots.validateParts(style, track, thumb); err != nil {
 		return ui.Size{}, fmt.Errorf("widget: switch %q parts: %w", s.id, err)
@@ -183,6 +189,7 @@ func (s *Switch) layoutCSS(context *ui.LayoutContext, constraints ui.Constraints
 	if scoped != nil {
 		s.cssPaint.scoped = scoped.Bindings
 	}
+	s.transitionPaint = active
 	s.commitLayout(style, row, binding, interaction)
 	return size, nil
 }
@@ -195,6 +202,7 @@ func (s *Switch) paintCSS(context *ui.PaintContext, row ui.Rect) {
 		// Attached file themes keep paint values live without changing the last
 		// layout's geometry.
 		binding, _ = b.frame().Lookup(b.key, s.paintInteraction|checkedState(checked))
+		binding = binding.WithSamples(s.transitionPaint)
 	} else {
 		// Scoped layouts keep both states from the composing frame.
 		binding = paint.scoped[0]

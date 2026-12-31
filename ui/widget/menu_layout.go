@@ -32,7 +32,7 @@ type menuRow struct {
 func (m *Menu) Layout(ctx *ui.LayoutContext, constraints ui.Constraints) (ui.Size, error) {
 	handle := m.opening
 	var style Style
-	binding, err := m.resolveStyleWithParts(m, &style)
+	binding, err := m.resolveStyleWithParts(ctx, m, &style)
 	if err != nil {
 		return ui.Size{}, err
 	}

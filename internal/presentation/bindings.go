@@ -353,6 +353,7 @@ func (b *Bindings) reloadLocked(base, light, dark []css.Source) error {
 	if err != nil {
 		return err
 	}
+	prepared.prepareTransitions()
 	if b.validate != nil {
 		var errs []error
 		for theme, name := range [...]string{"light", "dark"} {
@@ -426,11 +427,12 @@ type paint struct {
 }
 
 type palettes struct {
-	sparse  *sparseCatalog
-	plan    *css.SparsePlan
-	catalog *catalog
-	styles  [2]*css.Styles
-	paint   [2][]paint
+	transitions []transitionFlags
+	sparse      *sparseCatalog
+	plan        *css.SparsePlan
+	catalog     *catalog
+	styles      [2]*css.Styles
+	paint       [2][]paint
 }
 
 func (p *palettes) style(theme css.Theme, index int) css.Style {
@@ -492,7 +494,7 @@ func (f Frame) Lookup(key string, state State) (Binding, bool) {
 	if !ok {
 		return Binding{}, false
 	}
-	return Binding{data: f.data, host: host}, true
+	return Binding{data: f.data, host: host, state: state.cssState()}, true
 }
 
 // LookupPart distinguishes an unknown part from a declared part with no rules.
@@ -555,9 +557,10 @@ func (f Frame) HostStates(key string) (uint64, bool) {
 // Binding is the resolved paint and style of one control in one frame.
 // Its zero value has no paint or slots.
 type Binding struct {
-	data  *publication
-	host  int
-	state css.State // Only used by sparse bindings.
+	data    *publication
+	host    int
+	state   css.State // Only used by sparse bindings.
+	samples *partSamples
 }
 
 func (b Binding) Surface() surface.Style {
@@ -565,9 +568,9 @@ func (b Binding) Surface() surface.Style {
 		return surface.Style{}
 	}
 	p := b.data.palettes
-	if p.plan != nil {
+	if p.plan != nil || b.samples != nil {
 		var parts surface.Parts
-		if p.sparse.hasDecorations(b.host) {
+		if p.plan == nil || p.sparse.hasDecorations(b.host) {
 			parts = surface.Parts{
 				Top: b.Slots(Top).style, Highlight: b.Slots(Highlight).style,
 				Shadow: b.Slots(Shadow).style, Glow: b.Slots(Glow).style,
@@ -582,7 +585,7 @@ func (b Binding) Fill() surface.Fill {
 	if b.data == nil {
 		return surface.Fill{}
 	}
-	if b.data.palettes.plan != nil {
+	if b.data.palettes.plan != nil || b.samples != nil {
 		return surface.NewFill(b.Slots(Fill).style)
 	}
 	return b.data.palettes.paint[b.data.active][b.host].fill
@@ -609,12 +612,17 @@ func (b Binding) PartFill(name string) surface.Fill {
 // Slots returns the compiled slot values for the host or a built-in part.
 // An unregistered part returns empty slots.
 func (b Binding) Slots(part Part) Slots {
-	if b.data == nil {
+	if b.data == nil || part >= partCount {
 		return Slots{}
+	}
+	if b.samples != nil {
+		if value, ok := (*b.samples)[partNames[part]]; ok {
+			return Slots{value.Style}
+		}
 	}
 	p := b.data.palettes
 	if p.plan != nil {
-		if part >= partCount || (part != Host && !p.sparse.hasDecorations(b.host)) {
+		if part != Host && !p.sparse.hasDecorations(b.host) {
 			return Slots{}
 		}
 		slots, _ := b.sparseSlots(partNames[part])
@@ -629,6 +637,11 @@ func (b Binding) Slots(part Part) Slots {
 func (b Binding) PartSlots(name string) (Slots, bool) {
 	if b.data == nil || name == "" {
 		return Slots{}, false
+	}
+	if b.samples != nil {
+		if value, ok := (*b.samples)[name]; ok {
+			return Slots{value.Style}, true
+		}
 	}
 	p := b.data.palettes
 	if p.plan != nil {
