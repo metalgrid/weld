@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/metalgrid/weld/internal/animationplay"
 	"github.com/metalgrid/weld/internal/caret"
 	"github.com/metalgrid/weld/internal/imageasset"
 	"github.com/metalgrid/weld/internal/overlaygeom"
@@ -133,6 +134,7 @@ func (s Shadow) Bounds(rect Rect) Rect {
 }
 
 type imageCoverage = imageasset.Coverage
+type animationMarker = animationplay.Marker[Image]
 
 // PaintCommand describes one paint operation.
 //
@@ -152,8 +154,9 @@ type PaintCommand struct {
 	Image       *ImageDraw
 	Path        *PathDraw
 
-	imageCoverage `json:"-"`
-	hardClip      *Rect // Outermost allowed paint area for an expanding shadow clip.
+	imageCoverage   `json:"-"`
+	animationMarker `json:"-"`
+	hardClip        *Rect // Outermost allowed paint area for an expanding shadow clip.
 }
 
 // Bounds returns the layout bounds occupied by the command.
