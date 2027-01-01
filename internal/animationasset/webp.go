@@ -47,7 +47,7 @@ func (d decoder[T]) decodeWebP(data []byte) (Handle[T], error) {
 
 	c := d.compose(a.size, len(a.frames), a.totalPlays, a.fill)
 	for i, frame := range a.frames {
-		img, err := webp.Decode(frame.reader())
+		img, err := frame.decode()
 		if err != nil {
 			return Handle[T]{}, fmt.Errorf("decode WebP frame %d: %w", i+1, err)
 		}
@@ -68,6 +68,62 @@ func (d decoder[T]) decodeWebP(data []byte) (Handle[T], error) {
 		}
 	}
 	return c.finish(), nil
+}
+
+func (f webpFrame) decode() (image.Image, error) {
+	img, err := webp.Decode(f.reader())
+	if err != nil || f.bitstream.tag != "VP8 " {
+		return img, err
+	}
+
+	// The still-image decoder supplies the raw VP8 planes, but their Go
+	// color models treat YCbCr as full range. Keep its alpha decoding and
+	// interpret the planes as video range only for animated lossy frames.
+	switch p := img.(type) {
+	case *image.YCbCr:
+		return &webpVideoRange{planes: p}, nil
+	case *image.NYCbCrA:
+		return &webpVideoRange{planes: &p.YCbCr, alpha: p.A, alphaStride: p.AStride}, nil
+	default:
+		return nil, fmt.Errorf("unexpected lossy WebP pixel type %T", img)
+	}
+}
+
+// webpVideoRange converts decoded planes on demand, without a second frame
+// buffer. Chroma sampling is unchanged from the Go VP8 decoder.
+type webpVideoRange struct {
+	planes      *image.YCbCr
+	alpha       []byte
+	alphaStride int
+}
+
+func (p *webpVideoRange) Bounds() image.Rectangle { return p.planes.Rect }
+func (p *webpVideoRange) ColorModel() color.Model { return color.RGBA64Model }
+func (p *webpVideoRange) At(x, y int) color.Color { return p.RGBA64At(x, y) }
+
+func (p *webpVideoRange) RGBA64At(x, y int) color.RGBA64 {
+	if !(image.Point{X: x, Y: y}).In(p.planes.Rect) {
+		return color.RGBA64{}
+	}
+	v := p.planes.YCbCrAt(x, y)
+	// BT.601 video-range conversion: luma spans 16–235 and chroma 16–240.
+	// The coefficients use 16 fractional bits and fit in a 32-bit int.
+	luma := (int(v.Y) - 16) * 76309
+	cb, cr := int(v.Cb)-128, int(v.Cr)-128
+	clip := func(c int) uint8 { return uint8(min(max((c+(1<<15))>>16, 0), 255)) }
+	straight := color.NRGBA{
+		R: clip(luma + 104597*cr),
+		G: clip(luma - 25675*cb - 53279*cr),
+		B: clip(luma + 132201*cb),
+		A: 255,
+	}
+	if p.alpha != nil {
+		origin := p.planes.Rect.Min
+		straight.A = p.alpha[(y-origin.Y)*p.alphaStride+x-origin.X]
+	}
+	// Premultiply only after converting and clipping the straight RGB.
+	r, g, b, a := straight.RGBA()
+	return color.RGBA64{R: uint16(r), G: uint16(g), B: uint16(b), A: uint16(a)}
 }
 
 // preflightWebP checks the complete container before decoding any pixels.

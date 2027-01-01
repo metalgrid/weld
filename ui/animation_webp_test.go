@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"image"
@@ -69,6 +70,39 @@ var _ = Describe("Animated WebP assets", func() {
 		}
 	})
 
+	It("expands VP8 black and white and blends corrected color through lossy alpha", func() {
+		rect := image.Rect(0, 0, 3, 3)
+		data := animationWebP(3, 3, 0, [4]byte{},
+			webpFixtureFrame{rect: rect, chunks: webpStillChunk("VP8 ", webpBlack3x3)},
+			webpFixtureFrame{rect: rect, chunks: webpStillChunk("VP8 ", webpWhite3x3)},
+			webpFixtureFrame{rect: rect, chunks: append(webpStillChunk("ALPH", webpColorAlpha3x3), webpStillChunk("VP8 ", webpColor3x3)...)},
+		)
+		animation, err := LoadAnimationFS(animationFiles(data), "asset.png")
+		Expect(err).NotTo(HaveOccurred())
+		sequence := animationasset.Resolve(animation)
+		for i, level := range []byte{0, 255} {
+			frame, _ := sequence.Frame(i)
+			root, _ := imageasset.Resolve(frame)
+			Expect(root.RGBA).To(Equal(bytes.Repeat([]byte{level, level, level, 255}, 9)), "frame %d", i)
+		}
+
+		// These RGB values come from Pillow's alpha_composite over white
+		// using the decoded libwebp color (28, 165, 232) as the foreground.
+		white, solid := [3]byte{255, 255, 255}, [3]byte{28, 165, 232}
+		half, quarter := [3]byte{141, 210, 243}, [3]byte{198, 232, 249}
+		want := [][3]byte{half, white, solid, quarter, half, solid, white, solid, quarter}
+		frame, _ := sequence.Frame(2)
+		root, _ := imageasset.Resolve(frame)
+		Expect(root.RGBA).To(HaveLen(4 * len(want)))
+		for i, channels := range want {
+			for j, channel := range channels {
+				// The compositor's 8-bit rounding may differ by one level.
+				Expect(int(root.RGBA[4*i+j])).To(BeNumerically("~", int(channel), 1), "pixel %d channel %d", i, j)
+			}
+			Expect(root.RGBA[4*i+3]).To(Equal(byte(255)), "pixel %d alpha", i)
+		}
+	})
+
 	It("enforces inclusive file and aggregate frame limits and never falls back to a still WebP", func() {
 		red := webpFixtureFrame{rect: image.Rect(0, 0, 2, 2), chunks: webpStillChunk("VP8L", webpRed)}
 		data := animationWebP(2, 2, math.MaxUint16, [4]byte{}, red, red)
@@ -107,6 +141,13 @@ const (
 	webpClear           = "2f00000010071011118888fe07"     // Transparent 1x1.
 	webpWhite           = "3001009d012a0200020000000025a400037000feffdedcf00000"
 	webpCompressedAlpha = "010750a888fe0722a2ff01"
+
+	// Pillow 13.0.0/libwebp 1.6.0 at quality 100, with exact=True for
+	// 3x3 RGBA input (28, 165, 233) and the nine alpha values below.
+	webpBlack3x3      = "3001009d012a0300030000000025a400037000feffdf6ed40000"
+	webpWhite3x3      = "3001009d012a0300030000000025a400037000feffdedcf00000"
+	webpColor3x3      = "5002009d012a0300030000000025a00274ba01f801fa01fc000c3c009bfff73dc52baa37ffee7bbfff4790e3584b07ffd1bb0000"
+	webpColorAlpha3x3 = "008000ff4080ff00ff40"
 )
 
 type webpFixtureFrame struct {
@@ -156,17 +197,17 @@ func webpFixtureChunk(tag string, payload []byte) []byte {
 func appendWebp24(data []byte, n int) []byte { return append(data, byte(n), byte(n>>8), byte(n>>16)) }
 
 func webpExpectedPixels(symbols string) []byte {
-	// The independently decoded lossy fixture has Y=235, Cb=Cr=128.
-	// Go's YCbCr conversion gives gray 235; RGB below is premultiplied.
+	// Libwebp decodes the lossy white fixture as RGB 255 before alpha.
+	// The compositor stores premultiplied RGB.
 	palette := map[rune][4]byte{
 		'.': {0, 0, 0, 0},
 		'B': {0, 0, 128, 128},
 		'R': {255, 0, 0, 255},
 		'M': {127, 128, 0, 255},
-		'W': {235, 235, 235, 255},
-		'H': {118, 118, 118, 128},
-		'Q': {59, 59, 59, 64},
-		'S': {74, 74, 74, 80},
+		'W': {255, 255, 255, 255},
+		'H': {128, 128, 128, 128},
+		'Q': {64, 64, 64, 64},
+		'S': {80, 80, 80, 80},
 	}
 	data := make([]byte, 0, len(symbols)*4)
 	for _, symbol := range symbols {
