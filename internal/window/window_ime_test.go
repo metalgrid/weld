@@ -146,6 +146,91 @@ var _ = Describe("Window IME lifecycle", func() {
 		Expect(waits).To(Equal(2))
 	}, Entry("for one transfer", false), Entry("between callbacks in the same batch", true))
 
+	DescribeTable("updates IME geometry on a shared timer and image tick", func(timerFirst bool) {
+		var source dispatcherSource
+		p := &animationPlatform{caretPlatform: caretPlatform{fakePlatform: fakePlatform{size: testViewport, focus: true}}}
+		sibling := &animationPlatform{caretPlatform: caretPlatform{fakePlatform: fakePlatform{size: testViewport, focus: true}}}
+		platforms := []applicationPlatform{p, sibling}
+		d := newApplicationDispatcher(&source, func(applicationWindowOptions) (applicationPlatform, error) {
+			opened := platforms[0]
+			platforms = platforms[1:]
+			return opened, nil
+		}, source.wake, func() bool { return true })
+		d.now = func() time.Time { return f.now }
+		field := func(id ui.ID, x float32) (*testElement, ui.TextInputArea) {
+			area := ui.TextInputArea{Owner: id, Bounds: ui.Rect{X: x, Width: 10, Height: 10}, Cursor: x + 2}
+			return &testElement{id: id, intent: ui.TextInputIntent{Owner: id, Mode: ui.TextInputText}, paint: func(ctx *ui.PaintContext) {
+				ctx.ReportTextInputArea(area)
+			}}, area
+		}
+		first, firstArea := field("first", 5)
+		second, secondArea := field("second", 20)
+		other, otherArea := field("other", 35)
+		picture := widget.NewAnimatedImage("animated", animatedGIF(0, 10, 10))
+		root := &animatedScene{testElement: &testElement{id: "root", layout: picture.Layout}, children: []ui.Element{picture, first, second}}
+		root.paint = func(ctx *ui.PaintContext) { picture.Paint(ctx); first.Paint(ctx); second.Paint(ctx) }
+		var w *window
+		const delay = 100 * time.Millisecond
+		at := f.now.Add(delay)
+		transfer := func() {
+			Expect(w.schedule("transfer", at, func(time.Time) error {
+				Expect(w.images.paintOnly).To(Equal(!timerFirst), "the two callbacks should run in the tested order")
+				return w.router.Focus(second.ID())
+			})).To(BeTrue())
+		}
+		var waits, visits, owners, areas, siblingOwners, siblingAreas int
+		source.timed = func(wait time.Duration) (applicationEvent, bool, error) {
+			waits++
+			Expect(wait).To(Equal(delay))
+			Expect(p.frames).To(Equal(waits))
+			Expect(sibling.frames).To(Equal(1))
+			Expect(sibling.intent).To(Equal(other.intent))
+			Expect(sibling.area).To(Equal(otherArea))
+			switch waits {
+			case 1:
+				Expect(p.intent).To(Equal(first.intent))
+				Expect(p.area).To(Equal(firstArea))
+				siblingOwners, siblingAreas = sibling.textOwners, sibling.textAreas
+				if !timerFirst {
+					transfer()
+				}
+			case 2:
+				Expect(p.intent).To(Equal(second.intent))
+				Expect(p.area).To(Equal(secondArea))
+				Expect(animationColors(p.commands)).To(Equal(animatedColors[1:2]))
+				visits, owners, areas = root.visits, p.textOwners, p.textAreas
+			case 3:
+				Expect(p.intent).To(Equal(second.intent))
+				Expect(p.area).To(Equal(secondArea))
+				Expect(root.visits).To(Equal(visits))
+				Expect(p.textOwners).To(Equal(owners))
+				Expect(p.textAreas).To(Equal(areas))
+				Expect(sibling.textOwners).To(Equal(siblingOwners))
+				Expect(sibling.textAreas).To(Equal(siblingAreas))
+				return applicationEvent{quit: true}, true, nil
+			default:
+				return applicationEvent{}, false, errors.New("unexpected image wait")
+			}
+			f.now = f.now.Add(wait)
+			return applicationEvent{}, false, nil
+		}
+		Expect(d.run(func() error {
+			h, err := d.app.newWindow(applicationWindowOptions{}, func(*Handle) (ui.Element, error) { return root, nil })
+			Expect(err).NotTo(HaveOccurred())
+			w = h.core.Load()
+			w.motion.now = d.now
+			Expect(w.router.Focus(first.ID())).To(Succeed())
+			if timerFirst {
+				transfer()
+			}
+			h, err = d.app.newWindow(applicationWindowOptions{}, func(*Handle) (ui.Element, error) { return other, nil })
+			Expect(err).NotTo(HaveOccurred())
+			h.core.Load().motion.now = d.now
+			return h.core.Load().router.Focus(other.ID())
+		})).To(Succeed())
+		Expect(waits).To(Equal(3))
+	}, Entry("when the focus transfer runs first", true), Entry("when the image callback runs first", false))
+
 	DescribeTable("only reconciles a successful timed callback while the window is still open", func(closing, fails bool) {
 		p := &fakePlatform{size: testViewport, focus: true}
 		root := &testElement{id: "root", intent: ui.TextInputIntent{Owner: "root", Mode: ui.TextInputText}}

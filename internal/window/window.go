@@ -91,6 +91,8 @@ type window struct {
 	blink          runloop.Blink
 	tableDraft     uint64
 	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
+	textInputMode  ui.TextInputMode
+	textAreaDirty  bool // The native session changed before its area could be painted.
 	ran            bool
 	dirty          bool
 	layoutDirty    bool
@@ -794,7 +796,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 	collectBounds := a != nil && a.transport != nil
 	// A timer is paint-only only if no input, layout or accessibility work
 	// has since made the frame dirty for another reason.
-	imageOnly := w.images.paintOnly && !w.layoutDirty && size != (ui.Size{}) && size == w.viewport &&
+	imageOnly := w.images.paintOnly && !w.textAreaDirty && !w.layoutDirty && size != (ui.Size{}) && size == w.viewport &&
 		w.layerRevision() == w.layers.revision && !w.layers.pending &&
 		(!collectBounds || !a.frameDirty && a.actionRetry == (semantics.PendingAction{}))
 	var frame *ui.PaintContext
@@ -813,7 +815,7 @@ func (w *window) draw(size ui.Size) (bool, error) {
 			return false, err
 		}
 		// Paint can retire a misplaced overlay and invalidate real input.
-		imageOnly = imageOnly && w.images.paintOnly
+		imageOnly = imageOnly && w.images.paintOnly && !w.textAreaDirty
 		sampledAt := w.motion.time()
 		commands := w.sampleImages(ctx.Commands(), size, sampledAt)
 		result, err := w.platform.DrawFrame(w.background, commands, false)
@@ -938,6 +940,16 @@ func (w *window) setTextInput(intent ui.TextInputIntent) error {
 	if owner != "" && !w.keyboardFocused() {
 		owner = ""
 	}
+	mode := intent.Mode
+	if owner == "" {
+		mode = ui.TextInputNone
+	}
+	if owner != w.caretOwner || mode != w.textInputMode {
+		// SDL clears the area on a session change. A later image tick in
+		// the same timer batch must not bypass the area update.
+		w.textAreaDirty = true
+		w.textInputMode = mode
+	}
 	if owner != w.caretOwner {
 		w.blink.Stop()
 		w.caretOwner = owner
@@ -954,6 +966,9 @@ func (w *window) setTextInput(intent ui.TextInputIntent) error {
 func (w *window) syncTextInputArea(frame *ui.PaintContext) error {
 	if err := w.platform.SyncTextInputArea(frame); err != nil {
 		return fmt.Errorf("window: sync text input area: %w", err)
+	}
+	if frame != nil || w.caretOwner == "" {
+		w.textAreaDirty = false
 	}
 	return nil
 }
