@@ -29,8 +29,10 @@ func Decode[T any](data []byte, limits Limits, wrap func(imageasset.View) T) (Ha
 		return d.decodeGIF(data)
 	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		return d.decodeWebP(data)
+	case bytes.HasPrefix(data, []byte(apngSignature)):
+		return d.decodeAPNG(data)
 	default:
-		return Handle[T]{}, errors.New("unsupported animation format: expected GIF")
+		return Handle[T]{}, errors.New("unsupported animation format: expected GIF, animated WebP or APNG")
 	}
 }
 
@@ -66,6 +68,25 @@ func (l Limits) checkFrames(canvasBytes int64, count int) error {
 	default:
 		return nil
 	}
+}
+
+type placedImage struct {
+	image.Image
+	offset image.Point
+}
+
+func (p placedImage) Bounds() image.Rectangle { return p.Image.Bounds().Add(p.offset) }
+
+func (p placedImage) At(x, y int) color.Color {
+	return p.Image.At(x-p.offset.X, y-p.offset.Y)
+}
+
+func (p placedImage) RGBA64At(x, y int) color.RGBA64 {
+	if img, ok := p.Image.(image.RGBA64Image); ok {
+		return img.RGBA64At(x-p.offset.X, y-p.offset.Y)
+	}
+	r, g, b, a := p.At(x, y).RGBA()
+	return color.RGBA64{R: uint16(r), G: uint16(g), B: uint16(b), A: uint16(a)}
 }
 
 type disposal uint8

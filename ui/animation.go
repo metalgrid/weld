@@ -33,8 +33,8 @@ type AnimationLimits struct {
 	MinFrameDuration time.Duration // Defaults to 10 ms; shorter delays are increased to this value.
 }
 
-// LoadAnimationFS loads a GIF animation from an application file system. It
-// checks the file contents, not the extension, and uses the same file name
+// LoadAnimationFS loads a GIF, animated WebP or APNG from an application file system.
+// It checks the file contents, not the extension, and uses the same file name
 // rules as LoadImageFS. It closes the file and does not retain the file system.
 // Pass at most one limit set.
 func LoadAnimationFS(assets fs.FS, name string, limits ...AnimationLimits) (Animation, error) {

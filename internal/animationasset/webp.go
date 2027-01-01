@@ -62,7 +62,7 @@ func (d decoder[T]) decodeWebP(data []byte) (Handle[T], error) {
 		if frame.flags&webpDispose != 0 {
 			dispose = background
 		}
-		placed := webpPlacedImage{Image: img, offset: frame.bounds.Min}
+		placed := placedImage{Image: img, offset: frame.bounds.Min}
 		if err := c.add(placed, frame.duration, blend, dispose, a.fill); err != nil {
 			return Handle[T]{}, fmt.Errorf("WebP frame %d: %w", i+1, err)
 		}
@@ -265,22 +265,3 @@ func (c webpChunk) dimensions() (image.Point, error) {
 }
 
 func webpUint24(p []byte) int { return int(p[0]) | int(p[1])<<8 | int(p[2])<<16 }
-
-type webpPlacedImage struct {
-	image.Image
-	offset image.Point
-}
-
-func (p webpPlacedImage) Bounds() image.Rectangle { return p.Image.Bounds().Add(p.offset) }
-
-func (p webpPlacedImage) At(x, y int) color.Color {
-	return p.Image.At(x-p.offset.X, y-p.offset.Y)
-}
-
-func (p webpPlacedImage) RGBA64At(x, y int) color.RGBA64 {
-	if img, ok := p.Image.(image.RGBA64Image); ok {
-		return img.RGBA64At(x-p.offset.X, y-p.offset.Y)
-	}
-	r, g, b, a := p.At(x, y).RGBA()
-	return color.RGBA64{R: uint16(r), G: uint16(g), B: uint16(b), A: uint16(a)}
-}
