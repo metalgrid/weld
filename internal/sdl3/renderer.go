@@ -92,9 +92,7 @@ func (p *Platform) Render(commands []ui.PaintCommand) error {
 }
 
 func rendererClip(clip ui.Rect) sdl.Rect {
-	// Select cells by their centers, including when a clip starts between pixels.
-	x, y := int32(snapEdge(clip.X)), int32(snapEdge(clip.Y))
-	return sdl.Rect{X: x, Y: y, W: int32(snapEdge(clip.X+clip.Width)) - x, H: int32(snapEdge(clip.Y+clip.Height)) - y}
+	return sdl.Rect{X: int32(clip.X), Y: int32(clip.Y), W: int32(clip.Width), H: int32(clip.Height)}
 }
 
 func (p *Platform) applyClip(clip *ui.Rect) error {
@@ -150,13 +148,17 @@ func (p *Platform) renderRect(command ui.PaintCommand) (err error) {
 // Compare the visible cells, not the clip pointers. A larger parent clip
 // can leave the entire curved edge intact.
 func roundedCells(c ui.PaintCommand) image.Rectangle {
-	cells := func(r ui.Rect) image.Rectangle {
-		box := rendererClip(r)
-		return image.Rectangle{Min: image.Pt(int(box.X), int(box.Y)), Max: image.Pt(int(box.X+box.W), int(box.Y+box.H))}
+	r := c.Rect
+	bounds := image.Rectangle{
+		Min: image.Pt(int(snapEdge(r.X)), int(snapEdge(r.Y))),
+		Max: image.Pt(int(snapEdge(r.X+r.Width)), int(snapEdge(r.Y+r.Height))),
 	}
-	bounds := cells(c.Rect)
 	if c.Clip != nil {
-		bounds = bounds.Intersect(cells(*c.Clip))
+		box := rendererClip(*c.Clip)
+		bounds = bounds.Intersect(image.Rectangle{
+			Min: image.Pt(int(box.X), int(box.Y)),
+			Max: image.Pt(int(box.X+box.W), int(box.Y+box.H)),
+		})
 	}
 	return bounds
 }

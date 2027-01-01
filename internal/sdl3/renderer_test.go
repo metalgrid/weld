@@ -166,7 +166,7 @@ var _ = Describe("SDL rounded coverage", func() {
 		Expect(len(p.rounded.vertices)).To(BeNumerically("<", 4096))
 	})
 
-	It("samples fractional gradients and clips at pixel centers", func() {
+	It("samples fractional gradients at pixel centers without changing the SDL viewport clip", func() {
 		p, err := NewPlatform("fractional gradient", 48, 48)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(p.Close)
@@ -181,8 +181,8 @@ var _ = Describe("SDL rounded coverage", func() {
 		cmd.Color = ui.Color{G: 255, A: 255}
 		cmd.Clip = &ui.Rect{X: 0.75, Width: 2, Height: 10}
 		Expect(p.Render([]ui.PaintCommand{cmd})).To(Succeed())
-		Expect(readRenderedPixel(p, 0, 4)[1]).To(BeZero())
-		Expect(readRenderedPixel(p, 2, 4)[1]).To(Equal(byte(255)))
+		Expect(readRenderedPixel(p, 0, 4)[1]).To(Equal(byte(255)))
+		Expect(readRenderedPixel(p, 2, 4)[1]).To(BeZero())
 	})
 
 	It("shares one edge only when the gradient covers the same cells", func() {
