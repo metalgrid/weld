@@ -101,6 +101,7 @@ type Platform struct {
 	fallback        error
 	gpu             platformGPU
 	renderer        *sdl.Renderer
+	rounded         roundedMesh
 	text            *textRenderer
 	images          map[string]*sdl.Texture
 	imageCacheBytes int64
@@ -230,6 +231,7 @@ func (p *Platform) closeWindow() error {
 	if p.renderer != nil {
 		sdl.DestroyRenderer(p.renderer)
 		p.renderer = nil
+		p.rounded = roundedMesh{}
 	}
 	if p.gpu != nil {
 		err = errors.Join(err, p.gpu.close())

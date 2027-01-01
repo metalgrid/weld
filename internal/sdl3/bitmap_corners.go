@@ -15,8 +15,7 @@ type bitmapCorners struct {
 // Only the four corner squares need a coverage calculation. Keep the wide
 // middle strips on the normal texture path, even for a skin with zero insets.
 func (p *Platform) renderMaskedBitmap(c ui.PaintCommand, clip sdl.Rect, m imageasset.RoundedMask) error {
-	snap := func(v float32) float64 { return math.Ceil(float64(v) - 0.5) }
-	left, top, right, bottom := snap(m.Left), snap(m.Top), snap(m.Right), snap(m.Bottom)
+	left, top, right, bottom := snapEdge(m.Left), snapEdge(m.Top), snapEdge(m.Right), snapEdge(m.Bottom)
 	r := min(float64(m.Radius), (right-left)/2, (bottom-top)/2)
 	if r <= 0 {
 		return nil

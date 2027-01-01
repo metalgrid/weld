@@ -3,6 +3,7 @@ package sdl3
 import (
 	"errors"
 	"fmt"
+	"image"
 	"math"
 
 	"github.com/jupiterrider/purego-sdl3/sdl"
@@ -67,7 +68,15 @@ func (p *Platform) Render(commands []ui.PaintCommand) error {
 		case ui.PaintNineTile:
 			err = p.renderNineTile(command)
 		case ui.PaintRoundedRect:
-			err = p.renderRoundedRect(command)
+			var overlay *ui.Gradient
+			if i+1 < len(commands) {
+				next := &commands[i+1]
+				if next.Type == ui.PaintGradient && next.Rect == command.Rect && next.RoundedRect == command.RoundedRect &&
+					roundedCells(command) == roundedCells(*next) {
+					overlay = &next.Gradient
+				}
+			}
+			err = p.renderRoundedRect(command, overlay)
 		case ui.PaintGradient:
 			err = p.renderGradient(command)
 		case ui.PaintShadow:
@@ -136,16 +145,32 @@ func (p *Platform) renderRect(command ui.PaintCommand) (err error) {
 	return nil
 }
 
-func (p *Platform) renderRoundedRect(command ui.PaintCommand) error {
+// Compare the visible cells, not the clip pointers. A larger parent clip
+// can leave the entire curved edge intact.
+func roundedCells(c ui.PaintCommand) image.Rectangle {
+	r := c.Rect
+	bounds := image.Rectangle{
+		Min: image.Pt(int(snapEdge(r.X)), int(snapEdge(r.Y))),
+		Max: image.Pt(int(snapEdge(r.X+r.Width)), int(snapEdge(r.Y+r.Height))),
+	}
+	if c.Clip != nil {
+		box := rendererClip(*c.Clip)
+		bounds = bounds.Intersect(image.Rectangle{
+			Min: image.Pt(int(box.X), int(box.Y)),
+			Max: image.Pt(int(box.X+box.W), int(box.Y+box.H)),
+		})
+	}
+	return bounds
+}
+
+func (p *Platform) renderRoundedRect(command ui.PaintCommand, overlay *ui.Gradient) error {
 	if err := command.RoundedRect.Validate(); err != nil {
 		return fmt.Errorf("sdl3: invalid rounded rectangle: %w", err)
 	}
 	if command.Rect.Width <= 0 || command.Rect.Height <= 0 {
 		return nil
 	}
-	geometry := newRoundedGeometry(command.Rect, command.RoundedRect.Radius)
-	vertices, indices := geometry.solid(command.Color)
-	return p.renderGeometry(vertices, indices)
+	return p.drawRounded(command.Rect, command.RoundedRect.Radius, command.Color, nil, overlay)
 }
 
 func (p *Platform) renderGradient(command ui.PaintCommand) error {
@@ -155,9 +180,10 @@ func (p *Platform) renderGradient(command ui.PaintCommand) error {
 	if command.Rect.Width <= 0 || command.Rect.Height <= 0 {
 		return nil
 	}
-	geometry := newRoundedGeometry(command.Rect, command.RoundedRect.Radius)
-	vertices, indices := geometry.gradient(command.Gradient)
-	return p.renderGeometry(vertices, indices)
+	if err := command.RoundedRect.Validate(); err != nil {
+		return fmt.Errorf("sdl3: invalid gradient radius: %w", err)
+	}
+	return p.drawRounded(command.Rect, command.RoundedRect.Radius, ui.Color{}, &command.Gradient, nil)
 }
 
 func (p *Platform) renderShadow(command ui.PaintCommand) error {
@@ -189,9 +215,7 @@ func (p *Platform) renderShadow(command ui.PaintCommand) error {
 		if layers > 1 && color.A > 0 {
 			color.A = uint8(max(1, int(math.Round(float64(color.A)/float64(layers)))))
 		}
-		geometry := newRoundedGeometry(rect, min(64, shadow.Radius+outset))
-		vertices, indices := geometry.solid(color)
-		if err := p.renderGeometry(vertices, indices); err != nil {
+		if err := p.drawRounded(rect, min(64, shadow.Radius+outset), color, nil, nil); err != nil {
 			return err
 		}
 	}
@@ -213,91 +237,9 @@ func (p *Platform) renderGeometry(vertices []sdl.Vertex, indices []int32) error 
 	return nil
 }
 
-// roundedGeometry builds meshes for one rectangle. Clamping the radius keeps
-// oversized or invalid values from turning the perimeter inside out.
-type roundedGeometry struct {
-	rect   ui.Rect
-	radius float32
-}
-
-func newRoundedGeometry(rect ui.Rect, radius float32) roundedGeometry {
-	return roundedGeometry{rect: rect, radius: radius}
-}
-
-// perimeter returns a clockwise outline shared by solid and gradient meshes.
-func (g roundedGeometry) perimeter() []sdl.FPoint {
-	rect := g.rect
-	radius := min(max(g.radius, 0), rect.Width/2, rect.Height/2)
-	if radius == 0 {
-		return []sdl.FPoint{
-			{X: rect.X, Y: rect.Y},
-			{X: rect.X + rect.Width, Y: rect.Y},
-			{X: rect.X + rect.Width, Y: rect.Y + rect.Height},
-			{X: rect.X, Y: rect.Y + rect.Height},
-		}
-	}
-
-	const segments = 24
-	centers := [4]sdl.FPoint{
-		{X: rect.X + rect.Width - radius, Y: rect.Y + radius},
-		{X: rect.X + rect.Width - radius, Y: rect.Y + rect.Height - radius},
-		{X: rect.X + radius, Y: rect.Y + rect.Height - radius},
-		{X: rect.X + radius, Y: rect.Y + radius},
-	}
-	starts := [4]float32{float32(-math.Pi / 2), 0, float32(math.Pi / 2), float32(math.Pi)}
-	perimeter := make([]sdl.FPoint, 0, 4*(segments+1))
-	for corner := range 4 {
-		for step := range segments + 1 {
-			angle := starts[corner] + float32(step)/float32(segments)*float32(math.Pi)/2
-			perimeter = append(perimeter, sdl.FPoint{
-				X: centers[corner].X + radius*float32(math.Cos(float64(angle))),
-				Y: centers[corner].Y + radius*float32(math.Sin(float64(angle))),
-			})
-		}
-	}
-	return perimeter
-}
-
-// indices connects the center vertex to each consecutive perimeter pair.
-func (g roundedGeometry) indices(pointCount int) []int32 {
-	indices := make([]int32, 0, 3*pointCount)
-	for i := range pointCount {
-		next := (i + 1) % pointCount
-		indices = append(indices, 0, int32(i+1), int32(next+1))
-	}
-	return indices
-}
-
-// solid assigns one color to the center and every perimeter vertex.
-func (g roundedGeometry) solid(color ui.Color) ([]sdl.Vertex, []int32) {
-	perimeter := g.perimeter()
-	vertices := make([]sdl.Vertex, 1, len(perimeter)+1)
-	vertices[0] = sdl.Vertex{
-		Position: sdl.FPoint{X: g.rect.X + g.rect.Width/2, Y: g.rect.Y + g.rect.Height/2},
-		Color:    sdlColor(color),
-	}
-	for _, point := range perimeter {
-		vertices = append(vertices, sdl.Vertex{Position: point, Color: sdlColor(color)})
-	}
-	return vertices, g.indices(len(perimeter))
-}
-
-// gradient colors the center and outline along the requested axis.
-func (g roundedGeometry) gradient(gradient ui.Gradient) ([]sdl.Vertex, []int32) {
-	perimeter := g.perimeter()
-	center := sdl.FPoint{X: g.rect.X + g.rect.Width/2, Y: g.rect.Y + g.rect.Height/2}
-	vertices := make([]sdl.Vertex, 1, len(perimeter)+1)
-	vertices[0] = sdl.Vertex{Position: center, Color: g.gradientColorAt(gradient, center)}
-	for _, point := range perimeter {
-		vertices = append(vertices, sdl.Vertex{Position: point, Color: g.gradientColorAt(gradient, point)})
-	}
-	return vertices, g.indices(len(perimeter))
-}
-
 // gradientColorAt clamps interpolation so samples outside the rectangle
 // retain the nearest endpoint color instead of extrapolating beyond it.
-func (g roundedGeometry) gradientColorAt(gradient ui.Gradient, point sdl.FPoint) sdl.FColor {
-	rect := g.rect
+func gradientColorAt(rect ui.Rect, gradient ui.Gradient, point sdl.FPoint) sdl.FColor {
 	from := sdlColor(gradient.From)
 	to := sdlColor(gradient.To)
 	fraction := float32(0)
