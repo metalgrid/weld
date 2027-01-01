@@ -23,7 +23,8 @@ const (
 )
 
 func (d decoder[T]) decodeGIF(data []byte) (Handle[T], error) {
-	size, flags, err := d.limits.preflightGIF(data)
+	plays := uint64(1)
+	size, flags, err := d.limits.preflightGIF(data, &plays)
 	if err != nil {
 		return Handle[T]{}, fmt.Errorf("GIF preflight: %w", err)
 	}
@@ -48,10 +49,6 @@ func (d decoder[T]) decodeGIF(data []byte) (Handle[T], error) {
 		return logicalBackground
 	}
 
-	plays := uint64(0)
-	if decoded.LoopCount != 0 {
-		plays = uint64(max(decoded.LoopCount, 0)) + 1
-	}
 	c := d.compose(size, len(flags), plays, backgroundFor(flags[0]))
 	for i, frame := range decoded.Image {
 		dispose := keep
@@ -70,8 +67,8 @@ func (d decoder[T]) decodeGIF(data []byte) (Handle[T], error) {
 
 // preflightGIF walks the container without decompressing any pixels. All
 // descriptors are bounded before DecodeAll allocates its paletted frames.
-func (l Limits) preflightGIF(data []byte) (image.Point, []byte, error) {
-	s := gifStream{data: data}
+func (l Limits) preflightGIF(data []byte, plays *uint64) (image.Point, []byte, error) {
+	s := gifStream{data: data, plays: plays}
 	header := s.take(13)
 	if header == nil {
 		return image.Point{}, nil, io.ErrUnexpectedEOF
@@ -132,8 +129,9 @@ func (l Limits) preflightGIF(data []byte) (image.Point, []byte, error) {
 }
 
 type gifStream struct {
-	data []byte
-	err  error
+	data  []byte
+	err   error
+	plays *uint64
 }
 
 func (s *gifStream) take(n int) []byte {
@@ -187,11 +185,20 @@ func (s *gifStream) extension(label byte) {
 			s.err = errors.New("invalid application extension block size")
 			return
 		}
-		if string(s.take(int(size))) == "NETSCAPE2.0" {
+		name := string(s.take(int(size)))
+		if name == "NETSCAPE2.0" || name == "ANIMEXTS1.0" {
 			loop := s.take(4)
-			if loop != nil && (loop[0] != 3 || loop[1] != 1) {
-				s.err = errors.New("invalid Netscape loop control block")
+			if loop == nil {
 				return
+			}
+			if loop[0] != 3 || loop[1] != 1 {
+				s.err = errors.New("invalid GIF loop control block")
+				return
+			}
+			count := binary.LittleEndian.Uint16(loop[2:])
+			*s.plays = 0
+			if count != 0 {
+				*s.plays = uint64(count) + 1
 			}
 		}
 	case 0x01:

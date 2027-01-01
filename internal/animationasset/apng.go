@@ -266,10 +266,16 @@ func validAPNGPalette(header, p []byte) bool {
 
 func (a apng) validTransparency(p []byte) bool {
 	switch a.header[9] {
-	case 0:
-		return len(p) == 2
-	case 2:
-		return len(p) == 6
+	case 0, 2:
+		if (a.header[9] == 0 && len(p) != 2) || (a.header[9] == 2 && len(p) != 6) {
+			return false
+		}
+		for i := 0; i < len(p); i += 2 {
+			if uint32(binary.BigEndian.Uint16(p[i:])) >= uint32(1)<<a.header[8] {
+				return false
+			}
+		}
+		return true
 	case 3:
 		return a.palette != nil && len(p) <= (len(a.palette)-12)/3
 	default:
