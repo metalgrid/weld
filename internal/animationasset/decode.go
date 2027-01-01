@@ -27,6 +27,8 @@ func Decode[T any](data []byte, limits Limits, wrap func(imageasset.View) T) (Ha
 	switch {
 	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
 		return d.decodeGIF(data)
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return d.decodeWebP(data)
 	default:
 		return Handle[T]{}, errors.New("unsupported animation format: expected GIF")
 	}
