@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="#built-with-weld">Built with Weld</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/api/README.md">API reference</a> ·
   <a href="docs/runtime.md">Application guide</a> ·
@@ -34,6 +35,17 @@ changes. Weld handles layout and input for the widget tree.
 
 Weld reads a subset of CSS directly. Edit and reload both palettes while
 your app runs. If a reload fails, Weld keeps the last working theme.
+
+## Built with Weld
+
+[Waylight](https://github.com/metalgrid/waylight) uses Weld for its Wayland
+login greeter and theme browser. You can preview the login screen with sample
+accounts and try themes from the [public catalog](https://github.com/metalgrid/waylight-themes)
+without changing your system’s login screen.
+
+[MXL Linux Launcher](https://github.com/metalgrid/mxl-linux-launcher) uses Weld
+for its setup wizard, update controls and news feed. It helps you install,
+update and launch Median XL, a Diablo II mod, on Linux.
 
 ## Quick start
 
