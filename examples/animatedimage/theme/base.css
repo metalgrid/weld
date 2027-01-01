@@ -1,0 +1,12 @@
+scroll-view { background-color: #121e30; padding: 0; }
+scroll-view::part(track) { width: 8px; background-color: #263a50; }
+scroll-view::part(thumb) { height: 24px; border-radius: 4px; background-color: #83a4ae; }
+label { color: #c1d5df; font-size: 13px; padding: 0; justify-content: start; }
+#title { color: #f0fbfa; font-size: 32px; margin-bottom: 8px; }
+#help { margin-bottom: 22px; }
+#left-label, #right-label { color: #70e6cd; font-size: 12px; margin-bottom: 8px; }
+#left-label { margin-right: 30px; }
+#status { color: #ffc373; margin-top: 16px; }
+button { color: #f0fbfa; background-color: #294054; border-color: #668898; border-width: 2px; border-radius: 7px; height: 38px; width: 112px; margin-right: 8px; margin-top: 12px; font-size: 13px; }
+button:hover { background-color: #3a5b6b; }
+button:focus { border-color: #ffc373; }
