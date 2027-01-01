@@ -1,6 +1,6 @@
 # Stillwater Station
 
-A fictional alpine field station rendered with Weld’s public API. The landscape and three portraits are original vector drawings built with `ui.PaintContext`; there are no image assets to download. Selecting a portrait only changes the preview. There is no sign-in, account storage, or connection to Waylight.
+A fictional alpine field station rendered with Weld’s public API. The landscape and three portraits are original vector drawings built with `ui.PaintContext`; there are no image assets to download. Selecting a portrait only changes the preview. The example does not sign in or store account data.
 
 From the Weld repository root, with the usual Weld runtime requirements:
 

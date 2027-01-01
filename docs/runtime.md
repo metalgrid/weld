@@ -4,7 +4,7 @@ Weld runs retained element trees in SDL3 windows. Use `weld.Run` for one window
 or `weld.RunApp` for an application with multiple windows. The Demo and Prism
 galleries have their own runtimes.
 
-[Window lifecycle](#window-lifecycle) · [Update widgets](#update-widgets) · [Keyboard shortcuts](#keyboard-shortcuts) · [Linux accessibility](accessibility.md) · [Widget styles](styling.md)
+[Run one window](#run-one-window) · [Update widgets](#update-widgets) · [Keyboard shortcuts](#keyboard-shortcuts) · [Linux accessibility](accessibility.md) · [Widget styles](styling.md)
 
 ## Requirements
 
@@ -280,8 +280,8 @@ once after closure, including anchor loss. Host removal and shutdown retire
 handles without callbacks. Use these methods on the UI thread, never during
 layout or paint.
 
-These layers stay inside the window. Native file and directory pickers are
-separate work (#149).
+These layers stay inside the window. To select a file or directory, use the
+[native portal pickers](#pick-a-local-file-or-directory).
 
 ## Context menus and popovers
 
@@ -819,7 +819,7 @@ Soft wrapping is on by default. It does not insert characters. Home and End
 use visual lines. Ctrl+Home and Ctrl+End use the document boundaries.
 Up and Down preserve the preferred horizontal position. Page Up and Page
 Down move by the viewport height. Enter inserts LF. Tab moves focus.
-Ctrl+A selects all. Ctrl+C, Ctrl+X and Ctrl+V use the same private clipboard
+Ctrl+A selects all. Ctrl+C, Ctrl+X and Ctrl+V use the same system clipboard
 and 1 MiB payload limit as single-line editing. Paste retains all lines.
 Use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo.
 
@@ -831,7 +831,8 @@ the selection. Movement, selection, scrolling and composition previews
 do not call it. A new edit discards redo history.
 
 The wheel scrolls the viewport. An edit or navigation reveals the caret.
-The visible caret line supplies the clipped native candidate rectangle.\nReplacing a document or moving the selection cancels a pending composition.
+The visible caret line supplies the clipped native candidate rectangle.
+Replacing a document or moving the selection cancels a pending composition.
 The editor shares the [paragraph shaping limits](layout.md#wrapped-display-text)
 and the existing single-line editor's left-to-right caret model. It uses
 the tallest measured run as the uniform line height. Each renderer run
