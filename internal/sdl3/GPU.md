@@ -488,7 +488,7 @@ events prompt the caller to reread the live window flags and recheck geometry
 before drawing. The compositor can deny a fullscreen request; a request's
 success alone does not establish a state change.
 
-## M11: GPU devices shared by session windows
+## GPU devices shared by session windows
 
 A session opens one hardware Vulkan device on demand for GPU windows. Renderer
 windows neither create it nor keep it alive. Each GPU window has its own
@@ -569,12 +569,11 @@ SDL_VIDEODRIVER=wayland WELD_GPU_WORKLOAD_BENCH=1 go test -v ./internal/sdl3 \
   -run '^TestGPUWorkloadBenchmark$' -count=1 -timeout=150s
 ```
 
-Look for `WELD_HARDWARE_SCROLL_BENCH_COMPLETED`. To rerun the comparison, use
-`b3e2e92` for the baseline (before retained text) and `e0b236f` for the
-corresponding merged revision with retained text. The After capture used an
-earlier local merge of retained text and GPU effects, before the canonical font
-identifier fix and text geometry changes. `e0b236f` is the rerun revision, not
-the exact snapshot measured.
+Look for `WELD_HARDWARE_SCROLL_BENCH_COMPLETED`. The command measures the
+current checkout. The historical comparison below predates changes to font
+identifiers and text geometry. The baseline did not retain text. The second
+build combined retained text and GPU effects. The current build does not
+reproduce those snapshots.
 
 The cached SDL `gpu` renderer prepares 1,000 SDL_ttf texts and calls offscreen
 `RenderPresent`; direct `SDL_GPU` paints and submits on the same device. Both
