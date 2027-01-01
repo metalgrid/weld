@@ -456,6 +456,7 @@ func (a *application) detachLocked(entry *applicationWindow) {
 func (entry *applicationWindow) dispose() (err error) {
 	w := entry.core
 	defer w.clearMotion()
+	defer w.freezeImages()
 	w.picker.stop()
 	w.notifications.stop(w)
 	defer func() { err = errors.Join(err, entry.platform.Close()) }()

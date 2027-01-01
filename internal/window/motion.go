@@ -34,6 +34,7 @@ func (w *window) setReducedMotion(on bool) {
 	}
 	w.motion.reduced = on
 	if on {
+		w.freezeImages()
 		w.motion.snap = true
 		w.deadlines.Cancel(motionDeadline)
 	}

@@ -25,6 +25,7 @@ func (w *window) replaceRoot(root ui.Element) error {
 	}
 
 	w.cancelDrag()
+	w.freezeImages()
 	retired := mount.Replace(&w.router, &router)
 	w.pointerDown = false
 	w.root, w.input = root, tree

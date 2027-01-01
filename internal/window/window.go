@@ -87,6 +87,7 @@ type window struct {
 
 	deadlines      runloop.Deadlines
 	motion         motionState
+	images         imagePlaybackState
 	blink          runloop.Blink
 	tableDraft     uint64
 	caretOwner     ui.ID // Last synchronized keyboard-focused text input owner.
@@ -271,6 +272,7 @@ func (w *window) run() (err error) {
 	}
 	w.ran = true
 	defer w.clearMotion()
+	defer w.freezeImages()
 	defer func() {
 		w.cancelDrag()
 		w.pointerDown = false
@@ -313,6 +315,7 @@ func (w *window) run() (err error) {
 }
 
 func (w *window) invalidate() {
+	w.images.paintOnly = false
 	w.dirty, w.layoutDirty = true, true
 	if w.a11y != nil {
 		w.a11y.frameDirty = true
@@ -323,6 +326,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 	if result == (sdl3.EventResult{}) {
 		return nil
 	}
+	w.images.paintOnly = false
 	if result.FullscreenChanged {
 		w.fullscreen.Store(w.platform.Fullscreen())
 	}
@@ -365,6 +369,7 @@ func (w *window) routeNative(result sdl3.EventResult) error {
 		// A key can follow hide or restore before the next draw probes the size.
 		if result.CancelPointer {
 			w.frameHidden = true
+			w.freezeImages()
 		} else if w.frameHidden {
 			if _, err := w.frameSize(); err != nil {
 				return err
@@ -750,6 +755,7 @@ func (w *window) frameSize() (ui.Size, error) {
 	w.frameHidden = size.Width <= 0 || size.Height <= 0
 	if w.frameHidden {
 		size = ui.Size{}
+		w.freezeImages()
 		w.blink.Stop()
 		w.cancelPointer()
 	}
@@ -786,6 +792,11 @@ func (w *window) layout(size ui.Size) error {
 func (w *window) draw(size ui.Size) (bool, error) {
 	a := w.a11y
 	collectBounds := a != nil && a.transport != nil
+	// A timer is paint-only only if no input, layout or accessibility work
+	// has since made the frame dirty for another reason.
+	imageOnly := w.images.paintOnly && !w.layoutDirty && size != (ui.Size{}) && size == w.viewport &&
+		w.layerRevision() == w.layers.revision && !w.layers.pending &&
+		(!collectBounds || !a.frameDirty && a.actionRetry == (semantics.PendingAction{}))
 	var frame *ui.PaintContext
 	var owner string
 	var revision uint64
@@ -801,33 +812,46 @@ func (w *window) draw(size ui.Size) (bool, error) {
 		if err != nil || ctx == nil {
 			return false, err
 		}
-		result, err := w.platform.DrawFrame(w.background, ctx.Commands(), false)
+		// Paint can retire a misplaced overlay and invalidate real input.
+		imageOnly = imageOnly && w.images.paintOnly
+		sampledAt := w.motion.time()
+		commands := w.sampleImages(ctx.Commands(), size, sampledAt)
+		result, err := w.platform.DrawFrame(w.background, commands, false)
+		if result.Presented && err == nil {
+			w.presentImages(sampledAt)
+		}
+		clear(w.images.sampled)
 		if err != nil {
 			return false, fmt.Errorf("window: draw frame: %w", err)
 		}
 		if result.Presented {
 			w.commitMotion()
+			w.images.paintOnly = false
 			frame = ctx
-			if w.mailbox.Claim() {
+			if !imageOnly && w.mailbox.Claim() {
 				w.syncCursor(sdl3.EventResult{})
 			}
 		}
+	} else {
+		w.freezeImages()
 	}
-	if err := w.syncTextInput(); err != nil {
-		return false, err
-	}
-	if err := w.syncTextInputArea(frame); err != nil {
-		return false, err
+	if !imageOnly {
+		if err := w.syncTextInput(); err != nil {
+			return false, err
+		}
+		if err := w.syncTextInputArea(frame); err != nil {
+			return false, err
+		}
 	}
 	// Keep the phase through a presentation retry without arming another
 	// half-cycle. A successful frame must contain the editor after clipping.
 	if frame != nil && owner != "" && ui.ID(owner) == w.caretOwner && !w.layoutDirty {
 		_, visible := frame.TextInputArea(w.caretOwner)
-		w.blink.Sync(&w.deadlines, &w.dirty, owner, revision, visible, time.Now())
+		w.blink.Sync(&w.deadlines, &w.dirty, owner, revision, visible, w.motion.time())
 	} else if frame != nil || size == (ui.Size{}) {
 		w.blink.Stop()
 	}
-	if collectBounds {
+	if collectBounds && !imageOnly {
 		// Input cleanup during layout or after painting can invalidate the
 		// frame. In that case, as with a skipped draw, expose no action bounds.
 		if w.layoutDirty {
@@ -857,6 +881,7 @@ func (w *window) paintRoot(ctx *ui.PaintContext) (owner string, revision uint64)
 }
 
 func (w *window) syncTextInput() error {
+	w.images.paintOnly = false
 	if err := w.reconcileInput(); err != nil {
 		return err
 	}
