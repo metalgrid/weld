@@ -14,12 +14,12 @@ options := weld.Options{
 
 An empty name disables Weld's accessibility bridge for that window. Weld does
 not collect its bounds, publish its controls, or accept accessibility actions
-for it. If no window opts in, Weld does not open a bus connection.
+for it. If no window opts in, Weld does not connect to the accessibility bus.
+File pickers, tray items and notifications can still use the session bus.
 
 **Window titles are not private.** On Wayland, GTK window decorations can
 register a separate application with AT-SPI and expose window titles, even
-when Weld's bridge is off. Do not put sensitive data in a title. See
-[issue #188](https://github.com/metalgrid/weld/issues/188).
+when Weld's bridge is off. Do not put sensitive data in a title.
 
 A nonempty name must use valid UTF-8 without NUL and contain at most 4096 bytes.
 Weld rejects an invalid name before it opens the window. After it builds and

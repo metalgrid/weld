@@ -1,4 +1,4 @@
-# Private Linux amd64 packaging
+# Local Linux amd64 packaging
 
 This is a local bundle for Prism, Demo, OneWindow, and
 [SplitBill](../examples/splitbill/README.md), not an installer or a public release.
@@ -12,7 +12,7 @@ use its normal user-local caches.
 
 ```sh
 output_parent=$(mktemp -d)
-output="$output_parent/private bundle"
+output="$output_parent/local bundle"
 ./scripts/package-linux-amd64.sh "$output"
 ./scripts/smoke-linux-amd64.sh "$output"
 ```
@@ -70,6 +70,8 @@ then continue into interaction smoke when both flags are given.
   their own runtime dependencies. The bindings load these by soname, so they
   do not appear in the executable's `DT_NEEDED` entries. The local headless
   check used SDL 3.4.22, SDL3_ttf 3.2.2, and SDL3_image 3.4.10.
+- On Linux amd64, cross-window Wayland drag and drop also requires the system
+  library `libwayland-client.so.0`. See [drag and drop](runtime.md#drag-and-drop).
 - Native GPU mode additionally needs Wayland, a system Vulkan loader and a
   working hardware Vulkan driver/ICD. Software-only Vulkan is not supported by
   that backend. `--backend gpu` fails without a supported device;

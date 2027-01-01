@@ -2,22 +2,21 @@
 
 ## Scope
 
-This is a private export proposal. The root [Apache License 2.0](LICENSE) is
-proposed only for original Weld code, subject to the user's confirmation of
-rights and approval. It does not assert ownership, grant rights pending that
-approval, or replace any third-party terms.
+The [Apache License 2.0](LICENSE) applies to original Weld code.
+Third-party components retain their own licenses and notices.
 
-The proposed source-only snapshot ships the Font Awesome font and its notice,
-but no vendored Go modules, Go toolchain, compiled binaries, or SDL libraries.
-`go.mod` and `go.sum` identify dependencies; they do not contain or redistribute
-those dependencies. If source is vendored later, preserve the applicable
-upstream license, copyright, attribution, and notice files and mark changes
-where required. A binary release has its own obligations even without vendoring.
+The source tree includes the Font Awesome font, two [test fonts](ui/testdata/font/README.md),
+the Catppuccin themes and compiled shader assets. It does not bundle the Go
+toolchain, application executables or native SDL libraries. `go.mod` and
+`go.sum` identify Go dependencies. Weld does not vendor the Go modules.
+
+Keep the accompanying licenses and notices when redistributing these assets.
+For binary distributions, check the components in the actual build.
 
 ## Catppuccin palette
 
 The optional Latte and Mocha themes use [Catppuccin Palette v1.8.0](https://github.com/catppuccin/palette/blob/07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd/palette.json).
-Copyright © 2021 Catppuccin. The source tree and private Linux bundle include
+Copyright © 2021 Catppuccin. The source tree and local Linux bundle include
 the [MIT license](themes/catppuccin/LICENSE) with the theme files.
 
 ## Fonts
@@ -78,7 +77,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Private Linux amd64 binary dependencies
+## Linux amd64 binary dependencies
 
 The local Prism, Demo, OneWindow, and SplitBill executables contain the
 following components. Check each built executable again if the Go toolchain,
@@ -91,10 +90,11 @@ graph is not proof its code is in a particular executable.
 | `github.com/clipperhouse/uax29/v2` `v2.7.0` | Module `LICENSE`: MIT. The `graphemes` package also incorporates generated tables derived from Unicode 17.0.0 data. Both notices are reproduced below. |
 | `github.com/jupiterrider/purego-sdl3` `v0.0.0-20260514083405-8523da70a041` | Module `LICENSE`: Unlicense, reproduced below. This is the Go binding, not the native SDL libraries. |
 | `github.com/ebitengine/purego` `v0.8.3` | Module `LICENSE`: Apache-2.0; include a copy (the root `LICENSE` supplies the standard text). Keep applicable file-level attributions, including notices for the Go runtime-derived code under BSD-3-Clause identified in the module's `README.md`. The Go BSD text below also covers that code. |
+| `golang.org/x/sys` `v0.51.0` | All four applications use `x/sys/unix`. The module’s `LICENSE` and `PATENTS` match the `x/image` texts below. |
 | `golang.org/x/text` `v0.45.0` | The font parser uses the encoding packages. The module `LICENSE` and `PATENTS` match the `x/image` texts below. |
 | `golang.org/x/image` `v0.49.0` | Module `LICENSE` matches the Go BSD-3-Clause text below; module `PATENTS` is reproduced below. The Bigelow & Holmes font notice above is separate. |
 | `github.com/tdewolff/parse/v2` `v2.25.0` | All four binaries; see the CSS lexer notice below. |
-| `github.com/godbus/dbus/v5` `v5.2.4` | OneWindow and SplitBill only; see the Linux AT-SPI notice below. SplitBill opts in to accessibility, while OneWindow links the library without opting in. |
+| `github.com/godbus/dbus/v5` `v5.2.4` | OneWindow and SplitBill only; see the Linux D-Bus notice below. SplitBill opts in to accessibility, while OneWindow links the library without opting in. |
 
 Ship the applicable license and notice texts with the executable, including
 this file, the Apache-2.0 text and the referenced Font Awesome notice where the
@@ -347,10 +347,10 @@ Copyright (c) 2015 Taco de Wolff
  OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## Linux AT-SPI bridge
+## Linux D-Bus services
 
-`github.com/godbus/dbus/v5` `v5.2.4` is BSD-2-Clause. The bridge uses it for
-D-Bus; neither Prism nor Demo links the bridge. Include this notice with any
+`github.com/godbus/dbus/v5` `v5.2.4` is BSD-2-Clause. Weld uses it for
+AT-SPI, portal file pickers, tray items and notifications. Include this notice with any
 source redistribution of the module or binary distribution incorporating it.
 The following text is verbatim from the pinned module's
 [`LICENSE`](https://github.com/godbus/dbus/blob/v5.2.4/LICENSE).
@@ -398,7 +398,7 @@ module cache provides the following evidence:
 | `github.com/go-logr/logr` `v1.4.4`; `github.com/google/pprof` `v0.0.0-20261211224611-a146631e369a` | Apache-2.0 `LICENSE` files. `pprof` is a tooling/graph pin, not in the inspected `go test` package closure. |
 | `github.com/google/go-cmp` `v0.7.0` | Its own BSD-3-Clause `LICENSE` (different copyright notice from Go's). |
 | `go.yaml.in/yaml/v3` `v3.0.6` | Both MIT and Apache-2.0: the module's `LICENSE` identifies the MIT-covered libyaml ports and applies Apache-2.0 to the remaining files. Include that `LICENSE`, the full Apache-2.0 text, and the applicable upstream `NOTICE` when redistributing the module or a test binary incorporating it. |
-| `golang.org/x/mod` `v0.44.0`; `golang.org/x/net` `v0.65.0`; `golang.org/x/sync` `v0.25.0`; `golang.org/x/sys` `v0.51.0`; `golang.org/x/tools` `v0.54.0` | BSD-3-Clause `LICENSE` and additional `PATENTS` files. |
+| `golang.org/x/mod` `v0.44.0`; `golang.org/x/net` `v0.65.0`; `golang.org/x/sync` `v0.25.0`; `golang.org/x/tools` `v0.54.0` | BSD-3-Clause `LICENSE` and additional `PATENTS` files. |
 
 ### YAML upstream NOTICE
 
@@ -436,5 +436,6 @@ license asks for, but does not require, product-documentation acknowledgment.
 Also inventory the libraries and other components shipped inside or alongside
 SDL for that build, including any bundled codecs and font/text libraries such
 as FreeType or HarfBuzz; honor the terms of the actual dependencies and linked
-components, not just SDL's zlib terms. The M0 source proposal does not include
-or clear a native library bundle.
+components, not just SDL's zlib terms. On Linux amd64, the optional Wayland
+transfer adapter also loads the system's `libwayland-client.so.0`. Weld does
+not bundle that library.

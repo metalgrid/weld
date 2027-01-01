@@ -179,7 +179,7 @@ go tool pprof -top -sample_index=alloc_space \
   not RSS, native SDL or GPU memory, or a leak test. Startup, warmup, sample
   sorting and teardown are not part of the timed workloads.
 
-## Timed redraws and cancellation (#146)
+## Timed redraws and cancellation
 
 Use a private Wayland compositor with a hardware Vulkan device. For the
 software renderer, set `WELD_RUNTIME_MEASURE_MODE=dummy` instead.
@@ -202,7 +202,7 @@ and `WELD_RUNTIME_MEASURE_COMPLETED`. The idle interval must contain no
 polls, timed waits or draws. The single close wake belongs to teardown.
 These checks verify scheduling and cancellation, not frame-rate targets.
 
-## Multiwindow dispatcher (M11 #175, #176, #178)
+## Multiwindow dispatcher
 
 The multiwindow dispatcher does not support active profiling or single-window
 qualification. Leave `WELD_RUNTIME_PROFILE`, `WELD_RUNTIME_PROFILE_DIR`, and

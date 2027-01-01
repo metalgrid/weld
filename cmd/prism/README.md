@@ -129,7 +129,7 @@ Dropdown host's focus, not the nested editor's. These rules do not change the
 Prism gallery layout or substitute generic widgets for its gallery controls.
 
 Prism owns its SDL window, gallery layout, hit testing, focus, and dispatch;
-it does not run through the public [`weld.Run`](../../docs/runtime.md#run-a-public-one-window-app)
+it does not run through the public [`weld.Run`](../../docs/runtime.md#run-one-window)
 runtime. It reuses Weld's CSS, widget controls, and text editor for committed
 text and IME, but its smoke test does not verify public runtime routing or
 accessibility. Buttons, editors, and choice widgets can report clipped cell

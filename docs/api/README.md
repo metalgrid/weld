@@ -52,6 +52,7 @@ You do not need a render loop or a separate registration call for each control.
 - **CSS:** [LoadFileTheme](widget.md#LoadFileTheme) reads files. [LoadThemeFS](widget.md#LoadThemeFS) accepts an application filesystem. [Reload](widget.md#FileTheme.Reload) keeps the last good theme on failure.
 - **Motion:** use [transitions](../styling.md#paint-transitions) for state changes and [keyframes](../styling.md#paint-keyframes) for sequences. See [Window.SetReducedMotion](weld.md#Window.SetReducedMotion).
 - **Assets:** register [fonts](ui.md#LoadFontFS) and [nine-slice skins](ui.md#NewNineSlice) with [ThemeOptions](widget.md#ThemeOptions). Pass the same font map to [weld.Options](weld.md#Options) through its Fonts field. See [Enamel](../../examples/nineslice).
+- **Animated images:** share a decoded [Animation](ui.md#Animation) between independent [players](widget.md#AnimatedImage). See [animated images](../images.md#animated-images).
 - **Custom drawing:** use [PaintContext](ui.md#PaintContext), [Path](ui.md#Path) and [Image](ui.md#Image). Get a CSS snapshot with [FileTheme.Styles](widget.md#FileTheme.Styles). See [Drawing](../../examples/drawing) and [Stillwater Station](../../examples/customstyles).
 - **Custom controls:** implement [Element](ui.md#Element). Expose child routing with [InputChildrenProvider](ui.md#InputChildrenProvider) and semantics with [AccessibilityProvider](ui.md#AccessibilityProvider). See [accessibility](../accessibility.md).
 

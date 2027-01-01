@@ -1,4 +1,4 @@
-# Native virtual-widget measurement (#196)
+# Native virtual-widget measurement
 
 Linux/amd64 only. From the repository root, with SDL3 and SDL_ttf installed:
 

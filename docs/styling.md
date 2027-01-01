@@ -345,7 +345,9 @@ are pixels. `text-color` aliases `color`, and `item-gap` aliases `gap`.
 | --- | --- |
 | Button (`button`) | `color`, `font-size`, `font-family`, `background-image`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color` |
 | DataTable (`data-table`) | `color`, `font-size`, `background-color`, `border-radius`; `indicator-size` for minimum column width |
-| TextArea (`text-area`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width`, `height`, `cursor` and `::part(selection)` background color. |\n| Paragraph (`paragraph`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width` and `height`. See [wrapped display text](layout.md#wrapped-display-text). |\n| Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
+| TextArea (`text-area`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width`, `height`, `cursor` and `::part(selection)` background color. |
+| Paragraph (`paragraph`) | `color`, `background-color`, `font-size`, asymmetric `padding`, `margin`, `width` and `height`. See [wrapped display text](layout.md#wrapped-display-text). |
+| Label (`label`) | `color`, `font-size`; `justify-content` enables fitting and use of `width` and `height` |
 | InputBox (`input`), PasswordBox (`password`) | `color`, `font-size`, `background-color`, `border-radius`, `width`, `height`, `border-width`, `border-color`, `selection-color` (plain outer well and default selection fill) |
 | Checkbox (`checkbox`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
 | Standalone Radio (`radio`) | `color`, `font-size`, `indicator-size`, `gap`, `background-color`, `selection-color`, `border-radius`, `width`, `height`, `min-height`, `border-width`, `border-color` |
