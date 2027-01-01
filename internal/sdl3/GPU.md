@@ -155,8 +155,11 @@ and the target. An empty intersection does not draw. Rounded corners use
 the unclipped box. The GPU aligns the box to the cells selected by the
 pixel-center rule. It clamps the radius to half the shorter side before
 and after alignment. This keeps the arc tangent to each sharp straight edge.
-The GPU samples curved boundaries on a 16×16 grid per target pixel. The SDL fallback uses triangles without
-this coverage calculation. Unsupported paint types and invalid geometry
+Both backends sample curved boundaries on a 16×16 grid per target pixel.
+The SDL renderer computes one corner on the CPU and reflects its coverage.
+It draws partial pixels and solid spans in one mesh per layer. The radius
+limit bounds the reusable mesh independently of window size. Neither backend
+supersamples the whole window. Unsupported paint types and invalid geometry
 fail before command buffer acquisition. The fragment uniform block packs
 bounds, straight RGBA, shape data and the far gradient stop into four std140
 `vec4`s at set 3, binding 0. See the [offline shader commands](shaders/README.md).
@@ -632,7 +635,7 @@ solid rounded rectangle. Blending applies source alpha once and accumulates
 premultiplied RGBA in paint-list order.
 
 Widgets can paint a rounded base immediately before a gradient with identical
-bounds, radius and scissor. The GPU adjusts the base alpha at partially covered
+bounds, radius and scissor. Each backend adjusts the base alpha at partially covered
 pixels so the pair covers the curved edge once. Separate shapes, different clips
 and shadow layers retain their own coverage. This does not change hit bounds,
 layout, font rasterization or the original T04 probe.
