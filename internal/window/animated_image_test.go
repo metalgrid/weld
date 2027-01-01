@@ -235,9 +235,11 @@ var _ = Describe("Window animated images", func() {
 			ctx.Append(source.Commands())
 		}
 		Expect(w.draw(p.size)).To(BeTrue())
-		now = start.Add(110 * ms)
+		now = start.Add(100 * ms)
 		hidden = true
+		p.beforeDraw = func() { now = now.Add(10 * ms) }
 		Expect(w.draw(p.size)).To(BeTrue())
+		p.beforeDraw = nil
 		Expect(p.commands).To(BeEmpty())
 		Expect(w.images.active).To(BeEmpty())
 		Expect(w.deadlines.Next()).To(BeZero())
@@ -252,6 +254,36 @@ var _ = Describe("Window animated images", func() {
 		Expect(animationColors(p.commands)).To(Equal(animatedColors[1:2]))
 		Expect(w.deadlines.Next()).To(Equal(now.Add(160 * ms)))
 	}, Entry("after a late Append clip", "appended under clip"), Entry("outside the viewport", "off viewport"), Entry("when an ancestor omits its commands", "omitted"))
+
+	DescribeTable("keeps the presented image clock running through unsuccessful absence", func(clipped bool) {
+		hidden := false
+		root.paint = func(ctx *ui.PaintContext) {
+			if !hidden {
+				picture.Paint(ctx)
+			} else if clipped {
+				source := ui.NewPaintContext(ui.Point{})
+				picture.Paint(source)
+				child := ctx.Child(ui.Point{})
+				child.SetClip(ui.Rect{X: testViewport.Width, Width: 1, Height: 1})
+				child.Append(source.Commands())
+				ctx.Append(child.Commands())
+			}
+		}
+		Expect(w.draw(p.size)).To(BeTrue())
+		hidden = true
+		p.skips = 3
+		for _, elapsed := range []time.Duration{50 * ms, 90 * ms} {
+			now = start.Add(elapsed)
+			Expect(w.draw(p.size)).To(BeFalse())
+			Expect(p.commands).To(BeEmpty())
+			Expect(w.deadlines.Next()).To(BeZero(), "only the presentation retry should drive the next attempt")
+		}
+		hidden = false
+		now = start.Add(110 * ms)
+		Expect(w.draw(p.size)).To(BeTrue())
+		Expect(animationColors(p.commands)).To(Equal(animatedColors[1:2]))
+		Expect(w.deadlines.Next()).To(Equal(now.Add(160 * ms)))
+	}, Entry("when an ancestor omits the image", false), Entry("when a late Append clip removes the image", true))
 
 	It("freezes even if hide and show events arrive before the next drawable probe", func() {
 		Expect(w.draw(p.size)).To(BeTrue())
@@ -346,8 +378,8 @@ var _ = Describe("Window animated images", func() {
 
 		Expect(picture.SetSpeed(math.MaxFloat64)).To(Succeed())
 		Expect(w.draw(p.size)).To(BeTrue())
-		Expect(w.deadlines.Next()).To(Equal(now.Add(time.Nanosecond)))
-		now = now.Add(time.Nanosecond)
+		Expect(w.deadlines.Next()).To(Equal(now.Add(ms)))
+		now = w.deadlines.Next()
 		Expect(w.draw(p.size)).To(BeTrue())
 		Expect(animationColors(p.commands)).To(Equal(animatedColors[2:3]))
 		Expect(w.deadlines.Next()).To(BeZero())
@@ -358,7 +390,7 @@ var _ = Describe("Window animated images", func() {
 		now = now.Add(time.Second)
 		Expect(w.draw(p.size)).To(BeTrue())
 		Expect(animationColors(p.commands)).To(HaveLen(1))
-		Expect(w.deadlines.Next()).To(Equal(now.Add(time.Nanosecond)))
+		Expect(w.deadlines.Next()).To(Equal(now.Add(ms)))
 	})
 
 	It("does not wake for a one-frame sequence", func() {
@@ -459,6 +491,114 @@ var _ = Describe("Window animated images", func() {
 		Expect(w.images.active).To(BeEmpty())
 	})
 })
+
+func TestFastAnimatedImageScheduling(t *testing.T) {
+	for _, loop := range []string{"Run", "RunApp"} {
+		for _, tc := range []struct {
+			name  string
+			loops int
+			speed float64
+			waits int
+			frame int
+		}{
+			{name: "infinite whole passes per ns", loops: 0, speed: 20_000_000},
+			{name: "infinite sub-resolution changes", loops: 0, speed: 10_000_011, waits: 2, frame: 1},
+			{name: "finite whole passes per ns", loops: -1, speed: 20_000_000, waits: 1, frame: 1},
+		} {
+			t.Run(loop+"/"+tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					a, err := loadAnimatedGIF(tc.loops, 1, 1)
+					if err != nil {
+						t.Fatal(err)
+					}
+					picture := widget.NewAnimatedImage("animated", a)
+					if err := picture.SetSpeed(tc.speed); err != nil {
+						t.Fatal(err)
+					}
+					p := &animationPlatform{caretPlatform: caretPlatform{fakePlatform: fakePlatform{size: testViewport}}}
+					var waits, idle int
+					p.beforeDraw = func() {
+						if p.frames >= 2 {
+							t.Fatal("redrew without waiting or after final frame")
+						}
+						time.Sleep(5 * time.Nanosecond)
+					}
+					checkFrame := func(frame int) {
+						t.Helper()
+						got := animationColors(p.commands)
+						if len(got) != 1 || got[0] != animatedColors[frame] {
+							t.Fatalf("frame colors = %v, want frame %d", got, frame)
+						}
+					}
+					timed := func(d time.Duration) bool {
+						waits++
+						if d != time.Millisecond || waits > tc.waits || p.frames != waits {
+							t.Fatalf("timed wait %d = %v after %d draws", waits, d, p.frames)
+						}
+						if waits > 1 {
+							checkFrame(tc.frame)
+							return true
+						}
+						checkFrame(0)
+						time.Sleep(d)
+						return false
+					}
+					blocked := func() {
+						idle++
+						checkFrame(tc.frame)
+					}
+					if loop == "Run" {
+						p.timed = func(d time.Duration) (sdl3.EventResult, bool, error) {
+							if timed(d) {
+								return sdl3.EventResult{Event: ui.Event{Type: ui.EventQuit}}, true, nil
+							}
+							return sdl3.EventResult{}, false, nil
+						}
+						p.wait = func() (sdl3.EventResult, error) {
+							blocked()
+							return sdl3.EventResult{Event: ui.Event{Type: ui.EventQuit}}, nil
+						}
+						err = runWindow(p, ui.Color{A: 255}, accessibilityOptions{}, func(*Handle) (ui.Element, error) {
+							return picture, nil
+						})
+					} else {
+						var source dispatcherSource
+						source.timed = func(d time.Duration) (applicationEvent, bool, error) {
+							quit := timed(d)
+							return applicationEvent{quit: quit}, quit, nil
+						}
+						source.idle = func() (applicationEvent, error) {
+							blocked()
+							return applicationEvent{quit: true}, nil
+						}
+						d := newApplicationDispatcher(&source, func(applicationWindowOptions) (applicationPlatform, error) {
+							return p, nil
+						}, source.wake, func() bool { return true })
+						err = d.run(func() error {
+							_, err := d.app.newWindow(applicationWindowOptions{}, func(*Handle) (ui.Element, error) {
+								return picture, nil
+							})
+							return err
+						})
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					wantFrames, wantIdle := 1, 1
+					if tc.waits != 0 {
+						wantFrames = 2
+					}
+					if tc.waits == 2 {
+						wantIdle = 0
+					}
+					if waits != tc.waits || idle != wantIdle || p.frames != wantFrames {
+						t.Fatalf("timed waits=%d, blocking waits=%d, draws=%d; want %d, %d, %d", waits, idle, p.frames, tc.waits, wantIdle, wantFrames)
+					}
+				})
+			})
+		}
+	}
+}
 
 func TestSingleWindowAnimatedImages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

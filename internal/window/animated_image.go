@@ -7,7 +7,10 @@ import (
 	"github.com/metalgrid/weld/ui"
 )
 
-const imageDeadline = "animated-images"
+const (
+	imageDeadline        = "animated-images"
+	imageWaitGranularity = time.Millisecond // SDL event waits have millisecond resolution.
+)
 
 type imagePlayback = animationplay.Playback[ui.Image]
 type imageSample = animationplay.Sample[ui.Image]
@@ -51,12 +54,8 @@ func (w *window) sampleImages(commands []ui.PaintCommand, size ui.Size, now time
 	}
 	clear(commands[n:])
 
-	for p := range s.active {
-		if _, present := s.sampled[p]; !present {
-			p.Freeze(now)
-			delete(s.active, p)
-		}
-	}
+	// If this draw is skipped, only the presentation retry should drive the
+	// next attempt. The last presented clocks remain active until it commits.
 	w.deadlines.Cancel(imageDeadline)
 	return commands[:n]
 }
@@ -73,7 +72,7 @@ func visibleImage(command ui.PaintCommand, size ui.Size) bool {
 
 func (w *window) presentImages(sampledAt time.Time) {
 	s := &w.images
-	if len(s.sampled) == 0 {
+	if len(s.sampled) == 0 && len(s.active) == 0 {
 		return
 	}
 	clock := w.motion.now
@@ -81,6 +80,12 @@ func (w *window) presentImages(sampledAt time.Time) {
 		clock = time.Now
 	}
 	presentedAt := clock()
+	for p := range s.active {
+		if _, present := s.sampled[p]; !present {
+			p.Freeze(presentedAt)
+			delete(s.active, p)
+		}
+	}
 	var next time.Time
 	for p, sample := range s.sampled {
 		running, at := p.Present(sample, sampledAt, presentedAt, clock)
@@ -97,6 +102,13 @@ func (w *window) presentImages(sampledAt time.Time) {
 		}
 	}
 	if !next.IsZero() && w.mailbox.Claim() {
+		// A frame boundary can pass during every draw. Leave time to wait
+		// after presentation without changing the source clock or replaying
+		// the skipped frames.
+		floor := presentedAt.Add(imageWaitGranularity)
+		if next.Before(floor) {
+			next = floor
+		}
 		w.deadlines.Schedule(imageDeadline, next, w.repaintImages)
 	}
 }

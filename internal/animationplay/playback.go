@@ -128,6 +128,15 @@ func (p *Playback[T]) Present(sample Sample[T], sampledAt, presentedAt time.Time
 		p.anchor = presentedAt
 	}
 	p.clock = clock
+	if p.position.remaining == 0 && p.rate != nil && p.rate.IsInt() {
+		var pass, remainder big.Int
+		pass.SetInt64(int64(p.ends[len(p.ends)-1]))
+		if remainder.Mod(p.rate.Num(), &pass).Sign() == 0 {
+			// Each observable nanosecond advances whole passes. Keep the
+			// clock for controls, but the infinite sequence cannot change frames.
+			return true, time.Time{}
+		}
+	}
 	i := p.index(p.position)
 	if i == len(p.ends)-1 && p.position.remaining == 1 {
 		// The last frame already holds. Observe completion lazily on the
