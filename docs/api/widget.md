@@ -29,6 +29,7 @@ To style custom drawing, register [StyleSubject](#StyleSubject) values through [
 ## Index
 
 - [Anchor](#Anchor) · [NewAnchor](#NewAnchor)
+- [AnimatedImage](#AnimatedImage) · [NewAnimatedImage](#NewAnimatedImage)
 - [Button](#Button) · [NewButton](#NewButton)
 - [Checkbox](#Checkbox) · [NewCheckbox](#NewCheckbox)
 - [CheckboxState](#CheckboxState) · [NewCheckboxState](#NewCheckboxState)
@@ -219,6 +220,150 @@ func (m *Anchor) StyleMetadata() ui.StyleMetadata
 ```
 
 StyleMetadata returns the widget's selector type and a copy of its current class list. File themes use the metadata captured when they were attached.
+
+<a name="AnimatedImage"></a>
+
+## type AnimatedImage
+
+[↑ Index](#index) · [HandleEvent](#AnimatedImage.HandleEvent) · [ID](#AnimatedImage.ID) · [Layout](#AnimatedImage.Layout) · [Paint](#AnimatedImage.Paint) · [Pause](#AnimatedImage.Pause) · [Play](#AnimatedImage.Play) · [SetAlignment](#AnimatedImage.SetAlignment) · [SetFilter](#AnimatedImage.SetFilter) · [SetFit](#AnimatedImage.SetFit) · [SetLoop](#AnimatedImage.SetLoop) · [SetSpeed](#AnimatedImage.SetSpeed) · [Stop](#AnimatedImage.Stop)
+
+```go
+type AnimatedImage struct {
+	// contains filtered or unexported fields
+}
+```
+
+AnimatedImage displays an animation without handling input. Each widget has independent playback; several widgets may share one animation. Mutate the widget on its window thread, as with other retained elements.
+
+<a name="NewAnimatedImage"></a>
+
+### NewAnimatedImage
+
+```go
+func NewAnimatedImage(id ui.ID, animation ui.Animation) *AnimatedImage
+```
+
+NewAnimatedImage creates a centered, contain-fitted, linearly filtered image. Playback starts after the first visible presentation. Layout rejects an invalid animation.
+
+<a name="AnimatedImage.HandleEvent"></a>
+
+### AnimatedImage.HandleEvent
+
+```go
+func (i *AnimatedImage) HandleEvent(*ui.EventContext, ui.Event) bool
+```
+
+HandleEvent ignores input for an animated image.
+
+<a name="AnimatedImage.ID"></a>
+
+### AnimatedImage.ID
+
+```go
+func (i *AnimatedImage) ID() ui.ID
+```
+
+ID returns the stable image identifier.
+
+<a name="AnimatedImage.Layout"></a>
+
+### AnimatedImage.Layout
+
+```go
+func (i *AnimatedImage) Layout(ctx *ui.LayoutContext, bounds ui.Constraints) (ui.Size, error)
+```
+
+Layout fits the animation canvas using the same rules as Image.
+
+<a name="AnimatedImage.Paint"></a>
+
+### AnimatedImage.Paint
+
+```go
+func (i *AnimatedImage) Paint(ctx *ui.PaintContext)
+```
+
+Paint records the image at the most recently laid out destination.
+
+<a name="AnimatedImage.Pause"></a>
+
+### AnimatedImage.Pause
+
+```go
+func (i *AnimatedImage) Pause()
+```
+
+Pause holds the current playback position.
+
+<a name="AnimatedImage.Play"></a>
+
+### AnimatedImage.Play
+
+```go
+func (i *AnimatedImage) Play()
+```
+
+Play resumes playback or starts over if playback completed.
+
+<a name="AnimatedImage.SetAlignment"></a>
+
+### AnimatedImage.SetAlignment
+
+```go
+func (i *AnimatedImage) SetAlignment(alignment ImageAlignment)
+```
+
+SetAlignment stages an alignment. Layout rejects an unknown alignment.
+
+<a name="AnimatedImage.SetFilter"></a>
+
+### AnimatedImage.SetFilter
+
+```go
+func (i *AnimatedImage) SetFilter(filter ui.ImageFilter)
+```
+
+SetFilter stages a sampling filter. Layout rejects an unknown filter.
+
+<a name="AnimatedImage.SetFit"></a>
+
+### AnimatedImage.SetFit
+
+```go
+func (i *AnimatedImage) SetFit(fit ImageFit)
+```
+
+SetFit stages a fitting mode. Layout rejects an unknown mode.
+
+<a name="AnimatedImage.SetLoop"></a>
+
+### AnimatedImage.SetLoop
+
+```go
+func (i *AnimatedImage) SetLoop(loop bool)
+```
+
+SetLoop replaces the file's loop count. True loops indefinitely; false stops at the end of the current pass, holding the final frame.
+
+<a name="AnimatedImage.SetSpeed"></a>
+
+### AnimatedImage.SetSpeed
+
+```go
+func (i *AnimatedImage) SetSpeed(rate float64) error
+```
+
+SetSpeed changes the playback rate without changing the current position. A rate of 1 uses the file's timing. Other rates must be positive and finite.
+
+<a name="AnimatedImage.Stop"></a>
+
+### AnimatedImage.Stop
+
+```go
+func (i *AnimatedImage) Stop()
+```
+
+Stop holds the first frame and resets playback.
 
 <a name="Button"></a>
 

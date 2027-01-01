@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/metalgrid/weld/internal/animationplay"
 	"github.com/metalgrid/weld/ui"
 )
 
@@ -151,20 +152,32 @@ func (a ImageAlignment) anchor() ui.Point {
 
 // Paint draws the image from the last successful layout.
 func (i *Image) Paint(context *ui.PaintContext) {
-	p := i.paint
+	i.paint.draw(context, nil)
+}
+
+func (p imagePaint) draw(context *ui.PaintContext, playback *animationplay.Playback[ui.Image]) {
 	if context == nil || p.dst.Width == 0 || p.dst.Height == 0 {
 		return
 	}
-	if !p.cover {
-		// Layout validated the image, filter, and local destination.
-		_ = context.DrawImage(p.image, p.dst, p.filter)
-		return
+	target := context
+	if p.cover {
+		// Keep the full destination for sampling; clip only this image.
+		target = context.Child(ui.Point{})
+		target.SetClip(p.box)
 	}
-	// Keep the full destination for sampling and clip only this widget's draw.
-	clipped := context.Child(ui.Point{})
-	clipped.SetClip(p.box)
-	if err := clipped.DrawImage(p.image, p.dst, p.filter); err == nil {
-		context.Append(clipped.Commands())
+	if playback == nil {
+		// Layout validated the image, filter, and local destination.
+		_ = target.DrawImage(p.image, p.dst, p.filter)
+	} else {
+		command := ui.PaintCommand{
+			Type: ui.PaintImage, Rect: p.dst,
+			Image: &ui.ImageDraw{Image: playback.HeldImage(), Filter: p.filter},
+		}
+		animationplay.Mark(&command, playback)
+		target.Add(command)
+	}
+	if p.cover {
+		context.Append(target.Commands())
 	}
 }
 

@@ -23,6 +23,8 @@ Layout uses logical units and [Constraints](#Constraints), while [PaintContext](
 - [Accessibility](#Accessibility)
 - [AccessibilityProvider](#AccessibilityProvider)
 - [AccessibilityRole](#AccessibilityRole)
+- [Animation](#Animation) · [LoadAnimationFS](#LoadAnimationFS)
+- [AnimationLimits](#AnimationLimits)
 - [Color](#Color)
 - [Constraints](#Constraints)
 - [Container](#Container) · [NewColumn](#NewColumn) · [NewRow](#NewRow) · [NewStack](#NewStack)
@@ -243,6 +245,57 @@ const (
 	RoleLabel
 )
 ```
+
+<a name="Animation"></a>
+
+## type Animation
+
+[↑ Index](#index) · [Size](#Animation.Size)
+
+```go
+type Animation struct {
+	// contains filtered or unexported fields
+}
+```
+
+Animation is an immutable, comparable handle to a sequence of composed image frames. Its zero value is invalid. Create animations with LoadAnimationFS.
+
+<a name="LoadAnimationFS"></a>
+
+### LoadAnimationFS
+
+```go
+func LoadAnimationFS(assets fs.FS, name string, limits ...AnimationLimits) (Animation, error)
+```
+
+LoadAnimationFS loads a GIF, animated WebP or APNG from an application file system. It checks the file contents, not the extension, and uses the same file name rules as LoadImageFS. It closes the file and does not retain the file system. Pass at most one limit set.
+
+<a name="Animation.Size"></a>
+
+### Animation.Size
+
+```go
+func (a Animation) Size() image.Point
+```
+
+Size returns the canvas dimensions in pixels, or zero for an invalid animation.
+
+<a name="AnimationLimits"></a>
+
+## type AnimationLimits
+
+[↑ Index](#index)
+
+```go
+type AnimationLimits struct {
+	MaxEncodedBytes  int64         // Defaults to 16 MiB.
+	MaxDecodedBytes  int64         // Defaults to 64 MiB.
+	MaxFrames        int           // Defaults to 1024.
+	MinFrameDuration time.Duration // Defaults to 10 ms; shorter delays are increased to this value.
+}
+```
+
+AnimationLimits bounds encoded input, the number of frames, and the total tightly packed RGBA bytes of all full-canvas frames. Decoder working memory is separate. Zero selects the default for each field. Negative limits are invalid.
 
 <a name="Color"></a>
 

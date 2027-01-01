@@ -67,16 +67,9 @@ func LoadImageFS(assets fs.FS, name string, limits ...ImageLimits) (Image, error
 	if err != nil {
 		return Image{}, err
 	}
-	value := reflect.ValueOf(assets)
-	if assets == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
-		return Image{}, fmt.Errorf("ui: missing image file system: %w", fs.ErrInvalid)
-	}
-	if name == "." || !fs.ValidPath(name) || strings.ContainsAny(name, ":\\\x00") {
-		return Image{}, fmt.Errorf("ui: invalid image file name: %w", fs.ErrInvalid)
-	}
-	data, err := limit.readAsset(assets, name)
+	data, err := encodedAssetLimit(limit.MaxEncodedBytes).read(assets, name, "image")
 	if err != nil {
-		return Image{}, fmt.Errorf("ui: read image %q: %w", name, err)
+		return Image{}, err
 	}
 	img, err := limit.decode(data)
 	if err != nil {
@@ -149,7 +142,24 @@ func imageLimits(limits []ImageLimits) (ImageLimits, error) {
 	return limit, nil
 }
 
-func (l ImageLimits) readAsset(assets fs.FS, name string) (_ []byte, err error) {
+type encodedAssetLimit int64
+
+func (l encodedAssetLimit) read(assets fs.FS, name, kind string) ([]byte, error) {
+	value := reflect.ValueOf(assets)
+	if assets == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
+		return nil, fmt.Errorf("ui: missing %s file system: %w", kind, fs.ErrInvalid)
+	}
+	if name == "." || !fs.ValidPath(name) || strings.ContainsAny(name, ":\\\x00") {
+		return nil, fmt.Errorf("ui: invalid %s file name: %w", kind, fs.ErrInvalid)
+	}
+	data, err := l.readRegular(assets, name)
+	if err != nil {
+		return nil, fmt.Errorf("ui: read %s %q: %w", kind, name, err)
+	}
+	return data, nil
+}
+
+func (l encodedAssetLimit) readRegular(assets fs.FS, name string) (_ []byte, err error) {
 	file, err := assets.Open(name)
 	if err != nil {
 		return nil, err
@@ -168,7 +178,7 @@ func (l ImageLimits) readAsset(assets fs.FS, name string) (_ []byte, err error) 
 	}
 	// Make room for one sentinel byte without overflowing the slice length
 	// or the reader's limit, even with an explicit MaxInt64 budget.
-	maxBytes := min(l.MaxEncodedBytes, math.MaxInt-1)
+	maxBytes := min(int64(l), math.MaxInt-1)
 	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return nil, err

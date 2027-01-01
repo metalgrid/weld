@@ -55,7 +55,8 @@ type Options struct {
 	// Fullscreen requests desktop fullscreen at startup. Width and Height
 	// still specify the requested windowed size.
 	Fullscreen bool
-	// ReducedMotion disables CSS transitions and keyframe playback.
+	// ReducedMotion disables CSS transitions and keyframe playback. Animated
+	// images show their first frame while their playback clocks are suspended.
 	ReducedMotion bool
 	// Windowed size hints use logical pixels. Zero leaves an axis unbounded.
 	// The compositor can assign a different size.
@@ -259,8 +260,9 @@ func (w *Window) SetFullscreen(on bool) error {
 }
 
 // SetReducedMotion queues a window preference change. Enabling it finishes
-// CSS transitions and stops keyframe playback. Disabling it does not restart
-// a cancelled animation. The request shares [Window.Post]'s queue,
+// CSS transitions, stops keyframe playback, and suspends animated images while
+// showing their first frame. Disabling it resumes eligible animated images but
+// does not restart a cancelled CSS animation. The request shares [Window.Post]'s queue,
 // ordering, and admission errors and is safe to call from any goroutine.
 func (w *Window) SetReducedMotion(on bool) error {
 	if w.handle == nil {

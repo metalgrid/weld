@@ -54,6 +54,68 @@ The clip limits visibility without changing the mapping. Linear filtering does n
 The method returns an error for an invalid source, destination or filter without adding a command.
 Use keyed `ui.PaintCommand` literals. The new `Image` field changes the size of positional literals.
 
+## Animated images
+
+Load an animation once and give the immutable handle to one or more widgets.
+Each widget has its own playback position; the application does not need a timer
+or frame-selection code.
+
+```go
+//go:embed assets/orbit.gif
+var assets embed.FS
+
+func players() (ui.Element, error) {
+    animation, err := ui.LoadAnimationFS(assets, "assets/orbit.gif")
+    if err != nil {
+        return nil, err
+    }
+    left := widget.NewAnimatedImage("left", animation)
+    right := widget.NewAnimatedImage("right", animation)
+    return ui.NewRow("players", left, right), nil
+}
+```
+
+Import `embed`, `github.com/metalgrid/weld/ui`, and
+`github.com/metalgrid/weld/ui/widget`. See the complete
+[Motion study example](../examples/animatedimage/README.md) for accessible
+controls and a reproducibly generated, original GIF.
+
+Playback starts after the first visible presentation. The file's delays and loop
+count apply by default; a completed animation holds its final frame. `Pause()`
+holds the current position, `Play()` resumes or restarts after completion, and
+`Stop()` rewinds and holds the first frame. `SetLoop(true)` overrides the file
+to loop forever; `SetLoop(false)` stops at the end of the current pass.
+`SetSpeed(rate)` returns an error unless the rate is positive and finite; 1 uses
+the file timing. Fit, alignment and filter have the same choices as `Image`.
+Update widgets on their window thread. An animated image is noninteractive and
+does not supply an accessible name: provide visible context and accessible
+buttons for essential controls.
+
+Playback freezes while hidden or fully clipped and resumes with the remaining
+frame time. With `weld.Options.ReducedMotion` or a successful queued
+`Window.SetReducedMotion(true)` request, animated images show the first frame
+and their clocks are suspended. Turning the preference off resumes eligible
+playback; an explicitly paused or stopped widget remains paused or stopped.
+`SetReducedMotion` queues a request and can return an admission error.
+
+`LoadAnimationFS` detects GIF, animated WebP and APNG from content, not the
+extension. It uses the same file-name and trusted filesystem rules as
+`LoadImageFS` and closes the file. Static PNG and static WebP belong to
+`LoadImageFS`; do not rely on an animation load silently falling back to a
+still image. GIF Plain Text extensions are unsupported. For APNG, a default
+image outside the animation is not a playback frame. Animated lossy WebP uses
+video-range conversion, while static lossy WebP retains the existing static
+image decoding behavior, so their colors can differ. Identical chroma
+upsampling and ICC color management are not guaranteed.
+
+The optional `ui.AnimationLimits` bounds encoded bytes (default 16 MiB), total
+full-canvas RGBA frame bytes (64 MiB), and frame count (1024). Its default
+minimum effective frame duration is 10 ms; shorter delays are raised to that
+minimum. Zero selects each default and negative values are invalid. The decoded
+budget does not include decoder working memory. Frame textures use the same
+per-window `ImageCacheBytes` budget as static images; the animation limits are
+not a GPU cache or total process memory limit. See [Limits and ownership](#limits-and-ownership).
+
 ## Nine-slice skins
 
 Use [Enamel](../examples/nineslice/README.md) to compare three button states on one sprite sheet.
